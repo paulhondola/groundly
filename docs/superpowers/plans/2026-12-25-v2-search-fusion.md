@@ -336,9 +336,9 @@ assert "   other methods: a 1.7400 (#1)   b 0.5000 (#4)" in lines   # for {"a": 
 
   - `tests/client/test_client.py`: `profile="x"` and `profile=""` are sent as `profile`, and without one the parameters are the same as today.
   - `tests/integration/test_core_paths.py`: `?profile=nope` answers 422 with the sentence as a text, on a course with an index. On a course that doesn't exist it stays 404. Without `profile`, `settings.profile` is `rrf`. `"profile"` isn't in the properties of the MCP tool `search`, and its result has no `settings`. Its hits equal those of a search without a profile.
-  - `tests/integration/test_traces.py`, `test_a_profile_is_not_traced`: after an explained search with `profile=rrf`, no span's name or attribute holds `rrf`. Read the spans as the other tests of the file do.
+  - `tests/integration/test_traces.py`, `test_a_profile_is_not_traced`: after an explained search with `profile=rrf` and one with `profile=nope` that answers 422, no column of the table `spans` holds `rrf` or `nope`. The refusal's type, `UnknownProfile`, may stand there, as every refusal's does.
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py -q`. Expected: no option `--profile`, and no parameter `profile`. The trace test passes at once.
+- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py -q`. Expected: no option `--profile`, and no parameter `profile`, so nothing refuses `nope` yet, in the trace test either.
 
 - [ ] **Step 3: Implement.**
   - `_STATUS` gains `UnknownProfile: 422`. `Search` carries the profile to `RagSearchRequest`. The parameter has no pattern and no list of values, so that the refusal is always RAG's sentence.
@@ -417,12 +417,13 @@ def test_reciprocal_place_counts_the_first_page_within_one(): ...  # place 1, pl
 def test_sign_test_is_two_sided_and_ignores_equal_queries(better, worse, p): ...  # abs=1e-4
 def test_against_reads_the_result_as_the_spec_says(): ...
     # 6 up, 44 equal: "better"; 6 down: "worse"; 5 up: "not distinguishable on 50 queries"
-    # 14 small gains against 4 large losses, so that the mean falls: "not distinguishable on 50 queries"
+    # 14 small gains against 4 large losses, so that the mean falls: "mixed: more queries better, but a lower mean"
+    # the same turned around: "mixed: more queries worse, but a higher mean"
     # the same input gives the same interval twice, and equal lists give 0.0 to 0.0
 def test_methods_come_from_the_reply(): ...
 ```
 
-- [ ] **Step 2: Watch them fail**, then write the pure functions. The interval is the 2.5th and 97.5th percentile of the mean difference over 10,000 resamples of the queries, from `random.Random(0)`. The verdict is "better" or "worse" only when `p < 0.05` and the mean difference has the same sign.
+- [ ] **Step 2: Watch them fail**, then write the pure functions. The interval is the 2.5th and 97.5th percentile of the mean difference over 10,000 resamples of the queries, from `random.Random(0)`. With `p >= 0.05` the verdict is "not distinguishable on 50 queries". Otherwise it is "better" or "worse" when the mean difference has the same sign, and one of the two "mixed" sentences of the test when it has the other.
 
 - [ ] **Step 3: Write the run.**
   1. `validate_corpus(DEFAULT_CORPUS)`. In a temporary home with cloned models, start Groundly and index the corpus once as `apd`.
@@ -473,6 +474,6 @@ No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails 
   4. With `--profile score-sum --explain --no-rerank`, `score-sum` and `rrf` have changed places, and each hit's `score-sum` place equals its number in the list.
   5. Stop the server you started.
 
-- [ ] **Step 5: Fill the table under "Proving the extension".** One row at a time, from `git show --numstat` of this branch's commits. "Base" is the commit before Task 2's first. Task 1 and Task 7 belong to "Benchmark scripts, counted apart", with their tests. Count generated files (`openapi.json`, `schema.d.ts`) apart in the same cell. The extension's row holds the file and the table's lines, "Its tests" the tests of the same commit. "Later fixes" says "none", or names each. Below the table, one sentence says whether the claim held, by the spec's own rule, and what the supporting changes were for.
+- [ ] **Step 5: Fill the table under "Proving the extension".** One row at a time, from `git show --numstat` of this branch's commits. "Base" is the commit before Task 2's first. Task 1 belongs to "Gate benchmark scripts" and Task 7 to "Comparison script", each with its tests. "Documents" holds Task 8's files, and names this spec without counting its lines, because this step changes it. These three rows don't decide the claim. Count generated files (`openapi.json`, `schema.d.ts`) apart in the same cell. The extension's row holds the file and the table's lines, "Its tests" the tests of the same commit. "Later fixes" says "none", or names each. Below the table, one sentence says whether the claim held, by the spec's own rule, and what the supporting changes were for.
 
 - [ ] **Step 6: Commit.** The message says which commit each check ran on, what was run and what was seen. Remove `bench/reference` from this checkout: it is a copy.

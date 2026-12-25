@@ -98,7 +98,7 @@ The line under the address shows the channels' places, the method that was used 
 
 A place is the passage's place in that method's whole fused list, before it is cut to the pool. Every method ranks every passage a channel returned, so none is ever missing.
 
-Nothing about profiles or methods is written to a trace.
+No name of a profile or method is written to a trace.
 
 ## Proving the extension
 
@@ -109,7 +109,7 @@ The Phase 5 overview asks for the diff of each extension. The work therefore lan
 3. Profiles, the reply's settings and `--explain` for every registered method, with one method registered.
 4. `score-sum`: its file, its import and its line in the table, and its tests. Nothing else, the plan's ticked boxes aside.
 
-The claim holds if step 4, and every later change made because of `score-sum`, stay in that file, the table and tests. If one needs a change to the shared pipeline or Core, the claim fails, and the table says where. A test also registers a third, throwaway method and uses it through the API and the CLI.
+The claim is about code. It holds if step 4, and every later code change made because of `score-sum`, stay in that file, the table and tests. If one needs a change to the shared pipeline or Core, the claim fails, and the table says where. The comparison script and the documents that name `score-sum` have rows of their own and don't decide it. A test also registers a third, throwaway method and uses it through the API and the CLI.
 
 | | Commit | Files | Lines added / removed |
 | --- | --- | --- | --- |
@@ -120,7 +120,9 @@ The claim holds if step 4, and every later change made because of `score-sum`, s
 | Extension: `score-sum` | | | |
 | Its tests | | | |
 | Later fixes to `score-sum` | | | |
-| Benchmark scripts, counted apart | | | |
+| Gate benchmark scripts, counted apart | | | |
+| Comparison script, counted apart | | | |
+| Documents, counted apart | | | |
 
 The last task fills this table, before the review. A later fix to `score-sum` gets its row in a commit of its own, before the next review.
 
@@ -130,7 +132,7 @@ One script indexes `apd` once and sends its 50 labelled queries under every regi
 
 - **Main measure, fixed now:** for each query, 1 divided by the place of the first passage from the right file within one page of the labelled page, among the 50 fused passages without reranking, or 0 if there is none. Reported as a mean per method, with the difference to `rrf`, its 95% interval from 10,000 resamples with a fixed seed, how many queries got better, worse or stayed equal, and a two-sided sign test on the better and worse ones.
 - **Also reported:** exact page and page within one in the first 8 with reranking, the same measure in the first 8 with reranking, how many of the 12 passages sent to the reranker the methods share, and the median time of a search with neither reranking nor `--explain`, 8 results, the methods taking turns after a warm-up. Memory isn't measured, because every method uses the same index and models.
-- **Reading it:** with a sign test at or above 0.05 the result is "not distinguishable on 50 queries", not "equal". Six queries changing in one direction and none in the other is the smallest result that passes. A method counts as better only if its mean is higher too. The 50 queries cover only 17 files, and today's chunker was accepted on them under `rrf`, which may favor it.
+- **Reading it:** with a sign test at or above 0.05 the result is "not distinguishable on 50 queries", not "equal". Six queries changing in one direction and none in the other is the smallest result that passes. A method counts as better only if its mean is higher too. If the sign test passes and the mean goes the other way, the result is "mixed: more queries better, but a lower mean", or "mixed: more queries worse, but a higher mean". The 50 queries cover only 17 files, and today's chunker was accepted on them under `rrf`, which may favor it.
 - **Recorded with it:** the settings RAG reported, the commit, the corpus digest, the model revisions and the hardware.
 
 The main measure leaves out reranking, which hides the fused order: with it, the first 8 results under `rrf` already hold a page within one of the right one for all 50 queries and the exact page for 48. So the result is about the fused order, not about the search a student gets by default. A loss is as valid a result as a win, and `rrf` stays the default either way.
