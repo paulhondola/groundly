@@ -226,6 +226,7 @@ def test_a_live_check_never_reaches_pauls_groundly():
     assert "GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>" in checks
     assert "on every `groundly` command" in checks
     assert "`groundly status`" in checks and "`HOME`" in checks
+    assert "run no further `groundly` command" in checks
     assert "Never use Paul's own courses or progress" in checks
 
 
@@ -233,6 +234,8 @@ def test_a_live_check_is_repeated_when_the_code_it_covered_changes():
     deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
     rows = {line.split("`")[1]: line for line in deliver.splitlines() if line.startswith("| `")}
     assert "repeat that check" in rows["review"]
+    # A commit here would make the script refuse the report, and lose its waivers.
+    assert "commit nothing" in rows["review"]
 
 
 def test_a_wave_reports_the_checks_its_agents_ran():
