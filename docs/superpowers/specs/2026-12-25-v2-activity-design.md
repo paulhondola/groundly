@@ -88,6 +88,7 @@ The name is the agent's own claim. Groundly shows it and decides nothing by it.
 **A tree** starts at the span of the call or the job and holds only what is below it. So a caller that sends one trace id with many calls still gets one tree for each.
 
 - Steps with the same name and service under the same row are one row: how many, how many failed, and their time.
+- Only a file the search service worked on has a step. One that Core couldn't open never got there, so the tree doesn't count it. The job's own list of files does, as today.
 - **Time** is how long at least one of them was running, counted only between the start and the end of the call or job. Steps that overlap aren't counted twice, and a search that goes on after its call was cancelled isn't counted further, so no row is longer than the whole.
 - **A step failed** when its span ended in an error, its outcome is `failed`, or its HTTP status is 400 or more. One that was cancelled, stopped or interrupted didn't.
 - **A step whose parent is missing** stands directly under the job, because a job's trace is its own. That happens when a service crashed. In a call's tree it is left out, because a caller can share one trace among calls.
@@ -125,7 +126,7 @@ Activity
 - **Times** are in the computer's time zone. One that isn't today's also names its day.
 - **A job's row** gains when it started and, once it has ended, how long it took. An interrupted job shows its start only, because Groundly notes its end at the next start. A job that never started shows neither. An opened job has a button "Where time went", which reads its tree only when pressed.
 - **A row of the tree** shows the step's name as the code has it, the number when it is more than one, the time, a bar for its share of the whole, and failures in words. Where the service changes, it is named as in the Groundly group: Core, Reading and search, Agent bridge, Agent sandbox.
-- **Without a tree:** "Shown once the job has ended." for a job that hasn't, or else "No times are kept for this one."
+- **Without a tree:** "Shown once the job has ended." for a job that hasn't. In the first 10 seconds after a call or job ended its last steps may still be on their way, so it reads "Loading…", and from then on "No times are kept for this one."
 - Everything works with the keyboard and at 375 px, and no state is shown by colour alone. Names from an agent enter the page as text only.
 
 ## One message while Groundly isn't running
@@ -164,7 +165,7 @@ A refused Stop, Cancel or Retry stands at its own job's row. It goes when that a
 9. `GET /api/activity` gives the newest 50 calls, newest first, and each agent once with its last call, also one that last called before those 50. A call is in the first read after it ended. With `traces.db` locked by another process, the read still answers and other requests aren't held up.
 10. Without `traces.db` the lists are empty. With a damaged one the reply is a named error without SQL or a path, and the rest of the page works.
 11. None of the three routes starts a service or resets an idle time.
-12. In a tree, equal steps are one row with their number, failures and time, and overlapping steps count once. No step is longer than the whole, also after a cancelled call. A course whose files failed shows as many failed files. Two calls with the same trace id give two trees, neither with the other's steps.
+12. In a tree, equal steps are one row with their number, failures and time, and overlapping steps count once. No step is longer than the whole, also after a cancelled call. An index job shows as many failed files as the search service failed on. A file that Core couldn't open isn't in the tree, and the job's own list still has it. Two calls with the same trace id give two trees, neither with the other's steps.
 13. An index job, an import and a run each give their tree. Files read before the search service crashed are in it. A job that hasn't ended or never started, one that a crash cut off and one whose spans are pruned give null.
 14. An `activity.db` left by v1 is neither read nor changed.
 
