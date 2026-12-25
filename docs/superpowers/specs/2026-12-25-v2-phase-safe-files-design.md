@@ -44,14 +44,16 @@ With the prototype, `stop` took under 1 s when idle, up to 3.5 s while scanning,
 
 ## When a drive goes
 
-**The check.** Before a run reads the ignore rules, it notes the device of every folder it will read. It asks again once that folder's files are listed and hashed. The folder **stayed** when it can still be listed and entered, is on the same device, and that device still exists. The last question is asked last, because Linux can answer a listing a few milliseconds before it notices the pull. It exists only where `/sys/dev/block` does, and is skipped for network folders, which have no such device. The inode number is never compared.
+**The check.** Before a run reads the ignore rules, it notes the device of every folder it will read. It asks again once that folder's files are listed and hashed. The folder **stayed** when it can still be listed and entered, is on the same device, and that device still exists. The last question is asked last, because Linux can answer a listing a few milliseconds before it notices the pull. It exists only where `/sys/dev/block` does, and is skipped where the device number names no device, as for network folders and Btrfs drives. The inode number is never compared.
 
 **Folders inside a course** get the same check. The scan notes the device of each folder when it first sees it, which is when it has listed the folder above, and compares after listing the folder itself. One that changed counts as a folder that can't be listed.
 
-**Files.** Each file is looked at once. If that fails:
+**Files.** The scan asks for each file's details once. If that fails:
 
 - The file is gone and its folder stayed: it was deleted.
 - Anything else: Groundly can't say. The file keeps its record, its passages and its evidence, and the job reports it as failed with the cause.
+
+A file with a new size or time is read as well. If that fails and its folder didn't stay, it keeps its record too. If its folder stayed, it fails as today.
 
 | What happened | Linked folder | `--copy` |
 | --- | --- | --- |
@@ -65,7 +67,7 @@ With the prototype, `stop` took under 1 s when idle, up to 3.5 s while scanning,
 
 - A copy that has just been put in place is compared with itself from then on, not with the folder it came from.
 - **Folders that can't be looked at at all**, such as one below a locked folder, are treated alike on every Python version: unavailable in the course list and in a job, and refused by name when linked. Today Python 3.11 to 3.13 fails the job or marks the course as broken.
-- The cost of a scan stays what it is: one look at each file instead of four, and two at each folder.
+- The cost of a scan stays what it is: two looks at each file instead of four, and two at each folder.
 
 ## Copying a folder
 
@@ -97,8 +99,8 @@ With the prototype, `stop` took under 1 s when idle, up to 3.5 s while scanning,
 | A scan | As before the run, or the whole scan is recorded. The job reads interrupted. |
 | A copy | The old copy or the new one, whole. The job reads interrupted. |
 | An import, with or without `--replace` | The old course or the new one, whole. The job reads interrupted. |
-| An export | Nothing in the target folder and nothing in `transfers/`. The CLI says that Groundly isn't running. |
-| `groundly remove` | The course is gone, and its files are deleted. A cut before its folder is moved leaves the course as it was, except that its index may be gone. The next `groundly index` builds it again, or a second `groundly remove` ends the removal. |
+| An export | Nothing in the target folder and nothing in `transfers/`. The CLI says that Groundly isn't running or, once the bundle is being sent, that the export was cut off. |
+| `groundly remove` | The course is gone, and its files are deleted. A cut before its folder is moved leaves the course as it was, except that its index may be gone, and so may a copy that an earlier failed `--copy` or import had set aside. The next `groundly index` builds it again, or a second `groundly remove` ends the removal. |
 
 **The rule for all later work:** a stop can cut Core off at any point, as a crash can. Whatever Core writes must survive that, and the next start, or the same command again, finishes or undoes it.
 
@@ -165,9 +167,9 @@ With the prototype, `stop` took under 1 s when idle, up to 3.5 s while scanning,
 | After a stop that ran out of time, `stop` and `status` say that Groundly is still ending | They say it isn't running. `start` is refused and says that Groundly may still be stopping. |
 | A first `--copy` that fails in the job, such as for an unplugged drive, leaves no source behind | The course lists it as unavailable, as today. Running the same command again makes the copy. |
 | A course's line in `groundly subjects` counts files that couldn't be looked at | Only the job reports them. |
-| A `groundly remove` that a stop cuts off says so | It prints `Groundly answered HTTP 500`, as today. The course is removed as the table above says. |
+| A `groundly remove`, or an export that is still collecting its data, says so when a stop cuts it off | It prints `Groundly answered HTTP 500`, as today. The table above holds. |
 | Export says why when such a file can't be put in the bundle | It says to index the course again, which helps once the file can be read. |
-| On Linux, a pulled stick behind an encrypted volume is noticed | Its files can read as failed, or as missing if the system has forgotten them, until a run with the stick back. |
+| On Linux, a pulled stick with an encrypted volume or Btrfs is noticed | Its files can read as failed, or as missing if the system has forgotten them, until a run with the stick back. |
 
 ### Paul
 
