@@ -99,6 +99,21 @@ async def course(site) -> int:
     return await take(site)
 
 
+async def answer_agents(page: Page) -> dict[str, bool]:
+    """An agent that can run while `up` is true, and none that can be asked once it isn't: `site`
+    has no agent, and a routed request reaches the test also after Core has stopped."""
+    runs = {"up": True}
+
+    async def agents(route):
+        if runs["up"]:
+            await route.fulfill(json=AVAILABLE)
+        else:
+            await route.abort()
+
+    await page.route(AGENTS, agents)
+    return runs
+
+
 def messages(page: Page):
     return page.get_by_role("alert").filter(has_text=UNREACHABLE)
 
@@ -160,16 +175,20 @@ async def test_what_is_pressed_says_why(site, page, place):
         await expect(pressed).to_have_count(2)
     elif place == "map":
         await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-        await page.route(AGENTS, lambda route: route.fulfill(json=AVAILABLE))
+        runs = await answer_agents(page)
         await page.goto(f"{site.url}/s/demo")
         create = button(page, "Create topic map")
         await expect(create).to_be_visible()
         await page.wait_for_load_state("networkidle")
+        runs["up"] = False
         await lose(site, page, TREE)
         await expect(pressed).to_have_count(0)
+        lost = refused(page)
         await create.click()
+        await asked_in_vain(page, lost, ["/api/runs/agents", "/api/status"])
         await expect(pressed).to_have_count(1)
         await expect(create).to_be_visible()
+        runs["up"] = True
     elif place == "test":
         await course(site)
         await page.goto(f"{site.url}/s/demo/test?n=5")
@@ -206,15 +225,7 @@ async def test_what_is_pressed_says_why(site, page, place):
 
 async def test_a_focused_run_button_outlives_a_restart(site, page):
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-    runs = {"up": True}
-
-    async def agents(route):
-        if runs["up"]:
-            await route.fulfill(json=AVAILABLE)
-        else:
-            await route.abort()
-
-    await page.route(AGENTS, agents)
+    runs = await answer_agents(page)
     await page.route(STREAM, lambda route: None)  # no stream is back before the window's focus
     await page.goto(f"{site.url}/s/demo")
     create = button(page, "Create topic map")
