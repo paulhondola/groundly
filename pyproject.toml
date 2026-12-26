@@ -61,7 +61,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
-extend-exclude = ["docs"]
+extend-exclude = ["docs", "./README.md", "./PRODUCT.md"] # changing one runs no check
 target-version = "py311"
 
 [tool.pyrefly]

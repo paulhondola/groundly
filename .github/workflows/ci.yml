@@ -17,6 +17,7 @@ jobs:
       py: ${{ steps.choose.outputs.py }}
     env:
       # A PR is checked out merged into its target, so the first parent is the target.
+      # Changing a PR's target starts no run: push a commit to choose the jobs again.
       BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
     steps:
       - uses: actions/checkout@v4
@@ -234,7 +235,7 @@ jobs:
           key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
           restore-keys: |
             models-${{ runner.os }}-
-      - run: uv run --locked pytest -m "slow and models" -q --durations=20
+      - run: uv run --locked pytest -m models -q --durations=20
 
   windows:
     needs: changes

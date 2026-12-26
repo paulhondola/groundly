@@ -2,12 +2,12 @@
 
 import ast
 import re
-import subprocess
 import tomllib
 from pathlib import Path
 
 import pytest
 
+from tests.architecture.test_ci_matrix import blocks
 from tooling.ci_jobs import EVERYTHING, JOBS, PACKAGES, PY, covers, jobs_for
 
 ROOT = Path(__file__).parents[2]
@@ -24,16 +24,14 @@ def functions(tree: ast.Module) -> list[Function]:
     return [node for node in ast.walk(tree) if isinstance(node, Function)]
 
 
-def fixtures(tree: ast.Module) -> dict[str, bool]:
-    """The fixtures a file defines, each with whether it is `autouse`."""
-    found = {}
+def fixtures(tree: ast.Module) -> set[str]:
+    """The names of the fixtures a file defines."""
+    found = set()
     for function in functions(tree):
         for decorator in function.decorator_list:
-            call = decorator if isinstance(decorator, ast.Call) else None
-            target = call.func if call else decorator
+            target = decorator.func if isinstance(decorator, ast.Call) else decorator
             if isinstance(target, ast.Attribute) and target.attr == "fixture":
-                keywords = call.keywords if call else []
-                found[function.name] = any(k.arg == "autouse" for k in keywords)
+                found.add(function.name)
     return found
 
 
@@ -104,6 +102,37 @@ def opened(tree: ast.Module, file: Path, within: ast.AST | None = None) -> set[P
     return found
 
 
+def named(tree: ast.AST, root: Path) -> set[Path]:
+    """The files whose path from the root is written out here, whole or joined with `/`.
+
+    It finds what `opened` can't follow: a path from a loop, or joined to an imported constant.
+    """
+    found = set()
+    for node in ast.walk(tree):
+        parts: list[str] = []
+        while True:
+            match node:
+                case ast.BinOp(left=left, op=ast.Div(), right=ast.Constant(value=str(part))):
+                    parts.insert(0, part)
+                    node = left
+                case ast.Constant(value=str(part)):
+                    parts.insert(0, part)
+                    break
+                case _:
+                    break
+        path = "/".join(parts)
+        if re.fullmatch(r"[\w.-]+(/[\w.-]+)*", path) and (root / path).is_file():
+            found.add(root / path)
+    return found
+
+
+def named_by_a_job(tree: ast.AST, root: Path) -> set[Path]:
+    """Without the root's own files, whose names course fixtures share, and without the docs."""
+    return {
+        p for p in named(tree, root) if p.parent != root and not p.is_relative_to(root / "docs")
+    }
+
+
 def module_files(name: str, root: Path) -> list[str]:
     """The file of an imported module under `LOADABLE`, if it is one."""
     path = name.replace(".", "/")
@@ -116,13 +145,13 @@ def asked_of_the_shared_conftest(tree: ast.Module, file: str, root: Path) -> set
     """Its fixtures that a test or fixture here asks for by name."""
     if not (root / SHARED).is_file():
         return set()
-    offered = {name for name, autouse in fixtures(parsed(root / SHARED)).items() if not autouse}
+    offered = fixtures(parsed(root / SHARED))
     own = fixtures(tree)
-    closer = set(own)
+    closer = own
     conftest = root / file
     conftest = conftest.with_name("conftest.py")
     if conftest.is_file() and conftest != root / SHARED:
-        closer |= set(fixtures(parsed(conftest)))
+        closer = own | fixtures(parsed(conftest))
     asked = {
         argument.arg
         for function in functions(tree)
@@ -146,6 +175,7 @@ def opened_by_fixtures(asked: set[str], shared: Path) -> set[Path]:
         seen.add(name)
         todo += [argument.arg for argument in offered[name].args.args]
         found |= opened(tree, shared, within=offered[name])
+        found |= named_by_a_job(offered[name], shared.parents[1])
     return found
 
 
@@ -192,7 +222,7 @@ def used(files: list[str], root: Path = ROOT) -> tuple[set[str], set[str]]:
             # What a fixture opens counts for the files that ask for it, not for every importer.
             own = fixtures(tree)
             tree.body = [n for n in tree.body if not (isinstance(n, Function) and n.name in own)]
-        for path in paths | opened(tree, root / file):
+        for path in paths | opened(tree, root / file) | named_by_a_job(tree, root):
             if path not in (root, root / "tests") and path.is_relative_to(root) and path.exists():
                 todo.append(path.relative_to(root).as_posix())
     return with_dependencies(packages, root), needed
@@ -228,6 +258,26 @@ def test_a_file_opened_by_path_counts(tmp_path: Path) -> None:
         },
     )
     assert "tests/rag/stub.py" in used(["tests/a/test_x.py"], tmp_path)[1]
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        'for name in ("tests/b/data.txt",):\n    (ROOT / name).read_text()\n',
+        'ROOT / "tests/b/data.txt"\n',
+        'ROOT / "tests" / "b" / "data.txt"\n',
+    ],
+)
+def test_a_file_opened_from_a_loop_or_an_imported_root_counts(opening: str, tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        {
+            "tests/a/test_x.py": f"from tests.helper import ROOT\n{opening}",
+            "tests/helper.py": "from pathlib import Path\nROOT = Path(__file__).parents[1]\n",
+            "tests/b/data.txt": "",
+        },
+    )
+    assert "tests/b/data.txt" in used(["tests/a/test_x.py"], tmp_path)[1]
 
 
 def test_the_shared_conftest_counts_only_when_used(tmp_path: Path) -> None:
@@ -291,28 +341,22 @@ def marked(marker: str) -> list[str]:
 
 
 def named_in_ci(job: str) -> list[str]:
-    """The test files a job's block in ci.yml names."""
-    ci = (ROOT / ".github/workflows/ci.yml").read_text()
-    block = re.search(rf"^  {job}:\n((?:    .*\n|\n)+)", ci, re.MULTILINE)
-    assert block, job
-    return sorted(set(re.findall(r"tests/[\w/]+\.py", block[1])))
+    """The test files a job's block in ci.yml names, also through their folder."""
+    names = set(re.findall(r"\btests/[\w/]+(?:\.py)?", blocks()[job]))
+    files = {name for name in names if name.endswith(".py")}
+    return sorted(files.union(python_files(*(names - files))))
 
 
 def files_of(job: str) -> list[str]:
     if job.startswith("py ("):
         return python_files(PY[job.removeprefix("py (").removesuffix(")")][1])
-    if job in ("browser", "web"):
-        return python_files(f"tests/{job}")
-    if job == "workspace":
-        return python_files("tests/bench", "tests/integration", "tests/e2e", "tests/security")
-    if job == "windows":
-        return named_in_ci(job)
     if job == "linux-sandbox":
         return [*named_in_ci(job), "tests/sandbox/follow_commands.py"]
     if job == "macos-models":
         return marked("models")
-    assert job == "macos", job
-    return marked("slow")
+    if job == "macos":
+        return marked("slow")
+    return named_in_ci(job)
 
 
 # `ui` and `factory` run no Python tests.
@@ -343,20 +387,41 @@ def test_every_test_folder_has_a_job() -> None:
         assert jobs not in ({*JOBS, "quick"}, {"quick"}), folder
 
 
-def test_a_doc_that_a_test_reads_runs_something() -> None:
-    listing = subprocess.run(
-        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
-    )
-    tracked = set(listing.stdout.split("\0"))
-    docs = {
-        node.value
-        for file in suite_files()
-        for node in ast.walk(parsed(ROOT / file))
-        if isinstance(node, ast.Constant)
-        and isinstance(node.value, str)
-        and "/" in node.value
-        and node.value.endswith(".md")
-        and node.value in tracked
+def docs_read(files: list[str], root: Path = ROOT) -> set[str]:
+    """The docs these files open, and the folders of docs."""
+    found: set[Path] = set()
+    for file in files:
+        tree = parsed(root / file)
+        found |= opened(tree, root / file)
+        # Elsewhere a bare `README.md` is a file of a made-up course.
+        in_architecture = file.startswith("tests/architecture/")
+        found |= {p for p in named(tree, root) if in_architecture or p.parent != root}
+    return {
+        path.relative_to(root).as_posix()
+        for path in found
+        if path.exists() and (path.suffix == ".md" or path.is_relative_to(root / "docs"))
     }
-    assert docs
+
+
+def test_a_doc_is_found_however_its_path_is_written(tmp_path: Path) -> None:
+    root = "from pathlib import Path\nROOT = Path(__file__).parents[2]\n"
+    write(
+        tmp_path,
+        {
+            "tests/architecture/test_a.py": f'{root}ROOT / "ONE.md"\n',
+            "tests/architecture/test_b.py": f'{root}for n in ("TWO.md",):\n    ROOT / n\n',
+            "tests/architecture/test_c.py": f'{root}ROOT / "docs" / "x" / "three.md"\n',
+            "tests/web/test_d.py": 'folder / "FOUR.md"\n',
+            **dict.fromkeys(["ONE.md", "TWO.md", "docs/x/three.md", "FOUR.md"], ""),
+        },
+    )
+    files = [f"tests/architecture/test_{x}.py" for x in "abc"] + ["tests/web/test_d.py"]
+    assert docs_read(files, tmp_path) == {"ONE.md", "TWO.md", "docs/x/three.md"}
+
+
+def test_a_doc_that_a_test_reads_runs_something() -> None:
+    # The script's own tests name docs only as examples.
+    files = set(python_files("tests")) - {"tests/architecture/test_ci_jobs.py"}
+    docs = docs_read(sorted(files))
+    assert {"AGENTS.md", "docs/v2/parity.md"} <= docs
     assert sorted(doc for doc in docs if not jobs_for([doc])) == []

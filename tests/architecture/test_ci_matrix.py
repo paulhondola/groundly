@@ -67,16 +67,15 @@ def test_a_run_always_starts() -> None:
 
 
 def test_the_macos_jobs_share_out_every_slow_test() -> None:
-    """Each runs one half of the slow tests by marker alone, so no file can fall between them."""
-    halves = {"macos": "slow and not models", "macos-models": "slow and models"}
+    """They select by marker alone, so no `slow` or `models` test can fall between them."""
+    halves = {"macos": '"slow and not models"', "macos-models": "models"}
     for name, marks in halves.items():
         commands = re.findall(r"pytest (.*)", blocks()[name])
-        assert commands == [f'-m "{marks}" -q --durations=20'], name
+        assert commands == [f"-m {marks} -q --durations=20"], name
 
 
-def test_a_models_test_is_slow() -> None:
-    """Both macOS jobs select among the slow tests only."""
-    for file in (ROOT / "tests").rglob("test_*.py"):
-        text = file.read_text("utf-8")
-        if re.search(r"mark\.models\b", text):
-            assert re.search(r"mark\.slow\b", text), file
+def test_a_pr_is_compared_with_its_whole_target() -> None:
+    """The first parent of GitHub's merge commit, which `ref` would replace with another one."""
+    choice = blocks()["changes"]
+    assert "github.event_name == 'push' && github.event.before || 'HEAD^1' }}" in choice
+    assert "ref:" not in choice

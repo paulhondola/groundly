@@ -11,6 +11,8 @@ from tooling.ci_jobs import JOBS, changed_files, jobs_for
 
 every = {*JOBS, "quick"}
 TELEMETRY = jobs_for(["packages/telemetry/x.py"])
+CLI = {"quick", "py (cli)", "workspace", "browser", "macos", "macos-models", "windows"}
+SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "linux-sandbox"}
 
 
 @pytest.mark.parametrize(
@@ -28,6 +30,12 @@ TELEMETRY = jobs_for(["packages/telemetry/x.py"])
             | {"py (bridge)", "py (cli)"},
         ),
         (["docs/a.md", "packages/telemetry/ă b.py"], TELEMETRY),
+        # Links that no import shows: processes started by name, and the committed page build.
+        (["apps/cli/src/x.py"], CLI),
+        (["apps/mcp/src/x.py"], CLI | {"py (mcp)", "py (bridge)", "linux-sandbox"}),
+        (["apps/server/src/x.py"], SERVER),
+        (["packages/contracts/src/x.py"], every - {"web", "factory"}),
+        (["tooling/ci_jobs.py"], every),
         (["uv.lock"], every),
         (["services/ragtime/x.py"], every),
         (["brand-new.toml"], every),
@@ -40,12 +48,14 @@ def test_a_change_runs_only_what_it_can_affect(files: list[str], jobs: set[str])
 
 def test_no_comparison_runs_everything() -> None:
     assert jobs_for(None) == every
+    assert jobs_for([]) == every
 
 
 def test_main_runs_everything_unless_only_docs_changed() -> None:
     assert jobs_for(["docs/superpowers/plans/x.md"], on_main=True) == set()
     assert jobs_for(["docs/v2/parity.md"], on_main=True) == {"quick"}
     assert jobs_for(["web/src/app.css"], on_main=True) == every
+    assert jobs_for(["docs/v2/parity.md", "tooling/x.py"], on_main=True) == every
 
 
 def git(*args: str) -> None:

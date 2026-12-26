@@ -54,7 +54,8 @@ A new first job, `changes`, runs a script that prints which jobs to run. Every o
 
 - **What is compared:** on a PR, everything the PR changes against its target, never only the last push. A renamed file counts at both its old and its new path.
 - **When in doubt, run everything:** for a path the table doesn't know, for a comparison that can't be made, and for a change to something all jobs share: `ci.yml`, the script, the root `pyproject.toml`, `uv.lock`, `.python-version`, `tests/conftest.py` or `tests/worker.py`. If the script itself crashes, the run is red.
-- **On `main`:** a push that changes only docs is handled as on a PR. Every other push runs everything. This catches a mistake in the table, and keeps the caches that PRs read.
+- **On `main`:** a push that changes only docs is handled as on a PR. Every other push runs everything. This catches a mistake in the table, and keeps the caches that PRs read. A green run after a docs-only push says nothing about the commits before it.
+- **Changing a PR's target** starts no run, so the choice made against the old target stays. Push a commit afterwards.
 - **The Python matrix:** a job can't be skipped per matrix entry, so the script gives the list of entries to run. An empty list skips the job.
 
 The table lives in the script, not in `ci.yml`.
@@ -130,7 +131,7 @@ Measured on 2026-12-26 on PR 158, after two tests that assumed a quiet machine w
 | `macos-models` | 8.8 min | 9.2 min |
 | `web` | 4.5 min | 5.2 min |
 
-The app target was "about 10 minutes" and is corrected above. There is no room to spare: new tests in `workspace` or `macos` will push a full run over 12 minutes.
+The app target was "about 10 minutes" and is corrected above. There is no room to spare: new tests in `workspace` or `macos` will push a full run over 12 minutes. GitHub runs at most five macOS jobs at once and a full run needs two, so a third full run at the same time waits for a free machine.
 
 **Skipping.** Each throwaway PR ran exactly the jobs the table names.
 

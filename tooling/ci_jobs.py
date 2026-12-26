@@ -77,7 +77,10 @@ JOBS = {
             f" {RUNS} {STUBS}"
         ),
     ),
-    "macos-models": (ANY, "tests/e2e tests/rag tests/fixtures bench/retrieval"),
+    "macos-models": (
+        ANY,
+        "tests/e2e/test_acceptance.py tests/rag/conftest.py tests/rag/test_engine.py tests/fixtures",
+    ),
     "windows": (
         ANY,
         (
@@ -120,9 +123,9 @@ def covers(entries: str, path: str) -> bool:
 
 
 def jobs_for(files: list[str] | None, on_main: bool = False) -> set[str]:
-    """The jobs a set of changed files needs. None, when there is no comparison, needs all."""
+    """The jobs a set of changed files needs. No files, or no comparison, needs all."""
     every = {*JOBS, "quick"}
-    if files is None:
+    if not files:
         return every
     jobs: set[str] = set()
     for path in files:
@@ -139,15 +142,16 @@ def jobs_for(files: list[str] | None, on_main: bool = False) -> set[str]:
             jobs.add("quick")
         elif not covers(NOTHING, path):
             return every
-    # On main anything more than the quick checks runs everything, to catch a wrong table.
-    return every if on_main and jobs - {"quick"} else jobs
+    # On main anything but a doc runs everything, to catch a wrong table.
+    only_docs = all(path.endswith(".md") or covers(NOTHING, path) for path in files)
+    return jobs if only_docs or not on_main else every
 
 
 def changed_files(base: str) -> list[str] | None:
     """Every path that differs between `base` and HEAD, a rename at both, or None if Git fails."""
     diff = subprocess.run(
         ["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD"],
-        capture_output=True,
+        stdout=subprocess.PIPE,  # Git's own error stays in the log
         check=False,
     )
     if diff.returncode:
@@ -169,6 +173,8 @@ def main() -> None:
         output.write(f"jobs={json.dumps(names)}\npy={json.dumps(matrix)}\n")
     print("changed:", "unknown" if files is None else ascii(files))
     print("jobs:", ", ".join(sorted(jobs)) or "none")
+    if forced := [path for path in files or [] if jobs_for([path]) == {*JOBS, "quick"}]:
+        print("everything, because of:", ascii(forced))
 
 
 if __name__ == "__main__":
