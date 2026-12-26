@@ -18,7 +18,7 @@ Run with `/deliver`.
 
 **Shared code:** `tests/rag/test_engine.py` `test_mlx_and_torch_agree_within_tolerance_on_the_fixture_corpus` and `test_mlx_and_torch_rerankers_agree_within_tolerance` with `ci-changed-packages` (PR 158), which adds a mark to each; `index-presets` lands second
 
-**Approved runs:** Task 14: Create topic map, at most 2 runs
+**Approved runs:** Task 15: Create topic map, at most 2 runs
 
 **Paul's part:** none.
 
@@ -75,10 +75,10 @@ Run with `/deliver`.
 | 3 | 4, 6, 11 | `test_the_first_indexed_file_activates`, `test_scans_without_a_read_keep_the_last_index`, `test_a_run_that_finds_nothing_records_no_index` |
 | 6 | 3 | `test_cleanup_reaches_every_index`, `test_cleanup_deletes_an_index_it_cannot_search`, `test_cleanup_leaves_another_owners_index` |
 | 7 | 2, 6 | `test_changed_settings_still_answer`, `test_the_next_run_rebuilds_from_cached_extractions`, `test_an_index_without_recorded_settings_is_kept`, `test_both_presets_are_pinned` |
-| 14, 15 | 12 | Both gate benchmarks and the 50 queries on both presets |
+| 14, 15 | 13 | Both gate benchmarks and the 50 queries on both presets |
 | 16 | 9, 11 | `test_a_course_with_another_index_round_trips` and its variants |
 | 18 | 7 | `test_a_third_chunker_is_built_and_searched_through_core` |
-| 19 | 11, 12 | The commit's own diff, counted in `docs/v2/baseline.md` |
+| 19 | 11, 13 | The commit's own diff, counted in `docs/v2/baseline.md` |
 | 20 | 4 | `test_each_earlier_version_upgrades_and_reads_back_equal`, `test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable` |
 | 22 | 6, 7, 8 | `tests/architecture/test_openapi_drift.py`, the MCP surface test, `git diff` of `S/static` |
 | 24 | 2, 7 | `test_an_unoffered_name_is_refused_before_anything_changes`, `test_a_rag_that_cannot_start_refuses_a_named_index`, `test_the_benchmark_variable_adds_the_others` |
@@ -90,10 +90,10 @@ Run with `/deliver`.
 | 30 | 6 | `test_a_preset_no_longer_offered_answers_but_is_not_run` |
 | 31 | 8 | `test_indexes_lists_without_a_service` |
 | 32 | 9 | `test_an_import_of_an_unoffered_preset_places_nothing`, `test_a_malformed_index_name_is_refused` |
-| 33 | 12 | `test_the_help_states_both_limits` |
+| 33 | 13 | `test_the_help_states_both_limits` |
 | 34, 35 | 6, 8 | `test_a_newly_ignored_file_reads_ignored`, `test_a_stopped_job_says_how_many_files_wait` |
-| 36 | 14 | The real run |
-| 37 | 5, 13 | `tests/architecture/test_storage_ownership.py`, the two rule files |
+| 36 | 15 | The real run |
+| 37 | 5, 14 | `tests/architecture/test_storage_ownership.py`, the two rule files |
 
 ---
 
@@ -105,7 +105,7 @@ Run with `/deliver`.
 
 - [ ] **Step 1: Prepare.** If `bench/reference` isn't there, copy it, never link it: `cp -Rc "$(git rev-parse --path-format=absolute --git-common-dir)/../bench/reference" bench/reference`. `git status` must not show it. Nothing else may use the GPU: `pgrep -fl "bench\.|_probe\.py|groundly index"` must be empty. If it isn't, wait, and return `blocked` after an hour.
 - [ ] **Step 2: Run both.** `uv run --locked python -m bench.topic_gate`, then `uv run --locked python -m bench.question_gate`. Both exit 0. If only a time bound fails, run that one once more: `gate_decisions` accepts only a run that passed. The topic gate's file also holds the hits of the 50 `apd` queries, so it is the base for "the order of `default`'s results is unchanged" in item 15.
-- [ ] **Step 3: Note them.** Put the two file names, the commit and the printed counts in the task's note and in an empty commit (`git commit --allow-empty`), with this task's boxes ticked in it. Leave `bench/reference` in place until Task 14 removes it.
+- [ ] **Step 3: Note them.** Put the two file names, the commit and the printed counts in the task's note and in an empty commit (`git commit --allow-empty`), with this task's boxes ticked in it. Leave `bench/reference` in place until Task 15 removes it.
 
 ---
 
@@ -114,7 +114,7 @@ Run with `/deliver`.
 **Files:**
 - Create: `R/presets.py`, `tests/presets.py`, `tests/rag/test_presets.py`
 - Modify: `R/app.py`, `R/__main__.py`, `R/index_store.py`, `R/pipeline.py` (`default_chunker`), `R/transfer.py` (`build_index`), `C/rag.py`, `S/infra/rag.py`, every Core call that builds one of the changed requests, `bench/retrieval/rebuild.py`
-- Test: `tests/rag/test_presets.py`, `tests/rag/test_index_store.py`; adjust `tests/rag/{test_app,test_engine,test_transfer,test_extraction_cache,test_gate_settings}.py`, `tests/rag/test_cause_paths.py`, `tests/contracts/test_http_rag.py`, `tests/integration/test_cache.py`, `tests/server/{test_mediation,test_headings}.py`, and `tests/architecture/test_core_imports.py`, whose fake `/indexed` reply needs a `title`
+- Test: `tests/rag/test_presets.py`, `tests/rag/test_index_store.py`; adjust `tests/rag/{test_app,test_engine,test_transfer,test_extraction_cache,test_gate_settings}.py`, `tests/rag/test_cause_paths.py`, `tests/contracts/test_http_rag.py`, `tests/integration/test_cache.py`, `tests/server/{test_mediation,test_headings,test_revalidation}.py`, `tests/security/test_linked_folders.py`, and `tests/architecture/test_core_imports.py`, whose fake `/indexed` reply needs a `title`
 
 **Interfaces:**
 - Produces, in `R/presets.py`:
@@ -192,7 +192,7 @@ def test_a_cleanup_names_no_index(): ...                   # RagCachePruneReques
   - Core passes `DEFAULT_INDEX` in every request for now, written at the call. Tasks 5 to 9 replace these. `SourceIndexer` uses `.files` of the new reply.
   - `rebuild` in `bench/retrieval/rebuild.py` gains `built_with: BuiltWith` and passes it to its store, so an index with exact settings records them.
 
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_presets.py tests/rag/test_app.py tests/rag/test_engine.py tests/rag/test_index_store.py tests/rag/test_transfer.py tests/rag/test_extraction_cache.py tests/rag/test_gate_settings.py tests/contracts tests/integration/test_cache.py tests/integration/test_core_paths.py tests/rag/test_cause_paths.py tests/server/test_handlers.py tests/server/test_mediation.py tests/server/test_headings.py tests/architecture/test_core_imports.py -q`. Expected: all pass, `gate_answers.json` unchanged.
+- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_presets.py tests/rag/test_app.py tests/rag/test_engine.py tests/rag/test_index_store.py tests/rag/test_transfer.py tests/rag/test_extraction_cache.py tests/rag/test_gate_settings.py tests/contracts tests/integration/test_cache.py tests/integration/test_core_paths.py tests/rag/test_cause_paths.py tests/server/test_handlers.py tests/server/test_mediation.py tests/server/test_headings.py tests/server/test_revalidation.py tests/security/test_linked_folders.py tests/architecture/test_core_imports.py -q`. Expected: all pass, `gate_answers.json` unchanged.
 
 ---
 
@@ -498,7 +498,7 @@ def test_a_stopped_job_says_how_many_files_wait(fake, state): ...
 
 - [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/cli/test_cli.py tests/integration/test_index_presets.py -q`. Expected: no command `indexes`.
 
-- [ ] **Step 3: Implement.** `ListIndexes` gives an empty list for a course that has no `subject.db` or isn't listed. Otherwise it reads the rows of `indexes` and each one's files in one transaction, and counts with `coverage`. It never asks RAG. `--index` has the help "Which index to build or update; without it, the course's own." for now: Task 12 adds the limits. `_follow` fetches `indexes` after an index job ended cancelled or failed and adds up `waiting`. `README.md` line 37 says that the job lists a file a rule newly leaves out as `ignored`, and its command list gains `groundly indexes`.
+- [ ] **Step 3: Implement.** `ListIndexes` gives an empty list for a course that has no `subject.db` or isn't listed. Otherwise it reads the rows of `indexes` and each one's files in one transaction, and counts with `coverage`. It never asks RAG. `--index` has the help "Which index to build or update; without it, the course's own." for now: Task 13 adds the limits. `_follow` fetches `indexes` after an index job ended cancelled or failed and adds up `waiting`. `README.md` line 37 says that the job lists a file a rule newly leaves out as `ignored`, and its command list gains `groundly indexes`.
 
 - [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_subject_commands.py tests/client/test_client.py tests/architecture/test_openapi_drift.py -q`. Expected: all pass, `S/static` unchanged.
 
@@ -603,18 +603,32 @@ def test_a_window_takes_the_heading_of_its_first_text(case): ...
 
 ---
 
-### Task 12: Measure both presets, then offer `fixed`
+### Task 12: The benchmarks take a preset
 
 **Files:**
-- Modify: `bench/topic_gate.py`, `bench/question_gate.py`, `bench/retrieval/run.py`, then `R/presets.py`, then `apps/cli/src/groundly_cli/app.py`, `docs/v2/baseline.md`
-- Test: `tests/bench/test_preset_argument.py` (new), `tests/rag/test_presets.py`, `tests/cli/test_cli.py`
+- Modify: `bench/topic_gate.py`, `bench/question_gate.py`, `bench/retrieval/run.py`
+- Test: `tests/bench/test_preset_argument.py` (new)
 
 **Interfaces:**
 - Produces: `--preset NAME` (default `default`) for `python -m bench.topic_gate`, `python -m bench.question_gate` and `python -m bench.retrieval.run`. Each result holds `"preset"`, `"built_with"` read from the measured index's own `manifest.json`, and `"index_bytes"`
 
-- [ ] **Step 1: Give the benchmarks a preset.** The test checks the parsed argument, that the command becomes `groundly index <name> <folder> --index <preset>`, that `GROUNDLY_RAG_ALL_PRESETS=1` is in the environment of the started Groundly, and that a result whose manifest records other settings than the preset's is refused. File names gain the preset. `run_bench` first copies the test models as `_prepare_models` does, so that it downloads nothing; move that function where both can import it. Limits don't change. Run `uv run --locked pytest tests/bench -q` and commit.
+- [ ] **Step 1: Write the failing tests.** The parsed argument reaches `run`; the command becomes `groundly index <name> <folder> --index <preset>`; `GROUNDLY_RAG_ALL_PRESETS=1` is in the environment of the started Groundly; a result whose manifest records other settings than the preset's is refused.
+- [ ] **Step 2: Watch them fail, implement, commit.** File names gain the preset. `run_bench` first copies the test models as `_prepare_models` does, so that it downloads nothing; move that function where both can import it. Limits don't change. Run `uv run --locked pytest tests/bench -q`.
 
-- [ ] **Step 2: Take `main` in.** `git fetch origin main`, and merge it if the branch lacks commits of it. Return `blocked` on a conflict. Run the tests of Tasks 2 to 11 that cover files the merge changed.
+---
+
+### Task 13: Measure both presets, then offer `fixed`
+
+**Files:**
+- Modify: `R/presets.py`, then `apps/cli/src/groundly_cli/app.py`, then `docs/v2/baseline.md`
+- Test: `tests/rag/test_presets.py`, `tests/cli/test_cli.py`
+
+**Interfaces:**
+- Consumes: `--preset` of the three benchmarks (Task 12)
+
+- [ ] **Step 1: Check that `main` is in.** `git fetch origin main`. If `git log --oneline HEAD..origin/main` lists a commit, change nothing and return `blocked`: the delivery takes `main` in, and this task starts again. An implementer never merges.
+
+- [ ] **Step 2: Prepare** `bench/reference` and the GPU as in Task 1, step 1.
 
 - [ ] **Step 3: Run both gates on both presets.** One at a time, with the GPU checked as in Task 1: `bench.topic_gate --preset default`, `bench.question_gate --preset default`, then both with `--preset fixed`. All four exit 0: topics of `apd` at least 79 of 80 and of `passc` 47 of 47, real questions at least 78 of 80, new ones at least 19 of 20, wrong citations at most 18 of 350, the longest wait at most 5.0 s. If only a time bound fails, run that one once more. `gate_decisions` on `default` still equals Task 1. **If a limit fails on `fixed`, change no limit: leave `offered=False`, write the figures down, and return `blocked` so that the delivery stops and tells Paul.**
 
@@ -628,11 +642,11 @@ def test_a_window_takes_the_heading_of_its_first_text(case): ...
 
 - [ ] **Step 8: Write `docs/v2/baseline.md`.** A new last section "v2: two presets (`index-presets`)" with, for each preset and course, topics, questions and wrong citations counted and the longest wait; for the 50 queries the scores, build time, size of `index.db`, settings from the index's own manifest, models and hardware; and the cost of the extension: added and removed lines of the commit that registered `fixed` and of the one that offered it, from `git show --numstat`, next to the chunker's lines in 5a's commit `22348579`, with tests and benchmarks counted apart. Counts and scores only. Commit.
 
-**When to repeat.** Any later fix, or update from `main`, that touches `services/rag` or `S/modules/grounding` makes these figures old. Then set `offered=False` in a commit, repeat steps 3 to 6 and the figures of step 8, so that the offer again follows the last measurement. If a limit then fails on `fixed`, it stays benchmark-only and step 3's rule applies. Copy `bench/reference` again as in Task 1 if it is gone.
+**When to repeat.** These figures are old after an update from `main` that changes `services/`, `packages/`, `apps/server`, `bench/`, `pyproject.toml` or `uv.lock`: any other update leaves the measured program as it was. They are also old after a fix in `services/rag`, `C/rag.py` or `S/modules/{grounding,retrieval,indexing}`. Then set `offered=False` in a commit, repeat steps 2 to 6 and the figures of step 8, so that the offer again follows the last measurement. If a limit then fails on `fixed`, it stays benchmark-only and step 3's rule applies.
 
 ---
 
-### Task 13: The documents say it is built
+### Task 14: The documents say it is built
 
 **Files:**
 - Modify: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (section 7), `docs/v2/architecture-map.md`, `.claude/rules/architecture.md`, `.claude/rules/grounding-and-privacy.md`
@@ -644,9 +658,9 @@ def test_a_window_takes_the_heading_of_its_first_text(case): ...
 
 ---
 
-### Task 14: Check it for real
+### Task 15: Check it for real
 
-At most 2 real Claude runs. If a check fails on something the spec decides, fix it with a test and repeat the check. A fix in `services/rag` or `S/modules/grounding` also repeats Task 12 as its "When to repeat" says.
+At most 2 real Claude runs. If a check fails on something the spec decides, fix it with a test and repeat the check. Task 13's "When to repeat" says which fixes also repeat its measurements.
 
 **Files:**
 - Modify: `docs/v2/baseline.md` (the cost of missing headings)
@@ -660,5 +674,5 @@ At most 2 real Claude runs. If a check fails on something the spec decides, fix 
   5. Start indexing a larger copy and cancel it: the command says how many files still wait, and the next `groundly index` finishes them.
   6. Export `demo`, import it as `demo2`: `groundly indexes demo2` shows `fixed`, and the same search gives the same hits.
 - [ ] **Step 3: Map a real course.** `groundly index apd bench/reference/apd-materials --index fixed`, then press "Create topic map" for `apd` on the page, in a browser you drive. Look for: the run ends well, the gate accepted the tree, its topics cite both paged files and notes, and every cited page opens. If the run fails for a cause outside this card, use the second one.
-- [ ] **Step 4: Record what missing headings cost.** In the section of Task 12, from the stored map and the outline: number of topics, how many cite a file with pages and how many a note, how many distinct headings the index holds of each kind next to those of `default` (the spec's figures are 605 of 644 for paged files and 48 of 184 for notes), and the number of runs used. No titles, no file names.
+- [ ] **Step 4: Record what missing headings cost.** In the section of Task 13, from the stored map and the outline: number of topics, how many cite a file with pages and how many a note, how many distinct headings the index holds of each kind next to those of `default` (the spec's figures are 605 of 644 for paged files and 48 of 184 for notes), and the number of runs used. No titles, no file names.
 - [ ] **Step 5: Clean up and commit.** Stop the server you started, delete the temporary home, and remove `bench/reference` from this checkout: it is a copy. `git status` is clean after the commit, whose message says which commit each check ran on, what was run and what was seen.
