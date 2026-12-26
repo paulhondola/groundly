@@ -21,7 +21,7 @@
 
 <SitePage
   current="study"
-  title="Groundly: practise from your own lectures"
+  title="Groundly"
   description="Turn a folder of lectures into a topic map and practice questions, each one traceable to the exact slide. Groundly runs on your computer."
   social="A topic map and practice questions from your own course, each one traceable to the exact slide."
 >
