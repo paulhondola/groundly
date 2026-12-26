@@ -3,6 +3,7 @@ on demand, serves 127.0.0.1:<port>, and announces itself in start.json once it l
 
 import asyncio
 import logging
+import os
 import signal
 import socket
 import sys
@@ -29,16 +30,21 @@ def _answers(host: str, port: int) -> bool:
 
 
 def _bind(port: int) -> socket.socket | None:
-    """Bind Core's port before anything else starts, so a taken port costs no RAG process.
+    """Take Core's port before anything else starts, so a taken port costs no RAG process. The
+    socket listens from here and is closed only by the end of the process: a port that refuses a
+    connection is a Core that has ended, and no second Core runs beside one that is ending.
     SO_REUSEADDR lets a restart bind past TIME_WAIT, but on macOS it also binds beside another
     program's wildcard listener, and browsers try ::1 first; so anything answering on either
-    loopback address means the port is taken."""
+    loopback address means the port is taken. Windows would let two programs hold one port
+    with it."""
     if _answers("127.0.0.1", port) or _answers("::1", port):
         return None
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if os.name != "nt":
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind(("127.0.0.1", port))
+        sock.listen()  # Linux lets two programs bind, and refuses the second one here
     except OSError:
         sock.close()
         return None
@@ -57,7 +63,17 @@ def _on_signal(_signum, _frame) -> None:
     _server.should_exit = True
 
 
-async def _serve(settings: Settings, sock: socket.socket) -> None:
+async def _until_over(server: uvicorn.Server, sock: socket.socket) -> int:
+    """Serve until the server is over; its exit code. uvicorn ends a failed start with
+    SystemExit, which leaving a task as it is would leave the loop with the services running."""
+    try:
+        await server.serve(sockets=[sock.dup()])  # uvicorn closes what it gets
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 1
+    return 0
+
+
+async def _serve(settings: Settings, sock: socket.socket) -> int:
     global _server
     worker = rag_supervisor(settings)
     bridge = bridge_supervisor(settings)
@@ -73,14 +89,13 @@ async def _serve(settings: Settings, sock: socket.socket) -> None:
                 proxy_headers=False,
             )
         )
-        serving = asyncio.create_task(server.serve(sockets=[sock]))
+        serving = asyncio.create_task(_until_over(server, sock))
         while not server.started and not serving.done():
             await asyncio.sleep(0.05)
         if server.started:
             write_start(settings.port)
-        await serving
+        return await serving
     finally:
-        remove_start()
         # The bridge first: it ends its runs through the sandbox.
         for service in (bridge, sandbox, worker):
             try:
@@ -99,19 +114,32 @@ def main() -> None:
         sys.exit(f"Groundly is already running at {running.url}")
     sock = _bind(settings.port)
     if sock is None:
-        sys.exit(f"port {settings.port} is in use — another program holds it")
+        sys.exit(
+            f"port {settings.port} is in use — another program holds it,"
+            " or Groundly is still stopping"
+        )
     setup_logging()
     setup_tracing("groundly-server", settings.home / "traces.db")
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
+    code = 1
     try:
-        asyncio.run(_serve(settings, sock))
+        # Never closed: closing it, as asyncio.run does, waits for every thread.
+        code = asyncio.Runner().run(_serve(settings, sock))
     except KeyboardInterrupt:
-        pass
+        code = 0
     except RuntimeError as exc:
-        sys.exit(str(exc))
+        print(exc, file=sys.stderr, flush=True)  # os._exit flushes nothing
+    except BaseException:
+        logger.exception("Core ended with an error")
     finally:
-        shutdown_tracing()
+        # A thread that still hashes, copies or packs is cut off, as a crash would cut it, so
+        # nothing may stand between here and the end.
+        try:
+            shutdown_tracing()
+            remove_start()
+        finally:
+            os._exit(code)
 
 
 if __name__ == "__main__":

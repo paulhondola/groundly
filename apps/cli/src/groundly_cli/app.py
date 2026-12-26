@@ -25,7 +25,7 @@ from groundly_contracts.api import (
     RunInfo,
     ServiceStatus,
 )
-from groundly_contracts.runtime import home, read_start, start_path
+from groundly_contracts.runtime import home, read_start, stopped
 from typer.core import TyperGroup
 
 from groundly_cli.skill import skill_app
@@ -129,6 +129,10 @@ def status() -> None:
     _echo(f"Jobs    {s.jobs.running} running, {s.jobs.queued} queued")
 
 
+# Core's own longest end is about 21 s: 5 s for open requests, then 5 s for each service.
+_STOP_SECONDS = 30
+
+
 @app.command()
 def stop() -> None:
     """Stop Groundly, its services and every agent."""
@@ -136,17 +140,14 @@ def stop() -> None:
     if info is None:
         raise _fail(str(NotRunning()))
     os.kill(info.pid, signal.SIGTERM)
-
-    # On Windows SIGTERM terminates Core outright, so it never removes start.json itself.
-    def running() -> bool:
-        return read_start() is not None if os.name == "nt" else start_path().exists()
-
-    deadline = time.monotonic() + 20
-    while running() and time.monotonic() < deadline:
+    deadline = time.monotonic() + _STOP_SECONDS
+    while not stopped(info):
+        if time.monotonic() >= deadline:
+            raise _fail(
+                f"Groundly did not stop within {_STOP_SECONDS} s — process {info.pid} is still"
+                " ending. Wait before you start it again."
+            )
         time.sleep(0.2)
-    if running():
-        raise _fail("Groundly did not stop within 20 s")
-    start_path().unlink(missing_ok=True)
     _echo("Groundly stopped")
 
 
