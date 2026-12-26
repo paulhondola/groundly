@@ -548,7 +548,7 @@ function published(t: TestContext) {
 
 const unfinished = (name: string, databaseId = 50) => ({ databaseId, name, status: "in_progress", conclusion: "" });
 const finished = (name: string, conclusion = "success", databaseId = 50) => ({ databaseId, name, status: "completed", conclusion });
-const slowJobs = ["workspace", "browser", "macos"].map((name) => unfinished(name));
+const slowJobs = ["workspace", "browser", "macos", "macos-models"].map((name) => unfinished(name));
 
 // CI is under way with these jobs.
 function running(f: Fixture, ...jobs: object[]) {

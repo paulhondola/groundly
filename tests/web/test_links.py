@@ -307,6 +307,8 @@ async def test_back_from_a_link_on_the_page_keeps_the_place(page, site, journey)
         visit.open.clear()
         await page.go_back(wait_until="commit")
         await page.wait_for_url(site + "index.html#practice", wait_until="commit")
+        # Chromium refuses the next step until this page has taken over, a moment after the commit.
+        await visit.y()
         await page.go_back(wait_until="commit")
         await page.wait_for_url(site + "index.html", wait_until="commit")
         await visit.release()

@@ -42,7 +42,8 @@ class Site:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", self.port))
         self.app = self.build()
-        self.server = Server(Config(self.app, log_level="warning"))
+        # Longer than the client keeps an idle connection, as in tests/runs.py.
+        self.server = Server(Config(self.app, log_level="warning", timeout_keep_alive=60))
         self.task = asyncio.create_task(self.server.serve(sockets=[sock]))
         while not self.server.started:
             assert not self.task.done(), "Core did not start"
