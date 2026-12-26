@@ -10,7 +10,7 @@ Version 2 is a rebuild in progress. It isn't released, but it runs from this che
 | --- | --- |
 | `apps/server` | Core application, HTTP API and worker lifecycle |
 | `apps/cli` | Launcher and terminal commands |
-| `apps/mcp` | MCP adapter for Groundly's HTTP API |
+| `apps/mcp` | Stdio relay to Core's `/mcp` |
 | `apps/ui` | SvelteKit application and static assets |
 | `services/rag` | Document extraction, indexing, retrieval and reranking |
 | `services/bridge` | ACP v2 client that runs an agent for a page chore |
@@ -53,7 +53,7 @@ uv run --locked --all-packages ruff check src apps packages services tests
 uv build --all-packages --no-sources
 ```
 
-The root `groundly` package depends on the CLI, MCP adapter, server, RAG service, ACP bridge and Sandbox service. `uv build` builds the root distribution. Use the all-packages build above to produce the companion wheels for a local installation. The shared `.venv` includes development tools. Use a separate environment for each runtime to check its declared dependencies.
+The root `groundly` package depends on the CLI, MCP relay, server, RAG service, ACP bridge and Sandbox service. `uv build` builds the root distribution. Use the all-packages build above to produce the companion wheels for a local installation. The shared `.venv` includes development tools. Use a separate environment for each runtime to check its declared dependencies.
 
 ```sh
 UV_PROJECT_ENVIRONMENT=.venv-cli uv sync --locked --no-dev --package groundly-cli
@@ -64,7 +64,7 @@ UV_PROJECT_ENVIRONMENT=.venv-bridge uv sync --locked --no-dev --package groundly
 UV_PROJECT_ENVIRONMENT=.venv-sandbox uv sync --locked --no-dev --package groundly-sandbox
 ```
 
-Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI and MCP adapter use the Python client. The CLI, client, server and the three services depend on the contracts package. The web app will use its own JavaScript toolchain.
+Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI uses the Python client. The CLI, MCP relay, client, server and the three services depend on the contracts package. The web app will use its own JavaScript toolchain.
 
 ## NVIDIA GPU on Linux
 
