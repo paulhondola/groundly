@@ -121,19 +121,29 @@ The script gets tests of its own: docs only, one package, a shared file, an unkn
 
 ## Results
 
-Measured on 2026-12-26 on PR 158, after two tests that assumed a quiet machine were fixed.
+Measured on 2026-12-26 and 2026-12-27 on PR 158.
 
-**Five full runs, all green.** They took 11.8, 10.0, 11.9, 10.5 and 11.9 minutes. A sixth run then took 12.3 minutes, because `macos` took 12.0, and failed in one `workspace` test: its server and its client both gave up an idle connection after 5 s, so the server could close it under a request. The server now waits longer. The last three pushes to `main` before this took 19 to 23 minutes. A full run uses about 80 job-minutes.
+**Five full runs of the final code, all green.** They took 12.0, 12.2, 12.0, 11.8 and 12.3 minutes. Earlier runs on the PR took 10 to 13 minutes, and one took 15.1, most likely because GitHub gave `macos` a slow machine. The last three pushes to `main` before this took 19 to 23 minutes. A full run uses about 80 job-minutes.
 
 | Slow job | Median | Longest |
 | --- | --- | --- |
-| `workspace` | 11.4 min | 11.5 min |
-| `macos` | 10.9 min | 11.6 min |
-| `browser` | 8.8 min | 9.6 min |
-| `macos-models` | 8.8 min | 9.2 min |
-| `web` | 4.5 min | 5.2 min |
+| `macos` | 11.5 min | 11.9 min |
+| `workspace` | 10.3 min | 11.7 min |
+| `browser` | 9.3 min | 9.5 min |
+| `macos-models` | 8.5 min | 9.8 min |
+| `web` | 4.9 min | 5.4 min |
 
-The app target was "about 10 minutes" and is corrected above. There is no room to spare: new tests in `workspace` or `macos` will push a full run over 12 minutes. GitHub runs at most five macOS jobs at once and a full run needs two, so a third full run at the same time waits for a free machine.
+The app target was "about 10 minutes" and is corrected above. There is no room to spare: new tests in `workspace` or `macos` make a full run longer. GitHub runs at most five macOS jobs at once and a full run needs two, so a third full run at the same time waits for a free machine.
+
+**Random failures.** Before those five runs, five tests failed at random, each once. All five assumed a quiet machine, and no fix loosened what a test checks. More can turn up after the merge.
+
+| Job | What the test assumed | Fix |
+| --- | --- | --- |
+| `web` | a download in progress was a finished build | it reads the two in the right order |
+| `browser` | an agent starts within a few seconds | it waits up to 60 s |
+| `workspace` | the server keeps an idle connection as long as its client does | the test servers keep it for 60 s |
+| `web` | the page can go back again at once | it waits until the page has taken over |
+| `workspace` | the fake agent's record is always complete | the record appears only once it is whole |
 
 **Skipping.** Each throwaway PR ran exactly the jobs the table names.
 

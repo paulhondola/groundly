@@ -484,7 +484,7 @@ For the docs PR, also check that `gh run list --workflow ci.yml --commit <head> 
 
 Add a short "Results" section with the median time of each slow job and the wait of each row in the spec's Goals table. Correct any target the trial disproved.
 
-- [ ] **Step 6: Commit and hand over**
+- [x] **Step 6: Commit and hand over**
 
 ```bash
 git add docs/superpowers/specs/2026-12-26-ci-changed-packages-design.md
