@@ -242,3 +242,22 @@ async def test_broken_passages_leave_every_search_answering(tmp_path, broken):
             body = {"subject": "s", "queries": ["zephyr"], **gate}
             r = await rag.post("/search/batch", json=body)
             assert r.status_code == 200 and r.json()["results"][0], r.text
+
+
+async def test_an_ordinary_search_under_score_sum_orders_differently(tmp_path):
+    rag = fixed_rag(tmp_path)
+    for query in QUERIES:
+        found = {}
+        for name in ("rrf", "score-sum"):
+            body = {"subject": "s", "query": query, "k": 20, "rerank": False, "profile": name}
+            r = await rag.post("/search", json=body)
+            assert r.status_code == 200, r.text
+            found[name] = [hit["handle"] for hit in r.json()["hits"]]
+        assert found["score-sum"] != found["rrf"]
+
+
+async def test_the_refusal_names_both_methods(tmp_path):
+    body = {"subject": "s", "query": "zephyr", "profile": "nope"}
+    r = await fixed_rag(tmp_path).post("/search", json=body)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == "unknown profile \u2014 use one of: rrf, score-sum"

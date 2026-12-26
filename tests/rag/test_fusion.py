@@ -1,5 +1,6 @@
 import pytest
 from groundly_rag.fusion.rrf import RRF_K, rrf
+from groundly_rag.fusion.score_sum import score_sum
 
 
 def _ranked(*ids):
@@ -56,3 +57,37 @@ def test_rrf_tie_break_is_independent_of_argument_order():
 def test_rrf_reads_places_only():
     scored = rrf([[(5, 0.9), (1, 0.8)], [(1, 40.0), (9, 2.0)]])
     assert rrf([[(5, -1.0), (1, -7.0)], [(1, 0.2), (9, 0.2)]]) == scored
+
+
+def test_score_sum_adds_the_stretched_scores():
+    dense = [(1, 0.875), (4, 0.59375), (5, 0.5)]  # 1.0, 0.25, 0.0
+    sparse = [(2, 8.0), (4, 5.0), (5, 4.0)]  # 1.0, 0.25, 0.0
+    bm25 = [(3, 12.0), (4, 3.0), (5, 2.0)]  # 1.0, 0.1, 0.0
+    fused = score_sum([dense, sparse, bm25])
+    assert [i for i, _ in fused] == [1, 2, 3, 4, 5]
+    assert [s for _, s in fused] == pytest.approx([1.0, 1.0, 1.0, 0.6, 0.0])
+    # One channel alone puts a passage first; under RRF the ones all three found come first.
+    assert [i for i, _ in rrf([dense, sparse, bm25])] == [4, 5, 1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("rankings", "fused"),
+    [
+        ([[(3, 0.2)]], [(3, 1.0)]),
+        ([[(4, 2.0), (3, 2.0)]], [(3, 1.0), (4, 1.0)]),
+        ([[], [(1, 5.0)]], [(1, 1.0)]),
+        ([], []),
+        ([[(7, 2.0), (8, 1.0)], [(8, 5.0), (7, 1.0)]], [(7, 1.0), (8, 1.0)]),
+        ([[(9, 3.0), (2, 1.0)], [(5, 4.0), (9, 2.0)]], [(9, 1.0), (5, 1.0), (2, 0.0)]),
+    ],
+    ids=[
+        "a list of one",
+        "equal scores",
+        "an empty list",
+        "no list",
+        "equal totals: lower ID",
+        "equal totals: more channels first",
+    ],
+)
+def test_score_sum_at_its_edges(rankings, fused):
+    assert score_sum(rankings) == fused

@@ -373,7 +373,7 @@ The extension. **One commit** holds `R/fusion/score_sum.py`, one import and one 
 - Consumes: `Ranking` and `best_first` from `R/fusion/base.py`
 - Produces: `score_sum(rankings: Sequence[Ranking]) -> Ranking`, registered as `"score-sum"` after `"rrf"`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```python
 def test_score_sum_adds_the_stretched_scores():
@@ -398,11 +398,11 @@ def test_score_sum_at_its_edges(rankings, fused): ...
 
   In `tests/rag/test_gate_settings.py`: `test_an_ordinary_search_under_score_sum_orders_differently`: `POST /search` on the fixed index with `k=20, rerank=False` returns another order under `score-sum` than under `rrf`. And `test_the_refusal_names_both_methods`: the detail is exactly `unknown profile — use one of: rrf, score-sum`.
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_fusion.py tests/rag/test_gate_settings.py -q`. Expected: no `score_sum`, and an unknown profile.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_fusion.py tests/rag/test_gate_settings.py -q`. Expected: no `score_sum`, and an unknown profile.
 
-- [ ] **Step 3: Implement.** For each list, `(score - lowest) / (highest - lowest)`, or `1.0` for each when the highest equals the lowest. A passage's total is the sum over the lists that hold it. Order with `best_first`.
+- [x] **Step 3: Implement.** For each list, `(score - lowest) / (highest - lowest)`, or `1.0` for each when the highest equals the lowest. A passage's total is the sum over the lists that hold it. Order with `best_first`.
 
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_fusion.py tests/rag/test_gate_settings.py tests/rag/test_retrieval.py tests/rag/test_app.py tests/cli/test_cli.py tests/integration/test_core_paths.py -q`. Expected: all pass without a change to an existing test. The tests of Tasks 4 and 5 that go through `METHODS` now cover `score-sum` too. `git show --stat HEAD` lists only the files named above.
+- [x] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_fusion.py tests/rag/test_gate_settings.py tests/rag/test_retrieval.py tests/rag/test_app.py tests/cli/test_cli.py tests/integration/test_core_paths.py -q`. Expected: all pass without a change to an existing test. The tests of Tasks 4 and 5 that go through `METHODS` now cover `score-sum` too. `git show --stat HEAD` lists only the files named above.
 
 ---
 
