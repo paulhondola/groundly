@@ -59,3 +59,4 @@ export function withClaim<T>(root: string, token: string, operation: () => T): T
 
 export type WriteGuard = <T>(operation: () => T) => T;
 export const unguarded: WriteGuard = (operation) => operation();
+// trial
