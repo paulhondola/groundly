@@ -20,6 +20,8 @@ Run with `/deliver`.
 
 **Approved runs:** Task 15: Create topic map, at most 2 runs
 
+**Before each landing:** the coordinator of the delivery compares `origin/main` with the commit Task 13 measured. If a path changed that makes the figures old (Global Constraints), it takes `main` in, has Task 13's measurements repeated, and only then lands.
+
 **Paul's part:** none.
 
 ## Global Constraints
@@ -29,6 +31,7 @@ Run with `/deliver`.
 - Never open, read or write `~/.groundly`, and never stop a Groundly server or any process you did not start. Tests and checks use a temporary `GROUNDLY_HOME` and a free `GROUNDLY_PORT`.
 - Course material is private. Counts, scores, times and settings may go in commits, notes and documents. Passages, file names, queries and topic titles may not. Never commit `bench/reference/` or `bench/results/`.
 - The order of the commits is a result (items 14, 19, 28, 29): groups of 6, then the heading rule, then `fixed` registered but not offered, then the benchmarks, then the offer. Never squash or reorder them.
+- Task 13's figures are old after an update from `main` that changes `services/`, `packages/`, `apps/server`, `apps/cli`, `bench/`, `pyproject.toml` or `uv.lock`, and after a fix of this card in `services/rag`, `C/rag.py` or `S/modules/{grounding,retrieval,indexing}`, whichever task or review round makes it. Then the measurements are repeated as Task 13 says before the next review or landing.
 - A course has at most one index in this card. Nothing here switches, deletes or lists the size of an index. The refusal that names a queued job and says to retry once it finishes is item 50 of `index-switch`: here every request for another index gets the "second one isn't supported yet" cause.
 - Nothing from the spec's Later list. `groundly indexes` needs a course.
 - Core knows one preset name, `default`. A title comes from RAG's reply, never from a bundle or a request. Until Task 11 no file names `fixed`; tests use the test-only preset of Task 2.
@@ -114,7 +117,7 @@ Run with `/deliver`.
 **Files:**
 - Create: `R/presets.py`, `tests/presets.py`, `tests/rag/test_presets.py`
 - Modify: `R/app.py`, `R/__main__.py`, `R/index_store.py`, `R/pipeline.py` (`default_chunker`), `R/transfer.py` (`build_index`), `C/rag.py`, `S/infra/rag.py`, every Core call that builds one of the changed requests, `bench/retrieval/rebuild.py`
-- Test: `tests/rag/test_presets.py`, `tests/rag/test_index_store.py`; adjust `tests/rag/{test_app,test_engine,test_transfer,test_extraction_cache,test_gate_settings}.py`, `tests/rag/test_cause_paths.py`, `tests/contracts/test_http_rag.py`, `tests/integration/test_cache.py`, `tests/server/{test_mediation,test_headings,test_revalidation}.py`, `tests/security/test_linked_folders.py`, and `tests/architecture/test_core_imports.py`, whose fake `/indexed` reply needs a `title`
+- Test: `tests/rag/test_presets.py`, `tests/rag/test_index_store.py`; adjust `tests/rag/{test_app,test_engine,test_transfer,test_extraction_cache,test_gate_settings}.py`, `tests/rag/test_cause_paths.py`, `tests/contracts/{test_http_rag,test_dtos}.py`, `tests/integration/test_cache.py`, `tests/server/{test_mediation,test_headings,test_revalidation}.py`, `tests/security/test_linked_folders.py`, and `tests/architecture/test_core_imports.py`, whose fake `/indexed` reply needs a `title`
 
 **Interfaces:**
 - Produces, in `R/presets.py`:
@@ -213,7 +216,7 @@ async def test_cleanup_reaches_every_index(tmp_path): ...
     # passages are in both, and both manifests are unchanged. One of the two records other settings: it
     # loses that file only and isn't rebuilt
 async def test_cleanup_deletes_an_index_it_cannot_search(tmp_path, broken): ...
-    # broken: an earlier schema, another embedding revision. Its folder is gone, /search says 404, the
+    # broken: an earlier schema, another embedding revision; with a removed file and with none. Its folder is gone, /search says 404, the
     # other index still answers, and there is no warning
 async def test_cleanup_skips_a_stray_file(tmp_path): ...        # a .DS_Store beside the indexes: no warning
 async def test_cleanup_leaves_another_owners_index(tmp_path, foreign): ...
@@ -223,7 +226,7 @@ async def test_cleanup_leaves_another_owners_index(tmp_path, foreign): ...
 
 - [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_app.py -q -k cleanup`. Expected: only `default` is cleaned.
 
-- [ ] **Step 3: Implement.** `_remove_passages(req) -> bool` walks the folders and links in `subjects/<name>/representations/` in name order, skipping plain files such as `.DS_Store`, and returns whether every index was dealt with. Open each read-only first, which decides without changing anything: `IndexOutdated` deletes the folder, `IndexMissing` needs nothing, `IndexTooNew`, `RepresentationMismatch`, a link or any other error leaves it and counts as not dealt with. Otherwise open it writable without `built_with` and call `remove_files`. One index's failure never stops the next. `False` adds `prune_failed`. Log the exception's type only.
+- [ ] **Step 3: Implement.** `_remove_passages(req) -> bool` walks the folders and links in `subjects/<name>/representations/` in name order, skipping plain files such as `.DS_Store`, and returns whether every index was dealt with. `_prune_cache` now calls it also when `removed` is empty, so that an index nothing can search goes at the end of any completed run. Open each read-only first, which decides without changing anything: `IndexOutdated` deletes the folder, `IndexMissing` needs nothing, `IndexTooNew`, `RepresentationMismatch`, a link or any other error leaves it and counts as not dealt with. Otherwise open it writable without `built_with` and call `remove_files`. One index's failure never stops the next. `False` adds `prune_failed`. Log the exception's type only.
 
 - [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_app.py tests/rag/test_index_store.py tests/integration/test_jobs_http.py -q`. Expected: all pass.
 
@@ -277,13 +280,13 @@ def test_the_first_indexed_file_activates(tmp_path): ...
 ### Task 5: Every reader uses the course's index
 
 **Files:**
-- Modify: `S/modules/subjects/{ports,application}.py`, `S/modules/subjects/adapters/sql.py`, `S/modules/retrieval/{ports,application}.py`, `S/modules/grounding/{ports.py,domain/evidence.py,domain/__init__.py,application/evidence.py,application/topics.py,application/questions.py,adapters/evidence.py,adapters/topics.py,adapters/questions.py,adapters/bank.py}`, `S/modules/sharing/application.py` (reading materials), `S/container.py` (`CoreSubjectFacts`), `.claude/rules/architecture.md`
+- Modify: `S/modules/subjects/{ports,application,domain}.py`, `S/modules/subjects/adapters/sql.py`, `S/modules/indexing/{ports,application}.py` (it passes `DEFAULT_INDEX` until Task 6), `S/modules/retrieval/{ports,application}.py`, `S/modules/grounding/{ports.py,domain/evidence.py,domain/__init__.py,application/evidence.py,application/topics.py,application/questions.py,adapters/evidence.py,adapters/topics.py,adapters/questions.py,adapters/bank.py}`, `S/modules/sharing/application.py` (reading materials), `S/container.py` (`CoreSubjectFacts`), `.claude/rules/architecture.md`
 - Test: `tests/server/{fakes,material_rows,test_subjects_store,test_handlers,test_submit_tree,test_submit_questions,test_revalidation,test_map_store,test_question_store,test_topic_gate,test_question_gate}.py`, `tests/architecture/test_storage_ownership.py`, `tests/integration/test_current_files.py`
 
 **Interfaces:**
 - Consumes: `outcome_of`, `current_outcome_of`, `course_index`, `index_name` (Task 4)
 - Produces, in `S/modules/subjects/domain.py`: `CourseFiles(index: str, materials: list[Material])`
-- Produces, on `SubjectStore`, `SubjectCatalog` and the narrow ports of retrieval, grounding and sharing: `course(subject) -> CourseFiles`, one transaction for the name and the files, and `materials(subject, index: str) -> list[Material]`
+- Produces, on `SubjectStore`, `SubjectCatalog` and the narrow ports of indexing, retrieval, grounding and sharing: `course(subject) -> CourseFiles`, one transaction for the name and the files, and `materials(subject, index: str) -> list[Material]`
 - Produces: `SubjectStore.save(subject, index: str, materials)`; `record_scan` keeps its shape until Task 6 with `index: str` added after `subject`
 - Produces, in grounding: `MapStore.replace(subject, index: str, topics, expected, first_map=False)`, `MapStore.unconfirmed(subject) -> tuple[str, list[Unconfirmed]]`, `QuestionStore.add(subject, index: str, topic_id, checked)`, `read_files(conn, subject, index)`, `check_files(conn, subject, index, passages)`, `store_evidence(conn, passages, profile, index)`, `evidence_by_owner(conn, link, owner, index, only=None)` with `index` required, and in `domain/evidence.py` `file_state(subject: str, *, sha256: str, available: bool, status: str | None, outcome_sha256: str | None, error: str | None) -> FileState`
 
@@ -399,7 +402,7 @@ async def test_the_title_comes_from_rag(...): ...              # after a run the
 - Produces: `IndexBody.index: str | None = None`, a plain string so that every wrong name gets the same sentence, `EnqueueIndex(..., index: str | None = None)`, `Client.index(subject, path=None, name=None, copy=False, index: str | None = None)`
 - Produces: an index job's `params` are always `{"index": str, "mirror": {source: folder} | None}`, and `index_of(job) -> str` gives `DEFAULT_INDEX` for a stored job without one
 - Produces: `JobRunner.enqueue_index(subject, sources, index: str, retry_of=None, mirror=None)`, `JobRunner.pending_index(subject) -> str | None`
-- Produces, on the `SubjectGate` port: `course_index(subject) -> CourseIndex | None`, which creates no file. A port `PresetList` with `presets() -> list[RagPreset]`, implemented by `HttpRag`
+- Produces, on the `SubjectGate` port: `course_index(subject) -> CourseIndex | None`, which creates no file and is `None` also for a course that isn't listed, even when its folder holds a `subject.db`. A port `PresetList` with `presets() -> list[RagPreset]`, implemented by `HttpRag`
 - Produces: `async def choose_index(runner, subjects, subject: str, asked: str | None) -> str` in `S/modules/jobs/application.py`, called only under the course's admission
 - Produces: `UnknownPreset` (422) and `SecondIndexUnsupported` (409) in `S/modules/jobs/domain.py`
 
@@ -443,6 +446,8 @@ async def test_an_unoffered_name_is_refused_before_anything_changes(...): ...
     # offered one; no subject folder, no job
 async def test_a_rag_that_cannot_start_refuses_a_named_index(...): ...
     # the worker raises RagUnavailable, then RagStartFailed: 503 with that cause, and nothing linked or queued
+async def test_a_leftover_folder_keeps_its_refusal(...): ...
+    # a course folder with a subject.db and no manifest.json: LeftoverSubjectData, as today
 async def test_a_plain_request_starts_no_service(...): ...    # the worker is unused until the job runs
 async def test_a_course_with_another_index_answers_everywhere(...): ...
     # search, page, outline, map, questions and evidence through HTTP and MCP on a by-line course; stored
@@ -481,7 +486,8 @@ async def test_a_course_with_another_index_answers_everywhere(...): ...
 async def test_indexes_lists_without_a_service(...): ...
     # the worker refuses every use. by-line course with one searchable, one waiting, one failed file:
     # [("by-line", "By line", True, 1, 1, 1)]. A course without an index: [] and no subject.db appears.
-    # A course that isn't listed: [] too, and no folder appears. The numbers equal the waiting and failed of a search
+    # A course that isn't listed: [] too, and no folder appears. A malformed name such as "a b": refused with
+    # InvalidSubjectName before any file is looked at. The numbers equal the waiting and failed of a search
 # tests/cli/test_cli.py
 def test_indexes_prints_each_index(fake): ...
     # "by-line  By line  active  1 searchable, 1 waiting, 1 failed"
@@ -498,7 +504,7 @@ def test_a_stopped_job_says_how_many_files_wait(fake, state): ...
 
 - [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/cli/test_cli.py tests/integration/test_index_presets.py -q`. Expected: no command `indexes`.
 
-- [ ] **Step 3: Implement.** `ListIndexes` gives an empty list for a course that has no `subject.db` or isn't listed. Otherwise it reads the rows of `indexes` and each one's files in one transaction, and counts with `coverage`. It never asks RAG. `--index` has the help "Which index to build or update; without it, the course's own." for now: Task 13 adds the limits. `_follow` fetches `indexes` after an index job ended cancelled or failed and adds up `waiting`. `README.md` line 37 says that the job lists a file a rule newly leaves out as `ignored`, and its command list gains `groundly indexes`.
+- [ ] **Step 3: Implement.** `ListIndexes` parses the name with `SubjectName.parse` first, then gives an empty list for a course that has no `subject.db` or isn't listed. Otherwise it reads the rows of `indexes` and each one's files in one transaction, and counts with `coverage`. It never asks RAG. `--index` has the help "Which index to build or update; without it, the course's own." for now: Task 13 adds the limits. `_follow` fetches `indexes` after an index job ended cancelled or failed and adds up `waiting`. `README.md` line 37 says that the job lists a file a rule newly leaves out as `ignored`, and its command list gains `groundly indexes`.
 
 - [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_subject_commands.py tests/client/test_client.py tests/architecture/test_openapi_drift.py -q`. Expected: all pass, `S/static` unchanged.
 
@@ -529,6 +535,7 @@ async def test_an_import_of_an_unoffered_preset_places_nothing(...): ...
     # A replacing import leaves the old subject as it was
 async def test_a_map_whose_index_lists_no_file_is_active(...): ...
 async def test_materials_without_an_index_record_none(...): ...
+async def test_an_empty_map_and_no_file_record_none(...): ...
 async def test_the_title_is_rags_not_the_bundles(...): ...
 # tests/integration/test_index_presets.py, by-line courses through HTTP
 async def test_a_course_with_another_index_round_trips(..., replaced): ...
@@ -548,7 +555,7 @@ async def test_a_bundle_without_the_index_part_can_be_built_with_a_name(...): ..
 - [ ] **Step 3: Implement.**
   - Export writes the name its materials were read with into the manifest, and asks RAG for that index. An export of an index whose preset is no longer offered works.
   - `_index_fields` checks the name against the pattern of a course's name and 64 characters, and still refuses another kind. RAG decides whether the preset is offered. Its refusal reaches the student through the existing `_IMPORT_CAUSES`.
-  - The map is loaded with the bundle's name before the index is built. `stage_materials` runs whenever the bundle has the index part and brings a file or a map, also with no material row: it writes the rows, records the index with RAG's title and calls `activate`.
+  - The map is loaded with the bundle's name before the index is built. `stage_materials` runs whenever the bundle has the index part and brings a file or a map with at least one topic, which is what `mapped` says, also with no material row: it writes the rows, records the index with RAG's title and calls `activate`.
   - `build_index` in RAG already writes the preset's settings (Task 2). Without that the next run would take the import for a structural index.
   - Nothing in the bundle's format changes, and it carries no settings.
 
@@ -642,7 +649,7 @@ def test_a_window_takes_the_heading_of_its_first_text(case): ...
 
 - [ ] **Step 8: Write `docs/v2/baseline.md`.** A new last section "v2: two presets (`index-presets`)" with, for each preset and course, topics, questions and wrong citations counted and the longest wait; for the 50 queries the scores, build time, size of `index.db`, settings from the index's own manifest, models and hardware; and the cost of the extension: added and removed lines of the commit that registered `fixed` and of the one that offered it, from `git show --numstat`, next to the chunker's lines in 5a's commit `22348579`, with tests and benchmarks counted apart. Counts and scores only. Commit.
 
-**When to repeat.** These figures are old after an update from `main` that changes `services/`, `packages/`, `apps/server`, `bench/`, `pyproject.toml` or `uv.lock`: any other update leaves the measured program as it was. They are also old after a fix in `services/rag`, `C/rag.py` or `S/modules/{grounding,retrieval,indexing}`. Then set `offered=False` in a commit, repeat steps 2 to 6 and the figures of step 8, so that the offer again follows the last measurement. If a limit then fails on `fixed`, it stays benchmark-only and step 3's rule applies.
+The Global Constraints say when these figures are old. A repeat sets `offered=False` in a commit, then does steps 2 to 6 and the figures of step 8. If a limit then fails on `fixed`, it stays benchmark-only and step 3's rule applies.
 
 ---
 
@@ -660,7 +667,7 @@ def test_a_window_takes_the_heading_of_its_first_text(case): ...
 
 ### Task 15: Check it for real
 
-At most 2 real Claude runs. If a check fails on something the spec decides, fix it with a test and repeat the check. Task 13's "When to repeat" says which fixes also repeat its measurements.
+At most 2 real Claude runs. If a check fails on something the spec decides, fix it with a test and repeat the check. The Global Constraints say which fixes also repeat Task 13's measurements.
 
 **Files:**
 - Modify: `docs/v2/baseline.md` (the cost of missing headings)
