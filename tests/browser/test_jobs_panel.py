@@ -504,19 +504,28 @@ async def test_a_job_without_times_says_so(site, page):
 
 
 async def test_the_last_read_of_a_tree_comes_after_its_late_steps(site, page):
-    """A job that ended 7 seconds ago: the page reads on until its last steps have had time."""
-    late = listed_job(7, "succeeded", finished_at=moment(timedelta(seconds=7)))
-    await serve_jobs(page, [late])
+    """A job that ended 5 seconds ago: the page reads on until its last steps have had time."""
+    jobs = [listed_job(7, "running")]
+    await serve_jobs(page, jobs)
     await page.route(TIMES, lambda route: route.fulfill(json={"trace": None}))
     await page.goto(f"{site.url}/settings")
+    await listeners(site.app, 1)
     found = await where_time_went(page)
+    # The job ends only now, so a slow page load takes nothing from its 10 seconds.
+    jobs[0] = listed_job(7, "succeeded", finished_at=moment(timedelta(seconds=5)))
+    await announce(site, 7)
     await expect(found.get_by_text("Loading\u2026")).to_be_visible()
-    await expect(found.get_by_text(NO_TIMES)).to_be_visible(timeout=8000)
+    await expect(found.get_by_text(NO_TIMES)).to_be_visible(timeout=12_000)
 
 
 async def test_a_jobs_row_shows_when_and_how_long(site, page):
-    noon = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
+    # Without a zone until a time is written: the day before may be on the other side of a
+    # clock change.
+    noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
     yesterday = (noon - timedelta(days=1)).replace(hour=18, minute=4)
+
+    def written(at: datetime) -> str:
+        return at.astimezone().isoformat()
 
     def job(state: str, started: datetime | None, took: timedelta) -> Job:
         return Job(
@@ -524,9 +533,9 @@ async def test_a_jobs_row_shows_when_and_how_long(site, page):
             "demo",
             None,
             state=state,
-            created_at=noon.isoformat(),
-            started_at=started and started.isoformat(),
-            finished_at=((started or noon) + took).isoformat(),
+            created_at=written(noon),
+            started_at=started and written(started),
+            finished_at=written((started or noon) + took),
         )
 
     for found in (
@@ -536,7 +545,7 @@ async def test_a_jobs_row_shows_when_and_how_long(site, page):
         job("cancelled", None, timedelta(seconds=3)),
     ):
         await add_job(site, found)
-    await page.clock.set_fixed_time(noon)
+    await page.clock.set_fixed_time(noon.astimezone())
     await page.goto(f"{site.url}/settings")
     await expect(panel(page).locator("li button[aria-expanded]")).to_have_text(
         [
