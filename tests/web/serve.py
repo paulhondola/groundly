@@ -10,16 +10,20 @@ from urllib.parse import unquote, urlsplit
 
 
 @contextmanager
-def serve(folder: Path, prefix: str = "") -> Iterator[str]:
-    """Serve a folder under `prefix` on a free loopback port and yield its address."""
-    # Looked up by name: exact even on a case-blind disk, and nothing outside the folder.
-    files = {p.relative_to(folder).as_posix(): p for p in folder.rglob("*") if p.is_file()}
+def serve(folder: Path, prefix: str = "", max_age: int | None = None) -> Iterator[str]:
+    """Serve a folder under `prefix` on a free loopback port and yield its address.
+
+    With `max_age`, browsers may keep what they get for that many seconds, as with GitHub Pages.
+    """
     root = f"{prefix.rstrip('/')}/"
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             path = unquote(urlsplit(self.path).path)
             name = path.removeprefix(root) or "index.html" if path.startswith(root) else None
+            # Looked up by name: exact even on a case-blind disk, and nothing outside the folder.
+            # Listed for each request, because a test may publish another build meanwhile.
+            files = {p.relative_to(folder).as_posix(): p for p in folder.rglob("*") if p.is_file()}
             found = files.get(name) if name else None
             status = 200 if found else 404
             found = found or files.get("404.html")
@@ -28,6 +32,8 @@ def serve(folder: Path, prefix: str = "") -> Iterator[str]:
             self.send_response(status)
             self.send_header("Content-Type", kind or "application/octet-stream")
             self.send_header("Content-Length", str(len(body)))
+            if max_age is not None:
+                self.send_header("Cache-Control", f"max-age={max_age}")
             self.end_headers()
             self.wfile.write(body)
 
