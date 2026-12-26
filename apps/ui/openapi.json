@@ -953,6 +953,27 @@
         "title": "FileOutcome",
         "type": "object"
       },
+      "FusedPlace": {
+        "additionalProperties": false,
+        "description": "A passage's total and 1-based place in one fusion method's whole list.",
+        "properties": {
+          "rank": {
+            "minimum": 1.0,
+            "title": "Rank",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "score",
+          "rank"
+        ],
+        "title": "FusedPlace",
+        "type": "object"
+      },
       "GateWrites": {
         "additionalProperties": false,
         "properties": {
@@ -995,7 +1016,7 @@
       },
       "HitExplain": {
         "additionalProperties": false,
-        "description": "Per-hit ranking breakdown: 1-based channel ranks, RRF score and rank, and rerank score.",
+        "description": "Per-hit ranking breakdown: 1-based channel ranks, the fused score and rank, what every\nother fusion method gives the passage, and the rerank score.",
         "properties": {
           "channels": {
             "additionalProperties": {
@@ -1020,6 +1041,13 @@
             "title": "Fused Score",
             "type": "number"
           },
+          "other_methods": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FusedPlace"
+            },
+            "title": "Other Methods",
+            "type": "object"
+          },
           "rerank_score": {
             "anyOf": [
               {
@@ -1035,7 +1063,8 @@
         "required": [
           "channels",
           "fused_score",
-          "fused_rank"
+          "fused_rank",
+          "other_methods"
         ],
         "title": "HitExplain",
         "type": "object"
@@ -2354,6 +2383,9 @@
             "title": "Query",
             "type": "string"
           },
+          "settings": {
+            "$ref": "#/components/schemas/SearchSettings"
+          },
           "subject": {
             "title": "Subject",
             "type": "string"
@@ -2369,9 +2401,56 @@
           "query",
           "hits",
           "waiting",
-          "failed"
+          "failed",
+          "settings"
         ],
         "title": "SearchResult",
+        "type": "object"
+      },
+      "SearchSettings": {
+        "additionalProperties": false,
+        "description": "What a single search used.",
+        "properties": {
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "fusion": {
+            "title": "Fusion",
+            "type": "string"
+          },
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "rerank_pool": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fused passages the reranker read at least; null without reranking.",
+            "title": "Rerank Pool"
+          }
+        },
+        "required": [
+          "profile",
+          "channels",
+          "depth",
+          "fusion",
+          "rerank_pool"
+        ],
+        "title": "SearchSettings",
         "type": "object"
       },
       "ServiceStatus": {

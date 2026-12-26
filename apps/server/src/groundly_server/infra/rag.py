@@ -63,6 +63,7 @@ from groundly_server.infra.workers import (
     RagFailed,
     RagStartFailed,
     RagUnavailable,
+    UnknownProfile,
     WorkerBusy,
 )
 from groundly_server.modules.subjects import SubjectBeingIndexed
@@ -167,12 +168,18 @@ class HttpRag:
         return await self._request(work, "POST", path, body, timeout)
 
     @staticmethod
-    def _fail(response: httpx.Response) -> RagFailed:
+    def _detail(response: httpx.Response) -> str | None:
+        """The cause a refusal names in words."""
         try:
             detail = response.json()["detail"]
         except (ValueError, KeyError, TypeError):
-            detail = None
-        if isinstance(detail, str):
+            return None
+        return detail if isinstance(detail, str) else None
+
+    @classmethod
+    def _fail(cls, response: httpx.Response) -> RagFailed:
+        detail = cls._detail(response)
+        if detail is not None:
             return RagFailed(detail)
         return RagFailed(f"the RAG service failed with HTTP {response.status_code}")
 
@@ -240,6 +247,15 @@ class HttpRag:
         if response.status_code == 404:
             # Core has already found the subject: only its index can be missing or outdated.
             raise IndexNotBuilt(request.subject)
+        # A request that names a profile is refused in words for that name. A list instead is a
+        # request the service could not read.
+        if (
+            response.status_code == 422
+            and isinstance(request, RagSearchRequest)
+            and request.profile is not None
+            and (detail := self._detail(response)) is not None
+        ):
+            raise UnknownProfile(detail)
         if response.status_code != 200:
             raise self._fail(response)
         return response
@@ -267,6 +283,8 @@ class HttpRag:
     async def search(self, request: RagSearchRequest) -> RagSearchResponse:
         response = await self._post_search("/search", request)
         result = _reply(RagSearchResponse, response)
+        if request.profile is not None and result.settings.profile != request.profile:
+            raise RagFailed("the RAG service used another profile than requested")
         self._check_hits([result.hits], request.k)
         for hit in result.hits:
             if request.explain:

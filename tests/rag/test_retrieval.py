@@ -3,6 +3,7 @@ import math
 import pytest
 import sqlite_vec
 from groundly_contracts.rag import RagFile, RelativeFile
+from groundly_rag import profiles
 from groundly_rag.channels import (
     CHANNELS,
     Bm25Channel,
@@ -15,10 +16,12 @@ from groundly_rag.document import Block, Locator, Page
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.embedding.embeddings import ModelOutputError
 from groundly_rag.extraction.extract import ChunkData
+from groundly_rag.fusion import METHODS
 from groundly_rag.index_store import IndexStore
 from groundly_rag.pins import EMBEDDING_DIM
+from groundly_rag.profiles import CHANNEL_K, RERANK_POOL
 from groundly_rag.reranker import OverlapReranker
-from groundly_rag.retrieval import CHANNEL_K, RERANK_POOL, search, search_many
+from groundly_rag.retrieval import search, search_many
 from groundly_rag.spool import stage_vectors
 
 A, B = "a" * 64, "b" * 64
@@ -93,7 +96,7 @@ class _CountingEmbedder(HashEmbedder):
 
 def test_explain_reports_each_channel_rank_and_the_fused_rank(tmp_path):
     emb = HashEmbedder()
-    channels = (_StubChannel("a", [1, 2, 3]), _StubChannel("b", [3, 1]))
+    channels = (_StubChannel("dense", [1, 2, 3]), _StubChannel("sparse", [3, 1]))
     store = IndexStore(tmp_path / "index.db", channels=channels)
     chunks = _chunks("first chunk", "second chunk", "third chunk", page=1)
     store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
@@ -105,18 +108,18 @@ def test_explain_reports_each_channel_rank_and_the_fused_rank(tmp_path):
 
     assert hits[0].score == pytest.approx(1 / 61 + 1 / 62)
     assert hits[0].explain is not None
-    assert hits[0].explain.channels == {"a": 1, "b": 2}
+    assert hits[0].explain.channels == {"dense": 1, "sparse": 2}
     assert hits[0].explain.fused_rank == 1
     assert hits[0].explain.fused_score == pytest.approx(1 / 61 + 1 / 62)
     assert hits[0].explain.rerank_score is None
 
     assert hits[1].explain is not None
-    assert hits[1].explain.channels == {"a": 3, "b": 1}
+    assert hits[1].explain.channels == {"dense": 3, "sparse": 1}
     assert hits[1].explain.fused_rank == 2
     assert hits[1].explain.fused_score == pytest.approx(1 / 63 + 1 / 61)
 
     assert hits[2].explain is not None
-    assert hits[2].explain.channels == {"a": 2, "b": None}
+    assert hits[2].explain.channels == {"dense": 2, "sparse": None}
     assert hits[2].explain.fused_rank == 3
     assert hits[2].explain.fused_score == pytest.approx(1 / 62)
     store.close()
@@ -1079,4 +1082,43 @@ def test_a_channel_with_no_finite_score_leaves_the_other_two(tmp_path):
         {"dense": None, "sparse": 1, "bm25": 1},
         {"dense": None, "sparse": 2, "bm25": 2},
     ]
+    store.close()
+
+
+def reversed_rrf(rankings):
+    """A second method for a test to register: RRF's list turned around."""
+    fused = METHODS["rrf"](rankings)[::-1]
+    return [(cid, 1 / place) for place, (cid, _) in enumerate(fused, 1)]
+
+
+@pytest.mark.parametrize("rerank", [False, True])
+def test_explain_gives_every_method_its_place(tmp_path, monkeypatch, rerank):
+    monkeypatch.setitem(METHODS, "reversed", reversed_rrf)
+    store = _ranked_store(tmp_path / "index.db")
+
+    def explained(name, k, rerank):
+        hits = search(
+            store,
+            HashEmbedder(),
+            OverlapReranker(),
+            "zephyr",
+            k,
+            explain=True,
+            rerank=rerank,
+            encoded=_ranked_query(),
+            profile=profiles.find(name),
+        )
+        return {h.relative_path: h.explain for h in hits}
+
+    whole = {name: explained(name, 50, False) for name in METHODS}
+    places = []
+    for name in METHODS:
+        for path, details in explained(name, 8, rerank).items():
+            assert details.other_methods.keys() == METHODS.keys() - {name}
+            for other, place in details.other_methods.items():
+                same = whole[other][path]
+                assert (place.rank, place.score) == (same.fused_rank, same.fused_score)
+                places.append(place.rank)
+    # A place counted after the cut to the pool would never pass 12.
+    assert max(places) > RERANK_POOL
     store.close()

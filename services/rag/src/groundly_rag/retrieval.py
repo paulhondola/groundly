@@ -6,18 +6,19 @@ from collections.abc import Collection, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 
+from groundly_contracts.api import FusedPlace
 from groundly_contracts.rag import RagChunk, RagHit, RagHitExplain, RelativeFile
 from groundly_telemetry import traced
 
+from groundly_rag import profiles
 from groundly_rag.channels import EncodedQuery
 from groundly_rag.embedder import Embedder
 from groundly_rag.fusion import METHODS
 from groundly_rag.fusion.base import Ranking
 from groundly_rag.index_store import IndexStore
+from groundly_rag.profiles import Profile
 from groundly_rag.reranker import Reranker, validate_scores
 
-CHANNEL_K = 50  # candidates pulled per channel before fusion
-RERANK_POOL = 12  # minimum fused candidates passed to the cross-encoder
 # Queries scored per reranker call. The scoring lock is free between groups, so other searches
 # take their turn instead of waiting for a whole batch.
 RERANK_GROUP = 8
@@ -148,13 +149,16 @@ def search(
     explain: bool = False,
     rerank: bool = True,
     encoded: EncodedQuery | None = None,
+    profile: Profile | None = None,
     leave_out: Sequence[RelativeFile] = (),
 ) -> list[RagHit]:
-    """Run every channel at depth CHANNEL_K, fuse with RRF, optionally rerank, return top k."""
+    """Search with a profile's channels, depth, fusion method and pool, the default profile's
+    without one; optionally rerank, return top k."""
     if k <= 0:
         return []
+    used = profile if profile is not None else profiles.find(None)
     eq = encoded if encoded is not None else encode_query(embedder, query)
-    pool = max(RERANK_POOL, k) if rerank else k
+    pool = used.rerank_pool(k, rerank) or k
     # Replacing a file can reuse chunk ids. All ranks and the passages they describe
     # must come from one WAL snapshot. Release it before running the cross-encoder.
     with store.conn:
@@ -164,9 +168,9 @@ def search(
             eq,
             pool,
             _leave_out(store.conn, leave_out),
-            [ch.name for ch in store.channels],
-            CHANNEL_K,
-            "rrf",
+            used.channels,
+            used.depth,
+            used.fusion,
         )
     if rerank:
         _rerank(reranker, [(query, candidates)])
@@ -179,6 +183,19 @@ def search(
         if explain
         else {}
     )
+    # Every other method over the same lists. A place counts in the method's whole list.
+    other_places = (
+        {
+            name: {
+                cid: FusedPlace(score=score, rank=rank)
+                for rank, (cid, score) in enumerate(method(list(rankings.values())), 1)
+            }
+            for name, method in METHODS.items()
+            if name != used.fusion
+        }
+        if explain
+        else {}
+    )
     hits: list[RagHit] = []
     for c in candidates[:k]:
         details = None
@@ -187,6 +204,7 @@ def search(
                 channels={name: ranks.get(c.chunk_id) for name, ranks in channel_ranks.items()},
                 fused_score=c.fused_score,
                 fused_rank=c.fused_rank,
+                other_methods={name: places[c.chunk_id] for name, places in other_places.items()},
                 rerank_score=c.rerank_score,
             )
         hits.append(_hit(c, details))

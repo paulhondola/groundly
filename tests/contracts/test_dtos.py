@@ -1,5 +1,12 @@
 import pytest
-from groundly_contracts.api import HitExplain, JobInfo, SearchHit, SearchResult
+from groundly_contracts.api import (
+    FusedPlace,
+    HitExplain,
+    JobInfo,
+    SearchHit,
+    SearchResult,
+    SearchSettings,
+)
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagHit,
@@ -105,16 +112,22 @@ def test_a_backslash_is_an_ordinary_character_in_a_relative_path():
 
 
 def test_explain_dtos_validate_bounds_and_extra_fields():
-    exp = RagHitExplain(channels={"dense": 1, "sparse": None}, fused_score=0.016, fused_rank=1)
+    known = {"channels": {"dense": 1}, "other_methods": {}, "fused_score": 0.016, "fused_rank": 1}
+    exp = RagHitExplain(**known | {"channels": {"dense": 1, "sparse": None}})
     assert exp.rerank_score is None
     with pytest.raises(ValidationError):
-        RagHitExplain(channels={"dense": 1}, fused_score=0.016, fused_rank=0)
+        RagHitExplain(**known | {"fused_rank": 0})
     with pytest.raises(ValidationError):
-        RagHitExplain(channels={"dense": 1}, fused_score=float("nan"), fused_rank=1)
+        RagHitExplain(**known | {"fused_score": float("nan")})
     with pytest.raises(ValidationError):
-        RagHitExplain(channels={"dense": 1}, fused_score=0.016, fused_rank=1, extra=1)
+        RagHitExplain(**known, extra=1)
+    assert FusedPlace(score=0.5, rank=1).rank == 1
+    with pytest.raises(ValidationError):
+        FusedPlace(score=0.5, rank=0)
+    with pytest.raises(ValidationError):
+        FusedPlace(score=float("inf"), rank=1)
 
-    pub = HitExplain(channels={"dense": 1}, fused_score=0.016, fused_rank=1, rerank_score=0.9)
+    pub = HitExplain(**known, rerank_score=0.9)
     hit = SearchHit(
         uri="groundly://s/src/a.pdf#page=1",
         handle="a" * 16,
@@ -126,7 +139,18 @@ def test_explain_dtos_validate_bounds_and_extra_fields():
         score=0.9,
         available=True,
     )
-    res = SearchResult(subject="s", query="q", hits=[hit], explain=[pub], waiting=0, failed=0)
+    settings = SearchSettings(
+        profile="rrf", channels=["dense"], depth=50, fusion="rrf", rerank_pool=None
+    )
+    res = SearchResult(
+        subject="s",
+        query="q",
+        hits=[hit],
+        explain=[pub],
+        waiting=0,
+        failed=0,
+        settings=settings,
+    )
     assert res.explain == [pub]
     assert RagSearchRequest(subject="s", query="q").explain is False
     assert RagSearchRequest(subject="s", query="q").rerank is True

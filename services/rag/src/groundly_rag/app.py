@@ -16,7 +16,7 @@ from typing import TypeVar
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
-from groundly_contracts.api import CacheWarning, ModelList
+from groundly_contracts.api import CacheWarning, ModelList, SearchSettings
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagBatchSearchResponse,
@@ -53,7 +53,7 @@ from groundly_contracts.rag import (
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_telemetry.service import BearerToken
 
-from groundly_rag import retrieval
+from groundly_rag import profiles, retrieval
 from groundly_rag.channels import CHANNELS
 from groundly_rag.chunking import Chunker
 from groundly_rag.embedder import BgeM3, Embedder
@@ -345,6 +345,11 @@ def create_app(
                 active_searches -= 1
 
     def _search(req: RagSearchRequest) -> RagSearchResponse:
+        # Before any model loads or downloads.
+        try:
+            profile = profiles.find(req.profile)
+        except profiles.UnknownProfile as exc:
+            raise HTTPException(422, str(exc)) from exc
         with _searching(req, lambda: retrieval.encode_query(emb, req.query)) as (store, encoded):
             return RagSearchResponse(
                 hits=retrieval.search(
@@ -356,8 +361,16 @@ def create_app(
                     explain=req.explain,
                     rerank=req.rerank,
                     encoded=encoded,
+                    profile=profile,
                     leave_out=req.leave_out,
-                )
+                ),
+                settings=SearchSettings(
+                    profile=profile.name,
+                    channels=list(profile.channels),
+                    depth=profile.depth,
+                    fusion=profile.fusion,
+                    rerank_pool=profile.rerank_pool(req.k, req.rerank),
+                ),
             )
 
     def _search_batch(req: RagBatchSearchRequest) -> RagBatchSearchResponse:

@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
 
-from groundly_contracts.api import CacheStats, CacheWarning
+from groundly_contracts.api import CacheStats, CacheWarning, FusedPlace, SearchSettings
 
 # A content revision: the sha256 of the file's bytes, lowercase hex.
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -87,6 +87,7 @@ class RagSearchRequest(_Strict):
     k: int = Field(8, ge=1, le=50)
     explain: bool = False
     rerank: bool = True
+    profile: str | None = None  # without a name the service uses its default
     leave_out: list[RelativeFile] = Field(default_factory=list)
 
 
@@ -96,6 +97,7 @@ class RagHitExplain(_Strict):
     channels: dict[str, Annotated[int, Field(ge=1)] | None] = Field(min_length=1)
     fused_score: float = Field(allow_inf_nan=False)
     fused_rank: int = Field(ge=1)
+    other_methods: dict[str, FusedPlace]
     rerank_score: float | None = Field(default=None, allow_inf_nan=False)
 
 
@@ -115,6 +117,7 @@ class RagHit(_Strict):
 
 class RagSearchResponse(_Strict):
     hits: list[RagHit]
+    settings: SearchSettings
 
 
 class RagBatchSearchRequest(_Strict):

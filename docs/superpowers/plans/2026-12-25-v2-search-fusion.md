@@ -259,7 +259,7 @@ The third supporting change, first half.
 
 `other_methods` holds every registered method except the one the search used. The used one stays in `fused_score` and `fused_rank`, and its name is `settings.fusion`, so nothing is sent twice.
 
-- [ ] **Step 1: Write the failing tests.** Where a test needs a second method, it registers one with `monkeypatch.setitem(METHODS, "reversed", ...)`: RRF's list turned around, with rising totals replaced by `1 / place` so that they fall.
+- [x] **Step 1: Write the failing tests.** Where a test needs a second method, it registers one with `monkeypatch.setitem(METHODS, "reversed", ...)`: RRF's list turned around, with rising totals replaced by `1 / place` so that they fall.
 
 ```python
 # tests/rag/test_app.py
@@ -292,9 +292,9 @@ async def test_broken_passages_leave_every_search_answering(tmp_path, ...): ...
 
   In `tests/contracts/test_http_rag.py`: a 422 with a text for a request that names a profile raises `UnknownProfile` with that text; a 422 for one without a profile, or for `/search/batch`, stays `RagFailed`; a reply whose `settings.profile` isn't the requested one raises `RagFailed("the RAG service used another profile than requested")`; a reply without `settings` is refused.
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_app.py tests/rag/test_retrieval.py tests/rag/test_gate_settings.py tests/contracts/test_http_rag.py -q`. Expected: the new fields and `groundly_rag.profiles` don't exist.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_app.py tests/rag/test_retrieval.py tests/rag/test_gate_settings.py tests/contracts/test_http_rag.py -q`. Expected: the new fields and `groundly_rag.profiles` don't exist.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - `_search` finds the profile before it enters `_searching`, and reports settings built from it. The pool `max(profile.pool, k)` is worked out in one place for the search and the report.
   - `search` uses the profile's channels, depth, method and pool. Only with `explain` does it run the other methods, over the same lists and outside the snapshot. A place counts in the method's whole list, before the cut to the pool.
   - The batch route and its reply don't change.
@@ -302,9 +302,9 @@ async def test_broken_passages_leave_every_search_answering(tmp_path, ...): ...
   - `HitExplain`'s description becomes: "Per-hit ranking breakdown: 1-based channel ranks, the fused score and rank, what every other fusion method gives the passage, and the rerank score."
   - The CLI keeps its output in this task.
 
-- [ ] **Step 4: Regenerate the API types.** `uv run --locked python -m tooling.export_openapi`, then `(cd apps/ui && pnpm install --frozen-lockfile && pnpm run gen:api && pnpm run check)`.
+- [x] **Step 4: Regenerate the API types.** `uv run --locked python -m tooling.export_openapi`, then `(cd apps/ui && pnpm install --frozen-lockfile && pnpm run gen:api && pnpm run check)`.
 
-- [ ] **Step 5: Run and commit.** `uv run --locked pytest tests/rag/test_app.py tests/rag/test_retrieval.py tests/rag/test_fusion.py tests/rag/test_gate_settings.py tests/contracts/test_dtos.py tests/contracts/test_http_rag.py tests/server/test_handlers.py tests/client/test_client.py tests/cli/test_cli.py tests/architecture/test_core_imports.py tests/architecture/test_openapi_drift.py tests/integration/test_core_paths.py -q`. Expected: all pass.
+- [x] **Step 5: Run and commit.** `uv run --locked pytest tests/rag/test_app.py tests/rag/test_retrieval.py tests/rag/test_fusion.py tests/rag/test_gate_settings.py tests/contracts/test_dtos.py tests/contracts/test_http_rag.py tests/server/test_handlers.py tests/client/test_client.py tests/cli/test_cli.py tests/architecture/test_core_imports.py tests/architecture/test_openapi_drift.py tests/integration/test_core_paths.py -q`. Expected: all pass.
 
 ---
 

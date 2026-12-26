@@ -197,13 +197,22 @@ def test_search_sends_explain_only_when_requested():
                     "channels": {"dense": 1},
                     "fused_score": 0.016,
                     "fused_rank": 1,
+                    "other_methods": {},
                     "rerank_score": None,
                 }
             ]
             if request.url.params.get("explain") == "true"
             else None
         )
+        settings = {
+            "profile": "rrf",
+            "channels": ["dense", "sparse", "bm25"],
+            "depth": 50,
+            "fusion": "rrf",
+            "rerank_pool": 12,
+        }
         found = {"subject": "demo", "query": "q", "hits": [], "waiting": 0, "failed": 0}
+        found["settings"] = settings
         return httpx.Response(200, json=found | {"explain": explain})
 
     client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))

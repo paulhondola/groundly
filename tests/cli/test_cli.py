@@ -24,6 +24,7 @@ from groundly_contracts.api import (
     Removed,
     SearchHit,
     SearchResult,
+    SearchSettings,
     SourceInfo,
     SubjectInfo,
     SubjectList,
@@ -362,6 +363,15 @@ def test_search_explain_prints_channel_ranks_and_fused_score(inprocess):
     assert "rerank" not in unreranked.output
 
 
+_SETTINGS = SearchSettings(
+    profile="rrf",
+    channels=["dense", "sparse", "bm25"],
+    depth=50,
+    fusion="rrf",
+    rerank_pool=12,
+)
+
+
 class FakeSearchClient:
     calls: ClassVar[list] = []
 
@@ -399,17 +409,20 @@ class FakeSearchClient:
                     channels={"dense": 3, "sparse": 1, "bm25": None},
                     fused_score=0.0489,
                     fused_rank=1,
+                    other_methods={},
                     rerank_score=0.91 if rerank else None,
                 ),
                 HitExplain(
                     channels={"dense": 1},
                     fused_score=1 / 61,
                     fused_rank=2,
+                    other_methods={},
                     rerank_score=None,
                 ),
             ],
             waiting=0,
             failed=0,
+            settings=_SETTINGS,
         )
 
 
@@ -454,6 +467,7 @@ def test_search_without_explain_prints_what_it_always_did(monkeypatch):
                 hits=[hit("a", "Intro", True), hit("b", None, False)],
                 waiting=1,
                 failed=0,
+                settings=_SETTINGS,
             )
 
     monkeypatch.setattr(cli, "Client", FakePlainClient)
@@ -1668,7 +1682,7 @@ def test_text_from_the_server_is_printed_without_control_characters(importer, mo
         FakeImporter,
         "search",
         lambda self, *a, **k: SearchResult(
-            subject="apd", query="q", hits=[hit], waiting=0, failed=0
+            subject="apd", query="q", hits=[hit], waiting=0, failed=0, settings=_SETTINGS
         ),
         raising=False,
     )
@@ -1740,7 +1754,10 @@ def test_search_says_what_its_results_lack(monkeypatch, found):
 
     class Searching:
         def search(self, subject, query, k, **_):
-            return SearchResult(subject=subject, query=query, hits=[hit] if found else [], **counts)
+            hits = [hit] if found else []
+            return SearchResult(
+                subject=subject, query=query, hits=hits, settings=_SETTINGS, **counts
+            )
 
     monkeypatch.setattr(cli, "Client", Searching)
     note = (
