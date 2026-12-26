@@ -87,7 +87,7 @@ A file with a new size or time is read as well. If that fails and its folder did
 
 ## Stopping
 
-**Core.** On a stop, Core finishes its requests for up to 5 s and records its jobs as interrupted, as today. Then it ends its services, writes its last traces, deletes `start.json` if it is its own, and ends the process at once. A thread that still hashes, copies or packs is cut off. The same holds when Core ends through an error. A start that fails before Core serves ends as today.
+**Core.** On a stop, Core finishes its requests for up to 5 s and records its jobs as interrupted, as today. Then it ends its services, writes its last traces, deletes `start.json` if it is its own, and ends the process at once. A thread that still hashes, copies or packs is cut off. The same holds when Core ends through an error, except that a job may then read failed instead of interrupted. A start that fails before Core serves ends as today.
 
 **The port.** Core keeps its port until its process is gone, and listens on it from the moment it has it. So a second Core can never run beside one that is still ending, and of two that start together one is refused.
 
