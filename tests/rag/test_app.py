@@ -22,6 +22,7 @@ from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputErr
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.extraction_cache import ExtractionCache
+from groundly_rag.fusion import METHODS
 from groundly_rag.index_store import IndexStore, IndexTooNew
 from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore
@@ -765,6 +766,7 @@ async def test_search_returns_explain_only_when_requested(rag):
             },
         )
     ).json()["hits"]
+    del unreranked[0]["explain"]["other_methods"]  # holds every method registered besides rrf
     assert unreranked[0]["explain"] == {
         "channels": {"dense": 1, "sparse": 1, "bm25": 1},
         "fused_score": pytest.approx(3 / 61),
@@ -2064,3 +2066,85 @@ async def test_a_text_file_whose_read_fails_is_failed_not_skipped(tmp_path, monk
         "failed",
         "cannot read the file — Input/output error",
     )
+
+
+_SETTINGS = {
+    "profile": "rrf",
+    "channels": ["dense", "sparse", "bm25"],
+    "depth": 50,
+    "fusion": "rrf",
+    "rerank_pool": 12,
+}
+_UNKNOWN_PROFILE = "unknown profile \u2014 use one of: "
+
+
+def _one_passage(home, subject="s"):
+    """An index of one passage, written without a run."""
+    store = IndexStore(home / "subjects" / subject / "representations" / "default" / "index.db")
+    chunk = ChunkData("round robin quantum", None, 1, 5)
+    store.replace_file("lec", "a.md", "a" * 64, [chunk], HashEmbedder().encode([chunk.text]))
+    store.conn.close()
+
+
+@pytest.mark.parametrize(
+    ("options", "pool"),
+    [({}, 12), ({"k": 20}, 20), ({"rerank": False}, None)],
+    ids=["default", "k above the pool", "no reranking"],
+)
+async def test_a_search_reports_its_settings(rag, tmp_path, options, pool):
+    _one_passage(tmp_path)
+    r = await rag.post("/search", json={"subject": "s", "query": "quantum", **options})
+    assert r.json()["settings"] == _SETTINGS | {"rerank_pool": pool}, r.text
+
+
+class _EnsuredStore(ModelStore):
+    def __init__(self, root) -> None:
+        super().__init__(root, catalog(mlx=False), [])
+        self.ensured: list[list[str]] = []
+
+    def ensure(self, names) -> None:
+        self.ensured.append(list(names))
+
+
+@pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "no index"])
+@pytest.mark.parametrize("name", ["nope", ""], ids=["nope", "empty"])
+async def test_an_unknown_profile_is_refused_before_anything_else(tmp_path, name, indexed):
+    if indexed:
+        _one_passage(tmp_path)
+    store = _EnsuredStore(tmp_path / "models")
+    # Its own embedder and reranker: a search that got this far would ask for their models.
+    app = create_app(token="t", home=tmp_path, models=store, extractor_argv=STUB)
+    async with _client(app) as c:
+        r = await c.post("/search", json={"subject": "s", "query": "x", "profile": name})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == _UNKNOWN_PROFILE + ", ".join(METHODS)
+    assert store.ensured == []
+
+
+async def test_a_known_profile_without_an_index_is_404(rag):
+    r = await rag.post("/search", json={"subject": "nope", "query": "x", "profile": "rrf"})
+    assert r.status_code == 404 and r.json()["detail"] == "subject nope has no index", r.text
+
+
+async def test_every_profile_answers_a_query_of_only_signs(rag, tmp_path):
+    _one_passage(tmp_path)
+    for name in METHODS:
+        body = {"subject": "s", "query": "!!!", "profile": name, "explain": True}
+        r = await rag.post("/search", json=body)
+        assert r.status_code == 200, r.text
+        assert r.json()["settings"]["profile"] == name
+        assert r.json()["hits"]
+        assert all(hit["explain"]["channels"]["bm25"] is None for hit in r.json()["hits"])
+
+
+async def test_an_explained_search_can_find_nothing(rag, tmp_path):
+    _one_passage(tmp_path)
+    body = {
+        "subject": "s",
+        "query": "quantum",
+        "explain": True,
+        "leave_out": [{"source": "lec", "relative_path": "a.md"}],
+    }
+    r = await rag.post("/search", json=body)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"hits": [], "settings": _SETTINGS}

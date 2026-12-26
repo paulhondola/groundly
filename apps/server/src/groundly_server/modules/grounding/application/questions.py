@@ -21,6 +21,9 @@ from groundly_server.modules.grounding.application.evidence import (
 )
 from groundly_server.modules.grounding.domain import (
     MAX_QUESTIONS,
+    QUESTION_CHANNELS,
+    QUESTION_DEPTH,
+    QUESTION_FUSION,
     QUESTION_POOL,
     REPRESENTATION,
     Checked,
@@ -167,6 +170,9 @@ class SubmitQuestionsHandler:
                     representation=REPRESENTATION,
                     queries=[question_query(c.question) for c in asked],
                     k=QUESTION_POOL,
+                    channels=list(QUESTION_CHANNELS),
+                    depth=QUESTION_DEPTH,
+                    fusion=QUESTION_FUSION,
                     rerank=False,
                     leave_out=leave_out(after),
                 )

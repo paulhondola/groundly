@@ -16,6 +16,7 @@ from groundly_server.modules.grounding.domain.questions import Question
 MAX_TOPICS, MAX_TITLE, MAX_SUMMARY = 150, 200, 500
 CUTOFF, POOL, MAX_SOURCES = 1.0, 12, 5
 PROFILE = "topic-gate-1"
+CHANNELS, DEPTH, FUSION = ("dense", "sparse", "bm25"), 50, "rrf"
 
 Reason = Literal[
     "empty_tree",

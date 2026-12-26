@@ -8,7 +8,7 @@ import sqlite3
 from dataclasses import replace
 
 import pytest
-from groundly_contracts.api import HitExplain
+from groundly_contracts.api import FusedPlace, HitExplain, SearchSettings
 from groundly_contracts.rag import (
     RagChunk,
     RagFileOutcome,
@@ -51,6 +51,15 @@ from tests.server.fakes import InMemorySubjectStore, RecordingRevalidator
 
 # The revision of the one-byte file "x" that _indexed_demo indexes.
 X_SHA = hashlib.sha256(b"x").hexdigest()
+
+
+SETTINGS = SearchSettings(
+    profile="rrf",
+    channels=["dense", "sparse", "bm25"],
+    depth=50,
+    fusion="rrf",
+    rerank_pool=12,
+)
 
 
 class FakeRag:
@@ -127,7 +136,8 @@ class FakeRag:
                     handle="a1" * 8,
                     score=0.9,
                 )
-            ]
+            ],
+            settings=SETTINGS,
         )
 
     async def page(self, request):
@@ -961,14 +971,17 @@ async def test_a_hit_whose_file_changed_during_the_search_is_dropped(tmp_path, c
             handle="a1" * 8,
             score=1 / (60 + rank),
             explain=RagHitExplain(
-                channels={"dense": rank}, fused_score=1 / (60 + rank), fused_rank=rank
+                channels={"dense": rank},
+                fused_score=1 / (60 + rank),
+                fused_rank=rank,
+                other_methods={},
             ),
         )
 
     class TwoHits(FakeRag):
         async def search(self, request):
             await _set(w, **change)
-            return RagSearchResponse(hits=[hit(LECTURE, 1), hit("other.md", 2)])
+            return RagSearchResponse(hits=[hit(LECTURE, 1), hit("other.md", 2)], settings=SETTINGS)
 
     result = await SearchHandler(w.catalog, TwoHits()).handle(
         Search("demo", "deadlock", explain=True)
@@ -1086,7 +1099,10 @@ async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_pat
                         handle="a1" * 8,
                         score=1 / 61,
                         explain=RagHitExplain(
-                            channels={"dense": 1}, fused_score=1 / 61, fused_rank=1
+                            channels={"dense": 1},
+                            fused_score=1 / 61,
+                            fused_rank=1,
+                            other_methods={},
                         ),
                     ),
                     RagHit(
@@ -1099,10 +1115,14 @@ async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_pat
                         handle="a1" * 8,
                         score=1 / 62,
                         explain=RagHitExplain(
-                            channels={"dense": 2}, fused_score=1 / 62, fused_rank=2
+                            channels={"dense": 2},
+                            fused_score=1 / 62,
+                            fused_rank=2,
+                            other_methods={"other": FusedPlace(score=0.5, rank=1)},
                         ),
                     ),
-                ]
+                ],
+                settings=SETTINGS,
             )
 
     rag = ExplainRag()
@@ -1111,8 +1131,15 @@ async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_pat
     assert rag.search_requests[0].rerank is True
     assert [h.relative_path for h in result.hits] == ["Lectures/01 processes.pdf"]
     assert result.explain == [
-        HitExplain(channels={"dense": 2}, fused_score=1 / 62, fused_rank=2, rerank_score=None)
+        HitExplain(
+            channels={"dense": 2},
+            fused_score=1 / 62,
+            fused_rank=2,
+            other_methods={"other": FusedPlace(score=0.5, rank=1)},
+            rerank_score=None,
+        )
     ]
+    assert result.settings == SETTINGS
     assert "unknown file" in caplog.text
 
     plain = await SearchHandler(w.catalog, rag).handle(Search("demo", "deadlock", rerank=False))

@@ -29,6 +29,9 @@ from groundly_server.modules.grounding.application.evidence import (
     topic_source,
 )
 from groundly_server.modules.grounding.domain import (
+    CHANNELS,
+    DEPTH,
+    FUSION,
     INDEX_INCOMPLETE,
     MAP_ALREADY_EXISTS,
     POOL,
@@ -149,6 +152,9 @@ class SubmitTreeHandler:
                 representation=REPRESENTATION,
                 queries=queries(tree),
                 k=POOL,
+                channels=list(CHANNELS),
+                depth=DEPTH,
+                fusion=FUSION,
                 rerank=True,
                 leave_out=leave_out(before),
             )

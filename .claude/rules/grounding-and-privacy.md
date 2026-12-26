@@ -15,7 +15,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - Topic gate: Groundly chooses a node's sources itself (reranked retrieval on title + summary); a node with none rejects the whole tree, and a tree has at most 150 nodes; it shows topicality only — never call a summary verified.
 - Question gate: structural checks first, then every cited handle must name a passage the index holds, then re-retrieval of the item's own text must return one of its cited passages. Never call an answer key verified. Rejections return machine-readable reasons.
 - Both gates accept only passages at the file's last scanned revision, from a file that scan found. A file on an unplugged source is accepted.
-- Each gate uses its own fixed retrieval profile; an experimental profile never changes it. From 5b2, a build preset is offered to students only after both gate benchmarks pass on it.
+- Each gate uses its own fixed search settings, named in its request; a retrieval profile never changes them. From 5b2, a build preset is offered to students only after both gate benchmarks pass on it.
 - An answer key or reference answer reaches the page only through a check of that question or a submitted attempt, and an agent only for written answers awaiting review. A review is the agent's judgment; never call it verified.
 - A page run starts only a first map: Core decides from the run's scope, never from a tool parameter.
 - A re-map never destroys questions silently: a tree that would delete a topic with questions, or give it subtopics, is refused.

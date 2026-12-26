@@ -1,39 +1,27 @@
-"""Search orchestration: run channels, fuse with RRF, optional cross-encoder rerank."""
+"""Search orchestration: run channels, fuse their rankings, optional cross-encoder rerank."""
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 
+from groundly_contracts.api import FusedPlace
 from groundly_contracts.rag import RagChunk, RagHit, RagHitExplain, RelativeFile
 from groundly_telemetry import traced
 
+from groundly_rag import profiles
 from groundly_rag.channels import EncodedQuery
 from groundly_rag.embedder import Embedder
+from groundly_rag.fusion import METHODS
+from groundly_rag.fusion.base import Ranking
 from groundly_rag.index_store import IndexStore
+from groundly_rag.profiles import Profile
 from groundly_rag.reranker import Reranker, validate_scores
 
-CHANNEL_K = 50  # candidates pulled per channel before fusion
-RRF_K = 60  # standard reciprocal-rank-fusion constant
-RERANK_POOL = 12  # minimum fused candidates passed to the cross-encoder
 # Queries scored per reranker call. The scoring lock is free between groups, so other searches
 # take their turn instead of waiting for a whole batch.
 RERANK_GROUP = 8
-
-
-def rrf(rankings: list[list[int]], k: int = RRF_K) -> list[tuple[int, float]]:
-    """Reciprocal rank fusion over best-first id lists. Pure function, no I/O.
-
-    Ties break by how many rankings contributed, then by id: otherwise a stable sort would
-    hand equal scores to whichever list was passed first."""
-    scores: dict[int, float] = {}
-    votes: dict[int, int] = {}
-    for ranking in rankings:
-        for rank, doc_id in enumerate(ranking):
-            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank + 1)
-            votes[doc_id] = votes.get(doc_id, 0) + 1
-    return sorted(scores.items(), key=lambda kv: (kv[1], votes[kv[0]], -kv[0]), reverse=True)
 
 
 def encode_query(embedder: Embedder, query: str) -> EncodedQuery:
@@ -79,18 +67,26 @@ def _leave_out(conn: sqlite3.Connection, files: Sequence[RelativeFile]) -> bool:
 
 
 def _candidates(
-    store: IndexStore, eq: EncodedQuery, pool: int, filtered: bool, span=traced
-) -> tuple[dict[str, list[int]], list[_Candidate]]:
-    """Every channel's ranking and the fused passages, read inside the caller's snapshot."""
-    rankings: dict[str, list[int]] = {}
-    for ch in store.channels:
+    store: IndexStore,
+    eq: EncodedQuery,
+    pool: int,
+    filtered: bool,
+    channels: Collection[str],
+    depth: int,
+    fusion: str,
+    span=traced,
+) -> tuple[dict[str, Ranking], list[_Candidate]]:
+    """The ranking of every channel in `channels`, in the index's order, and the fused passages,
+    read inside the caller's snapshot."""
+    rankings: dict[str, Ranking] = {}
+    for ch in [ch for ch in store.channels if ch.name in channels]:
         with span(f"channel {ch.name}") as ch_span:
-            ids = ch.search(store.conn, eq, CHANNEL_K, filtered)
+            ranking = ch.search(store.conn, eq, depth, filtered)
             if ch_span:
-                ch_span.set_attribute("groundly.count", len(ids))
-            rankings[ch.name] = ids
+                ch_span.set_attribute("groundly.count", len(ranking))
+            rankings[ch.name] = ranking
     with span("fuse") as fuse_span:
-        fused = rrf(list(rankings.values()))[:pool]
+        fused = METHODS[fusion](list(rankings.values()))[:pool]
         if fuse_span:
             fuse_span.set_attribute("groundly.count", len(fused))
     resolved = store.chunks([cid for cid, _ in fused])
@@ -153,23 +149,50 @@ def search(
     explain: bool = False,
     rerank: bool = True,
     encoded: EncodedQuery | None = None,
+    profile: Profile | None = None,
     leave_out: Sequence[RelativeFile] = (),
 ) -> list[RagHit]:
-    """Run every channel at depth CHANNEL_K, fuse with RRF, optionally rerank, return top k."""
+    """Search with a profile's channels, depth, fusion method and pool, the default profile's
+    without one; optionally rerank, return top k."""
     if k <= 0:
         return []
+    used = profile if profile is not None else profiles.find(None)
     eq = encoded if encoded is not None else encode_query(embedder, query)
-    pool = max(RERANK_POOL, k) if rerank else k
+    pool = used.rerank_pool(k, rerank) or k
     # Replacing a file can reuse chunk ids. All ranks and the passages they describe
     # must come from one WAL snapshot. Release it before running the cross-encoder.
     with store.conn:
         store.conn.execute("BEGIN")
-        rankings, candidates = _candidates(store, eq, pool, _leave_out(store.conn, leave_out))
+        rankings, candidates = _candidates(
+            store,
+            eq,
+            pool,
+            _leave_out(store.conn, leave_out),
+            used.channels,
+            used.depth,
+            used.fusion,
+        )
     if rerank:
         _rerank(reranker, [(query, candidates)])
 
     channel_ranks = (
-        {name: {cid: rank for rank, cid in enumerate(ids, 1)} for name, ids in rankings.items()}
+        {
+            name: {cid: place for place, (cid, _) in enumerate(ranking, 1)}
+            for name, ranking in rankings.items()
+        }
+        if explain
+        else {}
+    )
+    # Every other method over the same lists. A place counts in the method's whole list.
+    other_places = (
+        {
+            name: {
+                cid: FusedPlace(score=score, rank=rank)
+                for rank, (cid, score) in enumerate(method(list(rankings.values())), 1)
+            }
+            for name, method in METHODS.items()
+            if name != used.fusion
+        }
         if explain
         else {}
     )
@@ -181,6 +204,7 @@ def search(
                 channels={name: ranks.get(c.chunk_id) for name, ranks in channel_ranks.items()},
                 fused_score=c.fused_score,
                 fused_rank=c.fused_rank,
+                other_methods={name: places[c.chunk_id] for name, places in other_places.items()},
                 rerank_score=c.rerank_score,
             )
         hits.append(_hit(c, details))
@@ -202,22 +226,28 @@ def search_many(
     queries: list[str],
     k: int,
     *,
-    rerank: bool = True,
+    channels: Collection[str],
+    depth: int,
+    fusion: str,
+    rerank: bool,
     encoded: list[EncodedQuery] | None = None,
     leave_out: Sequence[RelativeFile] = (),
 ) -> list[list[RagHit]]:
-    """`search` for many queries: one encode, one snapshot for all of them, reranked in groups."""
+    """Search many queries with the caller's settings, keeping `k` fused passages of each: one
+    encode, one snapshot for all of them, reranked in groups."""
     if k <= 0:
         return [[] for _ in queries]
     eqs = encoded if encoded is not None else encode_queries(embedder, queries)
-    pool = max(RERANK_POOL, k) if rerank else k
     with store.conn:
         store.conn.execute("BEGIN")
         filtered = _leave_out(store.conn, leave_out)
         with traced("channels", count=len(queries)):
             # No span per query: a batch holds up to 150 of them.
             found = [
-                _candidates(store, eq, pool, filtered, lambda _: nullcontext())[1] for eq in eqs
+                _candidates(
+                    store, eq, k, filtered, channels, depth, fusion, lambda _: nullcontext()
+                )[1]
+                for eq in eqs
             ]
     if rerank:
         _rerank(reranker, list(zip(queries, found, strict=True)))

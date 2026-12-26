@@ -126,7 +126,7 @@ Use plain dataclasses for domain entities, SQLAlchemy imperative mapping for tra
 
 A subject can hold multiple representations of the same materials while sharing its topic tree, question bank, and progress. A provider declares its capabilities: `RepresentationBuilder`, `EvidenceSearcher`, `KnowledgeRecaller`, `CitationResolver`, `IncrementalUpdater`, and `RepresentationInspector`. Classic RAG implements the evidence and inspection path. Later MeMo would implement recall, exposed separately from `search`. From 5b2 only the active evidence representation supplies cited source passages, and plain indexing updates it. From 5b1 search leaves out files that aren't indexed at their last scanned revision and reports how many. MeMo's possible generated answers would carry independently retrieved support or an explicit indication that no supporting evidence was found. MeMo, AST indexing, shared extraction across providers, and sandbox execution are future work.
 
-Classic RAG owns extraction and OCR, chunking, embeddings, dense/sparse/BM25 channels, fusion, and reranking. Typed strategies are explicitly registered and composed from named declarative profiles. Initialization is lazy. A **representation** identifies the built index and its compatibility choices. A **retrieval profile** configures how that index is queried. Changes to fusion, candidate counts, filters, top-k, or reranking can reuse a compatible index. Changing OCR, chunking, or embedding identity requires reprocessing. Preserve the pinned BGE-M3 revision and embedding interchange tolerance across MLX and non-Apple backends. Phase 1 proves the dense path. Later phases add the other channels and RRF. The agreed OCR set is Docling + RapidOCR by default, Granite-Docling as the second bundled adapter, and MinerU2.5 in the research extra. The [Phase 5 overview](../superpowers/specs/2026-12-14-v2-phase-5-extension-proofs-design.md) separates extraction reuse, representation selection, fusion, OCR adapters and experimental semantic chunking into six PRs.
+Classic RAG owns extraction and OCR, chunking, embeddings, dense/sparse/BM25 channels, fusion, and reranking. Typed strategies are explicitly registered and composed from named, built-in choices. Initialization is lazy. A **representation** identifies the built index and its compatibility choices. A **retrieval profile** configures how that index is queried. A profile's channels, depth, fusion method and rerank pool can change on a compatible index, and so can the result count and reranking, which are options of each search. Changing OCR, chunking, or embedding identity requires reprocessing. Preserve the pinned BGE-M3 revision and embedding interchange tolerance across MLX and non-Apple backends. Phase 1 proves the dense path. Later phases add the other channels and RRF. The agreed OCR set is Docling + RapidOCR by default, Granite-Docling as the second bundled adapter, and MinerU2.5 in the research extra. The [Phase 5 overview](../superpowers/specs/2026-12-14-v2-phase-5-extension-proofs-design.md) separates extraction reuse, representation selection, fusion, OCR adapters and experimental semantic chunking into six PRs.
 
 ```mermaid
 flowchart LR
@@ -137,7 +137,7 @@ flowchart LR
     Channels --> Fusion["Fusion"] --> Rerank["Optional reranking"] --> Hits["Cited evidence"]
 ```
 
-Verification has its own fixed retrieval profile. For questions, Core checks structure, re-retrieves the item's text, and requires one of the proposed cited passages to return. For topics, Core selects sources from each node's title and summary and rejects the whole tree if a node lacks support. A citation makes the source passage inspectable. The gate's claim is limited to evidence support or topicality. Answer correctness and the truth of generated summaries are outside that claim.
+Each gate names its own fixed search settings. For questions, Core checks structure, re-retrieves the item's text, and requires one of the proposed cited passages to return. For topics, Core selects sources from each node's title and summary and rejects the whole tree if a node lacks support. A citation makes the source passage inspectable. The gate's claim is limited to evidence support or topicality. Answer correctness and the truth of generated summaries are outside that claim.
 
 ```mermaid
 flowchart LR
@@ -145,7 +145,7 @@ flowchart LR
     Evidence --> Search["Cited search"] --> Agent["External agent"]
     Recall["Future MeMo recall"] -.->|Generation input| Agent
     Agent -->|Proposed question and citations| Gate["Core question gate"]
-    Evidence -->|Fixed verification profile| Gate
+    Evidence -->|Fixed gate settings| Gate
     Gate -->|Pass| Saved["Question and evidence snapshot"]
     Gate -->|Fail| Rejected["Machine-readable reason"]
 ```

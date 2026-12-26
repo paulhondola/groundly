@@ -256,7 +256,13 @@ async def test_the_search_is_one_unranked_request_of_twenty(demo):
     await demo.submit(topic, _q("one"), _q("  "), _q("two", H2))
     (search,) = demo.rag.searches
     assert (search.subject, search.representation) == ("os", "default")
-    assert (search.k, search.rerank) == (20, False)
+    assert (search.channels, search.depth, search.fusion, search.k, search.rerank) == (
+        ["dense", "sparse", "bm25"],
+        50,
+        "rrf",
+        20,
+        False,
+    )
     assert search.queries == ["one\nyes", "two\nyes"]
 
 

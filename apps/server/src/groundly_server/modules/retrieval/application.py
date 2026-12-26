@@ -57,6 +57,7 @@ class Search(Query[SearchResult]):
     k: int = 8
     explain: bool = False
     rerank: bool = True
+    profile: str | None = None
 
 
 class SearchHandler:
@@ -76,6 +77,7 @@ class SearchHandler:
                 k=q.k,
                 explain=q.explain,
                 rerank=q.rerank,
+                profile=q.profile,
                 leave_out=[
                     RelativeFile(source=m.source, relative_path=m.relative_path)
                     for m in before
@@ -106,6 +108,7 @@ class SearchHandler:
                         channels=h.explain.channels,
                         fused_score=h.explain.fused_score,
                         fused_rank=h.explain.fused_rank,
+                        other_methods=h.explain.other_methods,
                         rerank_score=h.explain.rerank_score,
                     )
                 )
@@ -130,6 +133,7 @@ class SearchHandler:
             explain=explain,
             waiting=left_out.waiting,
             failed=left_out.failed,
+            settings=response.settings,
         )
 
 

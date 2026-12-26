@@ -25,7 +25,12 @@ from groundly_rag.embedder import HashEmbedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.infra.rag import SEARCH_TIMEOUT, HttpRag
-from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.infra.workers import (
+    IndexNotBuilt,
+    RagFailed,
+    RagUnavailable,
+    UnknownProfile,
+)
 from groundly_server.modules.subjects import SubjectBeingIndexed
 
 from tests.worker import FixedWorker
@@ -35,9 +40,42 @@ def _rag(client: httpx.AsyncClient) -> HttpRag:
     return HttpRag(FixedWorker(client))
 
 
+_SETTINGS = {
+    "profile": "rrf",
+    "channels": ["dense", "sparse", "bm25"],
+    "depth": 50,
+    "fusion": "rrf",
+    "rerank_pool": 12,
+}
+
+
+def _answering(status: int, body: dict) -> HttpRag:
+    """A service that gives every request this reply."""
+
+    def handler(request):
+        return httpx.Response(status, json=body)
+
+    return _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+
+
+def _batch(queries, k, leave_out=()) -> RagBatchSearchRequest:
+    """A batch search, with the settings every batch request has to name."""
+    return RagBatchSearchRequest(
+        subject="s",
+        queries=queries,
+        k=k,
+        channels=["dense", "sparse", "bm25"],
+        depth=50,
+        fusion="rrf",
+        rerank=True,
+        leave_out=list(leave_out),
+    )
+
+
 async def test_a_reply_that_breaks_the_contract_is_refused():
     def handler(request):
-        return httpx.Response(200, json={"hits": [{"relative_path": "a", "page": "x"}]})
+        hit = {"relative_path": "a", "page": "x"}
+        return httpx.Response(200, json={"hits": [hit], "settings": _SETTINGS})
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     with pytest.raises(RagFailed, match="validation"):
@@ -50,12 +88,13 @@ async def test_the_files_to_leave_out_reach_the_service():
     def handler(request):
         received.append(json.loads(request.content)["leave_out"])
         batch = request.url.path == "/search/batch"
-        return httpx.Response(200, json={"results": [[]]} if batch else {"hits": []})
+        single = {"hits": [], "settings": _SETTINGS}
+        return httpx.Response(200, json={"results": [[]]} if batch else single)
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     files = [RelativeFile(source="src", relative_path="a.md")]
     await rag.search(RagSearchRequest(subject="s", query="q", leave_out=files))
-    await rag.search_batch(RagBatchSearchRequest(subject="s", queries=["q"], k=1, leave_out=files))
+    await rag.search_batch(_batch(["q"], 1, files))
     assert received == [[{"source": "src", "relative_path": "a.md"}]] * 2
 
 
@@ -391,17 +430,20 @@ async def test_core_refuses_inconsistent_page_replies(page, chunks):
             )
 
 
+def _explain(place: int) -> dict:
+    """An explanation without a rerank score, its dense place as given."""
+    channels = {"dense": place}
+    return {"channels": channels, "other_methods": {}, "fused_score": 0.1, "fused_rank": 1}
+
+
 @pytest.mark.parametrize(
     ("change", "error"),
     [
         ({"sha256": "b" * 64}, "mixed revisions"),
         ({"score": 0.8}, "inconsistent search score"),
         ({"explain": None}, "omitted explain"),
-        ({"explain": {"channels": {"dense": 1}, "fused_score": 0.1, "fused_rank": 1}}, "reranking"),
-        (
-            {"explain": {"channels": {"dense": 0}, "fused_score": 0.1, "fused_rank": 1}},
-            "validation",
-        ),
+        ({"explain": _explain(1)}, "reranking"),
+        ({"explain": _explain(0)}, "validation"),
     ],
 )
 async def test_search_rejects_bad_evidence_without_echoing_text(change, error):
@@ -418,12 +460,13 @@ async def test_search_rejects_bad_evidence_without_echoing_text(change, error):
             "channels": {"dense": 1},
             "fused_score": 0.1,
             "fused_rank": 1,
+            "other_methods": {},
             "rerank_score": 0.9,
         },
     }
 
     def handler(request):
-        return httpx.Response(200, json={"hits": [hit, hit | change]})
+        return httpx.Response(200, json={"hits": [hit, hit | change], "settings": _SETTINGS})
 
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(handler), base_url="http://rag"
@@ -505,7 +548,7 @@ async def test_http_rag_labels_each_use_and_holds_index_until_stream_ends():
         if request.url.path == "/index/op-00001/cancel":
             return httpx.Response(200, json={"found": True})
         if request.url.path == "/search":
-            return httpx.Response(200, json={"hits": []})
+            return httpx.Response(200, json={"hits": [], "settings": _SETTINGS})
         if request.url.path == "/page":
             return httpx.Response(200, json={"chunks": []})
         if request.url.path == "/subjects/demo/drop":
@@ -703,7 +746,7 @@ async def test_batch_search_rejects_bad_evidence_without_echoing_text(results, e
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     with pytest.raises(RagFailed, match=error) as exc:
-        await rag.search_batch(RagBatchSearchRequest(subject="s", queries=["q", "r"], k=1))
+        await rag.search_batch(_batch(["q", "r"], 1))
     assert "private course passage" not in str(exc.value)
 
 
@@ -713,7 +756,7 @@ async def test_batch_search_of_an_unindexed_subject_is_named():
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     with pytest.raises(IndexNotBuilt, match="no usable index yet"):
-        await rag.search_batch(RagBatchSearchRequest(subject="s", queries=["q"], k=1))
+        await rag.search_batch(_batch(["q"], 1))
 
 
 async def test_batch_search_round_trips_against_the_rag_app(tmp_path, cached_models):
@@ -741,7 +784,7 @@ async def test_batch_search_round_trips_against_the_rag_app(tmp_path, cached_mod
     )
     [event async for event in rag.index(request)]
     queries = ["circular wait", "deadlock"]
-    batch = await rag.search_batch(RagBatchSearchRequest(subject="s", queries=queries, k=3))
+    batch = await rag.search_batch(_batch(queries, 3))
     single = [await rag.search(RagSearchRequest(subject="s", query=q, k=3)) for q in queries]
     assert batch.results == [r.hits for r in single] and batch.results[0]
 
@@ -964,3 +1007,34 @@ async def test_a_transfer_reply_that_does_not_answer_its_request_is_refused(call
     rag, _ = _replying(200, body)
     with pytest.raises(RagFailed, match="the RAG service"):
         await getattr(rag, call)(request_)
+
+
+async def test_a_refused_profile_is_told_apart_from_a_failed_service():
+    said = "unknown profile \u2014 use one of: rrf"
+    named = RagSearchRequest(subject="s", query="q", profile="nope")
+    with pytest.raises(UnknownProfile) as refused:
+        await _answering(422, {"detail": said}).search(named)
+    assert str(refused.value) == said
+
+    unnamed = RagSearchRequest(subject="s", query="q")
+    with pytest.raises(RagFailed, match="unknown profile"):
+        await _answering(422, {"detail": said}).search(unnamed)
+    with pytest.raises(RagFailed, match="unknown profile"):
+        await _answering(422, {"detail": said}).search_batch(_batch(["q"], 1))
+    # A list is how a request the service could not read is answered.
+    with pytest.raises(RagFailed, match="HTTP 422"):
+        await _answering(422, {"detail": [{"msg": "extra"}]}).search(named)
+
+
+async def test_a_reply_under_another_profile_is_refused():
+    rag = _answering(200, {"hits": [], "settings": _SETTINGS})
+    with pytest.raises(RagFailed, match="the RAG service used another profile than requested"):
+        await rag.search(RagSearchRequest(subject="s", query="q", profile="other"))
+    named = await rag.search(RagSearchRequest(subject="s", query="q", profile="rrf"))
+    unnamed = await rag.search(RagSearchRequest(subject="s", query="q"))
+    assert named.settings.profile == unnamed.settings.profile == "rrf"
+
+
+async def test_a_reply_without_its_settings_is_refused():
+    with pytest.raises(RagFailed, match="validation"):
+        await _answering(200, {"hits": []}).search(RagSearchRequest(subject="s", query="q"))

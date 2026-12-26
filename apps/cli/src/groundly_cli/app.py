@@ -323,15 +323,23 @@ def retry_job(
     _follow(client, job.id, verbose)
 
 
-def _format_explain(explain: HitExplain) -> str:
+def _format_explain(explain: HitExplain, fusion: str) -> list[str]:
+    """A hit's ranking: the used method's line, then the other methods' if there are any."""
     parts = [
         f"{name} #{rank}" if rank is not None else f"{name} \u2014"
         for name, rank in explain.channels.items()
     ]
-    parts.append(f"rrf {explain.fused_score:.4f} (#{explain.fused_rank})")
+    parts.append(f"{fusion} {explain.fused_score:.4f} (#{explain.fused_rank})")
     if explain.rerank_score is not None:
         parts.append(f"rerank {explain.rerank_score:.2f}")
-    return "   " + "   ".join(parts)
+    lines = ["   " + "   ".join(parts)]
+    if explain.other_methods:
+        others = (
+            f"{name} {place.score:.4f} (#{place.rank})"
+            for name, place in explain.other_methods.items()
+        )
+        lines.append("   other methods: " + "   ".join(others))
+    return lines
 
 
 def _left_out(waiting: int, failed: int) -> str | None:
@@ -354,12 +362,18 @@ def search(
         bool, typer.Option("--explain", help="Show per-channel ranks and fused score")
     ] = False,
     no_rerank: Annotated[
-        bool, typer.Option("--no-rerank", help="Return RRF order without cross-encoder reranking")
+        bool,
+        typer.Option("--no-rerank", help="Return the fused order without cross-encoder reranking"),
     ] = False,
+    profile: Annotated[
+        str | None, typer.Option("--profile", help="Search with this retrieval profile")
+    ] = None,
 ) -> None:
     """Search SUBJECT's materials."""
     try:
-        result = Client().search(subject, query, k, explain=explain, rerank=not no_rerank)
+        result = Client().search(
+            subject, query, k, explain=explain, rerank=not no_rerank, profile=profile
+        )
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     explains = result.explain or []
@@ -367,7 +381,8 @@ def search(
         mark = "" if hit.available else "  [unavailable]"
         _echo(f"{n}. {hit.uri}  ({hit.score:.3f}){mark}")
         if explain and n - 1 < len(explains):
-            _echo(_format_explain(explains[n - 1]))
+            for line in _format_explain(explains[n - 1], result.settings.fusion):
+                _echo(line)
         if hit.heading_path:
             _echo(f"   {hit.heading_path}")
         _echo(f"   {hit.text[:300]}")
