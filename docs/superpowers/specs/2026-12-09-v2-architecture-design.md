@@ -224,6 +224,7 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 
 | Phase | Feature | Delivered behavior |
 | --- | --- | --- |
+| [safe-files](2026-12-25-v2-phase-safe-files-design.md) | Lose nothing when a drive goes or Groundly stops | A course folder's drive that goes and stays out during a scan or a copy costs no record and no earlier copy, a copy without files is refused, export leaves alone a file that appeared meanwhile, `groundly stop` returns once Core has ended, and a removal survives a stop. |
 | [9a](2026-12-21-v2-phase-9a-bundles-design.md) | Share subjects as bundles and keep managed copies | Added export and import of bundles of data files in parts, import as a job, and indexing of managed copies with `--copy`. No page change. |
 
 ### Order of the remaining work

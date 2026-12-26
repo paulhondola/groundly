@@ -265,15 +265,15 @@ Run with `/deliver`.
 **Files:**
 - Modify: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (section 7), `docs/v2/architecture-map.md`, `docs/v2/parity.md`
 
-- [ ] **Step 1: Section 7.** In "Merged from Phase 9", add above the row `9a`: `| [safe-files](2026-12-25-v2-phase-safe-files-design.md) | Lose nothing when a drive goes or Groundly stops | A course folder's drive that goes and stays out during a scan or a copy costs no record and no earlier copy, a copy without files is refused, export leaves alone a file that appeared meanwhile, `groundly stop` returns once Core has ended, and a removal survives a stop. |`. Above, because `activity` adds its row below `9a`, and two rows at the same place would conflict. The table of remaining work never named this phase, so it stays.
-- [ ] **Step 2: The architecture map.** In the last table, below `9a`: `| [safe-files](../superpowers/specs/2026-12-25-v2-phase-safe-files-design.md) | Delivered: a run compares each folder's drive before and after reading it; Core holds its port until its process is gone and ends hard, so whatever it writes survives a cut; `groundly remove` goes through `transfers/`. |`.
-- [ ] **Step 3: Parity.** Add to the decision and the tests of four rows, and keep what is there:
+- [x] **Step 1: Section 7.** In "Merged from Phase 9", add above the row `9a`: `| [safe-files](2026-12-25-v2-phase-safe-files-design.md) | Lose nothing when a drive goes or Groundly stops | A course folder's drive that goes and stays out during a scan or a copy costs no record and no earlier copy, a copy without files is refused, export leaves alone a file that appeared meanwhile, `groundly stop` returns once Core has ended, and a removal survives a stop. |`. Above, because `activity` adds its row below `9a`, and two rows at the same place would conflict. The table of remaining work never named this phase, so it stays.
+- [x] **Step 2: The architecture map.** In the last table, below `9a`: `| [safe-files](../superpowers/specs/2026-12-25-v2-phase-safe-files-design.md) | Delivered: a run compares each folder's drive before and after reading it; Core holds its port until its process is gone and ends hard, so whatever it writes survives a cut; `groundly remove` goes through `transfers/`. |`.
+- [x] **Step 3: Parity.** Add to the decision and the tests of four rows, and keep what is there:
   - `groundly index`: "`safe-files` spec: a course folder's drive that goes and stays out during a run costs no record, and `--copy` refuses a folder without a file", with `tests/server/test_drives.py::test_a_course_folder_unplugged_during_a_run_loses_nothing` and `tests/integration/test_jobs_http.py::test_a_copy_of_a_folder_without_a_file_is_refused_and_writes_nothing`.
   - `groundly start`: "`safe-files` spec: `stop` returns once Core has ended", with `tests/integration/test_core_process.py::test_stopping_core_leaves_no_service` and `tests/integration/test_core_process.py::test_a_start_during_a_stop_is_refused_and_two_starts_give_one_core`.
   - `groundly remove`: "`safe-files` spec: a stop during a removal leaves nothing half removed", with `tests/server/test_subject_registry.py::test_a_removal_that_is_cut_off_is_finished_by_the_next_start`.
   - `groundly export`: "`safe-files` spec: a file that appears meanwhile is left alone", with `tests/client/test_client.py::test_an_export_leaves_alone_what_appeared_meanwhile`.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/architecture/test_parity_matrix.py -q`. All pass, and every link you added opens a file that exists.
-- [ ] **Step 5: Commit** as `docs: settle safe-files in the roadmap and the parity matrix`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/architecture/test_parity_matrix.py -q`. All pass, and every link you added opens a file that exists.
+- [x] **Step 5: Commit** as `docs: settle safe-files in the roadmap and the parity matrix`.
 
 ### Task 8: Check it for real
 
