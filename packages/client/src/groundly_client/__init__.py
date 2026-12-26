@@ -132,12 +132,15 @@ class Client:
         *,
         explain: bool = False,
         rerank: bool = True,
+        profile: str | None = None,
     ) -> SearchResult:
         params: dict[str, object] = {"q": query, "k": k}
         if explain:
             params["explain"] = "true"
         if not rerank:
             params["rerank"] = "false"
+        if profile is not None:
+            params["profile"] = profile
         return self._call(
             SearchResult,
             "GET",

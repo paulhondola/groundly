@@ -19,6 +19,7 @@ from groundly_client import Client
 from groundly_contracts.runtime import read_start
 
 from bench.retrieval.run import (
+    DEFAULT_QUERIES,
     RESULTS_DIR,
     _groundly_executable,
     _hardware_info,
@@ -67,6 +68,25 @@ def _separate(client: Client, subject: str, tree: list[dict]) -> dict[tuple[str,
     return decided
 
 
+def _decision(result: dict) -> dict[str, Any]:
+    """What the gate decided about a map, without a score or a time: two runs compare it."""
+    return {
+        "accepted": result["accepted"],
+        "rejections": sorted([r["path"], r["reason"]] for r in result["rejections"]),
+    }
+
+
+def _searches(client: Client) -> dict[str, list[list[str]]]:
+    """The handles each APD query returns, reranked and in fused order."""
+    queries = [item["query"] for item in json.loads(DEFAULT_QUERIES.read_text())]
+    return {
+        name: [
+            [h.handle for h in client.search("apd", q, k=8, rerank=rerank).hits] for q in queries
+        ]
+        for name, rerank in (("reranked", True), ("fused", False))
+    }
+
+
 def _prepare_models(home: Path) -> None:
     if MODEL_CACHE.is_dir():
         shutil.copytree(MODEL_CACHE, home / "models", dirs_exist_ok=True)
@@ -105,10 +125,12 @@ def _measure(groundly_bin: str, maps: dict[str, list[dict]], out: dict[str, Any]
                 )
                 if indexed.returncode != 0:
                     raise SystemExit(f"groundly index {name} failed")
+            decisions = out["decisions"] = {}
             for name in COURSES:
                 tree = maps[name]
                 cold, cold_s = asyncio.run(_submit(info.url, name, tree))
                 warm, warm_s = asyncio.run(_submit(info.url, name, tree))
+                decisions[name] = {"cold": _decision(cold), "warm": _decision(warm)}
                 rejected = {tuple(r["path"]) for r in warm["rejections"]}
                 separate = _separate(client, name, tree) if name == "apd" else {}
                 disagree = [
@@ -129,8 +151,10 @@ def _measure(groundly_bin: str, maps: dict[str, list[dict]], out: dict[str, Any]
                     "disagreements": disagree,
                 }
                 print(name, {k: v for k, v in out[name].items() if k != "rejections"}, flush=True)
+            decisions["searches"] = _searches(client)
             for name, other in (("apd", "passc"), ("passc", "apd")):
                 foreign, _ = asyncio.run(_submit(info.url, other, maps[name]))
+                decisions[f"{name}_in_{other}"] = _decision(foreign)
                 out[f"{name}_in_{other}"] = {
                     "topics": _total(maps[name]),
                     "accepted": foreign["accepted"],

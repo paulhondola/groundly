@@ -1014,6 +1014,16 @@ export interface components {
        */
       status: "indexed" | "failed" | "skipped" | "unchanged" | "missing" | "returned";
     };
+    /**
+     * FusedPlace
+     * @description A passage's total and 1-based place in one fusion method's whole list.
+     */
+    FusedPlace: {
+      /** Rank */
+      rank: number;
+      /** Score */
+      score: number;
+    };
     /** GateWrites */
     GateWrites: {
       /**
@@ -1044,7 +1054,8 @@ export interface components {
     };
     /**
      * HitExplain
-     * @description Per-hit ranking breakdown: 1-based channel ranks, RRF score and rank, and rerank score.
+     * @description Per-hit ranking breakdown: 1-based channel ranks, the fused score and rank, what every
+     *     other fusion method gives the passage, and the rerank score.
      */
     HitExplain: {
       /** Channels */
@@ -1055,6 +1066,10 @@ export interface components {
       fused_rank: number;
       /** Fused Score */
       fused_score: number;
+      /** Other Methods */
+      other_methods: {
+        [key: string]: components["schemas"]["FusedPlace"];
+      };
       /** Rerank Score */
       rerank_score?: number | null;
     };
@@ -1487,6 +1502,7 @@ export interface components {
       hits: components["schemas"]["SearchHit"][];
       /** Query */
       query: string;
+      settings: components["schemas"]["SearchSettings"];
       /** Subject */
       subject: string;
       /**
@@ -1494,6 +1510,25 @@ export interface components {
        * @description Files whose text is not in this result yet.
        */
       waiting: number;
+    };
+    /**
+     * SearchSettings
+     * @description What a single search used.
+     */
+    SearchSettings: {
+      /** Channels */
+      channels: string[];
+      /** Depth */
+      depth: number;
+      /** Fusion */
+      fusion: string;
+      /** Profile */
+      profile: string;
+      /**
+       * Rerank Pool
+       * @description How many fused passages go to the reranker, fewer when the search finds fewer; null without reranking.
+       */
+      rerank_pool: number | null;
     };
     /** ServiceStatus */
     ServiceStatus: {
@@ -2737,6 +2772,7 @@ export interface operations {
         k?: number;
         explain?: boolean;
         rerank?: boolean;
+        profile?: string | null;
       };
       header?: never;
       path: {

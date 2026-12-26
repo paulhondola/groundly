@@ -184,7 +184,13 @@ async def test_one_call_carries_every_query_in_tree_order(demo):
     (request,) = demo.search.requests
     assert request.queries == ["A\nabout A", "A1\nabout A1", "A2\nabout A2", "B\nabout B"]
     assert (request.subject, request.representation) == ("os", "default")
-    assert (request.k, request.rerank) == (12, True)
+    assert (request.channels, request.depth, request.fusion, request.k, request.rerank) == (
+        ["dense", "sparse", "bm25"],
+        50,
+        "rrf",
+        12,
+        True,
+    )
 
 
 async def test_a_weak_match_rejects_the_map_and_names_the_nearest_passage(demo):
