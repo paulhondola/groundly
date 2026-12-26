@@ -39,6 +39,7 @@ ATTRIBUTES: frozenset[str] = frozenset(
                 "run_id",
                 "sandbox_id",
                 "exit_code",
+                "client",
             )
         ),
     }

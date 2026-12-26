@@ -3,6 +3,8 @@ templates and status codes only: never course text, query text, paths or excepti
 
 import logging
 import sys
+import threading
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,6 +14,7 @@ from opentelemetry import context, propagate, trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
 from groundly_telemetry.sqlite import ATTRIBUTES, SQLiteSpanExporter, prune_spans
 
@@ -20,6 +23,7 @@ __all__ = [
     "FASTAPI_TELEMETRY_OFF",
     "SQLiteSpanExporter",
     "TracingMiddleware",
+    "flush_tracing",
     "inject_headers",
     "prune_spans",
     "setup_logging",
@@ -66,12 +70,16 @@ class _Swappable(SpanProcessor):
 
 _processor = _Swappable()
 _provider: TracerProvider | None = None
+_flush_lock = threading.Lock()
+_flusher: threading.Thread | None = None
 
 
 def setup_tracing(service: str, db_path: Path) -> TracerProvider:
     global _provider
     if _provider is None:
-        _provider = TracerProvider(resource=Resource({"service.name": service}))
+        # Given here, the sampler overrides both OTEL_TRACES_SAMPLER and a caller's
+        # "not sampled" traceparent: every span is recorded.
+        _provider = TracerProvider(sampler=ALWAYS_ON, resource=Resource({"service.name": service}))
         _provider.add_span_processor(_processor)
         trace.set_tracer_provider(_provider)
     shutdown_tracing()
@@ -84,6 +92,34 @@ def shutdown_tracing() -> None:
     if inner:
         inner.force_flush()
         inner.shutdown()
+
+
+def flush_tracing(seconds: float = 1.0) -> None:
+    """Write the spans this process still holds, waiting at most `seconds`. It blocks, so async
+    code calls it through `asyncio.to_thread`."""
+    global _flusher
+    inner = _processor.inner
+    if inner is None:
+        return
+    deadline = time.monotonic() + seconds
+    # The SDK's force_flush ignores its timeout and exports on the calling thread, so it runs on
+    # a thread of its own, one at a time. A flush already running may have read the queue before
+    # this caller's span was in it: wait for it, then flush again. One that another caller
+    # started meanwhile is new enough.
+    with _flush_lock:
+        running = _flusher
+    if running:
+        running.join(max(0, deadline - time.monotonic()))
+    with _flush_lock:
+        if _flusher is None or not _flusher.is_alive():
+            thread = threading.Thread(target=inner.force_flush, name="groundly-flush", daemon=True)
+            try:
+                thread.start()
+            except RuntimeError:  # no thread to be had: the background write still happens
+                return
+            _flusher = thread
+        current = _flusher
+    current.join(max(0, deadline - time.monotonic()))
 
 
 def inject_headers(headers: dict[str, str]) -> dict[str, str]:
