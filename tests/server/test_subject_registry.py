@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -163,6 +164,31 @@ def test_remove_never_follows_a_symlinked_subject_folder(tmp_path):
     reg.remove("os")
     assert (outside / "keep.txt").exists() and not (tmp_path / "subjects" / "os").exists()
     reg.remove("os")  # already missing is fine
+
+
+def test_remove_deletes_in_place_when_subjects_is_on_another_disk(tmp_path, monkeypatch):
+    home, course = tmp_path / "home", tmp_path / "course"
+    _write(course / "a.md", "a")
+    registry = FileRegistry(home)
+    before = _tree(course)
+
+    def refuse(code):
+        def rename(*_args):
+            raise OSError(code, os.strerror(code))
+
+        monkeypatch.setattr(files.os, "rename", rename)
+
+    link_source(registry, "os", course, None)
+    refuse(errno.EXDEV)
+    registry.remove("os")
+    assert not (home / "subjects/os").exists() and _tree(course) == before
+    assert list((home / "transfers").iterdir()) == []
+
+    link_source(registry, "db", course, None)
+    refuse(errno.EACCES)
+    with pytest.raises(PermissionError):
+        registry.remove("db")
+    assert registry.manifest("db") and registry.sources("db") and _tree(course) == before
 
 
 def test_remove_reports_a_failed_delete(tmp_path):

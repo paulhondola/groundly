@@ -1,5 +1,6 @@
 """Subject registry on plain files: manifest.json and sources.toml per subject folder."""
 
+import errno
 import json
 import logging
 import os
@@ -305,8 +306,15 @@ class FileRegistry:
             # One rename takes the whole course out of every list and frees its name. A delete
             # cut off after it leaves only what recover() deletes.
             removed = self.transfer("removed")
-            os.rename(folder, removed / folder.name)
-            shutil.rmtree(removed)
+            try:
+                os.rename(folder, removed / folder.name)
+            except OSError as error:
+                if error.errno != errno.EXDEV:
+                    raise
+                removed.rmdir()
+                shutil.rmtree(folder)  # subjects/ is on another disk: no rename can cross it
+            else:
+                shutil.rmtree(removed)
 
     def _clear_set_aside(self, subject: str) -> None:
         """Delete what a finished replace of this subject set aside. An unfinished one's subject

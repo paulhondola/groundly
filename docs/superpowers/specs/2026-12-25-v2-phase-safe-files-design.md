@@ -106,7 +106,7 @@ A file with a new size or time is read as well. If that fails and its folder did
 
 **The rule for all later work:** a stop can cut Core off at any point, as a crash can. Whatever Core writes must survive that, and the next start, or the same command again, finishes or undoes it.
 
-**Removing a course.** `groundly remove` first moves the course's folder into `transfers/`, in one rename, and deletes it there. Today a stop during a long deletion leaves a folder that is in no list and blocks its name. A deletion that fails is reported as today, but the course is already gone and the next start deletes the rest. Linked folders are never touched.
+**Removing a course.** `groundly remove` first moves the course's folder into `transfers/`, in one rename, and deletes it there. Today a stop during a long deletion leaves a folder that is in no list and blocks its name. A deletion that fails is reported as today, but the course is already gone and the next start deletes the rest. When `subjects/` is on another disk than the rest of the home, the course is deleted in place instead, and a stop during that can leave it half removed, as before. Linked folders are never touched.
 
 ## What the student reads
 
