@@ -25,6 +25,8 @@ SEARCH = {"call": "search", "arguments": {"subject": "demo", "query": "circular 
 STREAM = "**/api/events"
 # The first index of a process loads the chunker, which takes a while.
 INDEXED = 60_000
+# A run starts an agent and its relay, each a process of its own.
+RAN = 60_000
 
 
 @pytest.fixture
@@ -309,7 +311,7 @@ async def test_a_working_run_shows_its_step_and_can_be_stopped(tmp_path, cached_
         working = row(page, "demo", "running")
         await expect(working).to_contain_text("Topic map")
         await working.get_by_role("button", name="demo").click()
-        await expect(working).to_contain_text("Searching the course")
+        await expect(working).to_contain_text("Searching the course", timeout=RAN)
         await expect(working).not_to_contain_text("No files yet.")
         await expect(working).not_to_contain_text("Stored")
         await working.get_by_role("button", name="Stop").click()
