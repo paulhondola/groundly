@@ -10,7 +10,7 @@ A student studies from a USB stick, pulls it out at the wrong moment, exports a 
 | --- | --- |
 | When a course folder's drive goes during a run, nothing is marked as deleted | A linked folder that is already empty when a run starts: 5b1's behaviour stays |
 | A file that can't be looked at keeps what Groundly knows of it | Earlier copies not scanned when a later folder of a merged job fails: `bundle-fixes` |
-| `--copy` never puts an empty or partial copy in place because a drive went | Removing one source from a course |
+| `--copy` never puts an empty or partial copy in place because a drive went, apart from the first of the [risks accepted](#risks-accepted) | Removing one source from a course |
 | Export leaves a file alone that appeared while it worked | Faster exports, and progress: `bundle-fixes` |
 | `groundly stop` returns when Groundly has ended | Stopping agent runs better: `sandbox-leftovers` |
 | A stop during `groundly remove` leaves nothing half removed | |
@@ -124,7 +124,7 @@ A file with a new size or time is read as well. If that fails and its folder did
 
 ### Must
 
-A drive that is back before the next look at its folder is an exception to 1, 5 and 8: see the first of the [risks accepted](#risks-accepted).
+The first of the [risks accepted](#risks-accepted), in both its cases, is an exception to 1, 4 and 8.
 
 **Drives and files**
 
