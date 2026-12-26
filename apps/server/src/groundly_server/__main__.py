@@ -65,7 +65,8 @@ def _on_signal(_signum, _frame) -> None:
 
 async def _until_over(server: uvicorn.Server, sock: socket.socket) -> int:
     """Serve until the server is over; its exit code. uvicorn ends a failed start with
-    SystemExit, which leaving a task as it is would leave the loop with the services running."""
+    SystemExit. Escaping a task, that stops the loop at once, before the services are shut
+    down."""
     try:
         await server.serve(sockets=[sock.dup()])  # uvicorn closes what it gets
     except SystemExit as exc:
@@ -137,9 +138,11 @@ def main() -> None:
         # nothing may stand between here and the end.
         try:
             shutdown_tracing()
-            remove_start()
         finally:
-            os._exit(code)
+            try:
+                remove_start()
+            finally:
+                os._exit(code)
 
 
 if __name__ == "__main__":
