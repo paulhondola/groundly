@@ -198,6 +198,7 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | --- | --- | --- |
 | [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Reuse verified extraction across chunkers | Stage verified input bytes. Cache structured pages per subject. Inspect and clear the cache with `groundly cache`. Structural chunking passed its quality and cost gate and is the default. Fixed-size windows run through tests and benchmarks. |
 | [5b1](2026-12-22-v2-phase-5b1-current-files-design.md) | Search only current files | Left changed, deleted and ignored files out of search, page reads and headings, counted waiting and failed files for the student and the agent, and read `.groundly/ignore`. |
+| [`search-fusion`](2026-12-25-v2-search-fusion-design.md) | Choose how search combines its rankings | Made fusion exchangeable with RRF as the default, added `score-sum` and retrieval profiles for a single search, gave `--explain` every method's place and total, and had both gates name their own search settings. |
 
 ### Merged from Phase 6
 
@@ -233,7 +234,6 @@ Phase numbers name what has merged. Unbuilt work has card names instead: a card 
 | Old phase | Cards, in order | Planned behavior |
 | --- | --- | --- |
 | [5b2](2026-12-22-v2-phase-5b2-several-indexes-design.md) | [`index-presets`](https://github.com/paulhondola/groundly/issues/106), [`citations-by-text`](https://github.com/paulhondola/groundly/issues/107), [`index-switch`](https://github.com/paulhondola/groundly/issues/108) | Build from named presets that choose the chunker, switch the active index, and match saved citations by text. |
-| 5c | [`search-fusion`](https://github.com/paulhondola/groundly/issues/109) | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. Add retrieval profiles, with both gates fixing their own channels, fusion and depth. |
 | 5d | [`granite-engine`](https://github.com/paulhondola/groundly/issues/110), [`mineru-engine`](https://github.com/paulhondola/groundly/issues/111), [`engine-choice`](https://github.com/paulhondola/groundly/issues/112) | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. |
 | 5e | [`semantic-chunking`](https://github.com/paulhondola/groundly/issues/113) (optional) | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. |
 | 5f | [`research-lab`](https://github.com/paulhondola/groundly/issues/129) (parked) | Add the research lab: every build and search choice above one table of results, each run compared with the others. Hidden until it is turned on in Settings. |
