@@ -20,7 +20,7 @@ Run with `/deliver`.
 
 **Approved runs:** Task 15: Create topic map, at most 2 runs
 
-**Before each landing:** the coordinator of the delivery compares `origin/main` with the commit Task 13 measured. If a path changed that makes the figures old (Global Constraints), it takes `main` in, has Task 13's measurements repeated, and only then lands.
+**Before each landing:** the coordinator of the delivery looks at what `main` changed since the commit Task 13 measured: `git diff --name-only <measured>...origin/main`, with three dots, so that this card's own changes don't count. If it lists a path that makes the figures old (Global Constraints), it takes `main` in, has Task 13's measurements repeated, and only then lands.
 
 **Paul's part:** none.
 
@@ -220,13 +220,14 @@ async def test_cleanup_deletes_an_index_it_cannot_search(tmp_path, broken): ...
     # other index still answers, and there is no warning
 async def test_cleanup_skips_a_stray_file(tmp_path): ...        # a .DS_Store beside the indexes: no warning
 async def test_cleanup_leaves_another_owners_index(tmp_path, foreign): ...
-    # foreign: a newer schema, another kind in the manifest, a symlinked folder. Every byte is as before,
-    # warnings == ["prune_failed"], and the other index lost the file
+    # foreign: a newer schema, another kind in the manifest, a symlinked index folder, a symlinked
+    # representations/ with an outdated index behind it. Every byte is as before, also behind the link, and
+    # warnings == ["prune_failed"]. Except behind a linked representations/, the other index lost the file
 ```
 
 - [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_app.py -q -k cleanup`. Expected: only `default` is cleaned.
 
-- [ ] **Step 3: Implement.** `_remove_passages(req) -> bool` walks the folders and links in `subjects/<name>/representations/` in name order, skipping plain files such as `.DS_Store`, and returns whether every index was dealt with. `_prune_cache` now calls it also when `removed` is empty, so that an index nothing can search goes at the end of any completed run. Open each read-only first, which decides without changing anything: `IndexOutdated` deletes the folder, `IndexMissing` needs nothing, `IndexTooNew`, `RepresentationMismatch`, a link or any other error leaves it and counts as not dealt with. Otherwise open it writable without `built_with` and call `remove_files`. One index's failure never stops the next. `False` adds `prune_failed`. Log the exception's type only.
+- [ ] **Step 3: Implement.** `_remove_passages(req) -> bool` walks the folders and links in `subjects/<name>/representations/` in name order, skipping plain files such as `.DS_Store`, and returns whether every index was dealt with. `_prune_cache` now calls it also when `removed` is empty, so that an index nothing can search goes at the end of any completed run. Build each path with `_index_path`, which refuses a link at any level: a linked `representations/` or a linked folder above it counts as not dealt with, and nothing behind it is opened or deleted. Open each index read-only first, which decides without changing anything: `IndexOutdated` deletes the folder, `IndexMissing` needs nothing, `IndexTooNew`, `RepresentationMismatch`, a link or any other error leaves it and counts as not dealt with. Otherwise open it writable without `built_with` and call `remove_files`. One index's failure never stops the next. `False` adds `prune_failed`. Log the exception's type only.
 
 - [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_app.py tests/rag/test_index_store.py tests/integration/test_jobs_http.py -q`. Expected: all pass.
 
@@ -281,7 +282,7 @@ def test_the_first_indexed_file_activates(tmp_path): ...
 
 **Files:**
 - Modify: `S/modules/subjects/{ports,application,domain}.py`, `S/modules/subjects/adapters/sql.py`, `S/modules/indexing/{ports,application}.py` (it passes `DEFAULT_INDEX` until Task 6), `S/modules/retrieval/{ports,application}.py`, `S/modules/grounding/{ports.py,domain/evidence.py,domain/__init__.py,application/evidence.py,application/topics.py,application/questions.py,adapters/evidence.py,adapters/topics.py,adapters/questions.py,adapters/bank.py}`, `S/modules/sharing/application.py` (reading materials), `S/container.py` (`CoreSubjectFacts`), `.claude/rules/architecture.md`
-- Test: `tests/server/{fakes,material_rows,test_subjects_store,test_handlers,test_submit_tree,test_submit_questions,test_revalidation,test_map_store,test_question_store,test_topic_gate,test_question_gate}.py`, `tests/architecture/test_storage_ownership.py`, `tests/integration/test_current_files.py`
+- Test: `tests/server/{fakes,material_rows,test_subjects_store,test_handlers,test_submit_tree,test_submit_questions,test_revalidation,test_map_store,test_question_store,test_topic_gate,test_question_gate}.py`, `tests/architecture/test_storage_ownership.py`, `tests/integration/test_current_files.py`; adjust the calls in `tests/server/{test_subject_catalog,test_bank_reader,test_headings,test_scan,test_drives,test_subject_commands,test_run_handlers,practice_bank}.py`, `tests/security/test_material_route.py` and `tests/integration/{test_core_paths,test_core_process}.py`. Pyrefly doesn't look at tests, so only running them shows a missed call
 
 **Interfaces:**
 - Consumes: `outcome_of`, `current_outcome_of`, `course_index`, `index_name` (Task 4)
@@ -329,7 +330,7 @@ async def test_revalidation_reads_the_courses_index(...): ...      # the page re
   - Export reads `course(subject)` under its admission and asks RAG for that index. The manifest follows in Task 9.
   - In `.claude/rules/architecture.md`, "Modules": grounding's storage adapter reads (never writes) `materials`, `index_outcomes` and, from `index-presets`, the table of indexes.
 
-- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_subjects_store.py tests/server/test_topic_gate.py tests/server/test_question_gate.py tests/server/test_question_store.py tests/server/test_export.py tests/integration/test_current_files.py tests/integration/test_topic_map.py tests/integration/test_questions.py -q`. Expected: all pass.
+- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_subjects_store.py tests/server/test_topic_gate.py tests/server/test_question_gate.py tests/server/test_question_store.py tests/server/test_export.py tests/server/test_subject_catalog.py tests/server/test_bank_reader.py tests/server/test_headings.py tests/server/test_scan.py tests/server/test_drives.py tests/server/test_subject_commands.py tests/server/test_run_handlers.py tests/server/test_practice_results.py tests/server/test_practice_reviews.py tests/server/test_practice_tests.py tests/security/test_material_route.py tests/integration/test_core_paths.py tests/integration/test_core_process.py tests/integration/test_current_files.py tests/integration/test_topic_map.py tests/integration/test_questions.py -q`. Expected: all pass.
 
 ---
 
@@ -395,7 +396,7 @@ async def test_the_title_comes_from_rag(...): ...              # after a run the
 
 **Files:**
 - Modify: `S/modules/jobs/{application,ports,domain,__init__}.py`, `S/modules/subjects/application.py` (`course_index`), `S/hosts/api.py`, `S/container.py`, `C/api.py`, `packages/client/src/groundly_client/__init__.py`
-- Test: `tests/server/test_job_runner.py`, `tests/server/test_run_handlers.py`, `tests/integration/test_jobs_http.py`, `tests/client/test_client.py`; new `tests/integration/test_index_presets.py`
+- Test: `tests/server/test_job_runner.py`, `tests/server/test_run_handlers.py`, `tests/server/test_events.py`, `tests/integration/test_jobs_http.py`, `tests/client/test_client.py`; new `tests/integration/test_index_presets.py`
 
 **Interfaces:**
 - Consumes: `HttpRag.presets()` (Task 2), `IndexExecutor.run(subject, index, ...)` (Task 6), `BY_LINE`
@@ -464,7 +465,7 @@ async def test_a_course_with_another_index_answers_everywhere(...): ...
   - `_enqueue` joins an index request by merging sources and mirrors, never the index. `_mirror(job)` becomes `(job.params or {}).get("mirror") or {}`, because the key is now there with `None`, and `_enqueue` merges through it.
   - The route passes `body.index`. The page's empty request still compiles, because the OpenAPI default is null. Export the API and its types.
 
-- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_run_handlers.py tests/server/test_run_lane.py tests/server/test_import.py tests/integration/test_jobs_http.py tests/integration/test_import_http.py tests/integration/test_core_paths.py tests/client/test_client.py tests/architecture/test_openapi_drift.py -q`. Expected: all pass, `S/static` unchanged.
+- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_run_handlers.py tests/server/test_run_lane.py tests/server/test_events.py tests/server/test_import.py tests/integration/test_jobs_http.py tests/integration/test_import_http.py tests/integration/test_core_paths.py tests/client/test_client.py tests/architecture/test_openapi_drift.py -q`. Expected: all pass, `S/static` unchanged.
 
 ---
 
@@ -514,7 +515,7 @@ def test_a_stopped_job_says_how_many_files_wait(fake, state): ...
 
 **Files:**
 - Modify: `S/modules/sharing/{domain,application,ports}.py`, `S/modules/subjects/application.py` (`stage_materials`), `S/modules/subjects/adapters/sql.py`, `S/modules/grounding/adapters/transfer.py`, `S/modules/grounding/application/transfer.py`, `S/modules/grounding/ports.py`, `S/container.py`
-- Test: `tests/server/{bundles,test_bundle_format,test_export,test_import,test_bank_transfer,test_subjects_store}.py`, `tests/integration/{test_export_http,test_import_http}.py`, `tests/integration/test_index_presets.py`
+- Test: `tests/server/{bundles,test_bundle_format,test_export,test_import,test_bank_transfer,test_subjects_store,test_subject_catalog}.py`, `tests/integration/{test_export_http,test_import_http}.py`, `tests/integration/test_index_presets.py`
 
 **Interfaces:**
 - Consumes: `course(subject)` (Task 5), `RagTransferBuild.title` (Task 2), `activate` (Task 4)
@@ -559,7 +560,7 @@ async def test_a_bundle_without_the_index_part_can_be_built_with_a_name(...): ..
   - `build_index` in RAG already writes the preset's settings (Task 2). Without that the next run would take the import for a structural index.
   - Nothing in the bundle's format changes, and it carries no settings.
 
-- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_export.py tests/server/test_bank_transfer.py tests/server/test_subjects_store.py tests/server/test_bundle_reader.py tests/integration/test_export_http.py tests/integration/test_import_http.py tests/rag/test_transfer.py -q`. Expected: all pass.
+- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_export.py tests/server/test_bank_transfer.py tests/server/test_subjects_store.py tests/server/test_subject_catalog.py tests/server/test_bundle_reader.py tests/integration/test_export_http.py tests/integration/test_import_http.py tests/rag/test_transfer.py -q`. Expected: all pass.
 
 ---
 
