@@ -416,7 +416,7 @@ def test_score_sum_at_its_edges(rankings, fused): ...
 - Produces: `uv run --locked python -m bench.retrieval.fusion`, a result file in `bench/results/` and a table in Markdown on the screen
 - Produces: `BASELINE = "rrf"`; `methods_of(result: SearchResult) -> list[str]`, the used method first; `reciprocal(labelled, hits) -> list[float]`, which reads all 50 places through `query_ranks(labelled, hits, k=50)`, whose own default is 8; `sign_test(better: int, worse: int) -> float`; `against(base: list[float], other: list[float]) -> dict`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```python
 def test_reciprocal_place_counts_the_first_page_within_one(): ...  # place 1, place 20, place 50, another file only, nothing: [1, 0.05, 0.02, 0, 0]
@@ -430,9 +430,9 @@ def test_against_reads_the_result_as_the_spec_says(): ...
 def test_methods_come_from_the_reply(): ...
 ```
 
-- [ ] **Step 2: Watch them fail**, then write the pure functions. The interval is the 2.5th and 97.5th percentile of the mean difference over 10,000 resamples of the queries, from `random.Random(0)`. With `p >= 0.05` the verdict is "not distinguishable on 50 queries". Otherwise it is "better" or "worse" when the mean difference has the same sign, and one of the two "mixed" sentences of the test when it has the other.
+- [x] **Step 2: Watch them fail**, then write the pure functions. The interval is the 2.5th and 97.5th percentile of the mean difference over 10,000 resamples of the queries, from `random.Random(0)`. With `p >= 0.05` the verdict is "not distinguishable on 50 queries". Otherwise it is "better" or "worse" when the mean difference has the same sign, and one of the two "mixed" sentences of the test when it has the other.
 
-- [ ] **Step 3: Write the run.**
+- [x] **Step 3: Write the run.**
   1. `validate_corpus(DEFAULT_CORPUS)`. In a temporary home with cloned models, start Groundly and index the corpus once as `apd`.
   2. An explained search without a profile gives the methods. Every further search names its method as the profile, and stops the run when `settings.fusion` is another one.
   3. For each method, the 50 queries without reranking and `k=50`, then with reranking and `k=12`. Of the first: `reciprocal`. Of the second: `metrics` at 8, `reciprocal` of the first 8 hits, and the handles of the 12 passages, which are the reranker's whole pool.
@@ -440,7 +440,7 @@ def test_methods_come_from_the_reply(): ...
   5. Times: without reranking and `--explain`, `k=8`, one round that isn't counted and then five, the methods taking turns at each query. The median for each method.
   6. The result file holds all of that, each method's reported settings, the commit and whether the checkout was clean, the corpus digest, the pinned models and the hardware. The table on the screen holds no query, file name or text.
 
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/bench/test_fusion_comparison.py -q`. Expected: all pass. Don't run the script on the course yet: Task 9 does, on the finished code.
+- [x] **Step 4: Run and commit.** `uv run --locked pytest tests/bench/test_fusion_comparison.py -q`. Expected: all pass. Don't run the script on the course yet: Task 9 does, on the finished code.
 
 ---
 
