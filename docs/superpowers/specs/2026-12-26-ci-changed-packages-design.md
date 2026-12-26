@@ -1,6 +1,6 @@
 # CI: run only what a change can affect, and faster
 
-Status: draft, waiting for Paul's approval.
+Status: approved on 2026-12-26.
 
 A pull request runs only the CI jobs its files can affect. The slow jobs run their tests side by side.
 
