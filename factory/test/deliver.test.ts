@@ -1199,6 +1199,21 @@ test("land takes main in, waits for CI and then merges", async (t) => {
   assert.equal(land(f.root).next.step, "done");
 });
 
+test("a delivery nobody typed is held for Paul, and a conflict still gives its own reason", async (t) => {
+  const f = await readied(t);
+  save(f.root, { ...recorded(f.root), untyped: true });
+  assert.equal(nextStep(f.root)?.step, "held");
+  assert.equal(land(f.root).next.step, "held");
+  f.pushMain({ "other.txt": "from main\n" });
+  assert.equal(land(f.root).next.step, "publish");
+  pushed(f);
+  await ci(f.root);
+  assert.equal(land(f.root).next.step, "held");
+  save(f.root, { ...recorded(f.root), landing: { ...recorded(f.root).landing!, hold: "conflict resolved by an agent" } });
+  assert.match(JSON.stringify(nextStep(f.root)), /conflict resolved by an agent/);
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
+
 test("landing waits for the whole run", async (t) => {
   const f = await readied(t);
   f.pushMain({ "other.txt": "from main\n" });

@@ -9,7 +9,7 @@ export const gitDir = (root: string) => git(root, "rev-parse", "--absolute-git-d
 export const commonGitDir = (root: string) => git(root, "rev-parse", "--path-format=absolute", "--git-common-dir");
 export const stateDirectory = (root: string) => join(gitDir(root), "groundly-delivery");
 export const archiveDirectory = (root: string) => join(commonGitDir(root), "groundly-delivery", "archive");
-const metadata = (root: string) => join(stateDirectory(root), "phase.json");
+export const metadata = (root: string) => join(stateDirectory(root), "phase.json");
 // New phases open inside the main checkout, wherever the command runs from.
 export const defaultWorkspaceHome = (root: string) => join(dirname(commonGitDir(root)), ".claude", "worktrees");
 
@@ -41,10 +41,10 @@ export function phaseWorkspace(root: string): PhaseWorkspace | null {
   return { phase, branch: original, root, gitDir: gitDir(root), ...(plan ? { plan } : {}) };
 }
 
-const validate = (phase: string) => requireCondition(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(phase) && phase.length <= 64,
+export const validate = (phase: string) => requireCondition(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(phase) && phase.length <= 64,
   "Use a phase ID or a lowercase idea slug of up to 64 characters");
 
-const phaseBranch = (phase: string) => `v2-phase-${phase}`;
+export const phaseBranch = (phase: string) => `v2-phase-${phase}`;
 
 export function findWorkspace(root: string, phase: string): PhaseWorkspace | null {
   validate(phase);
@@ -59,7 +59,7 @@ export function findWorkspace(root: string, phase: string): PhaseWorkspace | nul
   return matches[0] ?? null;
 }
 
-function register(workspace: PhaseWorkspace): PhaseWorkspace {
+export function register(workspace: PhaseWorkspace): PhaseWorkspace {
   const path = metadata(workspace.root);
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
@@ -69,7 +69,7 @@ function register(workspace: PhaseWorkspace): PhaseWorkspace {
 }
 
 // Reserve this identity while Git populates its checkout. Other phases have their own reservations.
-function changeInventory<T>(root: string, phase: string, operation: () => T): T {
+export function changeInventory<T>(root: string, phase: string, operation: () => T): T {
   const directory = join(commonGitDir(root), "groundly-delivery", "phase-locks");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(directory, `${phase}.sqlite`));
@@ -83,7 +83,7 @@ function changeInventory<T>(root: string, phase: string, operation: () => T): T 
   }
 }
 
-function refuseArchivedPhase(root: string, phase: string): void {
+export function refuseArchivedPhase(root: string, phase: string): void {
   const directory = archiveDirectory(root);
   if (!existsSync(directory)) return;
   for (const entry of readdirSync(directory).filter((name) => name.endsWith(".json"))) {
@@ -94,7 +94,7 @@ function refuseArchivedPhase(root: string, phase: string): void {
   }
 }
 
-function ensureHooks(root: string): void {
+export function ensureHooks(root: string): void {
   if (!existsSync(join(root, "lefthook.yml"))) return;
   const hook = join(commonGitDir(root), "hooks", "pre-commit");
   if (existsSync(hook) && readFileSync(hook, "utf8").includes("lefthook")) return;

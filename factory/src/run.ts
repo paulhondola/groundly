@@ -74,6 +74,8 @@ export interface Run {
   ci: CiRecord | null;
   review: Review | null;
   done: boolean;
+  // Nothing shows that a person typed the command, as in a project thread. Paul merges.
+  untyped?: boolean;
   readyPending?: boolean;
   landing?: Landing;
   // The conflict with main a merge-resolver is working on before landing.
@@ -285,7 +287,7 @@ function resolvedMerges(root: string, from: string): string[] {
       || schemaClashes(root, `${merge}^1`, `${merge}^2`).length > 0);
 }
 
-export function start(root: string, planPath: string, { accept = false } = {}): Run {
+export function start(root: string, planPath: string, { accept = false, typed = true } = {}): Run {
   const current = load(root);
   const workBranch = branch(root);
   if (current?.done && current.plan === planPath && current.branch === workBranch) {
@@ -349,6 +351,7 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
     ci: null,
     review: null,
     done: false,
+    ...(typed ? {} : { untyped: true }),
   });
 }
 
@@ -474,6 +477,7 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
   if (undecided) return undecided;
   if (landing) {
     if (!landing.hold) {
+      if (run.untyped && landing.reviewed === revision) return { step: "held", reason: "nobody typed the command that started this delivery", blockers: [] };
       return landing.reviewed === revision ? { step: "land" }
         : { step: "ask", reason: "The branch has changes no reviewer has read" };
     }

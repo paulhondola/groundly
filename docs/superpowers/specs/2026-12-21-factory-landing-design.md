@@ -128,7 +128,7 @@ If either fails and has no small fix, the default stays where it is and the spec
 - `.claude/agents/merge-resolver.md`, and its Codex registration if the agent tests require one.
 - `.claude/skills/deliver/SKILL.md`: the `land` and `resolve` steps, the merge rule, Auto-fix only when held.
 - `factory/README.md`: the diagram, the default path, landing.
-- `AGENTS.md`, working rules: a delivery merges its own PR when the update was clean, CI is green and nothing was waived. Otherwise Paul merges.
+- `AGENTS.md`, working rules: a delivery merges its own PR when the update was clean, CI is green and nothing was waived. Otherwise Paul merges. From 26 December 2026 it also needs the session's transcript to show that a person typed `/deliver` or `/wave` with that plan. A delivery started from a project thread has no such proof, so Paul merges it.
 - The deliver orchestrator design: one line pointing here.
 
 These are delivery files, so this change can't run through `/deliver`. It is an ordinary branch and PR, reviewed with `/review`, made while no run is active.

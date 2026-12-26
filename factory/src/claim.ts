@@ -23,7 +23,7 @@ function transaction<T>(root: string, operation: (db: DatabaseSync, current: Cla
   }
 }
 
-const busy = (claim: Claim) => `Workspace writer ${claim.owner} is running ${claim.activity} in session ${claim.session}`;
+const busy = (root: string, claim: Claim) => `Workspace writer ${claim.owner} is running ${claim.activity} in session ${claim.session}, in ${root}`;
 
 export function acquireClaim(root: string, activity: Activity, session: string, replace?: string, token?: string): Claim {
   requireCondition(["phase", "deliver", "retro", "cleanup"].includes(activity) && session.trim(), "A valid activity and session are required");
@@ -33,7 +33,7 @@ export function acquireClaim(root: string, activity: Activity, session: string, 
       requireCondition(current?.token === token, "This session no longer owns the workspace");
       requireCondition(current.activity === activity, `This claim is for ${current.activity}, not ${activity}`);
       return current;
-    } else if (current) throw new Error(busy(current));
+    } else if (current) throw new Error(busy(root, current));
     const claim = { owner: randomUUID(), token: randomUUID(), activity, session };
     db.prepare("INSERT OR REPLACE INTO writer VALUES (1, ?, ?, ?, ?)").run(claim.owner, claim.token, activity, session);
     return claim;
@@ -53,7 +53,7 @@ export function withClaim<T>(root: string, token: string, operation: () => T): T
   return transaction(root, (_db, current) => {
     if (current?.token === token && token) return operation();
     if (!current && !token && !phaseWorkspace(root)) return operation();
-    throw new Error(current ? busy(current) : "Acquire a writing claim in this phase workspace first");
+    throw new Error(current ? busy(root, current) : "Acquire a writing claim in this phase workspace first");
   });
 }
 
