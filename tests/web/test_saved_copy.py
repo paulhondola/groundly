@@ -19,6 +19,8 @@ IN_CHARGE = """async () => {
     if (Date.now() - start > 10_000) throw new Error("no worker took charge");
     await new Promise((next) => setTimeout(next, 20));
   }
+  // Past the page's own look for a new build, which could find the one a test publishes next.
+  await (await navigator.serviceWorker.ready).update();
   return caches.keys();
 }"""
 
