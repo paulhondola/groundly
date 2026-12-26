@@ -548,7 +548,7 @@ function published(t: TestContext) {
 
 const unfinished = (name: string, databaseId = 50) => ({ databaseId, name, status: "in_progress", conclusion: "" });
 const finished = (name: string, conclusion = "success", databaseId = 50) => ({ databaseId, name, status: "completed", conclusion });
-const slowJobs = ["workspace", "browser", "macos"].map((name) => unfinished(name));
+const slowJobs = ["workspace", "browser", "macos", "macos-models"].map((name) => unfinished(name));
 
 // CI is under way with these jobs.
 function running(f: Fixture, ...jobs: object[]) {
@@ -1197,6 +1197,21 @@ test("land takes main in, waits for CI and then merges", async (t) => {
   assert.equal(nextStep(f.root)?.step, "land");
   merges(f);
   assert.equal(land(f.root).next.step, "done");
+});
+
+test("a delivery nobody typed is held for Paul, and a conflict still gives its own reason", async (t) => {
+  const f = await readied(t);
+  save(f.root, { ...recorded(f.root), untyped: true });
+  assert.equal(nextStep(f.root)?.step, "held");
+  assert.equal(land(f.root).next.step, "held");
+  f.pushMain({ "other.txt": "from main\n" });
+  assert.equal(land(f.root).next.step, "publish");
+  pushed(f);
+  await ci(f.root);
+  assert.equal(land(f.root).next.step, "held");
+  save(f.root, { ...recorded(f.root), landing: { ...recorded(f.root).landing!, hold: "conflict resolved by an agent" } });
+  assert.match(JSON.stringify(nextStep(f.root)), /conflict resolved by an agent/);
+  assert.deepEqual(mergeCalls(f.gh), []);
 });
 
 test("landing waits for the whole run", async (t) => {

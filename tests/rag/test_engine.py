@@ -578,6 +578,7 @@ def _same_top10(a: dict[int, float], b: dict[int, float], tie: float = 1.1e-3) -
 
 
 @pytest.mark.slow
+@pytest.mark.models
 @needs_mlx
 def test_mlx_and_torch_agree_within_tolerance_on_the_fixture_corpus(tmp_path, docling_models):
     from FlagEmbedding import BGEM3FlagModel
@@ -680,6 +681,7 @@ def test_mlx_reranker_compute_score_batches_over_32_pairs_dedups_queries_and_pre
 
 
 @pytest.mark.slow
+@pytest.mark.models
 @needs_mlx
 def test_mlx_and_torch_rerankers_agree_within_tolerance(tmp_path, docling_models):
     from FlagEmbedding import FlagReranker

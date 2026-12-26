@@ -45,7 +45,7 @@ export interface CiOutcome {
 }
 
 // The review doesn't wait for these. Any other job counts as short.
-export const SLOW_JOBS = ["workspace", "browser", "macos"];
+export const SLOW_JOBS = ["workspace", "browser", "macos", "macos-models"];
 
 type Wait = (ms: number) => Promise<unknown>;
 

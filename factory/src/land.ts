@@ -132,7 +132,7 @@ export function land(root: string): Status {
     acceptMerge(root, landingRun, target);
     return report();
   }
-  const mergeable = !landing.hold && !openDifferences(run).length && landing.reviewed === run.head && run.ci?.head === run.head && run.ci.result === "passed"
+  const mergeable = !run.untyped && !landing.hold && !openDifferences(run).length && landing.reviewed === run.head && run.ci?.head === run.head && run.ci.result === "passed"
     && pr?.state === "OPEN" && pr.headRefOid === run.head && pr.baseRefName === "main";
   if (!mergeable) return report();
   gh(root, "pr", "merge", String(pr.number), "--merge", "--match-head-commit", run.head);

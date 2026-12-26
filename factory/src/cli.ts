@@ -4,10 +4,11 @@ import { readFileSync } from "node:fs";
 import { acquireClaim, currentClaim, releaseClaim, withClaim, type Activity } from "./claim.ts";
 import { git } from "./git.ts";
 import { ci, ready, review, type CiOutcome } from "./github.ts";
+import { openHere } from "./here.ts";
 import { land, update } from "./land.ts";
 import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "./retrospective.ts";
 import { draftPlan, fix, note, recordSession, registerPhasePlan, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
-import { requireSessionHere } from "./session.ts";
+import { requireSessionHere, typedDelivery } from "./session.ts";
 import { defaultWorkspaceHome, ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
 
 const factoryCli = fileURLToPath(import.meta.url);
@@ -44,10 +45,11 @@ async function main(args: string[]): Promise<unknown> {
       return write(() => { registerPhasePlan(root, flag, home); return { plan: flag }; });
     }
     if (value === "rename" && flag && args.length === 3) return write(() => renameWorkspace(root, flag));
+    if (value && flag === "--here" && args.length === 3) return { ...openHere(root, value), factoryCli };
     if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
       return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? defaultWorkspaceHome(root)), factoryCli };
     }
-    throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace plan <path> <checked-commit> | workspace rename <phase> | workspace remove <phase>");
+    throw new Error("Usage: workspace <phase> [--home <absolute-path> | --here] | workspace current | workspace plan <path> <checked-commit> | workspace rename <phase> | workspace remove <phase>");
   }
   if (name === "claim") {
     if (value === "release" && args.length === 2) {
@@ -99,7 +101,7 @@ async function main(args: string[]): Promise<unknown> {
         result = round(root, value as RoundKind, { extra: flag === "--extra" });
       } else if (value && (args.length === 2 || (args.length === 3 && flag === "--accept")) && name === "start") {
         validateWorkspacePlan(root, value);
-        const run = start(root, value, { accept: flag === "--accept" });
+        const run = start(root, value, { accept: flag === "--accept", typed: typedDelivery(value) });
         const session = process.env.GROUNDLY_FACTORY_SESSION;
         if (session) recordSession(root, run, session);
         result = status(root);

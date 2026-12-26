@@ -95,7 +95,11 @@ class FakeAgent:
 
     def _record(self) -> None:
         if path := os.environ.get("FAKE_AGENT_SEEN"):
-            Path(path).write_text(json.dumps(self.seen))
+            # A test reads this while agents run, and several can share it: each writes its
+            # own file first, so nobody finds half a record.
+            whole = Path(f"{path}.{os.getpid()}.new")
+            whole.write_text(json.dumps(self.seen))
+            whole.replace(path)
 
     def _mode_option(self) -> schema.SelectSessionConfigOption:
         return schema.SelectSessionConfigOption(

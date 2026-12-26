@@ -28,9 +28,11 @@ SAVED = """async (copy) => {
   const files = await (await caches.open(copy)).keys();
   return files.map(({ url }) => url.split("/").at(-1));
 }"""
+# The copies first: a copy that is there while no worker is on its way in is a finished one.
 TAKEN_OVER = """async () => {
+  const copies = await caches.keys();
   const { active, installing, waiting } = await navigator.serviceWorker.getRegistration();
-  return active?.state === "activated" && !installing && !waiting ? caches.keys() : [];
+  return active?.state === "activated" && !installing && !waiting ? copies : [];
 }"""
 REGISTERED = "async () => (await navigator.serviceWorker.getRegistrations()).length"
 LEFT_OUT = ["share.png", "llms.txt", "sitemap.xml", "swarm.html", "swarm"]
