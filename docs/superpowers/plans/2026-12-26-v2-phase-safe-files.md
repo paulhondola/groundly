@@ -183,18 +183,18 @@ Run with `/deliver`.
 - A `FileExistsError` becomes `GroundlyError`: `<target> appeared while the bundle was written, and was left alone — export again, or choose another place with --to`. The `finally` that deletes the temporary file stays, and nothing else is ever deleted.
 - In the CLI: when `--to` is no folder, the folder that must exist is the path itself if `os.path.basename(to)` is `""` or `"."`, else its parent. If it isn't `os.path.isdir`, the command fails with `no folder at <folder> — check the path` before it asks Core anything. The target counts as there when `os.path.lexists` says so, so a broken link is asked about. `replace` is true with `-y`, whether or not something was there, and after a yes. It is false only when nothing was there and there was no `-y`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_client.py::test_an_export_leaves_alone_what_appeared_meanwhile`, for a file, a folder and a broken link that a chunk of the response puts at the target: the exact message, only the target's name in the folder, its content or link as it was, and nothing written through the link.
   - `test_client.py::test_a_yes_covers_a_file_that_appeared_meanwhile`: with `replace=True` the only file holds the bundle.
   - `test_client.py::test_an_export_whose_last_move_fails_deletes_only_its_own_file` (not on Windows): `os.replace` writes `theirs` to the target and raises `PermissionError`. "could not write" is raised, and the only file holds `theirs`.
   - `test_cli.py::test_to_a_folder_that_is_not_there_is_refused`, for `backups/`, `backups/.` and `gone/apd.groundly`: exit code 1, no call of the exporter, nothing written, `no folder at backups — check the path` (and `gone`).
   - `test_cli.py::test_a_target_below_a_locked_folder_is_refused` (criterion 6, not as root, not on Windows): `<locked>/in/apd.groundly` gives `no folder at <locked>/in — check the path`.
   - `test_cli.py::test_a_broken_link_at_the_target_is_asked_about`: the answer `n` gives exit code 1 and no export.
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/client/test_client.py tests/cli/test_cli.py -q -k "export or folder or target or yes_covers"`. The file is overwritten, `replace` is unknown, and `backups/` writes a file. These pass already: `test_an_export_whose_last_move_fails_deletes_only_its_own_file`, `test_a_target_below_a_locked_folder_is_refused` on 3.14, and the case `gone/apd.groundly` of `test_to_a_folder_that_is_not_there_is_refused`.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Change** `FakeExporter.export` in `test_cli.py` to take and record `replace`, and the two comparisons with `exporter.calls` that hold a tuple, in `test_export_prints_what_the_bundle_holds_and_writes_it_here` and `test_to_a_folder_writes_the_bundle_inside_it`: their fourth value is `False`. `test_an_existing_file_is_replaced_only_after_a_yes` also asserts that the fourth value is `True` after the answer `y`, after `-y`, and after `-y` with nothing at the target.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/client/test_client.py tests/cli/test_cli.py -m "not slow" -q`. All pass. Run the new tests of `test_client.py` and `test_cli.py` on Python 3.11 too, as in Task 1's step 6.
-- [ ] **Step 6: Commit** as `fix(export): never overwrite a file that appeared meanwhile`.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/client/test_client.py tests/cli/test_cli.py -q -k "export or folder or target or yes_covers"`. The file is overwritten, `replace` is unknown, and `backups/` writes a file. These pass already: `test_an_export_whose_last_move_fails_deletes_only_its_own_file`, `test_a_target_below_a_locked_folder_is_refused` on 3.14, and the case `gone/apd.groundly` of `test_to_a_folder_that_is_not_there_is_refused`.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Change** `FakeExporter.export` in `test_cli.py` to take and record `replace`, and the two comparisons with `exporter.calls` that hold a tuple, in `test_export_prints_what_the_bundle_holds_and_writes_it_here` and `test_to_a_folder_writes_the_bundle_inside_it`: their fourth value is `False`. `test_an_existing_file_is_replaced_only_after_a_yes` also asserts that the fourth value is `True` after the answer `y`, after `-y`, and after `-y` with nothing at the target.
+- [x] **Step 5: Run** `uv run --locked pytest tests/client/test_client.py tests/cli/test_cli.py -m "not slow" -q`. All pass. Run the new tests of `test_client.py` and `test_cli.py` on Python 3.11 too, as in Task 1's step 6.
+- [x] **Step 6: Commit** as `fix(export): never overwrite a file that appeared meanwhile`.
 
 ### Task 4: `groundly stop` returns when Groundly has ended
 

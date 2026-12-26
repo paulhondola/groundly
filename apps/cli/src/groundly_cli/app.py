@@ -439,7 +439,7 @@ _EXPORT_UNITS = {
 def export(
     subject: str,
     to: Annotated[
-        Path | None, typer.Option("--to", help="File or folder to write the bundle to")
+        str | None, typer.Option("--to", help="File or folder to write the bundle to")
     ] = None,
     parts: Annotated[
         str | None, typer.Option("--parts", help="Comma-separated: materials,index,map,questions")
@@ -447,13 +447,17 @@ def export(
     yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
 ) -> None:
     """Write SUBJECT to one file, a bundle another Groundly can import."""
-    if to is not None and not to.is_dir() and not to.parent.is_dir():
-        raise _fail(f"no folder at {to.parent} — check the path")
+    into_folder = to is not None and os.path.isdir(to)
+    if to is not None and not into_folder:
+        # Read from the text: `Path` drops the ending that makes `backups/` name a folder.
+        folder = Path(to) if os.path.basename(to) in ("", ".") else Path(to).parent
+        if not os.path.isdir(folder):
+            raise _fail(f"no folder at {folder} — check the path")
     client = Client()
     try:
         info = client.export_info(subject, parts)
-        target = Path(info.file_name) if to is None else to
-        if target.is_dir():
+        target = Path(info.file_name) if to is None else Path(to)
+        if into_folder or os.path.isdir(target):
             target = target / info.file_name
         _echo(info.sentence)
         for part in info.parts:
@@ -461,9 +465,11 @@ def export(
             _echo(f"  {part.name:<9}  {_format_bytes(part.size):>9}  {part.count} {unit}")
         if note := _left_out(info.waiting, info.failed):
             _echo(f"{note} They are not in this bundle. Run `groundly index {info.subject}`.")
-        if target.exists() and not yes:
+        replace = yes
+        if not yes and os.path.lexists(target):
             typer.confirm(_inert(f"Replace {target}?"), abort=True)
-        client.export(subject, target, parts)
+            replace = True
+        client.export(subject, target, parts, replace)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     _echo(f"wrote {target}")
