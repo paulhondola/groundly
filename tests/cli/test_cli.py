@@ -362,58 +362,61 @@ def test_search_explain_prints_channel_ranks_and_fused_score(inprocess):
     assert "rerank" not in unreranked.output
 
 
+class FakeSearchClient:
+    calls: ClassVar[list] = []
+
+    def search(self, subject, query, k=8, *, explain=False, rerank=True):
+        self.calls.append((subject, query, k, explain, rerank))
+        return SearchResult(
+            subject=subject,
+            query=query,
+            hits=[
+                SearchHit(
+                    uri="groundly://demo/corpus/a.pdf#page=1",
+                    handle="a" * 16,
+                    source="corpus",
+                    relative_path="a.pdf",
+                    page=1,
+                    heading_path="Intro",
+                    text="first chunk",
+                    score=0.91,
+                    available=True,
+                ),
+                SearchHit(
+                    uri="groundly://demo/corpus/b.pdf#page=2",
+                    handle="b" * 16,
+                    source="corpus",
+                    relative_path="b.pdf",
+                    page=2,
+                    heading_path=None,
+                    text="second chunk",
+                    score=1 / 61,
+                    available=True,
+                ),
+            ],
+            explain=[
+                HitExplain(
+                    channels={"dense": 3, "sparse": 1, "bm25": None},
+                    fused_score=0.0489,
+                    fused_rank=1,
+                    rerank_score=0.91 if rerank else None,
+                ),
+                HitExplain(
+                    channels={"dense": 1},
+                    fused_score=1 / 61,
+                    fused_rank=2,
+                    rerank_score=None,
+                ),
+            ],
+            waiting=0,
+            failed=0,
+        )
+
+
 def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch):
-    calls = []
-
-    class FakeSearchClient:
-        def search(self, subject, query, k=8, *, explain=False, rerank=True):
-            calls.append((subject, query, k, explain, rerank))
-            return SearchResult(
-                subject=subject,
-                query=query,
-                hits=[
-                    SearchHit(
-                        uri="groundly://demo/corpus/a.pdf#page=1",
-                        handle="a" * 16,
-                        source="corpus",
-                        relative_path="a.pdf",
-                        page=1,
-                        heading_path="Intro",
-                        text="first chunk",
-                        score=0.91,
-                        available=True,
-                    ),
-                    SearchHit(
-                        uri="groundly://demo/corpus/b.pdf#page=2",
-                        handle="b" * 16,
-                        source="corpus",
-                        relative_path="b.pdf",
-                        page=2,
-                        heading_path=None,
-                        text="second chunk",
-                        score=1 / 61,
-                        available=True,
-                    ),
-                ],
-                explain=[
-                    HitExplain(
-                        channels={"dense": 3, "sparse": 1, "bm25": None},
-                        fused_score=0.0489,
-                        fused_rank=1,
-                        rerank_score=0.91 if rerank else None,
-                    ),
-                    HitExplain(
-                        channels={"dense": 1},
-                        fused_score=1 / 61,
-                        fused_rank=2,
-                        rerank_score=None,
-                    ),
-                ],
-                waiting=0,
-                failed=0,
-            )
-
     monkeypatch.setattr(cli, "Client", FakeSearchClient)
+    calls = FakeSearchClient.calls
+    calls.clear()
     r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
     assert r.exit_code == 0, r.output
     assert calls == [("demo", "q", 8, True, True)]
@@ -427,6 +430,59 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
     assert r_no.exit_code == 0, r_no.output
     assert calls == [("demo", "q", 8, True, False)]
     assert "rerank" not in r_no.output
+
+
+def test_search_without_explain_prints_what_it_always_did(monkeypatch):
+    def hit(name, heading, available):
+        return SearchHit(
+            uri=f"groundly://demo/corpus/{name}.pdf#page=1",
+            handle=name * 16,
+            source="corpus",
+            relative_path=f"{name}.pdf",
+            page=1,
+            heading_path=heading,
+            text=f"chunk of {name}",
+            score=0.5,
+            available=available,
+        )
+
+    class FakePlainClient:
+        def search(self, subject, query, k=8, *, explain=False, rerank=True):
+            return SearchResult(
+                subject=subject,
+                query=query,
+                hits=[hit("a", "Intro", True), hit("b", None, False)],
+                waiting=1,
+                failed=0,
+            )
+
+    monkeypatch.setattr(cli, "Client", FakePlainClient)
+    r = CliRunner().invoke(app, ["search", "demo", "q"])
+    assert r.exit_code == 0, r.output
+    assert r.output == (
+        "1. groundly://demo/corpus/a.pdf#page=1  (0.500)\n"
+        "   Intro\n"
+        "   chunk of a\n"
+        "2. groundly://demo/corpus/b.pdf#page=1  (0.500)  [unavailable]\n"
+        "   chunk of b\n"
+        "1 file is waiting to be indexed. Their text is not in these results. "
+        "Run `groundly index demo`.\n"
+    )
+
+
+def test_an_explained_search_prints_what_it_did(monkeypatch):
+    monkeypatch.setattr(cli, "Client", FakeSearchClient)
+    r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
+    assert r.exit_code == 0, r.output
+    assert r.output == (
+        "1. groundly://demo/corpus/a.pdf#page=1  (0.910)\n"
+        "   dense #3   sparse #1   bm25 \u2014   rrf 0.0489 (#1)   rerank 0.91\n"
+        "   Intro\n"
+        "   first chunk\n"
+        "2. groundly://demo/corpus/b.pdf#page=2  (0.016)\n"
+        "   dense #1   rrf 0.0164 (#2)\n"
+        "   second chunk\n"
+    )
 
 
 class FakeSubjects:
