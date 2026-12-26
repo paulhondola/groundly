@@ -19,7 +19,7 @@ from groundly_server.modules.subjects import (
     check_link,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, files
-from groundly_server.modules.subjects.application import SubjectCatalog
+from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 from groundly_server.modules.subjects.domain import (
     InvalidSourceName,
     SourceNameTaken,
@@ -604,6 +604,71 @@ def test_recover_never_raises(tmp_path, monkeypatch, caplog):
     FileRegistry(tmp_path).recover()
     assert len(_set_aside(tmp_path)) == 1  # the other one was still put back
     assert "OSError" in caplog.text and str(tmp_path) not in caplog.text
+
+
+class _Cut(BaseException):
+    pass
+
+
+def _cut(*_args, **_kwargs):
+    raise _Cut
+
+
+@pytest.mark.parametrize(
+    "module, name",
+    [(files.tempfile, "mkstemp"), (files.os, "replace")],
+    ids=["after mkdir", "before the manifest rename"],
+)
+def test_recover_clears_what_a_cut_first_link_left(tmp_path, monkeypatch, module, name):
+    home, course = tmp_path / "home", tmp_path / "course"
+    course.mkdir()
+    registry = FileRegistry(home)
+    with monkeypatch.context() as patch:
+        patch.setattr(module, name, _cut)
+        patch.setattr(files.Path, "unlink", lambda *_a, **_k: None)  # a cut runs no cleanup
+        with pytest.raises(_Cut):
+            link_source(registry, "os", course, None)
+    assert registry.leftover("os")
+    registry.recover()
+    assert not (home / "subjects/os").exists()
+    assert link_source(registry, "os", course, None).created
+
+
+def test_recover_keeps_a_folder_that_holds_anything_else(tmp_path):
+    subjects, outside = tmp_path / "subjects", tmp_path / "outside"
+    for name in ("subject.db", ".DS_Store", "sources.toml"):
+        _write(subjects / name / name, "data")
+        _write(subjects / name / "manifest.jsonabc.tmp", "{")
+    (subjects / "folder/manifest.jsonabc.tmp").mkdir(parents=True)
+    _write(outside / "temp-only/manifest.jsonabc.tmp", "{")
+    (outside / "empty").mkdir()
+    (subjects / "file").mkdir()
+    (subjects / "file/manifest.jsonabc.tmp").symlink_to(outside / "temp-only/manifest.jsonabc.tmp")
+    for name in ("empty", "temp-only"):
+        (subjects / name).symlink_to(outside / name, target_is_directory=True)
+    before = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*"))
+    FileRegistry(tmp_path).recover()
+    assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
+
+
+def test_recover_skips_what_it_cannot_list(tmp_path, monkeypatch, caplog):
+    for name in ("aa", "bb"):
+        (tmp_path / "subjects" / name).mkdir(parents=True)
+    scandir = os.scandir
+
+    def locked(path):
+        if Path(path).name == refused:
+            raise PermissionError(13, "Permission denied", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(files.os, "scandir", locked)
+    refused = "aa"
+    FileRegistry(tmp_path).recover()
+    assert os.listdir(tmp_path / "subjects") == ["aa"]
+    refused = "subjects"
+    FileRegistry(tmp_path).recover()
+    assert os.listdir(tmp_path / "subjects") == ["aa"]
+    assert "PermissionError" in caplog.text and str(tmp_path) not in caplog.text
 
 
 @pytest.mark.parametrize("replace", [False, True])

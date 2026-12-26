@@ -97,6 +97,7 @@ A file with a new size or time is read as well. If that fails and its folder did
 
 | Cut during | After the next start |
 | --- | --- |
+| A first `groundly index` of a new course, before the course is registered | No course and no folder of it. The same command makes the course. |
 | A scan | As before the run, or the whole scan is recorded. The job reads interrupted. |
 | A copy | The old copy or the new one, whole. The job reads interrupted. |
 | An import, with or without `--replace` | The old course or the new one, whole. The job reads interrupted. |
