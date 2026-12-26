@@ -6,12 +6,12 @@ import os
 from pathlib import Path
 
 import pytest
-from groundly_server.modules.indexing import application
+from groundly_server.modules.indexing import CopyFailed, application
 from groundly_server.modules.subjects import FolderNotFound
 from groundly_server.modules.subjects.application import source_availability
 
 from tests.server.test_handlers import World, _statuses
-from tests.server.test_scan import Copied
+from tests.server.test_scan import Copied, _snapshot
 
 # Windows has no user id to ask, and no mode that takes a folder's listing away.
 needs_locks = pytest.mark.skipif(
@@ -123,6 +123,20 @@ def _before_digest(file: Path, monkeypatch, then) -> None:
         return real(f)
 
     monkeypatch.setattr(application, "digest", digest)
+
+
+def _before_copy(file: Path, monkeypatch, then, after: bool = False) -> None:
+    """Calls `then` just before `file` is copied, or right after."""
+    real = application._copy
+
+    def copy(source: Path, target: Path) -> None:
+        if source == file and not after:
+            then()
+        real(source, target)
+        if source == file and after:
+            then()
+
+    monkeypatch.setattr(application, "_copy", copy)
 
 
 def _write(root: Path, *files: str) -> Path:
@@ -333,31 +347,56 @@ async def test_a_file_gone_with_its_folder_is_not_deleted_but_one_gone_alone_is(
     assert _statuses(result) == {"A/a.md": "missing", "r.md": "unchanged"}
 
 
+@pytest.mark.parametrize("copy", [False, True], ids=["scan", "copy"])
 @pytest.mark.parametrize("after", ["usb", "0"])
 async def test_a_drive_inside_a_course_loses_nothing_once_the_scan_saw_it(
-    tmp_path, monkeypatch, after
+    tmp_path, monkeypatch, after, copy
 ):
-    w, course = await _course(tmp_path, "0/o.md", "usb/u.md")
+    files = ("0/o.md", "usb/u.md")
+    if copy:
+        c = Copied(tmp_path, {f: f for f in files})
+        await c.mirror()
+        w, course, copied = c.world, c.folder, _snapshot(c.copy)
+    else:
+        w, course = await _course(tmp_path, *files)
     before = await _kept(w)
     drive = Drive(course / "usb", monkeypatch)
     with monkeypatch.context() as patched:
         _after_listing(course / after, patched, drive.pull)
-        result = await w.index("os")
+        if copy:
+            with pytest.raises(CopyFailed, match="usb.*the copy is unchanged"):
+                await c.mirror()
+        else:
+            result = await w.index("os")
     assert drive.out
-    assert result.unavailable_sources == []
-    assert _statuses(result) == {"0/o.md": "unchanged", "usb": "failed"}
-    assert await _kept(w) == before
+    if copy:
+        assert _snapshot(c.copy) == copied and c.staging() == []
+    else:
+        assert result.unavailable_sources == []
+        assert _statuses(result) == {"0/o.md": "unchanged", "usb": "failed"}
+        assert await _kept(w) == before
 
     drive.plug_in()
-    await _everything_is_unchanged(w, "0/o.md", "usb/u.md")
+    if copy:
+        assert _statuses((await c.mirror()).result) == dict.fromkeys(files, "unchanged")
+    else:
+        await _everything_is_unchanged(w, *files)
 
 
-async def test_a_drive_that_was_out_for_the_walk_alone_loses_nothing(tmp_path, monkeypatch):
-    course = _write(tmp_path.resolve() / "course", "a.md", "draft.md")
-    (course / ".groundly").mkdir()
-    (course / ".groundly" / "ignore").write_text("draft.md\n")
-    w = World(tmp_path)
-    await w.link_and_index("os", course)
+@pytest.mark.parametrize("copy", [False, True], ids=["scan", "copy"])
+async def test_a_drive_that_was_out_for_the_walk_alone_loses_nothing(tmp_path, monkeypatch, copy):
+    files = {"a.md": "a", "draft.md": "d", ".groundly/ignore": "draft.md\n"}
+    if copy:
+        c = Copied(tmp_path, files)
+        await c.mirror()
+        w, course, copied = c.world, c.folder, _snapshot(c.copy)
+    else:
+        course = (tmp_path / "course").resolve()
+        for rel, text in files.items():
+            (course / rel).parent.mkdir(parents=True, exist_ok=True)
+            (course / rel).write_text(text)
+        w = World(tmp_path)
+        await w.link_and_index("os", course)
     before = await _kept(w)
     drive = Drive(course, monkeypatch)
     real = application.walk_source
@@ -375,9 +414,104 @@ async def test_a_drive_that_was_out_for_the_walk_alone_loses_nothing(tmp_path, m
 
     with monkeypatch.context() as patched:
         patched.setattr(application, "walk_source", walk_source)
-        result = await w.index("os")
-    assert result.unavailable_sources == ["course"] and result.files == []
-    assert await _kept(w) == before
+        if copy:
+            with pytest.raises(CopyFailed, match="cannot reach .* the copy is unchanged"):
+                await c.mirror()
+        else:
+            result = await w.index("os")
+    if copy:
+        assert _snapshot(c.copy) == copied and c.staging() == []
+    else:
+        assert result.unavailable_sources == ["course"] and result.files == []
+        assert await _kept(w) == before
+
+
+@pytest.mark.parametrize("earlier", [False, True], ids=["first copy", "earlier copy"])
+@pytest.mark.parametrize("moment", ["listed", "looked at", "copied"])
+async def test_a_drive_that_goes_during_a_copy_leaves_the_copy_as_it_was(
+    tmp_path, monkeypatch, moment, earlier
+):
+    c = Copied(tmp_path, {"a.md": "a", "b.md": "b"})
+    if earlier:
+        await c.mirror()
+        c.write({"a.md": "a changed"})
+        copied = _snapshot(c.copy)
+    drive = Drive(c.folder, monkeypatch)
+    match moment:
+        case "listed":
+            _after_listing(c.folder, monkeypatch, drive.pull)
+        case "looked at":
+            _before_lstat(c.folder / "a.md", monkeypatch, drive.pull)
+        case "copied":
+            _before_copy(c.folder / "b.md", monkeypatch, drive.pull)
+    with pytest.raises(CopyFailed) as failed:
+        await c.mirror()
+    assert drive.out
+    kept = "the copy is unchanged" if earlier else "nothing was copied"
+    assert str(failed.value) == f"cannot reach {c.folder} — is its drive plugged in? {kept}"
+    assert c.staging() == []
+    if earlier:
+        assert _snapshot(c.copy) == copied
+    else:
+        assert not c.copy.exists()
+
+
+@needs_locks
+async def test_a_copy_names_a_locked_folder_that_its_rules_leave_out(tmp_path):
+    c = Copied(tmp_path, {"locked/a.md": "a", ".groundly/ignore": "locked/\n"})
+    (c.folder / "locked").chmod(0)
+    try:
+        with pytest.raises(CopyFailed) as failed:
+            await c.mirror()
+    finally:
+        (c.folder / "locked").chmod(0o700)
+    assert str(failed.value) == (
+        f"{c.folder / 'locked'}: cannot list folder — check its permissions, "
+        "or whether its drive is plugged in; nothing was copied"
+    )
+    assert not c.copy.exists() and c.staging() == []
+    assert (await c.mirror()).result.files == []
+
+
+@needs_locks
+async def test_a_copy_of_ignored_files_is_made_beside_an_ignored_locked_folder(tmp_path):
+    c = Copied(tmp_path, {"a.md": "a", "locked/b.md": "b", ".groundly/ignore": "*.md\nlocked/\n"})
+    (c.folder / "locked").chmod(0)
+    try:
+        assert (await c.mirror()).result.files == []
+    finally:
+        (c.folder / "locked").chmod(0o700)
+    assert [p.name for p in c.copy.iterdir()] == [".groundly"]
+
+
+async def test_a_drive_that_goes_while_the_rules_are_doubted_is_named(tmp_path, monkeypatch):
+    c = Copied(tmp_path, {"a.md": "a", ".groundly/ignore": "*.md\n"})
+    drive = Drive(c.folder, monkeypatch)
+    real = application.walk_source
+
+    def walk_source(root, rules=None, before=None):
+        if rules is None:
+            drive.pull()
+        return real(root, rules, before)
+
+    monkeypatch.setattr(application, "walk_source", walk_source)
+    with pytest.raises(CopyFailed) as failed:
+        await c.mirror()
+    assert drive.out
+    assert str(failed.value) == (
+        f"cannot reach {c.folder} — is its drive plugged in? nothing was copied"
+    )
+    assert not c.copy.exists()
+
+
+async def test_a_copy_that_had_read_every_file_is_complete(tmp_path, monkeypatch):
+    c = Copied(tmp_path, {"a.md": "a", "r.md": "r"})
+    drive = Drive(c.folder, monkeypatch)
+    _before_copy(c.folder / "r.md", monkeypatch, drive.pull, after=True)
+    run = await c.mirror()
+    assert drive.out
+    assert _statuses(run.result) == {"a.md": "indexed", "r.md": "indexed"}
+    assert sorted(p.name for p in c.copy.iterdir()) == ["a.md", "r.md"]
 
 
 @pytest.mark.parametrize("drive_at", ["usb", "course"])

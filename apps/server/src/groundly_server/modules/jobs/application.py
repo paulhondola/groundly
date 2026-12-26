@@ -47,6 +47,7 @@ from groundly_server.modules.jobs.domain import (
     merge_sources,
 )
 from groundly_server.modules.jobs.ports import (
+    CopyCheck,
     ImportExecutor,
     IndexExecutor,
     JobEvents,
@@ -770,9 +771,10 @@ class GetJob(Query[tuple[ListedJob, list[FileOutcome]]]):
 
 
 class EnqueueIndexHandler:
-    def __init__(self, runner: JobRunner, subjects: SubjectGate) -> None:
+    def __init__(self, runner: JobRunner, subjects: SubjectGate, copies: CopyCheck) -> None:
         self._runner = runner
         self._subjects = subjects
+        self._copies = copies
 
     async def handle(self, cmd: EnqueueIndex) -> Enqueued:
         """Link and queue under the subject's admission, so a removal never lands between them.
@@ -784,6 +786,10 @@ class EnqueueIndexHandler:
             await self._runner.refuse_busy(subject, "index")
             if cmd.folder is not None:
                 folder = Path(cmd.folder)
+                # Any other path is left to the link, which names what is wrong with it.
+                copying = cmd.copy and folder.is_absolute()
+                if copying and await asyncio.to_thread(os.path.isdir, folder):
+                    await self._copies.refuse_empty(folder)
                 link = await asyncio.to_thread(
                     self._subjects.link, subject, folder, cmd.name, cmd.copy
                 )

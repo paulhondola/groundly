@@ -277,6 +277,28 @@ def walk_source(
     )
 
 
+def holds_a_file(root: Path) -> bool:
+    """Whether a walk of `root` without rules could find a file; it stops at the first. A folder
+    that cannot be listed or a file that cannot be looked at counts, so that the job names it."""
+    unseen: list[OSError] = []
+    for dirpath, dirnames, filenames in os.walk(root, onerror=unseen.append, followlinks=False):
+        here = Path(dirpath)
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if not (d.startswith(".") or d in IGNORED_DIRS or _links_elsewhere(here / d))
+        ]
+        for name in filenames:
+            if name.startswith("."):
+                continue
+            try:
+                if stat.S_ISREG(os.lstat(here / name).st_mode):
+                    return True
+            except OSError as exc:
+                unseen.append(exc)
+    return bool(unseen)
+
+
 def _copy(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     # A file swapped for a link since the walk is copied as a link, never followed.
@@ -290,8 +312,28 @@ def _write_rules(copy: Path, raw: bytes) -> None:
     (copy / ".groundly" / "ignore").write_bytes(raw)
 
 
-def _unreachable(folder: Path) -> CopyFailed:
-    return CopyFailed(f"cannot reach {folder} — is its drive plugged in? the copy is unchanged")
+def _kept(source: Source) -> str:
+    """What a failed copy says of the source's copy."""
+    return "the copy is unchanged" if os.path.isdir(source.path) else "nothing was copied"
+
+
+def _unreachable(folder: Path, kept: str) -> CopyFailed:
+    return CopyFailed(f"cannot reach {folder} — is its drive plugged in? {kept}")
+
+
+def _unlisted(folder: Path, walk: Walk, kept: str) -> CopyFailed:
+    path, cause = next(iter(walk.unlisted.items()))
+    return CopyFailed(f"{folder / path}: {cause}; {kept}")
+
+
+def _walk_to_copy(
+    folder: Path, rules: IgnoreRules | None, before: os.stat_result | None, kept: str
+) -> Walk:
+    """`walk_source` of a folder to copy. Raises CopyFailed when the folder did not stay."""
+    walk = walk_source(folder, rules, before)
+    if walk is None or not _stayed(folder, before):
+        raise _unreachable(folder, kept)
+    return walk
 
 
 def digest(f: DiskFile) -> str:
@@ -524,6 +566,11 @@ class SourceIndexer:
         self._rag = rag
         self._evidence = evidence
 
+    async def refuse_empty(self, folder: Path) -> None:
+        """Raises CopyFailed when `folder` holds no file that could be copied."""
+        if not await asyncio.to_thread(holds_a_file, folder):
+            raise CopyFailed(f"{folder} holds no file to index — nothing was copied")
+
     async def run(
         self,
         subject: str,
@@ -585,7 +632,7 @@ class SourceIndexer:
             if folder is None:
                 continue
             if source.name not in checked:
-                raise _unreachable(folder)
+                raise _unreachable(folder, _kept(source))
             # A mirrored file can keep its size and time and hold other content. The times are
             # forgotten before the swap, so this run's scan or a later one reads every file.
             stale = [replace(m, mtime_ns=-1) for m in rows.values() if m.source == source.name]
@@ -594,7 +641,9 @@ class SourceIndexer:
                 rows[m.source, m.relative_path] = m
                 known = recorded[m.source]
                 known[m.relative_path] = replace(known[m.relative_path], mtime_ns=-1)
-            if await self._mirror(subject, source, folder, cancel, checked[source.name]):
+            if await self._mirror(
+                subject, source, folder, folders[source.name], cancel, checked[source.name]
+            ):
                 nothing = IndexResult(
                     subject=subject, linked=None, files=[], unavailable_sources=[]
                 )
@@ -694,32 +743,29 @@ class SourceIndexer:
         subject: str,
         source: Source,
         folder: Path,
+        before: os.stat_result | None,
         cancel: asyncio.Event | None,
         rules: IgnoreRules | None,
     ) -> bool:
         """Copy the files a scan of `folder` would read under `rules`, and the rules, and swap
-        them in as the source's copy. True when cancel stopped it first. Raises CopyFailed; either
-        way the copy stays."""
+        them in as the source's copy. `before` is what `folder` was when the run began. True when
+        cancel stopped it first. Raises CopyFailed; either way the copy stays."""
 
         def cancelled() -> bool:
             return cancel is not None and cancel.is_set()
 
-        kept = "the copy is unchanged"
+        kept = _kept(source)
         try:
-            walk = await asyncio.to_thread(walk_source, folder, rules)
-            if walk is None:
-                raise _unreachable(folder)
+            walk = await asyncio.to_thread(_walk_to_copy, folder, rules, before, kept)
             if walk.unlisted:
-                unlisted = folder / next(iter(walk.unlisted))
-                raise CopyFailed(f"cannot list {unlisted} — check its permissions; {kept}")
-            empty = not walk.files
-            if empty and rules is not None:
-                bare = await asyncio.to_thread(walk_source, folder)
-                empty = bare is None or not bare.files  # else the rules left every file out
-            if empty:
-                # An unplugged drive often leaves an empty folder behind.
-                held = await asyncio.to_thread(walk_source, source.path)
-                if held is not None and held.files:
+                raise _unlisted(folder, walk, kept)
+            if not walk.files:
+                found = walk
+                if rules is not None:  # the rules may have left every file out
+                    found = await asyncio.to_thread(_walk_to_copy, folder, None, before, kept)
+                if not found.files:
+                    if found.unlisted:  # what could not be seen may hold the files
+                        raise _unlisted(folder, found, kept)
                     raise CopyFailed(f"{folder} holds no file to index — {kept}")
             if cancelled():
                 return True
@@ -744,6 +790,8 @@ class SourceIndexer:
         except OSError as exc:
             if exc.errno == errno.ENOSPC:
                 raise CopyFailed(f"the disk is full — could not copy {folder}; {kept}") from exc
+            if not await asyncio.to_thread(_stayed, folder, before):
+                raise _unreachable(folder, kept) from exc
             raise CopyFailed(f"could not copy {folder}: {exc}; {kept}") from exc
         return False
 

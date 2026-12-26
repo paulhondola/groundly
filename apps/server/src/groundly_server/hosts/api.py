@@ -64,7 +64,7 @@ from groundly_server.infra.workers import (
     WorkerBusy,
 )
 from groundly_server.modules.grounding import GetTree, MapChanged, MaterialChanged
-from groundly_server.modules.indexing import UnknownSource
+from groundly_server.modules.indexing import CopyFailed, UnknownSource
 from groundly_server.modules.jobs import (
     CancelJob,
     CoreStopping,
@@ -491,6 +491,7 @@ _STATUS: dict[type[Exception], int] = {
     InvalidSourceName: 422,
     InvalidCitation: 422,
     InvalidCacheClearTarget: 422,
+    CopyFailed: 422,
     SourceNameTaken: 422,
     CopyFromElsewhere: 422,
     SourceIsCopied: 422,

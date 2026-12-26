@@ -4,6 +4,7 @@ import sqlite3
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from groundly_contracts.api import FileOutcome, IndexResult
@@ -118,6 +119,13 @@ def blocked(gate: asyncio.Event, stopped: bool = False):
         return result(call.subject, stopped)
 
     return step
+
+
+class _AnyFolder:
+    """A CopyCheck that refuses no folder."""
+
+    async def refuse_empty(self, folder: Path) -> None:
+        pass
 
 
 def raising(exc: Exception):
@@ -505,7 +513,9 @@ async def test_a_job_cannot_be_admitted_while_its_subject_is_removed(tmp_path):
     )
     await dropping.wait()
     subjects = SubjectCatalog(registry, InMemorySubjectStore())
-    enqueue = asyncio.create_task(EnqueueIndexHandler(runner, subjects).handle(EnqueueIndex("os")))
+    enqueue = asyncio.create_task(
+        EnqueueIndexHandler(runner, subjects, _AnyFolder()).handle(EnqueueIndex("os"))
+    )
     await asyncio.sleep(0.05)
     assert not enqueue.done()  # it waits for the removal instead of racing it
     release.set()
@@ -716,7 +726,7 @@ async def test_an_index_request_is_refused_while_an_import_is_queued_or_running(
     importer = ScriptedImporter(step)
     runner, store, _ = await make(raising(RagUnavailable()), blocked(gate), importer=importer)
     subjects = SubjectCatalog(registry, InMemorySubjectStore())
-    enqueue = EnqueueIndexHandler(runner, subjects)
+    enqueue = EnqueueIndexHandler(runner, subjects, _AnyFolder())
     old = await runner.enqueue_index("os", None)
     await finished(store, old.id)
     await runner.enqueue_index("db", None)  # holds the lane, so the imports stay queued
@@ -1012,7 +1022,9 @@ class _Copies:
 
         subjects = SubjectCatalog(self.registry, InMemorySubjectStore())
         command = EnqueueIndex("os", folder=str(folder), name=name, copy=True)
-        return (await EnqueueIndexHandler(runner or self.runner, subjects).handle(command)).job
+        return (
+            await EnqueueIndexHandler(runner or self.runner, subjects, _AnyFolder()).handle(command)
+        ).job
 
     async def run(self, folder, name=None):
         return await finished(self.store, (await self.copy(folder, name)).id)
@@ -1127,7 +1139,7 @@ async def test_a_copy_origin_counts_no_job_of_a_subject_spelled_in_another_case(
             subject, ["lectures"], mirror={"lectures": str(folder.resolve())}
         )
         await finished(store, job.id)
-    enqueue = EnqueueIndexHandler(runner, CaseTellingGate("apd", "APD"))
+    enqueue = EnqueueIndexHandler(runner, CaseTellingGate("apd", "APD"), _AnyFolder())
     with pytest.raises(CopyFromElsewhere):
         await enqueue.handle(EnqueueIndex("apd", folder=str(other), copy=True))
     refreshed = await enqueue.handle(EnqueueIndex("apd", folder=str(mine), copy=True))
@@ -1228,7 +1240,7 @@ async def test_a_damaged_manifest_name_neither_breaks_nor_miscounts_a_copys_orig
     await finished(store, job.id)
     gate = CaseTellingGate("apd")
     gate.manifests["apd"] = Manifest(damaged, None, "")
-    enqueue = EnqueueIndexHandler(runner, gate)
+    enqueue = EnqueueIndexHandler(runner, gate, _AnyFolder())
     refreshed = await enqueue.handle(EnqueueIndex("apd", folder=str(mine), copy=True))
     await finished(store, refreshed.job.id)
     await runner.shutdown()

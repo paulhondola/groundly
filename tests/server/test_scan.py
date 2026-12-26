@@ -430,15 +430,17 @@ async def test_an_unreachable_folder_fails_and_keeps_the_copy(tmp_path: Path):
     assert _snapshot(c.copy) == before
 
 
-async def test_an_empty_folder_fails_while_the_copy_holds_files(tmp_path: Path):
+async def test_an_empty_folder_is_never_copied(tmp_path: Path):
     c = Copied(tmp_path)
-    await c.mirror()  # the first mirror of an empty folder is accepted
-    assert c.copy.is_dir() and list(c.copy.iterdir()) == []
+    refused = f"{c.folder} holds no file to index — "
+    with pytest.raises(CopyFailed, match=f"{refused}nothing was copied"):
+        await c.mirror()
+    assert not c.copy.exists() and c.staging() == []
     c.write({"a.md": "a"})
     await c.mirror()
     before = _snapshot(c.copy)
     (c.folder / "a.md").unlink()
-    with pytest.raises(CopyFailed, match=f"{c.folder} holds no file"):
+    with pytest.raises(CopyFailed, match=f"{refused}the copy is unchanged"):
         await c.mirror()
     assert _snapshot(c.copy) == before
 
