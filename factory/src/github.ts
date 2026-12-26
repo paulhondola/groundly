@@ -6,7 +6,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fetchMain, gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
 import { approvedPlan, BREAKS, checkFiles, knownBlockers, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Finding, type Review, type Run } from "./run.ts";
 import { openPhaseClashes } from "./schema.ts";
-import { phaseWorkspace } from "./workspace.ts";
 
 export interface PullRequest {
   number: number;
@@ -281,9 +280,7 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
         throw new Error("The PR moved to another commit while it was being marked ready, so it is a draft again");
       }
     }
-    const hold = run.resolved?.length ? "conflict resolved by an agent"
-      : phaseWorkspace(root)?.here ? "delivered from a project thread" : undefined;
-    save(root, { ...run, landing: { reviewed: run.head, laps: 0, fixed: [], ...(hold ? { hold } : {}) }, pr: binding, readyPending: false });
+    save(root, { ...run, landing: { reviewed: run.head, laps: 0, fixed: [], ...(run.resolved?.length ? { hold: "conflict resolved by an agent" } : {}) }, pr: binding, readyPending: false });
     return {
       number: pr.number,
       url: pr.url,

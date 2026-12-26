@@ -4,8 +4,7 @@ import { existsSync, mkdirSync, realpathSync, readFileSync, readdirSync, writeFi
 import { dirname, isAbsolute, join } from "node:path";
 import { branch, fetchMain, git, requireCondition } from "./git.ts";
 
-// `here` marks a worktree that a project thread turned into the phase's own. Paul merges what it delivers.
-export type PhaseWorkspace = { phase: string; branch: string; root: string; gitDir: string; plan?: string; here?: true };
+export type PhaseWorkspace = { phase: string; branch: string; root: string; gitDir: string; plan?: string };
 export const gitDir = (root: string) => git(root, "rev-parse", "--absolute-git-dir");
 export const commonGitDir = (root: string) => git(root, "rev-parse", "--path-format=absolute", "--git-common-dir");
 export const stateDirectory = (root: string) => join(gitDir(root), "groundly-delivery");
@@ -38,11 +37,11 @@ export function workspaceRoots(root: string): string[] {
 export function phaseWorkspace(root: string): PhaseWorkspace | null {
   const path = metadata(root);
   if (!existsSync(path)) return null;
-  const { phase, branch: original, plan, here }: Pick<PhaseWorkspace, "phase" | "branch" | "plan" | "here"> = JSON.parse(readFileSync(path, "utf8"));
-  return { phase, branch: original, root, gitDir: gitDir(root), ...(plan ? { plan } : {}), ...(here ? { here } : {}) };
+  const { phase, branch: original, plan }: Pick<PhaseWorkspace, "phase" | "branch" | "plan"> = JSON.parse(readFileSync(path, "utf8"));
+  return { phase, branch: original, root, gitDir: gitDir(root), ...(plan ? { plan } : {}) };
 }
 
-const validate = (phase: string) => requireCondition(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(phase) && phase.length <= 64,
+export const validate = (phase: string) => requireCondition(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(phase) && phase.length <= 64,
   "Use a phase ID or a lowercase idea slug of up to 64 characters");
 
 export const phaseBranch = (phase: string) => `v2-phase-${phase}`;
@@ -64,7 +63,7 @@ export function register(workspace: PhaseWorkspace): PhaseWorkspace {
   const path = metadata(workspace.root);
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, JSON.stringify({ phase: workspace.phase, branch: workspace.branch, plan: workspace.plan, here: workspace.here }) + "\n");
+  writeFileSync(temp, JSON.stringify({ phase: workspace.phase, branch: workspace.branch, plan: workspace.plan }) + "\n");
   renameSync(temp, path);
   return workspace;
 }
