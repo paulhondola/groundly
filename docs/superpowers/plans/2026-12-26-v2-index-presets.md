@@ -208,7 +208,7 @@ def test_a_cleanup_names_no_index(): ...                   # RagCachePruneReques
 **Interfaces:**
 - Consumes: `RagCachePruneRequest` without an index, `BY_LINE` (Task 2)
 
-- [ ] **Step 1: Write the failing tests.** Each course has two index folders, `default` and `by-line`, built through `/index`.
+- [x] **Step 1: Write the failing tests.** Each course has two index folders, `default` and `by-line`, built through `/index`.
 
 ```python
 async def test_cleanup_reaches_every_index(tmp_path): ...
@@ -225,11 +225,11 @@ async def test_cleanup_leaves_another_owners_index(tmp_path, foreign): ...
     # warnings == ["prune_failed"]. Except behind a linked representations/, the other index lost the file
 ```
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_app.py -q -k cleanup`. Expected: only `default` is cleaned.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_app.py -q -k cleanup`. Expected: only `default` is cleaned.
 
-- [ ] **Step 3: Implement.** `_remove_passages(req) -> bool` walks the folders and links in `subjects/<name>/representations/` in name order, skipping plain files such as `.DS_Store`, and returns whether every index was dealt with. `_prune_cache` now calls it also when `removed` is empty, so that an index nothing can search goes at the end of any completed run. Build each path with `_index_path`, which refuses a link at any level: a linked `representations/` or a linked folder above it counts as not dealt with, and nothing behind it is opened or deleted. Open each index read-only first, which decides without changing anything: `IndexOutdated` deletes the folder, `IndexMissing` needs nothing, `IndexTooNew`, `RepresentationMismatch`, a link or any other error leaves it and counts as not dealt with. Otherwise open it writable without `built_with` and call `remove_files`. One index's failure never stops the next. `False` adds `prune_failed`. Log the exception's type only.
+- [x] **Step 3: Implement.** `_remove_passages(req) -> bool` walks the folders and links in `subjects/<name>/representations/` in name order, skipping plain files such as `.DS_Store`, and returns whether every index was dealt with. `_prune_cache` now calls it also when `removed` is empty, so that an index nothing can search goes at the end of any completed run. Build each path with `_index_path`, which refuses a link at any level: a linked `representations/` or a linked folder above it counts as not dealt with, and nothing behind it is opened or deleted. Open each index read-only first, which decides without changing anything: `IndexOutdated` deletes the folder, `IndexMissing` needs nothing, `IndexTooNew`, `RepresentationMismatch`, a link or any other error leaves it and counts as not dealt with. Otherwise open it writable without `built_with` and call `remove_files`. One index's failure never stops the next. `False` adds `prune_failed`. Log the exception's type only.
 
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_app.py tests/rag/test_index_store.py tests/integration/test_jobs_http.py -q`. Expected: all pass.
+- [x] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_app.py tests/rag/test_index_store.py tests/integration/test_jobs_http.py -q`. Expected: all pass.
 
 ---
 

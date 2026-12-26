@@ -547,15 +547,40 @@ def create_app(
     async def transfer_passages(req: RagStagedPassagesRequest) -> RagPassagesResponse:
         return await run_in_threadpool(_staged_passages, req)
 
-    def _remove_passages(req: RagCachePruneRequest) -> None:
-        path = _index_path(home, req.subject, DEFAULT_INDEX)
-        if not path.is_file():
-            return  # opening would create one
-        store = IndexStore(path)
-        try:
-            store.remove_files((f.source, f.relative_path) for f in req.removed)
-        finally:
-            store.close()
+    def _remove_passages(req: RagCachePruneRequest) -> bool:
+        """Forget the removed files in every index of the course, and delete an index nothing can
+        search. No index is rebuilt. Returns False when one was left alone or failed."""
+        # Refused before anything is listed: nothing behind a linked folder is opened or deleted.
+        representations = _index_path(home, req.subject, DEFAULT_INDEX).parents[1]
+        if is_link(representations):
+            raise HTTPException(409, "the representation path contains a symlink or junction")
+        if not representations.exists():
+            return True
+        removed = [(f.source, f.relative_path) for f in req.removed]
+        dealt_with = True
+        for entry in sorted(representations.iterdir()):
+            if not (is_link(entry) or entry.is_dir()):
+                continue  # a stray file, such as .DS_Store
+            try:
+                path = _index_path(home, req.subject, entry.name)
+                try:
+                    # Decides what to do without changing anything.
+                    IndexStore(path, read_only=True).close()
+                except IndexOutdated:
+                    shutil.rmtree(path.parent)
+                except IndexMissing:
+                    pass  # opening would create one
+                else:
+                    if removed:
+                        store = IndexStore(path)
+                        try:
+                            store.remove_files(removed)
+                        finally:
+                            store.close()
+            except Exception as exc:  # noqa: BLE001 - the next index is still cleaned
+                _logger.warning("deleting passages failed (%s)", type(exc).__name__)
+                dealt_with = False
+        return dealt_with
 
     def _prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
         if not _NAME.fullmatch(req.subject):
@@ -564,12 +589,12 @@ def create_app(
         # This synchronous reservation belongs to the worker thread and survives HTTP cancellation.
         with _reserve_maintenance([req.subject], "pruning cache"):
             warnings: list[CacheWarning] = []
-            if req.removed:
-                try:
-                    _remove_passages(req)
-                except Exception as exc:  # noqa: BLE001 - a warning; the cache is still pruned
-                    _logger.warning("deleting passages failed (%s)", type(exc).__name__)
+            try:
+                if not _remove_passages(req):
                     warnings.append("prune_failed")
+            except Exception as exc:  # noqa: BLE001 - a warning; the cache is still pruned
+                _logger.warning("deleting passages failed (%s)", type(exc).__name__)
+                warnings.append("prune_failed")
             if cache.available:
                 pruned = cache.prune(req.current, req.removed)
                 warnings += [w for w in pruned if w not in warnings]

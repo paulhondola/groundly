@@ -31,7 +31,7 @@ from groundly_rag.reranker import BgeReranker, OverlapReranker
 from groundly_server.infra.rag import HttpRag
 from groundly_server.infra.workers import IndexNotBuilt
 
-from tests.presets import StubDefault
+from tests.presets import BY_LINE, StubDefault
 from tests.worker import FixedWorker
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
@@ -2280,3 +2280,140 @@ async def test_an_explained_search_can_find_nothing(rag, tmp_path):
     r = await rag.post("/search", json=body)
     assert r.status_code == 200, r.text
     assert r.json() == {"hits": [], "settings": _SETTINGS}
+
+
+def _index_folder(home, name):
+    return home / "subjects/os/representations" / name
+
+
+async def _two_indexes(client, home):
+    """The indexes `by-line` and `default` of one course, each holding the same two notes."""
+    files = []
+    for name, text in (("gone.txt", "quokkasaurus quantum"), ("kept.txt", "round robin")):
+        note = home / name
+        note.write_text(text)
+        files.append({"source": "x", "path": str(note), "relative_path": name})
+    for number, representation in enumerate(("by-line", "default")):
+        body = _body("os", files, f"op-{number:05}") | {"representation": representation}
+        done = _outcomes(await client.post("/index", json=body))
+        assert [out["status"] for out in done] == ["indexed", "indexed"]
+
+
+def _held(home, name):
+    path = _index_folder(home, name) / "index.db"
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        return sorted({r[0] for r in conn.execute("SELECT relative_path FROM chunks")})
+
+
+def _edit_manifest(folder, **changes):
+    manifest = folder / "manifest.json"
+    manifest.write_text(json.dumps(json.loads(manifest.read_text()) | changes))
+
+
+def _earlier_schema(folder):
+    with contextlib.closing(sqlite3.connect(folder / "index.db")) as conn:
+        conn.execute("PRAGMA user_version = 7")
+
+
+def _newer_schema(folder):
+    with contextlib.closing(sqlite3.connect(folder / "index.db")) as conn:
+        conn.execute("PRAGMA user_version = 999")
+
+
+def _two_index_app(home):
+    return create_app(
+        token="t",
+        home=home,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+        extra_presets=(BY_LINE,),
+    )
+
+
+def _search_in(client, representation):
+    body = {"subject": "os", "representation": representation, "query": "round"}
+    return client.post("/search", json=body)
+
+
+async def test_cleanup_reaches_every_index(tmp_path):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        other = {"chunker": "lines", "version": 99, "settings": {}}
+        _edit_manifest(_index_folder(tmp_path, "by-line"), built_with=other)
+        names = ("by-line", "default")
+        manifests = [(_index_folder(tmp_path, n) / "manifest.json").read_bytes() for n in names]
+        response = await c.post("/cache/prune", json=_prune())
+        assert response.json() == {"warnings": []}
+    for name, manifest in zip(names, manifests, strict=True):
+        folder = _index_folder(tmp_path, name)
+        stored = b"".join(p.read_bytes() for p in folder.glob("index.db*"))
+        assert b"quokkasaurus" not in stored.lower(), name
+        assert _held(tmp_path, name) == ["kept.txt"]
+        assert (folder / "manifest.json").read_bytes() == manifest
+
+
+@pytest.mark.parametrize("removed", [("gone.txt",), ()], ids=["removed", "nothing-removed"])
+@pytest.mark.parametrize(
+    "broken",
+    [_earlier_schema, lambda folder: _edit_manifest(folder, hf_revision="0" * 40)],
+    ids=["schema", "revision"],
+)
+async def test_cleanup_deletes_an_index_it_cannot_search(tmp_path, broken, removed):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        broken(_index_folder(tmp_path, "by-line"))
+        response = await c.post("/cache/prune", json=_prune(removed=removed))
+        assert response.json() == {"warnings": []}
+        assert not _index_folder(tmp_path, "by-line").exists()
+        assert (await _search_in(c, "by-line")).status_code == 404
+        assert (await _search_in(c, "default")).json()["hits"]
+
+
+async def test_cleanup_skips_a_stray_file(tmp_path):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        stray = _index_folder(tmp_path, ".DS_Store")
+        stray.write_bytes(b"stray")
+        response = await c.post("/cache/prune", json=_prune())
+        assert response.json() == {"warnings": []}
+    assert stray.read_bytes() == b"stray"
+
+
+def _linked_away(folder, elsewhere):
+    folder.rename(elsewhere)
+    folder.symlink_to(elsewhere, target_is_directory=True)
+
+
+def _files_under(folder):
+    """Every file's bytes, but for SQLite's own shared-memory and log files."""
+    return {
+        p.relative_to(folder): p.read_bytes()
+        for p in folder.rglob("*")
+        if p.is_file() and not p.name.endswith(("-shm", "-wal"))
+    }
+
+
+@pytest.mark.parametrize("foreign", ["newer", "kind", "linked-index", "linked-representations"])
+async def test_cleanup_leaves_another_owners_index(tmp_path, foreign):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        folder = _index_folder(tmp_path, "by-line")
+        untouched = folder
+        if foreign == "newer":
+            _newer_schema(folder)
+        elif foreign == "kind":
+            _edit_manifest(folder, kind="graph")
+        elif foreign == "linked-index":
+            untouched = tmp_path / "elsewhere"
+            _linked_away(folder, untouched)
+        else:
+            _earlier_schema(folder)
+            untouched = tmp_path / "elsewhere"
+            _linked_away(folder.parent, untouched)
+        before = _files_under(untouched)
+        response = await c.post("/cache/prune", json=_prune())
+        assert response.json() == {"warnings": ["prune_failed"]}
+    assert _files_under(untouched) == before
+    if foreign != "linked-representations":
+        assert _held(tmp_path, "default") == ["kept.txt"]
