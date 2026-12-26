@@ -451,23 +451,23 @@ git commit -m "perf(ci): split the macOS job by the models it loads"
 **Files:**
 - Modify: `docs/superpowers/specs/2026-12-26-ci-changed-packages-design.md` (the results)
 
-- [ ] **Step 1: Ask Paul before anything is public**
+- [x] **Step 1: Ask Paul before anything is public**
 
 One question, covering all of it: push the branch, open a draft PR, and open and close four throwaway PRs that target the branch.
 
-- [ ] **Step 2: Run the full set five times**
+- [x] **Step 2: Run the full set five times**
 
 The PR changes `ci.yml`, so its run has every job. After it ends, run `gh run rerun <run>` four more times, one after another. For each attempt, record every job's time and result.
 
 Expected: five green attempts, with no attempt over 12 minutes. The first attempt on the new `docling-macOS` cache key may be slower: say so, and run a sixth instead of counting it.
 
-- [ ] **Step 3: Settle what isn't good enough**
+- [x] **Step 3: Settle what isn't good enough**
 
 - **A random failure:** use superpowers:systematic-debugging. Fix a test that wrongly assumes a quiet machine, without loosening what it checks, then start the five attempts again.
 - **A macOS job over 12 minutes:** use the `--durations` lists to move whole test files between the two jobs with the `models` marker, and reword the marker if it then covers more than models.
 - **Anything else, or a job that stays unstable or over 12 minutes:** stop and tell Paul, with the times, before that job is split over more machines.
 
-- [ ] **Step 4: Check the skipping**
+- [x] **Step 4: Check the skipping**
 
 Four throwaway PRs that target `ci-changed-packages`, each adding one comment or line:
 
@@ -480,7 +480,7 @@ Four throwaway PRs that target `ci-changed-packages`, each adding one comment or
 
 For the docs PR, also check that `gh run list --workflow ci.yml --commit <head> --event pull_request` reports `success`, because the factory looks for exactly that. Close all four and delete their branches.
 
-- [ ] **Step 5: Write the results into the spec**
+- [x] **Step 5: Write the results into the spec**
 
 Add a short "Results" section with the median time of each slow job and the wait of each row in the spec's Goals table. Correct any target the trial disproved.
 

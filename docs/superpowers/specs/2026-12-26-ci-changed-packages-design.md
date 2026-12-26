@@ -19,9 +19,9 @@ Medians of 16 green runs, 2026-12-25 and 26, in minutes: `browser` 19.0, `macos`
 | Docs only | 19 min | under 1 min |
 | Factory and agent files | 19 min | about 2 min |
 | Website | 19 min | 5 to 8 min |
-| App code | 19 min | about 10 min, 12 at most |
+| App code | 19 min | 10 to 12 min |
 
-The targets are estimates. The trial below measures them.
+The trial below measured them: see Results.
 
 **Not included:** making single tests faster, removing tests, publishing the website (`web.yml`), and the checks before a commit (`lefthook.yml`).
 
@@ -115,6 +115,31 @@ The script gets tests of its own: docs only, one package, a shared file, an unkn
 2. Every run passes, and none takes more than 12 minutes. Note each job's time.
 3. If a job fails at random, find the cause and fix the test if it wrongly assumes a quiet machine. Never loosen what it checks. If that isn't enough, only that job moves to approach B, and Paul hears about it first. The same goes for a job that is stable but takes more than 12 minutes.
 4. Check the skipping with four small throwaway PRs that target this branch: one doc, one file in `web/`, one in `factory/`, one in `services/bridge`. On the branch itself every commit runs everything, because the PR changes `ci.yml`. Compare the jobs that ran with the table, then close them.
+
+## Results
+
+Measured on 2026-12-26 on PR 158, after two tests that assumed a quiet machine were fixed.
+
+**Five full runs, all green.** They took 11.8, 10.0, 11.9, 10.5 and 11.9 minutes. The last three pushes to `main` before this took 19 to 23 minutes. A full run uses about 80 job-minutes.
+
+| Slow job | Median | Longest |
+| --- | --- | --- |
+| `workspace` | 11.4 min | 11.5 min |
+| `macos` | 10.9 min | 11.6 min |
+| `browser` | 8.8 min | 9.6 min |
+| `macos-models` | 8.8 min | 9.2 min |
+| `web` | 4.5 min | 5.2 min |
+
+The app target was "about 10 minutes" and is corrected above. There is no room to spare: new tests in `workspace` or `macos` will push a full run over 12 minutes.
+
+**Skipping.** Each throwaway PR ran exactly the jobs the table names.
+
+| Change | Jobs besides `changes` | Wait |
+| --- | --- | --- |
+| A plan in `docs/` | none | 13 s |
+| `factory/` | `quick`, `factory` | 2.4 min |
+| `web/` | `quick`, `web` | 4.9 min |
+| `services/bridge` | `quick`, `workspace`, `browser`, both macOS jobs, `linux-sandbox`, `windows`, `py (bridge)`, `py (cli)` | stopped once the jobs were known; as a full run |
 
 ## Landing
 
