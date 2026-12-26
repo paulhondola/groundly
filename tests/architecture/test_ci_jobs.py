@@ -24,7 +24,7 @@ TELEMETRY = jobs_for(["packages/telemetry/x.py"])
         (["apps/ui/src/app.html"], {"quick", "ui", "browser"}),
         (
             ["services/bridge/src/x.py"],
-            {"quick", "workspace", "browser", "macos", "linux-sandbox", "windows"}
+            {"quick", "workspace", "browser", "macos", "macos-models", "linux-sandbox", "windows"}
             | {"py (bridge)", "py (cli)"},
         ),
         (["docs/a.md", "packages/telemetry/ă b.py"], TELEMETRY),

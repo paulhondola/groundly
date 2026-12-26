@@ -77,6 +77,7 @@ JOBS = {
             f" {RUNS} {STUBS}"
         ),
     ),
+    "macos-models": (ANY, "tests/e2e tests/rag tests/fixtures bench/retrieval"),
     "windows": (
         ANY,
         (

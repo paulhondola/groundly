@@ -270,6 +270,8 @@ def files_of(job: str) -> list[str]:
         return named_in_ci(job)
     if job == "linux-sandbox":
         return [*named_in_ci(job), "tests/sandbox/follow_commands.py"]
+    if job == "macos-models":
+        return marked("models")
     assert job == "macos", job
     return marked("slow")
 

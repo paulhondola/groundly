@@ -409,7 +409,7 @@ git commit -m "perf(ci): run the slow suites side by side"
 - Consumes: `JOBS`, `used`
 - Produces: the job `macos-models` and the pytest marker `models`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - In `test_ci_matrix.py`, the pinned list becomes `["workspace", "browser", "macos", "macos-models"]`.
 - `test_the_macos_jobs_share_out_every_slow_test`: the block of `macos` contains `pytest -m "slow and not models" -q`, and the block of `macos-models` contains `pytest -m "slow and models" -q`. Neither command names a file or folder, so together they run every slow test.
@@ -420,24 +420,24 @@ git commit -m "perf(ci): run the slow suites side by side"
 Run: `uv run --locked pytest tests/architecture/test_ci_matrix.py tests/architecture/test_ci_table.py -q` and `pnpm test` in `factory/`
 Expected: the new and changed Python tests fail because the job doesn't exist, and "ci asks for the review once every short job has passed" fails in the factory
 
-- [ ] **Step 2: Mark the tests that load the large models**
+- [x] **Step 2: Mark the tests that load the large models**
 
 Add `"models: loads the real embedding or reranking models"` to `markers`. Mark all of `test_acceptance.py` and the two slow tests in `test_engine.py` with `slow` and `models`.
 
-- [ ] **Step 3: Split the job**
+- [x] **Step 3: Split the job**
 
 `macos-models` is today's `macos` with the new `-m`, and keeps its model cache. `macos` needs only Docling, so its cache key becomes `docling-${{ runner.os }}-<the same hash>` with `docling-${{ runner.os }}-` as its restore key. That avoids restoring 5 GB. Both get `--durations=20` and the condition from Task 3.
 
-- [ ] **Step 4: Add it to the table and the factory**
+- [x] **Step 4: Add it to the table and the factory**
 
 In `JOBS`: `"macos-models": (ANY, "tests/e2e tests/rag tests/fixtures bench/retrieval")`. In `github.ts`: `SLOW_JOBS = ["workspace", "browser", "macos", "macos-models"]`. In `test_ci_jobs.py`, the `services/bridge` case gains `macos-models`.
 
-- [ ] **Step 5: Run the tests**
+- [x] **Step 5: Run the tests**
 
 Run: `uv run --locked pytest tests/architecture -q`, `uv run --locked pytest --collect-only -q -m "slow and models"`, and `pnpm check && pnpm test` in `factory/`
 Expected: all pass, and the collection lists only `test_acceptance.py` and `test_engine.py`
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add pyproject.toml tests .github/workflows/ci.yml tooling/ci_jobs.py factory/src/github.ts factory/test/deliver.test.ts

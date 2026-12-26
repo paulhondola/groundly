@@ -42,7 +42,7 @@ def test_the_jobs_a_review_does_not_wait_for_exist() -> None:
     script = (ROOT / "factory/src/github.ts").read_text()
     listed = script.split("export const SLOW_JOBS = [", 1)[1].split("]", 1)[0]
     slow = re.findall(r'"([^"]+)"', listed)
-    assert slow == ["workspace", "browser", "macos"]
+    assert slow == ["workspace", "browser", "macos", "macos-models"]
     jobs = blocks()
     for name in slow:
         # With a matrix or a name of its own, GitHub reports the job as something else.
@@ -64,3 +64,19 @@ def test_a_run_always_starts() -> None:
     triggers = CI.split("\njobs:\n", 1)[0]
     assert "paths:" not in triggers
     assert "paths-ignore:" not in triggers
+
+
+def test_the_macos_jobs_share_out_every_slow_test() -> None:
+    """Each runs one half of the slow tests by marker alone, so no file can fall between them."""
+    halves = {"macos": "slow and not models", "macos-models": "slow and models"}
+    for name, marks in halves.items():
+        commands = re.findall(r"pytest (.*)", blocks()[name])
+        assert commands == [f'-m "{marks}" -q --durations=20'], name
+
+
+def test_a_models_test_is_slow() -> None:
+    """Both macOS jobs select among the slow tests only."""
+    for file in (ROOT / "tests").rglob("test_*.py"):
+        text = file.read_text("utf-8")
+        if re.search(r"mark\.models\b", text):
+            assert re.search(r"mark\.slow\b", text), file

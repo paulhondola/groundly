@@ -215,10 +215,26 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/groundly-tests
+          key: docling-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            docling-${{ runner.os }}-
+      - run: uv run --locked pytest -m "slow and not models" -q --durations=20
+
+  macos-models:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'macos-models')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
           key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
           restore-keys: |
             models-${{ runner.os }}-
-      - run: uv run --locked pytest -m slow -q
+      - run: uv run --locked pytest -m "slow and models" -q --durations=20
 
   windows:
     needs: changes
