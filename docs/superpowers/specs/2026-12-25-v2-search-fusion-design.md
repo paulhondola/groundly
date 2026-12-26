@@ -113,18 +113,20 @@ The claim is about code. It holds if step 4, and every later code change made be
 
 | | Commit | Files | Lines added / removed |
 | --- | --- | --- | --- |
-| Base: before step 1 | | | |
-| Supporting: the gates name their settings | | | |
-| Supporting: scores and interface | | | |
-| Supporting: profiles and explanations | | | |
-| Extension: `score-sum` | | | |
-| Its tests | | | |
-| Later fixes to `score-sum` | | | |
-| Gate benchmark scripts, counted apart | | | |
-| Comparison script, counted apart | | | |
-| Documents, counted apart | | | |
+| Base: before step 1 | `03ac40c2` | | |
+| Supporting: the gates name their settings | `f81519af` | 8 of code, 6 of tests | code +66 / −11, tests +139 / −13 |
+| Supporting: scores and interface | `b1812628` | 6 of code, 4 of tests | code +87 / −36, tests +250 / −64 |
+| Supporting: profiles and explanations | `15ce17d2`, `59782f49`, `7317cd10` | 11 of code, 11 of tests; generated: `openapi.json`, `schema.d.ts` | code +168 / −23, tests +524 / −43; generated +137 / −6 |
+| Extension: `score-sum` | `66550ce4` | `services/rag/src/groundly_rag/fusion/score_sum.py` (new); the table of methods in `services/rag/src/groundly_rag/fusion/__init__.py` | +22 / −0; +2 / −1 |
+| Its tests | `66550ce4` | `tests/rag/test_fusion.py`, `tests/rag/test_gate_settings.py` | +35 / −0; +19 / −0 |
+| Later fixes to `score-sum` | none | none | |
+| Gate benchmark scripts, counted apart | `c1698680` | 3 of benchmarks, 4 of tests | benchmarks +123 / −1, tests +289 / −49 |
+| Comparison script, counted apart | `550fee0d` | 1 script, 1 of tests | script +233 / −0, tests +194 / −0 |
+| Documents, counted apart | `d58d1ecb` | the [architecture spec](2026-12-09-v2-architecture-design.md), [architecture map](../../v2/architecture-map.md) and [full document](../../v2/full-doc.md), and this spec | +10 / −10, this spec not counted |
 
-The last task fills this table, before the review. A later fix to `score-sum` gets its row in a commit of its own, before the next review.
+The plan's ticked boxes are left out of every row.
+
+The claim held: `score-sum` stayed in its own file, one import and its line in the table, and its tests, with no change to the shared pipeline, to Core or to an existing test, and nothing was fixed later. The supporting changes were for this: the gates no longer inherit what RAG does by default, the channels hand over the scores that `score-sum` reads, and profiles, the reply and `--explain` take any registered method.
 
 ## The comparison
 
@@ -139,7 +141,26 @@ The main measure leaves out reranking, which hides the fused order: with it, the
 
 ### Result
 
-<!-- filled by the delivery -->
+Run once on 26 December 2026, on `apd` only: its 50 labelled queries. The Romanian `pm` queries weren't run.
+
+| Method | Main measure | Exact page, first 8, reranked | Within one page, first 8, reranked | Main measure, first 8, reranked | Median time |
+| --- | --- | --- | --- | --- | --- |
+| `rrf` | 0.733 | 0.960 | 1.000 | 0.840 | 33.2 ms |
+| `score-sum` | 0.763 | 0.960 | 1.000 | 0.850 | 33.2 ms |
+
+On the main measure, `score-sum` minus `rrf` is +0.030, with a 95% interval of −0.009 to +0.077. 7 queries got better, 5 worse and 38 stayed equal, and the two-sided sign test gives p = 0.774. The verdict in the script's words: **not distinguishable on 50 queries**.
+
+Of the 12 passages that go to the reranker the two methods share 9.8 on average, and never fewer than 7.
+
+The times are of a search with neither reranking nor `--explain`, 8 results, 250 timed searches per method, measured on a busy machine.
+
+Recorded with it:
+
+- Settings reported, for both methods: the profile and the fusion method of the same name, channels dense, sparse and BM25, depth 50, rerank pool 12 with reranking and empty without.
+- Commit: `d58d1ecb460a7f157175103e350f64e7253cdee9`, with a clean checkout.
+- Corpus digest: `3c11d58782adce682cc97bcc0924317801e058d6d12a70596763ad10ed51aaa5`.
+- Models: `BAAI/bge-m3` at `5617a9f61b028005a4858fdac845db406aefb181`, `BAAI/bge-reranker-v2-m3` at `953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e`, `docling-project/docling-layout-heron` at `8f39ad3c0b4c58e9c2d2c84a38465abf757272d8`, `docling-project/docling-models` at `fc0f2d45e2218ea24bce5045f58a389aed16dc23`, chunks of at most 512 tokens.
+- Hardware: Apple M1 Pro, 10 cores, 16 GB, macOS 27.3, Python 3.14.6.
 
 ## Acceptance: Must
 

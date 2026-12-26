@@ -463,24 +463,24 @@ No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails 
 **Files:**
 - Modify: `docs/superpowers/specs/2026-12-25-v2-search-fusion-design.md` (the table under "Proving the extension", and "Result")
 
-- [ ] **Step 1: Prepare.** `git status` is clean. `bench/reference` is there, otherwise copy it as in Task 1, step 8. Task 1's two result files are in `bench/results/`. If they are gone, run both benchmarks again in a temporary worktree at Task 1's last commit, with its own copy of the material. Nothing else uses the GPU, checked as in Task 1.
+- [x] **Step 1: Prepare.** `git status` is clean. `bench/reference` is there, otherwise copy it as in Task 1, step 8. Task 1's two result files are in `bench/results/`. If they are gone, run both benchmarks again in a temporary worktree at Task 1's last commit, with its own copy of the material. Nothing else uses the GPU, checked as in Task 1.
 
-- [ ] **Step 2: Both gates decide the same.** Run `bench.topic_gate` and `bench.question_gate` as in Task 1. Look for: both exit 0, and `bench.acceptance.gate_decisions` exits 0 for each pair of old and new files. That covers every topic, question, wrong citation and foreign map, the accepted maps' passages, and the 50 queries with and without reranking.
+- [x] **Step 2: Both gates decide the same.** Run `bench.topic_gate` and `bench.question_gate` as in Task 1. Look for: both exit 0, and `bench.acceptance.gate_decisions` exits 0 for each pair of old and new files. That covers every topic, question, wrong citation and foreign map, the accepted maps' passages, and the 50 queries with and without reranking.
 
-- [ ] **Step 3: Run the comparison.** `uv run --locked python -m bench.retrieval.fusion`, once. Write its figures under "Result" in the spec, whatever they are, in place of the comment:
+- [x] **Step 3: Run the comparison.** `uv run --locked python -m bench.retrieval.fusion`, once. Write its figures under "Result" in the spec, whatever they are, in place of the comment:
   - a table with each method's mean on the main measure, exact page and page within one in the first 8 with reranking, the main measure in the first 8 with reranking, and median time
   - the difference with its interval, the queries better, worse and equal, the sign test, and the verdict in the script's words
   - how many of the 12 passages the methods share
   - that it covers `apd` only
   - the settings, the commit, the corpus digest, the model revisions and the hardware
 
-- [ ] **Step 4: Use it from the command line.** In a temporary home on a free port, with the models cloned from `~/.cache/groundly-tests/models` to its `models/` (`cp -Rc`): start Groundly and look for these, in this order.
+- [x] **Step 4: Use it from the command line.** In a temporary home on a free port, with the models cloned from `~/.cache/groundly-tests/models` to its `models/` (`cp -Rc`): start Groundly and look for these, in this order.
   1. Index `tests/fixtures/corpus` as `demo` without its `expected.json`, stop, and start again, so that no model is loaded.
   2. `groundly search demo "circular wait deadlock" --profile nope` prints `unknown profile — use one of: rrf, score-sum` and exits 1. `groundly status` shows no loaded model.
   3. The same search with `--explain` and without `--profile` shows `rrf` in the line under each address and `other methods: score-sum` below it.
   4. With `--profile score-sum --explain --no-rerank`, `score-sum` and `rrf` have changed places, and each hit's `score-sum` place equals its number in the list.
   5. Stop the server you started.
 
-- [ ] **Step 5: Fill the table under "Proving the extension".** One row at a time, from `git show --numstat` of this branch's commits. "Base" is the commit before Task 2's first. Task 1 belongs to "Gate benchmark scripts" and Task 7 to "Comparison script", each with its tests. "Documents" holds Task 8's files, and names this spec without counting its lines, because this step changes it. These three rows don't decide the claim. Count generated files (`openapi.json`, `schema.d.ts`) apart in the same cell. The extension's row holds the file and the table's lines, "Its tests" the tests of the same commit. "Later fixes" says "none", or names each. Below the table, one sentence says whether the claim held, by the spec's own rule, and what the supporting changes were for.
+- [x] **Step 5: Fill the table under "Proving the extension".** One row at a time, from `git show --numstat` of this branch's commits. "Base" is the commit before Task 2's first. Task 1 belongs to "Gate benchmark scripts" and Task 7 to "Comparison script", each with its tests. "Documents" holds Task 8's files, and names this spec without counting its lines, because this step changes it. These three rows don't decide the claim. Count generated files (`openapi.json`, `schema.d.ts`) apart in the same cell. The extension's row holds the file and the table's lines, "Its tests" the tests of the same commit. "Later fixes" says "none", or names each. Below the table, one sentence says whether the claim held, by the spec's own rule, and what the supporting changes were for.
 
-- [ ] **Step 6: Remove the material and commit.** Remove `bench/reference` from this checkout: it is a copy. The commit's message says which commit each check ran on, what was run and what was seen.
+- [x] **Step 6: Remove the material and commit.** Remove `bench/reference` from this checkout: it is a copy. The commit's message says which commit each check ran on, what was run and what was seen.
