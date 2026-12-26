@@ -55,6 +55,7 @@ dev = [
     "pyrefly>=1.4.0",
     "pytest>=8",
     "pytest-asyncio>=0.23",
+    "pytest-xdist>=3.9",
     "ruff>=0.5",
 ]
 
@@ -73,7 +74,10 @@ ignore-missing-imports = ["mlx.*"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["slow: starts real processes or loads real models"]
+markers = [
+    "slow: starts real processes or loads real models",
+    "models: loads the real embedding or reranking models",
+]
 testpaths = ["tests", "apps", "packages", "services"]
 
 [tool.importlinter]

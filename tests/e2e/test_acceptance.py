@@ -17,7 +17,7 @@ from fastmcp.client.transports import StdioTransport
 from groundly_client import Client as GroundlyClient
 from groundly_contracts import runtime
 
-pytestmark = pytest.mark.slow
+pytestmark = [pytest.mark.slow, pytest.mark.models]
 QUERY = "circular wait deadlock conditions"
 FINISHED = ("succeeded", "failed", "interrupted", "cancelled")
 

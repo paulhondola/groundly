@@ -5,28 +5,59 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.choose.outputs.jobs }}
+      py: ${{ steps.choose.outputs.py }}
+    env:
+      # A PR is checked out merged into its target, so the first parent is the target.
+      BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - if: github.event_name == 'push'
+        run: git fetch --depth=1 origin "$BASE" || true # without it, everything runs
+      - id: choose
+        run: python3 tooling/ci_jobs.py
+
+  quick:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'quick')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          # Restoring 3 GB takes longer than downloading.
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked lint-imports
+      - run: uv run --locked pytest tests/architecture -m "not slow" -q
+
   py:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'py')
     name: py (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: cli, src: apps/cli, tests: tests/cli }
-          - { name: mcp, src: apps/mcp, tests: tests/relay }
-          - { name: server, src: apps/server, tests: tests/server }
-          - { name: client, src: packages/client, tests: tests/client }
-          - { name: contracts, src: packages/contracts, tests: tests/contracts }
-          - { name: telemetry, src: packages/telemetry, tests: tests/telemetry }
-          - { name: rag, src: services/rag, tests: tests/rag }
-          - { name: sandbox, src: services/sandbox, tests: tests/sandbox }
-          - { name: bridge, src: services/bridge, tests: tests/bridge }
+        include: ${{ fromJSON(needs.changes.outputs.py) }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
-          enable-cache: true
+          # Restoring 3 GB takes longer than downloading.
+          enable-cache: false
       - run: uv sync --locked
       # -c keeps the root config (the mlx.* ignore) when checking one member's files.
       - run: uv run --locked pyrefly check -c pyproject.toml ${{ matrix.src }}/src
@@ -41,31 +72,39 @@ jobs:
       - run: uv run --locked pytest ${{ matrix.tests }} -m "not slow" -q
 
   workspace:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'workspace')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
-          enable-cache: true
+          # Restoring 3 GB takes longer than downloading.
+          enable-cache: false
       - run: uv sync --locked
-      - run: uv run --locked ruff check .
-      - run: uv run --locked ruff format --check .
-      - run: uv run --locked lint-imports
       - uses: actions/cache@v4
         with:
           path: ~/.cache/groundly-tests
           key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
           restore-keys: |
             models-${{ runner.os }}-
-      - run: uv run --locked pytest tests/architecture tests/bench tests/integration tests/e2e tests/security -m "not slow" -q
+      # Before the workers start: each would download its own copy.
+      - run: >-
+          uv run --locked python -c "from pathlib import Path;
+          from groundly_rag.models.store import default_store;
+          default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
+      - run: uv run --locked pytest tests/bench tests/integration tests/e2e tests/security -m "not slow" -q -n 4 --dist worksteal --durations=15
 
   browser:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'browser')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
-          enable-cache: true
+          # Restoring 3 GB takes longer than downloading.
+          enable-cache: false
       - run: uv sync --locked
       - run: uv run --locked playwright install --with-deps --only-shell chromium
       - uses: actions/cache@v4
@@ -74,9 +113,16 @@ jobs:
           key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
           restore-keys: |
             models-${{ runner.os }}-
-      - run: uv run --locked pytest tests/browser -q
+      # Before the workers start: each would download its own copy.
+      - run: >-
+          uv run --locked python -c "from pathlib import Path;
+          from groundly_rag.models.store import default_store;
+          default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
+      - run: uv run --locked pytest tests/browser -q -n 4 --dist worksteal --durations=15
 
   ui:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'ui')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -104,6 +150,8 @@ jobs:
           git diff --exit-code ../server/src/groundly_server/static
 
   web:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'web')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -126,15 +174,18 @@ jobs:
       - run: pnpm run build:test
       - uses: astral-sh/setup-uv@v6
         with:
-          enable-cache: true
+          # Restoring 3 GB takes longer than downloading.
+          enable-cache: false
       - run: uv sync --locked
         working-directory: .
       - run: uv run --locked playwright install --with-deps --only-shell chromium
         working-directory: .
-      - run: uv run --locked pytest tests/web -q
+      - run: uv run --locked pytest tests/web -q -n 4 --dist worksteal --durations=15
         working-directory: .
 
   factory:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'factory')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -154,6 +205,24 @@ jobs:
       - run: pnpm test
 
   macos:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'macos')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: docling-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            docling-${{ runner.os }}-
+      - run: uv run --locked pytest -m "slow and not models" -q --durations=20
+
+  macos-models:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'macos-models')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -165,9 +234,11 @@ jobs:
           key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
           restore-keys: |
             models-${{ runner.os }}-
-      - run: uv run --locked pytest -m slow -q
+      - run: uv run --locked pytest -m "slow and models" -q --durations=20
 
   windows:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'windows')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -203,6 +274,8 @@ jobs:
           tests/cli/test_cli.py::test_a_broken_link_at_the_target_is_asked_about
 
   linux-sandbox:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'linux-sandbox')
     strategy:
       fail-fast: false
       matrix:
