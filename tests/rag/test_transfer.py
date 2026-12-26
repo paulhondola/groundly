@@ -173,7 +173,7 @@ def _rows(path: Path):
             [(dense, sparse)] = HashEmbedder().encode([text])
             query = EncodedQuery(text=text, dense=dense, sparse=sparse)
             for channel in (DenseChannel(), SparseChannel(), Bm25Channel()):
-                ids = channel.search(store.conn, query, 10)
+                ids = [cid for cid, _ in channel.search(store.conn, query, 10)]
                 top.append([store.chunks(ids)[i][2].handle for i in ids])
         return handles, counts, vectors, spans, top
     finally:

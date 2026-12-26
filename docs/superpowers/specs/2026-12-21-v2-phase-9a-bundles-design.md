@@ -192,6 +192,7 @@ An imported map and bank were admitted by another Groundly. This install checks 
 - Two sources whose names differ only in case cannot both be copies: their folders would be one on macOS.
 - A source never changes mode. `--copy` naming a linked source, or a plain link naming a copied one, is refused.
 - The original folder is never written to. The job's record of the folder stays in `jobs.db`, which is never exported.
+- From `replace-safety` everything under `transfers/` that was set aside records whose it is, and that record decides what the next start and `groundly remove` do with it, as the [backup and sharing design](2026-12-26-v2-backup-and-sharing-design.md#replaced-courses) says. Until then:
 - `groundly remove` deletes the copies with the subject and says so. Linked files stay untouched, as before. It also deletes what a finished replace of that subject set aside under `transfers/`, so the next start cannot bring it back. A replace is finished when the subject now at the name came from an import, the test the next start applies too. A subject set aside by an unfinished replace, with the source copies set aside for it, and a `.kept-` folder are left, because they may be the only copy, so the next start can still bring them back. When the subject's manifest cannot be read, no set-aside folder is deleted. A set-aside folder that cannot be deleted whole is never restored, and the next start tries again.
 - The material route, the outline and the gates treat a copied source like a linked one whose folder is `materials/<source>/`.
 
@@ -314,7 +315,7 @@ The import routes take a JSON body and refuse a foreign `Origin`, like the CLI's
 
 ## Left for later, by name
 
-- 9b: the `progress` part, backup to a folder in the unzipped form of this format, restore, a folder as an import source, the Share dialog and an import control on the page.
+- 9b: the `progress` part, backup to a folder in the unzipped form of this format, restore, a folder as an import source, the Share dialog and an import control on the page. The [backup and sharing design](2026-12-26-v2-backup-and-sharing-design.md) covers these. It also changes this one: from `bundle-fixes` the info request prepares nothing and gives no sizes of the index, map and questions, and course files are stored in the zip uncompressed. Not said above: both gates store nothing when the subject was replaced while they checked.
 - 9c: which of these routes the Tailscale socket serves. The import routes take a local path and must not be among them.
 - 5b: choosing which representation a bundle carries, and revalidating evidence when a file is split into passages differently at the same revision.
 - With the next embedding pin change: re-embedding a bundle from its passage text.

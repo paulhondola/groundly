@@ -9,6 +9,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ResourceError, ToolError
 from groundly_mcp import build_relay
+from groundly_rag.fusion import METHODS
 from groundly_server.app import build_app
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.retrieval import citation_uri
@@ -435,6 +436,29 @@ async def test_http_search_explain_stays_off_mcp_search(core, tmp_path):
             await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
         ).structured_content["hits"]
     assert mcp_hits == explained["hits"]
+
+
+async def test_a_profile_is_chosen_over_http_and_never_by_an_agent(core, tmp_path):
+    app, client = core
+    url = "/api/subjects/demo/search"
+    unknown = {"q": QUERY, "profile": "nope"}
+    assert (await client.get(url, params=unknown)).status_code == 404  # no such course
+    await indexed(client, "demo", path=str(corpus(tmp_path)))
+
+    r = await client.get(url, params=unknown)
+    assert r.status_code == 422
+    assert r.json()["detail"] == "unknown profile \u2014 use one of: " + ", ".join(METHODS)
+    plain = (await client.get(url, params={"q": QUERY})).json()
+    assert plain["settings"]["profile"] == "rrf"
+
+    async with Client(app.state.mcp) as mcp:
+        tools = {t.name: t.input_schema for t in await mcp.list_tools()}
+        assert "profile" not in tools["search"]["properties"]
+        found = (
+            await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
+        ).structured_content
+    assert "settings" not in found
+    assert found["hits"] == plain["hits"]
 
 
 async def test_context_is_never_cited(core, tmp_path):

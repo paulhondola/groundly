@@ -1326,14 +1326,14 @@ version = "2.0.0.dev0"
 source = { editable = "apps/mcp" }
 dependencies = [
     { name = "fastmcp" },
-    { name = "groundly-client" },
+    { name = "groundly-contracts" },
     { name = "httpx2" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "fastmcp", specifier = ">=4.1.6,<5" },
-    { name = "groundly-client", editable = "packages/client" },
+    { name = "groundly-contracts", editable = "packages/contracts" },
     { name = "httpx2", specifier = ">=2.18.1,<3" },
 ]
 

@@ -199,13 +199,22 @@ def test_search_sends_explain_only_when_requested():
                     "channels": {"dense": 1},
                     "fused_score": 0.016,
                     "fused_rank": 1,
+                    "other_methods": {},
                     "rerank_score": None,
                 }
             ]
             if request.url.params.get("explain") == "true"
             else None
         )
+        settings = {
+            "profile": "rrf",
+            "channels": ["dense", "sparse", "bm25"],
+            "depth": 50,
+            "fusion": "rrf",
+            "rerank_pool": 12,
+        }
         found = {"subject": "demo", "query": "q", "hits": [], "waiting": 0, "failed": 0}
+        found["settings"] = settings
         return httpx.Response(200, json=found | {"explain": explain})
 
     client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
@@ -215,10 +224,14 @@ def test_search_sends_explain_only_when_requested():
     assert explained.explain is not None and explained.explain[0].fused_rank == 1
     no_rerank = client.search("demo", "q", k=4, rerank=False)
     assert no_rerank.explain is None
+    client.search("demo", "q", profile="x")
+    client.search("demo", "q", profile="")
     assert sent == [
         ("GET", "/api/subjects/demo/search", {"q": "q", "k": "8"}),
         ("GET", "/api/subjects/demo/search", {"q": "q", "k": "3", "explain": "true"}),
         ("GET", "/api/subjects/demo/search", {"q": "q", "k": "4", "rerank": "false"}),
+        ("GET", "/api/subjects/demo/search", {"q": "q", "k": "8", "profile": "x"}),
+        ("GET", "/api/subjects/demo/search", {"q": "q", "k": "8", "profile": ""}),
     ]
 
 

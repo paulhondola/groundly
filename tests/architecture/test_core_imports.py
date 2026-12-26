@@ -45,7 +45,8 @@ def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_p
             if request.url.path == "/page":
                 return httpx.Response(200, json={{"chunks": [{{"page": 1, "heading_path": None,
                     "text": "passage", "sha256": "{sha}", "handle": "a1a1a1a1a1a1a1a1"}}]}})
-            return httpx.Response(200, json={{"hits": []}})
+            return httpx.Response(200, json={{"hits": [], "settings": {{"profile": "rrf",
+                "channels": ["dense"], "depth": 50, "fusion": "rrf", "rerank_pool": 12}}}})
         async def main():
             client = httpx.AsyncClient(transport=httpx.MockTransport(rag), base_url="http://rag")
             app = build_app(

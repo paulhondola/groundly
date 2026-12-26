@@ -14,14 +14,15 @@
   import { shareCopies } from "#lib/swarm/objects/share-copies.ts";
 
   const COURSE = [orb, book, connectPlug, agentPlay, map, question];
-  const AWAY = [phoneLink, shareCopies];
+  // The question mark, the last shape of the story above, becomes the phone on the way in.
+  const AWAY = [question, phoneLink, shareCopies];
 
   let paused = $state(false); // both stories and the practice badge pause together
 </script>
 
 <SitePage
   current="study"
-  title="Groundly: practise from your own lectures"
+  title="Groundly"
   description="Turn a folder of lectures into a topic map and practice questions, each one traceable to the exact slide. Groundly runs on your computer."
   social="A topic map and practice questions from your own course, each one traceable to the exact slide."
 >

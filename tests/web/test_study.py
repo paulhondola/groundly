@@ -465,6 +465,31 @@ async def test_reduced_motion_holds_the_dots_still(open_page, site):
     assert await scrolled(page, 0.51) == end
 
 
+async def entering(page, seen):
+    """The second story's picture, with that share of the window filled by the story."""
+    await page.evaluate(
+        """(seen) => {
+          const { top } = [...document.querySelectorAll(".story")].at(-1).getBoundingClientRect();
+          scrollTo({ top: scrollY + top - (1 - seen) * innerHeight, behavior: "instant" });
+        }""",
+        seen,
+    )
+    await page.wait_for_timeout(200)
+    return await page.locator(STORY).last.evaluate(PICTURE)
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+async def test_the_phone_forms_as_it_scrolls_in(open_page, site, motion):
+    page = await open_page(reduced_motion=motion)
+    await page.goto(site + "index.html")
+    if motion == "no-preference":
+        await page.locator(".pause").first.click()  # the dots don't turn, so pictures compare
+    before, halfway, formed, filled = [await entering(page, seen) for seen in (0.1, 0.5, 0.85, 1)]
+    assert before != formed == filled
+    assert (halfway in (before, formed)) == (motion == "reduce")
+    assert await entering(page, 0.1) == before
+
+
 async def test_the_first_picture_fits_the_place(open_page, site):
     pictures = []
     for address in ("index.html", "index.html#index"):

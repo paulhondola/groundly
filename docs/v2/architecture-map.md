@@ -221,8 +221,8 @@ flowchart TB
     CH --> DEN[dense]:::built
     CH --> SPA[sparse]:::built
     CH --> BM[BM25]:::built
-    DEN & SPA & BM --> RRF[RRF]:::built
-    RRF --> RR[Reranker]:::built
+    DEN & SPA & BM --> FUS[Fusion method]:::built
+    FUS --> RR[Reranker]:::built
     RR --> HITS[Hits]:::built
 
     DEN & SPA & BM --> IDB[(index.db)]:::built
@@ -239,10 +239,10 @@ flowchart TB
 | Passages and vectors as data files: export of the listed files, build of a staged index through the indexing writer, passage lookup in it; folders under `transfers/` only | 9a |
 | Files left out of each channel before ranking | 5b1 |
 | Named presets, several representations and activation | 5b2 |
-| Retrieval profiles | 5c |
-| Fusion protocol, OCR extensions, experimental semantic chunker | 5c–5e |
+| Retrieval profiles, fusion methods `rrf` and `score-sum`, scores from each channel | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) |
+| OCR extensions, experimental semantic chunker | 5d–5e |
 
-A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker; later extractor, chunker, fusion) and a registry by name in Phase 5.
+A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker, fusion; later extractor, chunker) and a registry by name in Phase 5; fusion methods are registered by name.
 
 ## 7. Agent runs
 
@@ -539,7 +539,7 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | [5a](../superpowers/specs/2026-12-14-v2-phase-5a-pipeline-design.md) | Verified snapshots, shared extraction cache, `groundly cache`, structural chunking and fixed-size benchmark windows. |
 | [5b1](../superpowers/specs/2026-12-22-v2-phase-5b1-current-files-design.md) | Search only files at their last scanned revision, count the files left out, and read ignore rules. |
 | [5b2](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes, choose the chunker by preset, switch the active one and match saved citations by text. |
-| 5c | Select and explain an alternative to RRF on a compatible index. |
+| [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) | Select and explain an alternative to RRF on a compatible index. |
 | 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
 | 5f | The research lab, a page that compares experiments in one table. |

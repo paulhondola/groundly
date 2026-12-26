@@ -132,9 +132,9 @@ A PR closes its card with `Closes #<number>`. A component is closed by hand when
 | [`sandbox-leftovers`](https://github.com/paulhondola/groundly/issues/78) | Agents | 8a, 8c | `factory-component-cards`, *8c* | | P1 | S |
 | [`bundle-fixes`](https://github.com/paulhondola/groundly/issues/119) | Backup and sharing | 9b | `factory-component-cards`, *5b1* | | P1 | M |
 | [`replace-safety`](https://github.com/paulhondola/groundly/issues/120) | Backup and sharing | 9b | `factory-component-cards`, *5b1, 8d* | | P1 | M |
-| [`bundles-on-page`](https://github.com/paulhondola/groundly/issues/121) | Backup and sharing | 9b | `factory-component-cards`, *5b1, 8d* | yes | P1 | M |
-| [`backup-restore`](https://github.com/paulhondola/groundly/issues/122) | Backup and sharing | 9b | `replace-safety` | | P1 | L |
-| [`backup-hourly-page`](https://github.com/paulhondola/groundly/issues/123) | Backup and sharing | 9b | `backup-restore` | yes | P1 | M |
+| [`bundles-on-page`](https://github.com/paulhondola/groundly/issues/121) | Backup and sharing | 9b | `bundle-fixes`, *5b1, 8d* | yes | P1 | M |
+| [`backup-restore`](https://github.com/paulhondola/groundly/issues/122) | Backup and sharing | 9b | `bundle-fixes`, `replace-safety` | | P1 | L |
+| [`backup-hourly-page`](https://github.com/paulhondola/groundly/issues/123) | Backup and sharing | 9b | `bundles-on-page`, `backup-restore` | yes | P1 | M |
 | [`remote-pairing`](https://github.com/paulhondola/groundly/issues/124) | Remote devices | 9c | `factory-component-cards`, *8d* | yes | P1 | L |
 | [`activity`](https://github.com/paulhondola/groundly/issues/125) | Activity | 9d | `factory-component-cards`, *8d* | yes | P1 | M |
 | [`install-any-platform`](https://github.com/paulhondola/groundly/issues/126) | Release | 10 | `factory-component-cards`, *8c, 8d* | | P1 | L |
@@ -246,6 +246,8 @@ The 5b2 spec, `2026-12-22-v2-phase-5b2-several-indexes-design.md`, is approved a
 
 ### Backup and sharing
 
+The [approved design](2026-12-26-v2-backup-and-sharing-design.md) replaces what this section says about the content of these cards. All five land after `safe-files`.
+
 **`bundle-fixes`: Make export, import and copies quick and clear.** Failures name the real cause, and long work shows progress.
 
 - **Takes over:** issue 77, except the items named under other cards here, the paths in `server.log`, which 8d fixes, and what [`safe-files`](2026-12-25-v2-phase-safe-files-design.md) builds: an export that never overwrites a file that appeared meanwhile, the wording of a failed first copy, `--to` with a folder that isn't there, and an export that stops when Core stops.
@@ -265,7 +267,6 @@ The 5b2 spec, `2026-12-22-v2-phase-5b2-several-indexes-design.md`, is approved a
 **`backup-restore`: Back up every course and restore it on another computer.** `groundly backup --to <folder>` and `groundly restore`, with test history and without embedding again.
 
 - A new bank marker for a restored course, so that a test opened before a restore isn't accepted against the restored questions (Phase 7 spec).
-- **Better after:** `bundle-fixes`.
 - **Settle in the spec:** what a backup does with an unplugged folder, a changed file or a busy course; whether it copies linked folders; and whether each course is a job.
 - **Needs Paul:** a real backup to a synced folder, restored into a fresh home.
 
@@ -352,8 +353,8 @@ Not a schedule. A free slot takes the next Ready card, highest priority first, a
 | 2 | `index-presets`, `search-fusion`, `activity` |
 | 3 | `citations-by-text`, `granite-engine`, `agent-choice` |
 | 4 | `index-switch`, `mineru-engine`, `codex-runs` |
-| 5 | `engine-choice`, `thesis-results`, `bundles-on-page` |
-| 6 | `usage-limit`, `bundle-fixes`, `install-any-platform` |
+| 5 | `engine-choice`, `thesis-results`, `bundle-fixes` |
+| 6 | `usage-limit`, `bundles-on-page`, `install-any-platform` |
 | 7 | `run-progress`, `replace-safety`, `sandbox-leftovers` |
 | 8 | `backup-restore`, then `backup-hourly-page`, `remote-pairing` and `release-2-0` |
 

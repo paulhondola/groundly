@@ -201,6 +201,32 @@ async def test_a_search_shows_where_its_time_went(core, tmp_path):
         assert isinstance(by_name[name][4]["groundly.count"], int)
 
 
+async def test_a_profile_is_not_traced(core, tmp_path):
+    _app, client = core
+    db = tmp_path / "traces.db"
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    (folder / "one.md").write_text("# Paging\n\nA page fault loads the missing page from disk.")
+    await indexed(client, "demo", path=str(folder))
+
+    setup_tracing("groundly-server", db)
+    try:
+        url = "/api/subjects/demo/search"
+        used = await client.get(
+            url, params={"q": "page fault", "explain": "true", "profile": "rrf"}
+        )
+        refused = await client.get(url, params={"q": "page fault", "profile": "nope"})
+        assert used.status_code == 200 and refused.status_code == 422
+    finally:
+        shutdown_tracing()
+
+    assert [r[3] for r in _spans(db)].count("Search") == 2
+    with sqlite3.connect(db) as conn:
+        values = [str(v) for row in conn.execute("select * from spans") for v in row]
+    assert any("UnknownProfile" in v for v in values)
+    assert not [v for v in values if "rrf" in v or "nope" in v]
+
+
 async def test_supervisor_fetch_and_lazy_model_spans(tmp_path, monkeypatch):
     db = tmp_path / "traces.db"
     setup_tracing("groundly-server", db)
