@@ -55,6 +55,7 @@ dev = [
     "pyrefly>=1.4.0",
     "pytest>=8",
     "pytest-asyncio>=0.23",
+    "pytest-xdist>=3.9",
     "ruff>=0.5",
 ]
 

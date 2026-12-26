@@ -88,7 +88,12 @@ jobs:
           key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
           restore-keys: |
             models-${{ runner.os }}-
-      - run: uv run --locked pytest tests/bench tests/integration tests/e2e tests/security -m "not slow" -q
+      # Before the workers start: each would download its own copy.
+      - run: >-
+          uv run --locked python -c "from pathlib import Path;
+          from groundly_rag.models.store import default_store;
+          default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
+      - run: uv run --locked pytest tests/bench tests/integration tests/e2e tests/security -m "not slow" -q -n 4 --dist worksteal --durations=15
 
   browser:
     needs: changes
@@ -108,7 +113,12 @@ jobs:
           key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
           restore-keys: |
             models-${{ runner.os }}-
-      - run: uv run --locked pytest tests/browser -q
+      # Before the workers start: each would download its own copy.
+      - run: >-
+          uv run --locked python -c "from pathlib import Path;
+          from groundly_rag.models.store import default_store;
+          default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
+      - run: uv run --locked pytest tests/browser -q -n 4 --dist worksteal --durations=15
 
   ui:
     needs: changes
@@ -170,7 +180,7 @@ jobs:
         working-directory: .
       - run: uv run --locked playwright install --with-deps --only-shell chromium
         working-directory: .
-      - run: uv run --locked pytest tests/web -q
+      - run: uv run --locked pytest tests/web -q -n 4 --dist worksteal --durations=15
         working-directory: .
 
   factory:

@@ -365,12 +365,12 @@ git commit -m "feat(ci): run only the jobs a change can affect"
 **Files:**
 - Modify: `pyproject.toml:49-58`, `uv.lock`, `.github/workflows/ci.yml` (`workspace`, `browser`, `web`)
 
-- [ ] **Step 1: Add the dependency**
+- [x] **Step 1: Add the dependency**
 
 Run: `uv add --dev "pytest-xdist>=3.9"`
 Expected: only `pytest-xdist` and `execnet` are new in `uv.lock`
 
-- [ ] **Step 2: Fetch the test models before the workers start**
+- [x] **Step 2: Fetch the test models before the workers start**
 
 In `workspace` and `browser`, after the model cache:
 
@@ -382,16 +382,16 @@ In `workspace` and `browser`, after the model cache:
           default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
 ```
 
-- [ ] **Step 3: Turn it on**
+- [x] **Step 3: Turn it on**
 
 Add `-n 4 --dist worksteal --durations=15` to the pytest commands of `workspace`, `browser` and `web`.
 
-- [ ] **Step 4: Check a sample on this Mac**
+- [x] **Step 4: Check a sample on this Mac**
 
 Run: `uv run --locked pytest tests/browser/test_status_group.py tests/integration/test_events.py tests/integration/test_questions.py tests/security/test_perimeter.py -n 3 --dist worksteal -q`
 Expected: all pass
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add pyproject.toml uv.lock .github/workflows/ci.yml
