@@ -291,7 +291,11 @@ class FileRegistry:
         if folder.is_symlink():
             folder.unlink()  # drop the link itself, never what it points to
         elif folder.exists():
-            shutil.rmtree(folder)
+            # One rename takes the whole course out of every list and frees its name. A delete
+            # cut off after it leaves only what recover() deletes.
+            removed = self.transfer("removed")
+            os.rename(folder, removed / folder.name)
+            shutil.rmtree(removed)
 
     def _clear_set_aside(self, subject: str) -> None:
         """Delete what a finished replace of this subject set aside. An unfinished one's subject

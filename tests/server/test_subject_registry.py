@@ -28,6 +28,7 @@ from groundly_server.modules.subjects.domain import (
 
 from tests.server.bundles import CaseTellingRegistry
 from tests.server.fakes import InMemorySubjectStore
+from tests.server.test_scan import _snapshot
 
 NOTE = Imported("2026-12-01T10:00:00+00:00", "2.0.0")
 
@@ -174,6 +175,54 @@ def test_remove_reports_a_failed_delete(tmp_path):
             reg.remove("os")
     finally:
         folder.chmod(0o700)
+
+
+class _Cut(BaseException):
+    """A stop in the middle of a delete: nothing handles it."""
+
+
+def _linking(home: Path) -> tuple[FileRegistry, Path]:
+    """A course `os` that links one folder."""
+    linked = home / "linked"
+    _write(linked / "week1" / "a.md", "a")
+    registry = FileRegistry(home)
+    registry.write_manifest(Manifest("os", None, "t"))
+    registry.write_sources("os", [Source("linked", linked)])
+    return registry, linked
+
+
+def test_a_removal_that_is_cut_off_is_finished_by_the_next_start(tmp_path, monkeypatch):
+    registry, linked = _linking(tmp_path)
+    before = _snapshot(linked)
+
+    def cut(path, *args, **kwargs):
+        raise _Cut
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files.shutil, "rmtree", cut)
+        with pytest.raises(_Cut):
+            registry.remove("os")
+    assert registry.manifests() == [] and registry.leftover("os") is None
+    registry.write_manifest(Manifest("os", "New", "t"))
+    registry.recover()
+    assert registry.manifest("os") == Manifest("os", "New", "t")
+    assert list((tmp_path / "transfers").iterdir()) == []
+    assert _snapshot(linked) == before
+
+
+def test_a_failed_delete_is_reported_and_the_course_is_gone(tmp_path, monkeypatch):
+    registry, _linked = _linking(tmp_path)
+
+    def locked(path, *args, **kwargs):
+        raise PermissionError(13, "locked", str(path))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files.shutil, "rmtree", locked)
+        with pytest.raises(PermissionError):
+            registry.remove("os")
+    assert registry.manifests() == [] and registry.leftover("os") is None
+    registry.recover()
+    assert list((tmp_path / "transfers").iterdir()) == []
 
 
 def test_a_copied_source_is_stored_without_a_path(tmp_path):

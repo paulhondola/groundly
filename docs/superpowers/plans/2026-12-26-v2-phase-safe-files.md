@@ -241,14 +241,14 @@ Run with `/deliver`.
 
 **Behavior.** `remove` still deletes the set-aside folders first, and still only unlinks a course folder that is itself a link. A real folder is renamed into a new `self.transfer("removed")` under its own name, and that transfer folder is then deleted. `recover()` already deletes unknown entries of `transfers/` at the next start, so nothing else changes. If the rename fails, the course is still whole, and the error is reported as today.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_subject_registry.py::test_a_removal_that_is_cut_off_is_finished_by_the_next_start`: `files.shutil.rmtree` raises a `BaseException` of the test's own. The course is in no list and `leftover` finds nothing. A new course of the same name can be written. `recover()` then keeps the new course, empties `transfers/`, and the old course's linked folder is byte for byte as before: compare paths, bytes and times with `_snapshot` from `tests/server/test_scan.py`.
   - `test_subject_registry.py::test_a_failed_delete_is_reported_and_the_course_is_gone`: `rmtree` raises `PermissionError`, which reaches the caller. The course is in no list, and `recover()` empties `transfers/`.
   - `test_core_paths.py::test_a_removal_cut_before_the_folder_moves_is_ended_by_the_next_command`, for `index` and `remove`. An indexed course; `FileRegistry.remove` raises once, after the index is dropped. The course is still listed. Then either `index` without a path indexes the file again and a search finds it, or a second remove answers 200 and the course is gone from the list and from `subjects/`. In both the linked folder is byte for byte as before: compare paths, bytes and times.
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_subject_registry.py tests/integration/test_core_paths.py -q -k "removal_that_is_cut or failed_delete or removal_cut"`. The first two fail, because the course is still in the list. The third passes already: it holds down what the spec promises of the first half.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_registry.py tests/server/test_subject_commands.py tests/integration/test_core_paths.py tests/security/test_linked_folders.py -q`. All pass, `test_remove_reports_a_failed_delete` unchanged.
-- [ ] **Step 5: Commit** as `fix(subjects): remove a course in one step`.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_subject_registry.py tests/integration/test_core_paths.py -q -k "removal_that_is_cut or failed_delete or removal_cut"`. The first two fail, because the course is still in the list. The third passes already: it holds down what the spec promises of the first half.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_registry.py tests/server/test_subject_commands.py tests/integration/test_core_paths.py tests/security/test_linked_folders.py -q`. All pass, `test_remove_reports_a_failed_delete` unchanged.
+- [x] **Step 5: Commit** as `fix(subjects): remove a course in one step`.
 
 ### Task 6: The same tests on Windows
 
