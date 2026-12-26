@@ -63,7 +63,7 @@ async def test_each_changed_file_is_read_once_and_whole():
         Confirmation("h3", NOW, 1, _handle(1)),
     ]
     assert pages.requests == [
-        RagPageRequest(subject="os", source="course", relative_path=path)
+        RagPageRequest(representation="default", subject="os", source="course", relative_path=path)
         for path in ("a.pdf", "b.pdf")
     ]
 

@@ -26,10 +26,12 @@ from groundly_rag.fusion import METHODS
 from groundly_rag.index_store import IndexStore, IndexTooNew
 from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore
+from groundly_rag.pipeline import OfflineTokenizer
 from groundly_rag.reranker import BgeReranker, OverlapReranker
 from groundly_server.infra.rag import HttpRag
 from groundly_server.infra.workers import IndexNotBuilt
 
+from tests.presets import StubDefault
 from tests.worker import FixedWorker
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
@@ -44,7 +46,7 @@ def _sha(path) -> str:
 
 def _body(subject, files, operation="op-00001"):
     files = [{"sha256": _sha(f["path"]), **f} for f in files]
-    return {"subject": subject, "operation": operation, "files": files}
+    return {"subject": subject, "representation": "default", "operation": operation, "files": files}
 
 
 def _lines(response):
@@ -113,7 +115,12 @@ async def test_index_then_search_returns_the_cited_page(rag):
     }
     hits = (
         await rag.post(
-            "/search", json={"subject": "demo", "query": "circular wait deadlock conditions"}
+            "/search",
+            json={
+                "subject": "demo",
+                "representation": "default",
+                "query": "circular wait deadlock conditions",
+            },
         )
     ).json()["hits"]
     assert (hits[0]["source"], hits[0]["relative_path"], hits[0]["page"]) == (
@@ -126,6 +133,7 @@ async def test_index_then_search_returns_the_cited_page(rag):
             "/page",
             json={
                 "subject": "demo",
+                "representation": "default",
                 "source": "lec",
                 "relative_path": "Lectures/01-processes.pdf",
                 "page": 3,
@@ -161,7 +169,9 @@ async def test_a_failed_file_does_not_stop_the_next(tmp_path):
 
 
 async def test_search_of_an_unindexed_subject_is_a_named_404(rag):
-    r = await rag.post("/search", json={"subject": "nope", "query": "x"})
+    r = await rag.post(
+        "/search", json={"subject": "nope", "representation": "default", "query": "x"}
+    )
     assert r.status_code == 404 and r.json()["detail"] == "subject nope has no index"
 
 
@@ -214,7 +224,11 @@ async def test_a_file_that_now_fails_stops_being_citable(tmp_path):
         assert _outcomes(await c.post("/index", json=body))[0]["status"] == "indexed"
         note.write_bytes(b"\x00\x01binary")  # now skipped as binary content
         assert _outcomes(await c.post("/index", json=body))[0]["status"] == "skipped"
-        hits = (await c.post("/search", json={"subject": "s", "query": "quantum"})).json()
+        hits = (
+            await c.post(
+                "/search", json={"subject": "s", "representation": "default", "query": "quantum"}
+            )
+        ).json()
     assert hits["hits"] == []
 
 
@@ -242,11 +256,17 @@ async def test_drop_removes_only_that_subjects_representations(tmp_path):
             await _index_note(c, subject, tmp_path)
         (tmp_path / "subjects/os/subject.db").write_text("keep")
         r = await c.post("/subjects/os/drop")
-        assert (r.status_code, r.json()) == (200, {"subject": "os", "removed": True})
+        assert (r.status_code, r.json()) == (
+            200,
+            {"subject": "os", "removed": True},
+        )
         assert not (tmp_path / "subjects/os/representations").exists()
         assert (tmp_path / "subjects/os/subject.db").read_text() == "keep"
         assert (tmp_path / "subjects/ml/representations").is_dir()
-        assert (await c.post("/subjects/os/drop")).json() == {"subject": "os", "removed": False}
+        assert (await c.post("/subjects/os/drop")).json() == {
+            "subject": "os",
+            "removed": False,
+        }
         assert (await c.post("/subjects/..%2Fx/drop")).status_code in (404, 422)
         assert (await c.post("/subjects/bad.name/drop")).status_code == 422
 
@@ -408,7 +428,11 @@ async def test_cancel_after_a_commit_keeps_that_file(tmp_path):
         assert (await c.post("/index/op-cancel1/cancel")).json() == {"found": True}
         emb.release.set()
         events = _lines(await task)
-        hits = (await c.post("/search", json={"subject": "s", "query": "notes"})).json()["hits"]
+        hits = (
+            await c.post(
+                "/search", json={"subject": "s", "representation": "default", "query": "notes"}
+            )
+        ).json()["hits"]
         assert (await c.post("/index/op-cancel1/cancel")).json() == {"found": False}
     assert [(e.get("relative_path"), e.get("status")) for e in events[:-1]] == [
         ("a.txt", "indexed")
@@ -526,7 +550,11 @@ async def test_a_closed_connection_stops_after_the_current_file(tmp_path):
         raise AssertionError("the run is still going after its client left")
     async with _client(app) as c:
         assert (await c.post("/index/op-gone01/cancel")).json() == {"found": False}
-        hits = (await c.post("/search", json={"subject": "s", "query": "notes"})).json()["hits"]
+        hits = (
+            await c.post(
+                "/search", json={"subject": "s", "representation": "default", "query": "notes"}
+            )
+        ).json()["hits"]
         assert (await c.post("/subjects/s/drop")).status_code == 200
     assert {h["relative_path"] for h in hits} == {"a.txt"}
 
@@ -555,7 +583,11 @@ async def test_drop_cannot_remove_the_folder_once_an_index_is_accepted(tmp_path,
         release.set()
         assert (r.status_code, r.json()["detail"]) == (409, "subject os is being indexed")
         assert _outcomes(await task)[0]["status"] == "indexed"
-        hits = (await c.post("/search", json={"subject": "os", "query": "notes"})).json()["hits"]
+        hits = (
+            await c.post(
+                "/search", json={"subject": "os", "representation": "default", "query": "notes"}
+            )
+        ).json()["hits"]
     assert {h["relative_path"] for h in hits} == {"a.txt"}
 
 
@@ -621,7 +653,9 @@ async def test_a_search_racing_a_drop_never_recreates_the_index(tmp_path):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     ) as c:
-        r = await c.post("/search", json={"subject": "os", "query": "x"})
+        r = await c.post(
+            "/search", json={"subject": "os", "representation": "default", "query": "x"}
+        )
     assert r.status_code == 404 and r.json()["detail"] == "subject os has no index"
     assert not (tmp_path / "subjects/os").exists()
 
@@ -636,22 +670,30 @@ async def test_a_file_that_changed_after_the_scan_is_not_indexed_as_the_scanned_
     [out] = _outcomes(await rag.post("/index", json=body))
     assert (out["status"], out["sha256"]) == ("failed", None)
     assert "changed after the scan" in out["error"]
-    assert (await rag.post("/indexed", json={"subject": "s"})).json() == {"files": []}
+    assert (
+        await rag.post("/indexed", json={"subject": "s", "representation": "default"})
+    ).json() == {"title": "Standard", "files": []}
 
 
 async def test_indexed_lists_each_files_revision_and_nothing_for_a_missing_index(rag, tmp_path):
-    assert (await rag.post("/indexed", json={"subject": "s"})).json() == {"files": []}
+    assert (
+        await rag.post("/indexed", json={"subject": "s", "representation": "default"})
+    ).json() == {"title": "Standard", "files": []}
     assert not (tmp_path / "subjects").exists()  # asking never creates an index
     note = tmp_path / "note.md"
     note.write_text("# Deadlock\n\ncircular wait")
     body = _body("s", [{"source": "x", "path": str(note), "relative_path": "note.md"}])
     [out] = _outcomes(await rag.post("/index", json=body))
     assert out["status"] == "indexed"
-    files = (await rag.post("/indexed", json={"subject": "s"})).json()["files"]
-    assert files == [{"source": "x", "relative_path": "note.md", "sha256": _sha(note)}]
-    [hit] = (await rag.post("/search", json={"subject": "s", "query": "wait", "k": 1})).json()[
-        "hits"
+    files = (await rag.post("/indexed", json={"subject": "s", "representation": "default"})).json()[
+        "files"
     ]
+    assert files == [{"source": "x", "relative_path": "note.md", "sha256": _sha(note)}]
+    [hit] = (
+        await rag.post(
+            "/search", json={"subject": "s", "representation": "default", "query": "wait", "k": 1}
+        )
+    ).json()["hits"]
     assert hit["sha256"] == _sha(note)
 
 
@@ -699,6 +741,7 @@ async def test_page_reads_what_index_stored(rag):
         "/page",
         json={
             "subject": "demo",
+            "representation": "default",
             "source": "lec",
             "relative_path": "Lectures/01-processes.pdf",
             "page": 1,
@@ -711,7 +754,12 @@ async def test_page_reads_what_index_stored(rag):
 
     whole = await rag.post(
         "/page",
-        json={"subject": "demo", "source": "lec", "relative_path": "Lectures/01-processes.pdf"},
+        json={
+            "subject": "demo",
+            "representation": "default",
+            "source": "lec",
+            "relative_path": "Lectures/01-processes.pdf",
+        },
     )
     assert whole.status_code == 200
     all_chunks = whole.json()["chunks"]
@@ -722,7 +770,13 @@ async def test_page_reads_what_index_stored(rag):
 async def test_page_of_a_subject_without_index_is_404(rag):
     r = await rag.post(
         "/page",
-        json={"subject": "nope", "source": "lec", "relative_path": "a.pdf", "page": 1},
+        json={
+            "subject": "nope",
+            "representation": "default",
+            "source": "lec",
+            "relative_path": "a.pdf",
+            "page": 1,
+        },
     )
     assert r.status_code == 404 and r.json()["detail"] == "subject nope has no index"
 
@@ -740,13 +794,26 @@ async def test_search_returns_explain_only_when_requested(rag):
     )
     assert out["status"] == "indexed"
     plain = (
-        await rag.post("/search", json={"subject": "demo", "query": "circular wait deadlock"})
+        await rag.post(
+            "/search",
+            json={
+                "subject": "demo",
+                "representation": "default",
+                "query": "circular wait deadlock",
+            },
+        )
     ).json()["hits"]
     assert plain and all(h["explain"] is None for h in plain)
 
     explained = (
         await rag.post(
-            "/search", json={"subject": "demo", "query": "circular wait deadlock", "explain": True}
+            "/search",
+            json={
+                "subject": "demo",
+                "representation": "default",
+                "query": "circular wait deadlock",
+                "explain": True,
+            },
         )
     ).json()["hits"]
     assert explained[0]["explain"]["channels"] == {"dense": 1, "sparse": 1, "bm25": 1}
@@ -760,6 +827,7 @@ async def test_search_returns_explain_only_when_requested(rag):
             "/search",
             json={
                 "subject": "demo",
+                "representation": "default",
                 "query": "circular wait deadlock",
                 "explain": True,
                 "rerank": False,
@@ -837,7 +905,9 @@ async def test_search_surfaces_model_errors_as_502(tmp_path, stage, outcome, exp
             emb.exc = outcome
         else:
             rer.outcome = outcome
-        r = await c.post("/search", json={"subject": "s", "query": "quantum"})
+        r = await c.post(
+            "/search", json={"subject": "s", "representation": "default", "query": "quantum"}
+        )
     assert r.status_code == 502
     assert r.json() == {"detail": expected_detail}
 
@@ -912,7 +982,9 @@ async def test_health_names_the_work_in_progress_and_the_loaded_models(tmp_path)
 
         emb.arm()
         search_task = asyncio.create_task(
-            c.post("/search", json={"subject": "demo", "query": "notes"})
+            c.post(
+                "/search", json={"subject": "demo", "representation": "default", "query": "notes"}
+            )
         )
         await asyncio.to_thread(emb.entered.wait, 5)
         assert (await c.get("/health")).json() == {"working": ["a search"], "loaded": ["bge-m3"]}
@@ -924,7 +996,9 @@ async def test_health_names_the_work_in_progress_and_the_loaded_models(tmp_path)
         }
 
         emb.exc = RuntimeError("embedder exploded")
-        failed = await c.post("/search", json={"subject": "demo", "query": "notes"})
+        failed = await c.post(
+            "/search", json={"subject": "demo", "representation": "default", "query": "notes"}
+        )
         assert failed.status_code == 500
         assert (await c.get("/health")).json() == {
             "working": [],
@@ -945,7 +1019,11 @@ async def test_a_search_its_caller_gave_up_on_still_counts_as_work(tmp_path):
             == "indexed"
         )
         emb.arm()
-        task = asyncio.create_task(c.post("/search", json={"subject": "demo", "query": "notes"}))
+        task = asyncio.create_task(
+            c.post(
+                "/search", json={"subject": "demo", "representation": "default", "query": "notes"}
+            )
+        )
         await asyncio.to_thread(emb.entered.wait, 5)
         assert (await c.get("/health")).json()["working"] == ["a search"]
 
@@ -1007,7 +1085,13 @@ async def test_health_reports_downloading_and_search_ensures_missing_models(tmp_
 
         # rerank=False never ensures the reranker
         r_no_rerank = await c.post(
-            "/search", json={"subject": "demo", "query": "notes", "rerank": False}
+            "/search",
+            json={
+                "subject": "demo",
+                "representation": "default",
+                "query": "notes",
+                "rerank": False,
+            },
         )
         assert r_no_rerank.status_code == 200
         assert store.ensured == []
@@ -1015,7 +1099,15 @@ async def test_health_reports_downloading_and_search_ensures_missing_models(tmp_
         # rerank=True ensures only bge-reranker-v2-m3 (never bge-m3 since embedder is a stub)
         (models_root / "bge-reranker-v2-m3.hold").touch()
         search_task = asyncio.create_task(
-            c.post("/search", json={"subject": "demo", "query": "notes", "rerank": True})
+            c.post(
+                "/search",
+                json={
+                    "subject": "demo",
+                    "representation": "default",
+                    "query": "notes",
+                    "rerank": True,
+                },
+            )
         )
         started = models_root / "bge-reranker-v2-m3.started"
         deadline = time.monotonic() + 10.0
@@ -1055,7 +1147,9 @@ async def test_stub_bypass_never_touches_model_store(tmp_path):
     async with _client(app) as c:
         out = _outcomes(await c.post("/index", json=_body("demo", _notes(tmp_path, "a.txt"))))
         assert out[0]["status"] == "indexed"
-        r = await c.post("/search", json={"subject": "demo", "query": "notes"})
+        r = await c.post(
+            "/search", json={"subject": "demo", "representation": "default", "query": "notes"}
+        )
         assert r.status_code == 200 and r.json()["hits"]
 
 
@@ -1101,7 +1195,9 @@ async def test_search_surfaces_model_store_errors_as_502(tmp_path, exc):
     )
     async with _client(app) as c:
         await _index_note(c, "s", tmp_path)
-        r = await c.post("/search", json={"subject": "s", "query": "quantum"})
+        r = await c.post(
+            "/search", json={"subject": "s", "representation": "default", "query": "quantum"}
+        )
     assert r.status_code == 502
     assert r.json() == {"detail": str(exc)}
 
@@ -1150,7 +1246,9 @@ async def test_uninstall_is_refused_by_name_while_rag_works(tmp_path):
         # 2. Search in progress refuses uninstall
         emb.arm()
         search_task = asyncio.create_task(
-            c.post("/search", json={"subject": "demo", "query": "notes"})
+            c.post(
+                "/search", json={"subject": "demo", "representation": "default", "query": "notes"}
+            )
         )
         try:
             await asyncio.to_thread(emb.entered.wait, 5)
@@ -1194,7 +1292,10 @@ async def test_a_search_without_reranking_does_not_fetch_the_reranker(tmp_path):
     )
     async with _client(app) as c:
         await _index_note(c, "s", tmp_path)
-        r = await c.post("/search", json={"subject": "s", "query": "quantum", "rerank": False})
+        r = await c.post(
+            "/search",
+            json={"subject": "s", "representation": "default", "query": "quantum", "rerank": False},
+        )
         assert r.status_code == 200
         listing = (await c.get("/models")).json()
     by_name = {m["name"]: m for m in listing["models"]}
@@ -1484,7 +1585,7 @@ async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch
         embedder=HashEmbedder(),
         reranker=OverlapReranker(),
         extractor_argv=STUB,
-        chunker=stub_chunker,
+        extra_presets=[StubDefault(stub_chunker)],
     )
     async with _client(app2) as c:
         resp = await c.post(
@@ -1496,7 +1597,9 @@ async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch
         events = _lines(resp)
         assert len(events) == 1
         assert events[0]["status"] == "indexed"
-        indexed = (await c.post("/indexed", json={"subject": "s"})).json()["files"]
+        indexed = (
+            await c.post("/indexed", json={"subject": "s", "representation": "default"})
+        ).json()["files"]
         assert len(indexed) == 1
 
 
@@ -1514,7 +1617,9 @@ def test_cancel_finishes_current_file_only(tmp_path, stub_chunker):
         RagFile(source="lec", path=str(first), relative_path="first.txt", sha256=_sha(first)),
         RagFile(source="lec", path=str(second), relative_path="second.txt", sha256=_sha(second)),
     ]
-    req = RagIndexRequest(subject="demo", operation="op-cancel-pipe", files=files)
+    req = RagIndexRequest(
+        representation="default", subject="demo", operation="op-cancel-pipe", files=files
+    )
     store = IndexStore(tmp_path / "index.db")
     stop = threading.Event()
     pipeline = IndexPipeline(
@@ -1570,7 +1675,9 @@ def test_next_file_recovery_after_parser_failure(tmp_path, stub_chunker):
         RagFile(source="lec", path=str(bad), relative_path="crash.pdf", sha256=_sha(bad)),
         RagFile(source="lec", path=str(good), relative_path="ok.txt", sha256=_sha(good)),
     ]
-    req = RagIndexRequest(subject="demo", operation="op-recover-1", files=files)
+    req = RagIndexRequest(
+        representation="default", subject="demo", operation="op-recover-1", files=files
+    )
     store = IndexStore(tmp_path / "index.db")
     pipeline = IndexPipeline(
         staging_root=tmp_path / "staging",
@@ -1652,7 +1759,12 @@ def test_pipeline_validates_once_and_closes_extractor_on_invalid_document(
         )
         events = list(
             pipeline.run(
-                RagIndexRequest(subject="demo", operation="op-single-val", files=[rag_file]),
+                RagIndexRequest(
+                    representation="default",
+                    subject="demo",
+                    operation="op-single-val",
+                    files=[rag_file],
+                ),
                 threading.Event(),
             )
         )
@@ -1709,13 +1821,13 @@ async def test_index_loads_docling_path_and_chunker_off_event_loop(
         assert name == "docling"
         return docling_dir
 
-    def _fake_default_chunker(docling: Path | None = None):
+    def _fake_tokenizer(docling: Path):
         chunker_threads.append(threading.current_thread())
         assert docling == docling_dir
-        return stub_chunker
+        return OfflineTokenizer()
 
     monkeypatch.setattr(ModelStore, "path", _fake_path)
-    monkeypatch.setattr(rag_app, "default_chunker", _fake_default_chunker)
+    monkeypatch.setattr(rag_app, "load_tokenizer", _fake_tokenizer)
 
     store = ModelStore(tmp_path / "models", catalog(mlx=False), [])
     app = create_app(
@@ -1724,6 +1836,7 @@ async def test_index_loads_docling_path_and_chunker_off_event_loop(
         embedder=HashEmbedder(),
         reranker=OverlapReranker(),
         models=store,
+        extra_presets=[StubDefault(stub_chunker)],
     )
     async with _client(app) as c:
         r = await c.post("/index", json=_body("demo", [], operation="op-threadpool1"))
@@ -1923,7 +2036,7 @@ async def test_searches_at_the_same_time_do_not_share_their_lists(tmp_path, cach
         headers={"Authorization": "Bearer t"},
     ) as c:
         _outcomes(await c.post("/index", json=_body("s", files)))
-        query = {"subject": "s", "query": "quantum"}
+        query = {"subject": "s", "representation": "default", "query": "quantum"}
         leaving = {**query, "leave_out": [{"source": "x", "relative_path": "left.md"}]}
         for _ in range(20):
             replies = await asyncio.gather(
@@ -1972,7 +2085,11 @@ async def test_prune_deletes_passages_of_removed_files(tmp_path):
         assert _stored(tmp_path) == ["gone.txt"]
         response = await c.post("/cache/prune", json=_prune())
         assert response.json() == {"warnings": []}
-        hits = (await c.post("/search", json={"subject": "os", "query": "quantum"})).json()
+        hits = (
+            await c.post(
+                "/search", json={"subject": "os", "representation": "default", "query": "quantum"}
+            )
+        ).json()
     assert _stored(tmp_path) == [] and hits["hits"] == []
     assert _cache_entries(tmp_path) == []
 
@@ -2093,7 +2210,9 @@ def _one_passage(home, subject="s"):
 )
 async def test_a_search_reports_its_settings(rag, tmp_path, options, pool):
     _one_passage(tmp_path)
-    r = await rag.post("/search", json={"subject": "s", "query": "quantum", **options})
+    r = await rag.post(
+        "/search", json={"subject": "s", "representation": "default", "query": "quantum", **options}
+    )
     assert r.json()["settings"] == _SETTINGS | {"rerank_pool": pool}, r.text
 
 
@@ -2115,21 +2234,33 @@ async def test_an_unknown_profile_is_refused_before_anything_else(tmp_path, name
     # Its own embedder and reranker: a search that got this far would ask for their models.
     app = create_app(token="t", home=tmp_path, models=store, extractor_argv=STUB)
     async with _client(app) as c:
-        r = await c.post("/search", json={"subject": "s", "query": "x", "profile": name})
+        r = await c.post(
+            "/search",
+            json={"subject": "s", "representation": "default", "query": "x", "profile": name},
+        )
     assert r.status_code == 422, r.text
     assert r.json()["detail"] == _UNKNOWN_PROFILE + ", ".join(METHODS)
     assert store.ensured == []
 
 
 async def test_a_known_profile_without_an_index_is_404(rag):
-    r = await rag.post("/search", json={"subject": "nope", "query": "x", "profile": "rrf"})
+    r = await rag.post(
+        "/search",
+        json={"subject": "nope", "representation": "default", "query": "x", "profile": "rrf"},
+    )
     assert r.status_code == 404 and r.json()["detail"] == "subject nope has no index", r.text
 
 
 async def test_every_profile_answers_a_query_of_only_signs(rag, tmp_path):
     _one_passage(tmp_path)
     for name in METHODS:
-        body = {"subject": "s", "query": "!!!", "profile": name, "explain": True}
+        body = {
+            "subject": "s",
+            "representation": "default",
+            "query": "!!!",
+            "profile": name,
+            "explain": True,
+        }
         r = await rag.post("/search", json=body)
         assert r.status_code == 200, r.text
         assert r.json()["settings"]["profile"] == name
@@ -2141,6 +2272,7 @@ async def test_an_explained_search_can_find_nothing(rag, tmp_path):
     _one_passage(tmp_path)
     body = {
         "subject": "s",
+        "representation": "default",
         "query": "quantum",
         "explain": True,
         "leave_out": [{"source": "lec", "relative_path": "a.md"}],

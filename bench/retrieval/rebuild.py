@@ -20,6 +20,7 @@ from groundly_rag.index_store import IndexStore
 from groundly_rag.models.paths import is_link
 from groundly_rag.models.store import ModelStore, default_store
 from groundly_rag.pipeline import IndexPipeline
+from groundly_rag.presets import BuiltWith
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -41,6 +42,7 @@ def rebuild(
     request: RagIndexRequest,
     chunker: Chunker,
     *,
+    built_with: BuiltWith,
     embedder: Embedder | None = None,
     extractor_argv: list[str] | None = None,
     extractor_factory: Callable[[], SubprocessExtractor] | None = None,
@@ -64,7 +66,7 @@ def rebuild(
     )
     active_stop = stop if stop is not None else threading.Event()
 
-    store = IndexStore(index_path)
+    store = IndexStore(index_path, built_with=built_with)
     try:
         pipeline = IndexPipeline(
             staging_root=home / "staging",
@@ -215,6 +217,7 @@ def measure_fixed_rebuild(
             home,
             request,
             chunker,
+            built_with=BuiltWith("fixed", 1, {"size": size, "overlap": overlap}),
             embedder=_CountingEmbedder(),
             extractor_factory=lambda: _CountingExtractor(docling=docling),
             models=model_store,

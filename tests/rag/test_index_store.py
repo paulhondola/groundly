@@ -259,6 +259,7 @@ async def test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_ne
     )
     body = {
         "subject": "os",
+        "representation": "default",
         "operation": "op-schema1",
         "files": [{"source": "lec", "path": str(note), "relative_path": "note.txt", "sha256": sha}],
     }
@@ -272,19 +273,25 @@ async def test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_ne
         r_idx = await client.post("/index", json=body)
         assert r_idx.status_code == 200
         assert (
-            await client.post("/search", json={"subject": "os", "query": "quantum"})
+            await client.post(
+                "/search", json={"subject": "os", "representation": "default", "query": "quantum"}
+            )
         ).status_code == 200
 
         with sqlite3.connect(index_db) as c:
             c.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
 
-        r_stale = await client.post("/search", json={"subject": "os", "query": "quantum"})
+        r_stale = await client.post(
+            "/search", json={"subject": "os", "representation": "default", "query": "quantum"}
+        )
         assert r_stale.status_code == 404
         assert "outdated" in r_stale.json()["detail"]
 
         r_rebuild = await client.post("/index", json={**body, "operation": "op-schema2"})
         assert r_rebuild.status_code == 200
-        r_after = await client.post("/search", json={"subject": "os", "query": "quantum"})
+        r_after = await client.post(
+            "/search", json={"subject": "os", "representation": "default", "query": "quantum"}
+        )
         assert r_after.status_code == 200
         assert len(r_after.json()["hits"]) == 1
 

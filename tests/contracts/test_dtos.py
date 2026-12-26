@@ -30,13 +30,14 @@ def test_rag_dtos_refuse_unknown_fields_and_out_of_range_k():
             extra=1,
         )
     with pytest.raises(ValidationError):
-        RagSearchRequest(subject="s", query="q", k=0)
+        RagSearchRequest(representation="default", subject="s", query="q", k=0)
 
 
 @pytest.mark.parametrize("missing", ["channels", "depth", "fusion", "rerank"])
 def test_a_gate_request_names_every_setting(missing):
     body = {
         "subject": "s",
+        "representation": "default",
         "queries": ["q"],
         "k": 1,
         "channels": ["dense"],
@@ -152,9 +153,12 @@ def test_explain_dtos_validate_bounds_and_extra_fields():
         settings=settings,
     )
     assert res.explain == [pub]
-    assert RagSearchRequest(subject="s", query="q").explain is False
-    assert RagSearchRequest(subject="s", query="q").rerank is True
-    assert RagSearchRequest(subject="s", query="q", rerank=False).rerank is False
+    assert RagSearchRequest(representation="default", subject="s", query="q").explain is False
+    assert RagSearchRequest(representation="default", subject="s", query="q").rerank is True
+    assert (
+        RagSearchRequest(representation="default", subject="s", query="q", rerank=False).rerank
+        is False
+    )
 
 
 def test_a_job_is_an_index_an_import_or_a_run():

@@ -19,10 +19,12 @@ from groundly_rag.document import Block, Locator, Page
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.index_store import IndexStore
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
+from groundly_rag.presets import PRESETS
 from groundly_rag.spool import stage_vectors
 
 A, B = "a" * 64, "b" * 64
 DEFAULT = "representations/default/index.db"
+DEFAULT_PRESET = PRESETS[0]
 
 
 class _Words:
@@ -205,6 +207,7 @@ async def test_an_exported_index_builds_back_identical(home):
         "kind": "classic-rag",
     }
     assert built == {
+        "title": "Standard",
         "cancelled": False,
         "files": [
             {"source": "lec", "relative_path": name, "chunks": len(lines)}
@@ -462,7 +465,7 @@ async def test_a_cancel_stops_the_build_between_files(home, monkeypatch):
         stop.set()
 
     monkeypatch.setattr(IndexStore, "replace_staged", replace_then_cancel)
-    reply = transfer.build_index(index, folder, staging, request, stop)
+    reply = transfer.build_index(index, folder, staging, request, stop, DEFAULT_PRESET)
     assert (reply.cancelled, reply.files, written) == (True, [], ["a.pdf"])
     assert not index.parent.exists()
 

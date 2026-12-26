@@ -16,6 +16,7 @@ from groundly_contracts.rag import (
     RagHitExplain,
     RagIndexDone,
     RagIndexedFile,
+    RagIndexedResponse,
     RagPageResponse,
     RagSearchResponse,
 )
@@ -111,11 +112,12 @@ class FakeRag:
     async def health(self):
         return True
 
-    async def indexed(self, subject):
-        return [
+    async def indexed(self, subject, index):
+        files = [
             RagIndexedFile(source=src, relative_path=rel, sha256=sha)
             for (src, rel), sha in self.held.items()
         ]
+        return RagIndexedResponse(title="Standard", files=files)
 
     async def prune_cache(self, subject, current, removed):
         for f in removed:  # as the service does: the passages of these files go

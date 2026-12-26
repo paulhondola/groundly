@@ -44,7 +44,10 @@ JOBS = {
     "py (client)": ("client contracts", "tests/client"),
     "py (contracts)": ("server rag contracts telemetry", "tests/contracts tests/fixtures"),
     "py (telemetry)": ("telemetry contracts", "tests/telemetry"),
-    "py (rag)": ("server rag contracts telemetry", "tests/rag tests/fixtures bench/retrieval"),
+    "py (rag)": (
+        "server rag contracts telemetry",
+        "tests/rag tests/fixtures tests/presets.py bench/retrieval",
+    ),
     "py (sandbox)": ("sandbox contracts telemetry", "tests/sandbox"),
     "py (bridge)": (
         "bridge mcp sandbox contracts telemetry",
@@ -57,6 +60,7 @@ JOBS = {
             f" {STUBS} tests/linux_bridge.py tests/bridge/test_profiles.py tests/sandbox/linux.py"
             " tests/server/__init__.py tests/server/bundles.py tests/server/fakes.py"
             " tests/server/stub_service.py tests/server/test_handlers.py tests/server/test_scan.py"
+            " tests/presets.py"
         ),
     ),
     "browser": (
@@ -85,7 +89,7 @@ JOBS = {
         ANY,
         (
             "tests/rag tests/server tests/client tests/cli tests/integration/test_cache.py"
-            f" tests/fixtures bench/retrieval {RUNS}"
+            f" tests/fixtures tests/presets.py bench/retrieval {RUNS}"
         ),
     ),
     "linux-sandbox": (

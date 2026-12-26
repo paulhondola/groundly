@@ -19,6 +19,7 @@ from uuid import uuid4
 from groundly_contracts.api import CacheWarning, FileOutcome, IndexResult
 from groundly_contracts.paths import without_path
 from groundly_contracts.rag import (
+    DEFAULT_INDEX,
     RagFile,
     RagFileOutcome,
     RagIndexDone,
@@ -602,7 +603,7 @@ class SourceIndexer:
         # What the representation holds decides as much as subject.db: a file whose chunks were
         # lost with the index is indexed again.
         indexed: dict[str, dict[str, str]] = {}
-        held = await self._rag.indexed(subject)
+        held = (await self._rag.indexed(subject, DEFAULT_INDEX)).files
         for f in held:
             indexed.setdefault(f.source, {})[f.relative_path] = f.sha256
         # A rebuilt index lost every source, not only the chosen ones: a source whose indexed
@@ -833,6 +834,7 @@ class SourceIndexer:
         operation = uuid4().hex
         request = RagIndexRequest(
             subject=subject,
+            representation=DEFAULT_INDEX,
             operation=operation,
             files=[
                 RagFile(

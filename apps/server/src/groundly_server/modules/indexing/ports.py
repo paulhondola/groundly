@@ -8,6 +8,7 @@ from groundly_contracts.rag import (
     RagFileOutcome,
     RagIndexDone,
     RagIndexedFile,
+    RagIndexedResponse,
     RagIndexRequest,
     RelativeFile,
 )
@@ -61,9 +62,9 @@ class RagIndexer(Protocol):
 
     async def cancel(self, operation: str) -> None: ...
 
-    async def indexed(self, subject: str) -> list[RagIndexedFile]:
-        """Each file the subject's representation holds, with its revision; empty when it has
-        no usable index."""
+    async def indexed(self, subject: str, index: str) -> RagIndexedResponse:
+        """Each file that index of the subject holds, with its revision; none when it has no
+        usable index, or one built with other settings than its preset now has."""
         ...
 
     async def prune_cache(

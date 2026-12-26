@@ -582,10 +582,10 @@ def _same_top10(a: dict[int, float], b: dict[int, float], tie: float = 1.1e-3) -
 @needs_mlx
 def test_mlx_and_torch_agree_within_tolerance_on_the_fixture_corpus(tmp_path, docling_models):
     from FlagEmbedding import BGEM3FlagModel
-    from groundly_rag.pipeline import default_chunker
+    from groundly_rag.chunking import StructuralChunker, load_tokenizer
 
     corpus_files = sorted(p for p in CORPUS.rglob("*") if p.is_file() and p.name != "expected.json")
-    chunker = default_chunker(docling_models)
+    chunker = StructuralChunker(load_tokenizer(docling_models))
     texts: list[str] = []
     with SubprocessExtractor(docling=docling_models) as extractor:
         for idx, path in enumerate(corpus_files):
@@ -685,10 +685,10 @@ def test_mlx_reranker_compute_score_batches_over_32_pairs_dedups_queries_and_pre
 @needs_mlx
 def test_mlx_and_torch_rerankers_agree_within_tolerance(tmp_path, docling_models):
     from FlagEmbedding import FlagReranker
-    from groundly_rag.pipeline import default_chunker
+    from groundly_rag.chunking import StructuralChunker, load_tokenizer
 
     corpus_files = sorted(p for p in CORPUS.rglob("*") if p.is_file() and p.name != "expected.json")
-    chunker = default_chunker(docling_models)
+    chunker = StructuralChunker(load_tokenizer(docling_models))
     texts: list[str] = []
     with SubprocessExtractor(docling=docling_models) as extractor:
         for idx, path in enumerate(corpus_files):

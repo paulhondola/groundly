@@ -12,6 +12,7 @@ import pytest
 from groundly_contracts.rag import RagIndexedFile, RagTransferBuildRequest, RagTransferExport
 from groundly_rag import transfer
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
+from groundly_rag.presets import PRESETS
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import MapCounts, UnexportableEvidence
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlTransferStore
@@ -494,6 +495,7 @@ async def test_the_sound_bundle_is_sound(tmp_path):
             kind="classic-rag",
         ),
         threading.Event(),
+        PRESETS[0],
     )
     assert [f.chunks for f in built.files] == [manifest.passages]
     assert (tmp_path / "data/materials" / SOURCE / PATH).read_bytes() == FILE

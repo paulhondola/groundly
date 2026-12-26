@@ -165,8 +165,10 @@ async def test_index_never_opens_a_redirected_representation(tmp_path, linked_pa
     link.symlink_to(outside, target_is_directory=True)
     rag = _rag(home)
     with pytest.raises(RagFailed, match="symlink"):
-        await rag.indexed("demo")
-    request = RagIndexRequest(subject="demo", operation="op-00001", files=[])
+        await rag.indexed("demo", "default")
+    request = RagIndexRequest(
+        representation="default", subject="demo", operation="op-00001", files=[]
+    )
     with pytest.raises(RagFailed, match="symlink"):
         [event async for event in rag.index(request)]
     assert manifest.read_text() == "[]"
@@ -245,6 +247,7 @@ async def test_replace_then_restore_during_parse(tmp_path):
     )
     body = {
         "subject": "demo",
+        "representation": "default",
         "operation": "op-swap0001",
         "files": [
             {

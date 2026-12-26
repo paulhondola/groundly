@@ -86,7 +86,9 @@ async def test_an_outline_path_reaches_rag_as_source_and_prefix(tmp_path, path, 
     for relative_path in ("Lectures/01.pdf", "a #1 100%.md"):
         w.rag.add(relative_path)
     result = await _headings(w, path)
-    assert w.rag.requests == [RagHeadingsRequest(subject="demo", source="corpus", prefix=prefix)]
+    assert w.rag.requests == [
+        RagHeadingsRequest(representation="default", subject="demo", source="corpus", prefix=prefix)
+    ]
     assert result.files and all(f.path.startswith(path) for f in result.files)
     assert all(f.path.startswith("corpus/") for f in result.files)
     assert result.files[0].headings[0].heading_path == "1 Processes"

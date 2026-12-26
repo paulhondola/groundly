@@ -153,7 +153,7 @@ def find(presets: Mapping[str, Preset], name: str) -> Preset    # raises NotOffe
 - Produces: `HttpRag.presets() -> list[RagPreset]`; `HttpRag.indexed(subject: str, index: str) -> RagIndexedResponse`
 - Produces, in `tests/presets.py`: `BY_LINE = Preset("by-line", "By line", BuiltWith("lines", 1, {}), ...)`, whose chunker makes one passage of each line of a page and calls `encode` of the embedder it was given once for each page it splits; and `StubDefault(chunker) -> Preset`
 
-- [ ] **Step 1: Write the failing tests** in `tests/rag/test_presets.py`, unless another file is named.
+- [x] **Step 1: Write the failing tests** in `tests/rag/test_presets.py`, unless another file is named.
 
 ```python
 def test_both_presets_are_pinned(): ...
@@ -185,9 +185,9 @@ def test_a_request_about_an_index_names_it(model): ...     # without it: the one
 def test_a_cleanup_names_no_index(): ...                   # RagCachePruneRequest refuses representation
 ```
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_presets.py -q --continue-on-collection-errors`. Expected: no module `groundly_rag.presets`.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_presets.py -q --continue-on-collection-errors`. Expected: no module `groundly_rag.presets`.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - `built_with` is not part of `_IDENTITY` and `_matches_identity` doesn't read it: an index with other settings stays searchable. Only a writable open that is given `built_with` compares, and rebuilds as for another identity. The existing order, passages first and manifest last, is what makes a cut safe: keep it.
   - `/index` opens with its preset's `built_with`. `/indexed` answers with no file when it differs. `build_index` writes it into the new manifest. `_remove_passages` passes none.
   - `/indexed`, `/index` and `/transfer/build` call `find` before anything is opened or reserved. `NotOffered` becomes a 409 whose detail is ``the preset `by-line` isn't offered — use one of: default``. `HttpRag._fail` already turns that into a named failure. No other route calls `find`.
@@ -195,7 +195,7 @@ def test_a_cleanup_names_no_index(): ...                   # RagCachePruneReques
   - Core passes `DEFAULT_INDEX` in every request for now, written at the call. Tasks 5 to 9 replace these. `SourceIndexer` uses `.files` of the new reply.
   - `rebuild` in `bench/retrieval/rebuild.py` gains `built_with: BuiltWith` and passes it to its store, so an index with exact settings records them.
 
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_presets.py tests/rag/test_app.py tests/rag/test_engine.py tests/rag/test_index_store.py tests/rag/test_transfer.py tests/rag/test_extraction_cache.py tests/rag/test_gate_settings.py tests/contracts tests/integration/test_cache.py tests/integration/test_core_paths.py tests/rag/test_cause_paths.py tests/server/test_handlers.py tests/server/test_mediation.py tests/server/test_headings.py tests/server/test_revalidation.py tests/security/test_linked_folders.py tests/architecture/test_core_imports.py -q`. Expected: all pass, `gate_answers.json` unchanged.
+- [x] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_presets.py tests/rag/test_app.py tests/rag/test_engine.py tests/rag/test_index_store.py tests/rag/test_transfer.py tests/rag/test_extraction_cache.py tests/rag/test_gate_settings.py tests/contracts tests/integration/test_cache.py tests/integration/test_core_paths.py tests/rag/test_cause_paths.py tests/server/test_handlers.py tests/server/test_mediation.py tests/server/test_headings.py tests/server/test_revalidation.py tests/security/test_linked_folders.py tests/architecture/test_core_imports.py -q`. Expected: all pass, `gate_answers.json` unchanged.
 
 ---
 

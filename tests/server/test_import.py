@@ -159,6 +159,7 @@ class _Rig:
         self._step("build")
         self.builds.append(request)
         return RagTransferBuild(
+            title="Standard",
             cancelled=False,
             files=[
                 RagBuiltFile(source=f.source, relative_path=f.relative_path, chunks=self.chunks)
@@ -518,7 +519,7 @@ class _SlowBuild(_Rig):
         self.building.set()
         await self.stopped.wait()
         self.staged_at_return = self.staging()
-        return RagTransferBuild(cancelled=True, files=[])
+        return RagTransferBuild(title="Standard", cancelled=True, files=[])
 
     async def cancel(self, operation):
         await super().cancel(operation)

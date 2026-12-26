@@ -15,6 +15,7 @@ from groundly_contracts.api import (
     SearchResult,
 )
 from groundly_contracts.rag import (
+    DEFAULT_INDEX,
     RagHeadingsRequest,
     RagHeadingsResponse,
     RagPageRequest,
@@ -73,6 +74,7 @@ class SearchHandler:
         response = await self._rag.search(
             RagSearchRequest(
                 subject=subject,
+                representation=DEFAULT_INDEX,
                 query=q.query,
                 k=q.k,
                 explain=q.explain,
@@ -156,6 +158,7 @@ class GetPageHandler:
         response = await self._rag.page(
             RagPageRequest(
                 subject=c.subject,
+                representation=DEFAULT_INDEX,
                 source=c.source,
                 relative_path=c.relative_path,
                 page=c.page,
@@ -245,7 +248,10 @@ class GetHeadingsHandler:
         if any(m.searchable for m in rows.values()):
             response = await self._rag.headings(
                 RagHeadingsRequest(
-                    subject=subject, source=source, prefix=prefix if separator else None
+                    subject=subject,
+                    representation=DEFAULT_INDEX,
+                    source=source,
+                    prefix=prefix if separator else None,
                 )
             )
             rows = await found()

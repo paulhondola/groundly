@@ -6,6 +6,7 @@ import json
 import sqlite3
 import tempfile
 from collections.abc import Iterable, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from groundly_rag.embedder import Encoded
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.models.paths import is_link
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
+from groundly_rag.presets import BuiltWith, recorded, same
 from groundly_rag.spool import (
     SPOOL_SCHEMA_VERSION,
     deserialize_dense_blob,
@@ -94,22 +96,23 @@ def passage_handle(
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
-def _matches_identity(manifest: Path) -> bool:
+def _read_manifest(manifest: Path) -> dict[str, Any] | None:
+    """The representation's manifest, None when it has none."""
     try:
-        recorded = json.loads(manifest.read_text(encoding="utf-8"))
+        found = json.loads(manifest.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return False
+        return None
     except (OSError, ValueError) as exc:
         raise RepresentationMismatch("cannot read the representation manifest") from exc
     if (
-        not isinstance(recorded, dict)
-        or recorded.get("id") != manifest.parent.name
-        or recorded.get("kind") != "classic-rag"
+        not isinstance(found, dict)
+        or found.get("id") != manifest.parent.name
+        or found.get("kind") != "classic-rag"
     ):
         raise RepresentationMismatch(
             f"the manifest does not identify the classic-rag representation {manifest.parent.name}"
         )
-    return all(recorded.get(k) == v for k, v in _IDENTITY.items())
+    return found
 
 
 class IndexStore:
@@ -119,11 +122,15 @@ class IndexStore:
         *,
         read_only: bool = False,
         channels: tuple[Channel, ...] = CHANNELS,
+        built_with: BuiltWith | None = None,
     ) -> None:
         """`read_only` creates nothing, not even a folder: a missing or empty index.db raises
         IndexMissing, so a search racing a drop never brings the index back, and an outdated one
         raises IndexOutdated. A writable open rebuilds an outdated index from empty: it is
-        derived data, and the run that opened it is the one that fills it again."""
+        derived data, and the run that opened it is the one that fills it again. A writable open
+        given `built_with` also rebuilds an index built with other settings, which stays
+        searchable until then. The attribute `built_with` is what the manifest recorded, or what
+        a rebuild here wrote into it."""
         self._channels = channels
         manifest = path.parent / "manifest.json"
         # SQLite may open its own sibling files even for read-only access.
@@ -131,7 +138,9 @@ class IndexStore:
         for entry in (path.parent, manifest, path, *sidecars):
             if entry.is_symlink():
                 raise RepresentationMismatch(f"the representation entry {entry.name} is a symlink")
-        compatible = _matches_identity(manifest)
+        found = _read_manifest(manifest)
+        compatible = found is not None and all(found.get(k) == v for k, v in _IDENTITY.items())
+        self.built_with = recorded(found or {})
         if read_only:
             try:
                 conn = sqlite3.connect(
@@ -154,7 +163,8 @@ class IndexStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         conn = self._connect(path)
         version = self._version(conn, path)
-        if version and (version < SCHEMA_VERSION or not compatible):
+        outdated = built_with is not None and not same(self.built_with, built_with)
+        if version and (version < SCHEMA_VERSION or not compatible or outdated):
             conn.close()
             for stale in (path, *sidecars, manifest):
                 stale.unlink(missing_ok=True)
@@ -168,7 +178,14 @@ class IndexStore:
                     for ddl in channel.ddl:
                         conn.execute(ddl)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            identity = {"id": path.parent.name, "kind": "classic-rag", **_IDENTITY}
+            identity: dict[str, object] = {
+                "id": path.parent.name,
+                "kind": "classic-rag",
+                **_IDENTITY,
+            }
+            if built_with is not None:
+                identity["built_with"] = asdict(built_with)
+                self.built_with = built_with
             # Publish the complete identity at once, including when rebuilding a lost database.
             try:
                 with tempfile.TemporaryDirectory(dir=path.parent) as tmp:

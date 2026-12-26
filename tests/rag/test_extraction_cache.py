@@ -33,6 +33,7 @@ from groundly_rag.index_store import IndexStore
 from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import ModelMissing, ModelStore
 from groundly_rag.pipeline import IndexPipeline, OfflineTokenizer
+from groundly_rag.presets import BuiltWith
 
 
 class _CountingExtractor(SubprocessExtractor):
@@ -278,7 +279,9 @@ def test_hit_rebuild_does_not_parse(tmp_path: Path) -> None:
         relative_path="notes.md",
         sha256=_sha256(notes),
     )
-    req = RagIndexRequest(subject="os", operation="op-cold001", files=[file_item])
+    req = RagIndexRequest(
+        representation="default", subject="os", operation="op-cold001", files=[file_item]
+    )
     cache = ExtractionCache(home / "subjects" / "os" / "extraction-cache")
     chunker = StructuralChunker(OfflineTokenizer())
 
@@ -317,7 +320,9 @@ def test_hit_rebuild_does_not_parse(tmp_path: Path) -> None:
 
     child_starts = 0
     store2 = IndexStore(index_db)
-    req2 = RagIndexRequest(subject="os", operation="op-warm001", files=[file_item])
+    req2 = RagIndexRequest(
+        representation="default", subject="os", operation="op-warm001", files=[file_item]
+    )
     pipeline2 = IndexPipeline(
         staging_root=home / "staging",
         store=store2,
@@ -369,7 +374,9 @@ def test_preflight_checks_models_before_nonempty_work_even_on_hits(
     )
     list(
         p1.run(
-            RagIndexRequest(subject="os", operation="op-warm001", files=[file_item]),
+            RagIndexRequest(
+                representation="default", subject="os", operation="op-warm001", files=[file_item]
+            ),
             threading.Event(),
         )
     )
@@ -404,14 +411,22 @@ def test_preflight_checks_models_before_nonempty_work_even_on_hits(
         # Empty work list must not fail preflight.
         list(
             p2.run(
-                RagIndexRequest(subject="os", operation="op-empty01", files=[]), threading.Event()
+                RagIndexRequest(
+                    representation="default", subject="os", operation="op-empty01", files=[]
+                ),
+                threading.Event(),
             )
         )
         # Nonempty work list must fail before any file outcome even on a cache hit.
         with pytest.raises(ModelMissing, match=missing_model):
             list(
                 p2.run(
-                    RagIndexRequest(subject="os", operation="op-hit0001", files=[file_item]),
+                    RagIndexRequest(
+                        representation="default",
+                        subject="os",
+                        operation="op-hit0001",
+                        files=[file_item],
+                    ),
                     threading.Event(),
                 )
             )
@@ -462,7 +477,9 @@ def test_corruption_or_replacement(tmp_path: Path, mode: str) -> None:
     )
     list(
         p1.run(
-            RagIndexRequest(subject="os", operation="op-corr001", files=[file_item]),
+            RagIndexRequest(
+                representation="default", subject="os", operation="op-corr001", files=[file_item]
+            ),
             threading.Event(),
         )
     )
@@ -502,7 +519,9 @@ def test_corruption_or_replacement(tmp_path: Path, mode: str) -> None:
     outcomes = [
         e
         for e in p2.run(
-            RagIndexRequest(subject="os", operation="op-corr002", files=[file_item]),
+            RagIndexRequest(
+                representation="default", subject="os", operation="op-corr002", files=[file_item]
+            ),
             threading.Event(),
         )
         if isinstance(e, RagFileOutcome)
@@ -555,7 +574,9 @@ def test_never_downgrade_invalid_fresh_output(tmp_path: Path) -> None:
     outcomes = [
         e
         for e in p.run(
-            RagIndexRequest(subject="os", operation="op-bad0001", files=[file_item]),
+            RagIndexRequest(
+                representation="default", subject="os", operation="op-bad0001", files=[file_item]
+            ),
             threading.Event(),
         )
         if isinstance(e, RagFileOutcome)
@@ -639,7 +660,12 @@ def test_cache_write_denial_preserves_staging_and_indexes(tmp_path: Path) -> Non
         outcomes = [
             e
             for e in p.run(
-                RagIndexRequest(subject="os", operation="op-ro00001", files=[file_item]),
+                RagIndexRequest(
+                    representation="default",
+                    subject="os",
+                    operation="op-ro00001",
+                    files=[file_item],
+                ),
                 threading.Event(),
             )
             if isinstance(e, RagFileOutcome)
@@ -690,7 +716,9 @@ def test_final_source_mismatch_on_cache_hit(tmp_path: Path) -> None:
     )
     list(
         p1.run(
-            RagIndexRequest(subject="os", operation="op-mism001", files=[file_item]),
+            RagIndexRequest(
+                representation="default", subject="os", operation="op-mism001", files=[file_item]
+            ),
             threading.Event(),
         )
     )
@@ -711,7 +739,9 @@ def test_final_source_mismatch_on_cache_hit(tmp_path: Path) -> None:
     outcomes = [
         e
         for e in p2.run(
-            RagIndexRequest(subject="os", operation="op-mism002", files=[file_item]),
+            RagIndexRequest(
+                representation="default", subject="os", operation="op-mism002", files=[file_item]
+            ),
             threading.Event(),
         )
         if isinstance(e, RagFileOutcome)
@@ -762,6 +792,7 @@ def test_two_indexes_one_extraction(tmp_path: Path) -> None:
         home,
         structural_req,
         StructuralChunker(OfflineTokenizer(), size=64, overlap=8),
+        built_with=BuiltWith("structural", 1, {"size": 64, "overlap": 8}),
         embedder=HashEmbedder(),
         extractor_argv=echo_argv,
         extractor_factory=counting_factory,
@@ -785,6 +816,7 @@ def test_two_indexes_one_extraction(tmp_path: Path) -> None:
         home,
         fixed_req,
         FixedChunker(OfflineTokenizer(), size=64, overlap=8),
+        built_with=BuiltWith("fixed", 1, {"size": 64, "overlap": 8}),
         embedder=HashEmbedder(),
         extractor_argv=echo_argv,
         extractor_factory=counting_factory,

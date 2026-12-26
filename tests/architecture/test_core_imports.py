@@ -39,7 +39,7 @@ def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_p
                     '"sha256": "{sha}"}}\\n'
                     '{{"done": true, "cancelled": false}}\\n')
             if request.url.path == "/indexed":
-                return httpx.Response(200, json={{"files": []}})
+                return httpx.Response(200, json={{"title": "Standard", "files": []}})
             if request.url.path == "/models/install":
                 return httpx.Response(200, json={{"models": [], "disk": 0}})
             if request.url.path == "/page":
