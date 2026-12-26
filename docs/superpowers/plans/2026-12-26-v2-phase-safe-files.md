@@ -37,7 +37,7 @@ Run with `/deliver`.
 - A task that changes behavior an existing test pins changes that test in the same commit. The lists of such tests below come from a prototype that ran them: if another one fails because it asserts the old behavior the spec replaces, change it too, and say so in the task's note.
 - Each task ends green on its own tests, on the tests named in its run step, and on `uv run --locked --all-packages ruff check src apps packages services tests`, `uv run --locked ruff format --check` on the files it touched, `uv run --locked --all-packages pyrefly check` and `uv run --locked --all-packages lint-imports --no-cache`.
 - An edit hook runs `ruff --fix` after each Python edit and removes imports that are not used yet: change the body first, add the import last.
-- Tick "watch it fail" only after you ran the test and saw it fail for the stated reason.
+- Tick "watch it fail" only after you ran the test and saw it fail for the stated reason. A new test that passes before the change is no fault: say so in the task's note and go on. The lists of such tests below were measured on macOS with Python 3.14.
 
 ## Review Focus
 
@@ -228,7 +228,7 @@ Run with `/deliver`.
   - `test_a_core_that_fails_while_it_serves_ends_and_cleans_up`, for `RuntimeError`, `OSError` and `SystemExit`: Core runs from `python -c` with `uvicorn.Server.main_loop` replaced by one that waits for a file `fail` in the home, starts a thread that sleeps 120 s and raises. The test starts the bridge and the sandbox with `GET /api/runs/agents`, notes Core's children and writes the file. Core ends within 60 s with an exit code other than 0. At that moment none of the children is alive and `start.json` is gone.
   - `test_a_core_that_cannot_start_says_why_and_leaves_no_file`: `FileRegistry.recover` raises `OSError`. The exit code is 3, stderr ends with "Application startup failed. Exiting.", and there is no `start.json`. This holds today and must stay.
   - `test_stop_is_not_held_up_by_an_open_event_stream` also runs `groundly start` right after the stop, while the stream is still open. It succeeds (Review Focus 5).
-- [ ] **Step 3: Watch them fail.** `uv run --locked pytest tests/contracts/test_runtime.py tests/server/test_bind.py -q`, and the real ones one after the other with `uv run --locked pytest tests/integration/test_core_process.py -q -k "stop or start or fails"`. `stopped` doesn't exist, Core is alive after the stop, and a second Core starts beside the first. The cases "open event stream" and "cannot start" pass already.
+- [ ] **Step 3: Watch them fail.** `uv run --locked pytest tests/contracts/test_runtime.py tests/server/test_bind.py -q`, and the real ones one after the other with `uv run --locked pytest tests/integration/test_core_process.py -q -k "stop or start or fails"`. Run the second in the background or with a limit of 10 minutes: before the change several tests wait until they run out of time. `stopped` doesn't exist, Core is alive after the stop, and a second Core starts beside the first. The cases "open event stream" and "cannot start" pass already.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** `uv run --locked pytest tests/contracts/test_runtime.py tests/server/test_bind.py tests/cli/test_cli.py tests/bench/test_retrieval_metrics.py -q` and `uv run --locked pytest tests/integration/test_core_process.py -q` as two commands side by side. All pass, and `test_a_taken_port_is_named_and_leaves_no_start_json` passes unchanged.
 - [ ] **Step 6: Commit** as `fix(core): end at once on a stop, and let stop wait for it`.
