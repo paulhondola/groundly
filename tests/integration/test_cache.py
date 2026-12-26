@@ -324,10 +324,7 @@ async def test_cache_clear_handles_unsafe_paths_and_partial_io_failures(
     # 4. Invalid clear body (neither or both targets) -> 422
     assert (await client.post("/api/cache/clear", json={})).status_code == 422
     assert (
-        await client.post(
-            "/api/cache/clear",
-            json={"subject": "os", "all_subjects": True},
-        )
+        await client.post("/api/cache/clear", json={"subject": "os", "all_subjects": True})
     ).status_code == 422
 
 
@@ -443,10 +440,7 @@ async def test_clear_cache_internal_invalid_target_maps_to_422(core):
     app, client = core
     assert (await client.post("/api/cache/clear", json={})).status_code == 422
     assert (
-        await client.post(
-            "/api/cache/clear",
-            json={"subject": "os", "all_subjects": True},
-        )
+        await client.post("/api/cache/clear", json={"subject": "os", "all_subjects": True})
     ).status_code == 422
 
     async with app.state.dishka_container() as req:
