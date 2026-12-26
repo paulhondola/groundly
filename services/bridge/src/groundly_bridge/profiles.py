@@ -20,7 +20,7 @@ _PACKAGE = f"@agentclientprotocol/{_ADAPTER}"
 _INSTALL = f"npm install -g {_PACKAGE}"
 _MAX_METADATA = 1_048_576
 # What the relay imports from this install. Named, never imported: the bridge may not import it.
-_RELAY = ("groundly_mcp", "groundly_client", "groundly_contracts")
+_RELAY = ("groundly_mcp", "groundly_contracts")
 # All that Claude writes in the student's config folder to stay signed in: the locks around a
 # token refresh and around a save, and the credentials file it falls back to. Nothing a later
 # session loads or runs may join them.
