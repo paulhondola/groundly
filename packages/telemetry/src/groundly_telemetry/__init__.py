@@ -16,12 +16,15 @@ from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
+from groundly_telemetry.reading import TraceReader, TracesUnreadable
 from groundly_telemetry.sqlite import ATTRIBUTES, SQLiteSpanExporter, prune_spans
 
 __all__ = [
     "ATTRIBUTES",
     "FASTAPI_TELEMETRY_OFF",
     "SQLiteSpanExporter",
+    "TraceReader",
+    "TracesUnreadable",
     "TracingMiddleware",
     "flush_tracing",
     "inject_headers",

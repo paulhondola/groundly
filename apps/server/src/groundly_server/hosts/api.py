@@ -9,6 +9,7 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from groundly_contracts.api import (
+    Activity,
     AgentInfo,
     AgentList,
     AttemptBody,
@@ -46,6 +47,7 @@ from groundly_contracts.api import (
     SubjectOutline,
     SubjectProgress,
     SubjectTree,
+    TimeTree,
     TitleBody,
     Uninstalled,
     Unloaded,
@@ -155,12 +157,17 @@ from groundly_server.modules.subjects import (
 from groundly_server.modules.system import (
     ClearCache,
     FollowEvents,
+    GetActivity,
+    GetCallTimes,
+    GetJobTimes,
     GetStatus,
     InstallModels,
     InvalidCacheClearTarget,
     ListCache,
     ListModels,
+    TracesUnreadable,
     UninstallModels,
+    UnknownCall,
     UnloadModels,
 )
 
@@ -397,6 +404,23 @@ async def status(mediator: FromDishka[Mediator]) -> Status:
     return await mediator.send(GetStatus())
 
 
+@router.get("/activity")
+async def activity(mediator: FromDishka[Mediator]) -> Activity:
+    """Which agents called Groundly's tools and their newest calls, a page run's left out."""
+    return await mediator.send(GetActivity())
+
+
+@router.get("/activity/{call}/trace")
+async def call_trace(call: str, mediator: FromDishka[Mediator]) -> TimeTree:
+    return await mediator.send(GetCallTimes(call))
+
+
+@router.get("/jobs/{job_id}/trace")
+async def job_trace(job_id: int, mediator: FromDishka[Mediator]) -> TimeTree:
+    await mediator.send(GetJob(job_id))  # a job that doesn't exist is a 404, not an empty tree
+    return await mediator.send(GetJobTimes(job_id))
+
+
 @router.get("/models")
 async def models(mediator: FromDishka[Mediator]) -> ModelList:
     return await mediator.send(ListModels())
@@ -544,6 +568,8 @@ _STATUS: dict[type[Exception], int] = {
     NotExportable: 409,
     BundleNotFound: 404,
     InvalidBundle: 422,
+    UnknownCall: 404,
+    TracesUnreadable: 409,
 }
 
 
