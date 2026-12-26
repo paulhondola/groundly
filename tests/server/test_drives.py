@@ -293,6 +293,28 @@ async def test_a_file_that_cannot_be_looked_at_keeps_what_is_known_of_it(
     await _everything_is_unchanged(w, "a.md", "b.md")
 
 
+async def test_a_file_that_cannot_be_looked_at_keeps_the_passages_it_had_while_missing(
+    tmp_path, monkeypatch
+):
+    """An emptied folder keeps its passages. One file back beside it says nothing about another
+    that cannot be looked at."""
+    w, course = await _course(tmp_path, "a.md", "b.md")
+    for name in ("a.md", "b.md"):
+        (course / name).rename(course / f".{name}")
+    assert _statuses(await w.index("os")) == {"a.md": "missing", "b.md": "missing"}
+    held = dict(w.rag.held)
+    for name in ("a.md", "b.md"):
+        (course / f".{name}").rename(course / name)
+    with monkeypatch.context() as patched:
+        _lstat_fails(course / "a.md", patched, errno.EIO)
+        result = await w.index("os")
+    assert _statuses(result) == {"a.md": "failed", "b.md": "returned"}
+    assert w.rag.held == held
+    sent = len(w.rag.requests)
+    assert _statuses(await w.index("os")) == {"a.md": "returned", "b.md": "unchanged"}
+    assert len(w.rag.requests) == sent
+
+
 async def test_a_file_gone_with_its_folder_is_not_deleted_but_one_gone_alone_is(
     tmp_path, monkeypatch
 ):
