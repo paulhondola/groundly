@@ -106,9 +106,9 @@ Run with `/deliver`.
 
 **Files:** none.
 
-- [ ] **Step 1: Prepare.** If `bench/reference` isn't there, copy it, never link it: `cp -Rc "$(git rev-parse --path-format=absolute --git-common-dir)/../bench/reference" bench/reference`. `git status` must not show it. Nothing else may use the GPU: `pgrep -fl "bench\.|_probe\.py|groundly index"` must be empty. If it isn't, wait, and return `blocked` after an hour.
-- [ ] **Step 2: Run both.** `uv run --locked python -m bench.topic_gate`, then `uv run --locked python -m bench.question_gate`. Both exit 0. If only a time bound fails, run that one once more: `gate_decisions` accepts only a run that passed. The topic gate's file also holds the hits of the 50 `apd` queries, so it is the base for "the order of `default`'s results is unchanged" in item 15.
-- [ ] **Step 3: Note them.** Put the two file names, the commit and the printed counts in the task's note and in an empty commit (`git commit --allow-empty`), with this task's boxes ticked in it. Leave `bench/reference` in place until Task 15 removes it.
+- [x] **Step 1: Prepare.** If `bench/reference` isn't there, copy it, never link it: `cp -Rc "$(git rev-parse --path-format=absolute --git-common-dir)/../bench/reference" bench/reference`. `git status` must not show it. Nothing else may use the GPU: `pgrep -fl "bench\.|_probe\.py|groundly index"` must be empty. If it isn't, wait, and return `blocked` after an hour.
+- [x] **Step 2: Run both.** `uv run --locked python -m bench.topic_gate`, then `uv run --locked python -m bench.question_gate`. Both exit 0. If only a time bound fails, run that one once more: `gate_decisions` accepts only a run that passed. The topic gate's file also holds the hits of the 50 `apd` queries, so it is the base for "the order of `default`'s results is unchanged" in item 15.
+- [x] **Step 3: Note them.** Put the two file names, the commit and the printed counts in the task's note and in an empty commit (`git commit --allow-empty`), with this task's boxes ticked in it. Leave `bench/reference` in place until Task 15 removes it.
 
 ---
 
