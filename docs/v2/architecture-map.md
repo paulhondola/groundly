@@ -272,14 +272,14 @@ sequenceDiagram
 | Part | Phase |
 | --- | --- |
 | ACP bridge, speaking ACP v2 (Claude profile, binary checks, permission seam, the run's socket, neutral events) | 8a |
-| More profiles, model catalog, usage | 8b |
+| More profiles, models, the limit | `codex-runs`, `agent-choice`, `usage-limit` |
 | Sandbox service on macOS (Seatbelt; home and temp folders closed) | 8a |
 | Sandbox service on Linux (bubblewrap, egress proxy): Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) |
 | Code runs through the sandbox (code questions stay refused until then) | future |
 | Runs on Windows | unavailable until a Windows sandbox exists |
 | Runs on WSL | refused with its cause |
 
-Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, and from 8b `GET /providers/{id}/usage`. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
+Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, from `agent-choice` `GET /providers/{id}/options`, and from `usage-limit` `GET /providers/{id}/usage`. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
 
 ## 8. Jobs
 
@@ -319,7 +319,7 @@ flowchart LR
 | Kinds `index` and `import` share the index lane; parameters (the bundle's path and `replace`, or the folders to mirror) in `jobs.db`. An import never merges, and an index request for a subject with an import queued or running is refused. | 9a |
 | Model installation is a request, not a job. No shared memory permit. | 4 |
 | Run lane: kind `run`, 5 running, 10 waiting, a blocked head is skipped, 20-minute limit (v1 ran one at a time) | 8a |
-| Quota checked before each start | 8b |
+| The agent's limit checked at the click and before each start | `usage-limit` |
 | One running job per subject across index and run lanes; a queued index job goes first | 8a |
 
 A Core crash leaves unfinished jobs interrupted. A worker crash fails affected jobs. No attempt restarts automatically. A run records its outcome, gate writes and isolation result; streamed text goes to the page only, never to `jobs.db`.
