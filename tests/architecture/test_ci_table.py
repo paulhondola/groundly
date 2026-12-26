@@ -103,9 +103,10 @@ def opened(tree: ast.Module, file: Path, within: ast.AST | None = None) -> set[P
 
 
 def named(tree: ast.AST, root: Path) -> set[Path]:
-    """The files whose path from the root is written out here, whole or joined with `/`.
+    """The files whose path from the root or `tests` is written out here, whole or joined with `/`.
 
-    It finds what `opened` can't follow: a path from a loop, or joined to an imported constant.
+    It finds what `opened` can't follow: a path from a loop, or joined to an imported root. Nothing
+    finds a glob, an f-string, or a folder from a loop.
     """
     found = set()
     for node in ast.walk(tree):
@@ -121,13 +122,18 @@ def named(tree: ast.AST, root: Path) -> set[Path]:
                 case _:
                     break
         path = "/".join(parts)
-        if re.fullmatch(r"[\w.-]+(/[\w.-]+)*", path) and (root / path).is_file():
-            found.add(root / path)
+        if re.fullmatch(r"[\w.-]+(/[\w.-]+)*", path):
+            # A bare name is too often a file of a made-up course.
+            bases = (root, root / "tests") if "/" in path else (root,)
+            found |= {base / path for base in bases if (base / path).is_file()}
     return found
 
 
 def named_by_a_job(tree: ast.AST, root: Path) -> set[Path]:
-    """Without the root's own files, whose names course fixtures share, and without the docs."""
+    """Without the root's own files, whose names course fixtures share, and without the docs.
+
+    For a doc, `docs_read` only checks that some job runs, not that this one does.
+    """
     return {
         p for p in named(tree, root) if p.parent != root and not p.is_relative_to(root / "docs")
     }
@@ -266,14 +272,17 @@ def test_a_file_opened_by_path_counts(tmp_path: Path) -> None:
         'for name in ("tests/b/data.txt",):\n    (ROOT / name).read_text()\n',
         'ROOT / "tests/b/data.txt"\n',
         'ROOT / "tests" / "b" / "data.txt"\n',
+        'TESTS / "b" / "data.txt"\n',
+        'for name in ("b/data.txt",):\n    (TESTS / name).read_text()\n',
     ],
 )
 def test_a_file_opened_from_a_loop_or_an_imported_root_counts(opening: str, tmp_path: Path) -> None:
     write(
         tmp_path,
         {
-            "tests/a/test_x.py": f"from tests.helper import ROOT\n{opening}",
-            "tests/helper.py": "from pathlib import Path\nROOT = Path(__file__).parents[1]\n",
+            "tests/a/test_x.py": f"from tests.helper import ROOT, TESTS\n{opening}",
+            "tests/helper.py": "from pathlib import Path\nROOT = Path(__file__).parents[1]\n"
+            'TESTS = ROOT / "tests"\n',
             "tests/b/data.txt": "",
         },
     )
@@ -420,8 +429,9 @@ def test_a_doc_is_found_however_its_path_is_written(tmp_path: Path) -> None:
 
 
 def test_a_doc_that_a_test_reads_runs_something() -> None:
-    # The script's own tests name docs only as examples.
-    files = set(python_files("tests")) - {"tests/architecture/test_ci_jobs.py"}
+    # The table's own tests name docs only as examples.
+    examples = {f"tests/architecture/test_ci_{name}.py" for name in ("jobs", "table")}
+    files = set(python_files("tests")) - examples
     docs = docs_read(sorted(files))
     assert {"AGENTS.md", "docs/v2/parity.md"} <= docs
     assert sorted(doc for doc in docs if not jobs_for([doc])) == []

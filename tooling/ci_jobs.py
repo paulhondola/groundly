@@ -143,7 +143,12 @@ def jobs_for(files: list[str] | None, on_main: bool = False) -> set[str]:
         elif not covers(NOTHING, path):
             return every
     # On main anything but a doc runs everything, to catch a wrong table.
-    only_docs = all(path.endswith(".md") or covers(NOTHING, path) for path in files)
+    # The Markdown in these two folders ships to students or is test data.
+    only_docs = all(
+        covers(NOTHING, path)
+        or (path.endswith(".md") and not path.startswith(("packages/", "tests/")))
+        for path in files
+    )
     return jobs if only_docs or not on_main else every
 
 

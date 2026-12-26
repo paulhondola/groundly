@@ -56,6 +56,7 @@ def test_main_runs_everything_unless_only_docs_changed() -> None:
     assert jobs_for(["docs/v2/parity.md"], on_main=True) == {"quick"}
     assert jobs_for(["web/src/app.css"], on_main=True) == every
     assert jobs_for(["docs/v2/parity.md", "tooling/x.py"], on_main=True) == every
+    assert jobs_for(["tests/fixtures/corpus/Labs/README.md"], on_main=True) == every
 
 
 def git(*args: str) -> None:

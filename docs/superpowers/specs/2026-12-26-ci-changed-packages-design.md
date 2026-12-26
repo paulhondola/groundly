@@ -54,7 +54,7 @@ A new first job, `changes`, runs a script that prints which jobs to run. Every o
 
 - **What is compared:** on a PR, everything the PR changes against its target, never only the last push. A renamed file counts at both its old and its new path.
 - **When in doubt, run everything:** for a path the table doesn't know, for a comparison that can't be made, and for a change to something all jobs share: `ci.yml`, the script, the root `pyproject.toml`, `uv.lock`, `.python-version`, `tests/conftest.py` or `tests/worker.py`. If the script itself crashes, the run is red.
-- **On `main`:** a push that changes only docs is handled as on a PR. Every other push runs everything. This catches a mistake in the table, and keeps the caches that PRs read. A green run after a docs-only push says nothing about the commits before it.
+- **On `main`:** a push that changes only docs is handled as on a PR. The Markdown files in `packages/` and `tests/` aren't docs: they ship to students or are test data. Every other push runs everything. This catches a mistake in the table, and keeps the caches that PRs read. A green run after a docs-only push says nothing about the commits before it.
 - **Changing a PR's target** starts no run, so the choice made against the old target stays. Push a commit afterwards.
 - **The Python matrix:** a job can't be skipped per matrix entry, so the script gives the list of entries to run. An empty list skips the job.
 
@@ -93,6 +93,8 @@ Tests in `tests/architecture` fail when:
 
 Imports alone miss two more things. A package can be started by name as a process, as Core starts the services and the bridge starts the relay. These links are written in the table by hand. And `tests/conftest.py` loads the server and RAG for every folder. A folder counts as using them only if it imports from that file or `tests/worker.py`, or uses one of its fixtures by name. The automatic one doesn't count.
 
+The tests read the code without running it. They miss a file a test finds with a glob, builds with an f-string or takes from a loop over folders, and a doc in the main folder that a test outside `tests/architecture` doesn't open directly.
+
 The script gets tests of its own: docs only, one package, a shared file, an unknown path, a rename, a push to `main`, and a comparison that can't be made.
 
 `test_ci_matrix.py` keeps its guarantee that each test folder has exactly one main job.
@@ -121,7 +123,7 @@ The script gets tests of its own: docs only, one package, a shared file, an unkn
 
 Measured on 2026-12-26 on PR 158, after two tests that assumed a quiet machine were fixed.
 
-**Five full runs, all green.** They took 11.8, 10.0, 11.9, 10.5 and 11.9 minutes. A sixth run then failed in one `workspace` test: its server and its client both gave up an idle connection after 5 s, so the server could close it under a request. The server now waits longer. The last three pushes to `main` before this took 19 to 23 minutes. A full run uses about 80 job-minutes.
+**Five full runs, all green.** They took 11.8, 10.0, 11.9, 10.5 and 11.9 minutes. A sixth run then took 12.3 minutes, because `macos` took 12.0, and failed in one `workspace` test: its server and its client both gave up an idle connection after 5 s, so the server could close it under a request. The server now waits longer. The last three pushes to `main` before this took 19 to 23 minutes. A full run uses about 80 job-minutes.
 
 | Slow job | Median | Longest |
 | --- | --- | --- |
