@@ -2565,6 +2565,7 @@ export interface operations {
         k?: number;
         explain?: boolean;
         rerank?: boolean;
+        profile?: string | null;
       };
       header?: never;
       path: {

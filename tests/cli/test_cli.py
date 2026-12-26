@@ -16,6 +16,7 @@ from groundly_contracts.api import (
     ExportInfo,
     ExportPart,
     FileOutcome,
+    FusedPlace,
     HitExplain,
     ImportInfo,
     JobDetail,
@@ -34,6 +35,7 @@ from groundly_contracts.runtime import NOT_RUNNING, StartInfo, start_path
 from groundly_contracts.sandbox import SandboxSupport
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.fusion import METHODS
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.modules.system import application as system_application
@@ -42,6 +44,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
 from tests.conftest import running
+from tests.rag.test_retrieval import reversed_rrf
 from tests.runs import run_core
 from tests.worker import FixedWorker, no_agents
 
@@ -374,8 +377,9 @@ _SETTINGS = SearchSettings(
 
 class FakeSearchClient:
     calls: ClassVar[list] = []
+    other_methods: ClassVar[dict[str, FusedPlace]] = {}
 
-    def search(self, subject, query, k=8, *, explain=False, rerank=True):
+    def search(self, subject, query, k=8, *, explain=False, rerank=True, profile=None):
         self.calls.append((subject, query, k, explain, rerank))
         return SearchResult(
             subject=subject,
@@ -409,14 +413,14 @@ class FakeSearchClient:
                     channels={"dense": 3, "sparse": 1, "bm25": None},
                     fused_score=0.0489,
                     fused_rank=1,
-                    other_methods={},
+                    other_methods=self.other_methods,
                     rerank_score=0.91 if rerank else None,
                 ),
                 HitExplain(
                     channels={"dense": 1},
                     fused_score=1 / 61,
                     fused_rank=2,
-                    other_methods={},
+                    other_methods=self.other_methods,
                     rerank_score=None,
                 ),
             ],
@@ -436,6 +440,7 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
     lines = r.output.splitlines()
     assert "   dense #3   sparse #1   bm25 \u2014   rrf 0.0489 (#1)   rerank 0.91" in lines
     assert "   dense #1   rrf 0.0164 (#2)" in lines
+    assert not any(line.startswith("   other methods") for line in lines)
     assert not any("rerank" in line for line in lines if "dense #1" in line)
 
     calls.clear()
@@ -460,7 +465,7 @@ def test_search_without_explain_prints_what_it_always_did(monkeypatch):
         )
 
     class FakePlainClient:
-        def search(self, subject, query, k=8, *, explain=False, rerank=True):
+        def search(self, subject, query, k=8, *, explain=False, rerank=True, profile=None):
             return SearchResult(
                 subject=subject,
                 query=query,
@@ -497,6 +502,80 @@ def test_an_explained_search_prints_what_it_did(monkeypatch):
         "   dense #1   rrf 0.0164 (#2)\n"
         "   second chunk\n"
     )
+
+
+def test_an_explained_search_names_the_other_methods_of_the_reply(monkeypatch):
+    monkeypatch.setattr(cli, "Client", FakeSearchClient)
+    monkeypatch.setattr(
+        FakeSearchClient,
+        "other_methods",
+        {"a": FusedPlace(score=1.74, rank=1), "b": FusedPlace(score=0.5, rank=4)},
+    )
+    others = "   other methods: a 1.7400 (#1)   b 0.5000 (#4)\n"
+    r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
+    assert r.exit_code == 0, r.output
+    assert r.output == (
+        "1. groundly://demo/corpus/a.pdf#page=1  (0.910)\n"
+        "   dense #3   sparse #1   bm25 \u2014   rrf 0.0489 (#1)   rerank 0.91\n"
+        f"{others}"
+        "   Intro\n"
+        "   first chunk\n"
+        "2. groundly://demo/corpus/b.pdf#page=2  (0.016)\n"
+        "   dense #1   rrf 0.0164 (#2)\n"
+        f"{others}"
+        "   second chunk\n"
+    )
+
+
+def test_an_explained_search_without_hits_prints_nothing(monkeypatch):
+    class Nothing:
+        def search(self, subject, query, k=8, *, explain=False, rerank=True, profile=None):
+            return SearchResult(
+                subject=subject,
+                query=query,
+                hits=[],
+                explain=[],
+                waiting=0,
+                failed=0,
+                settings=_SETTINGS,
+            )
+
+    monkeypatch.setattr(cli, "Client", Nothing)
+    r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
+    assert (r.exit_code, r.output) == (0, "")
+
+
+def _index_one_note(folder: Path) -> None:
+    notes = folder / "notes"
+    notes.mkdir()
+    (notes / "faults.md").write_text("# Faults\n\nA page fault occurs on a missing page.")
+    assert CliRunner().invoke(app, ["index", "demo", str(notes)]).exit_code == 0
+
+
+def test_a_method_registered_in_one_place_reaches_the_cli(inprocess, monkeypatch):
+    monkeypatch.setitem(METHODS, "reversed", reversed_rrf)
+    _index_one_note(inprocess)
+    search = ["search", "demo", "page fault", "--explain", "--no-rerank"]
+
+    chosen = CliRunner().invoke(app, [*search, "--profile", "reversed"])
+    assert chosen.exit_code == 0, chosen.output
+    lines = chosen.output.splitlines()
+    assert "reversed 1.0000 (#1)" in lines[1]
+    assert lines[2].startswith("   other methods: rrf ")
+
+    default = CliRunner().invoke(app, search)
+    assert default.exit_code == 0, default.output
+    lines = default.output.splitlines()
+    assert "   rrf " in lines[1]
+    assert lines[2].startswith("   other methods: ") and "reversed " in lines[2]
+
+
+@pytest.mark.parametrize("name", ["nope", ""])
+def test_search_names_the_profiles_that_exist(inprocess, name):
+    _index_one_note(inprocess)
+    r = CliRunner().invoke(app, ["search", "demo", "page fault", "--profile", name])
+    assert r.exit_code == 1, r.output
+    assert "unknown profile \u2014 use one of: " + ", ".join(METHODS) in r.output
 
 
 class FakeSubjects:

@@ -320,7 +320,7 @@ The third supporting change, second half. One method is still registered.
 - Consumes: Task 4's DTOs, `UnknownProfile` in `S/infra/workers.py`, `METHODS`
 - Produces: `Search.profile: str | None = None`; the query parameter `profile`; `Client.search(..., *, explain=False, rerank=True, profile: str | None = None)`; the CLI option `--profile`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```python
 # tests/cli/test_cli.py
@@ -345,18 +345,18 @@ assert "   other methods: a 1.7400 (#1)   b 0.5000 (#4)" in lines   # for {"a": 
   - `tests/integration/test_core_paths.py`: `?profile=nope` answers 422 with the sentence as a text, on a course with an index. On a course that doesn't exist it stays 404. Without `profile`, `settings.profile` is `rrf`. `"profile"` isn't in the properties of the MCP tool `search`, and its result has no `settings`. Its hits equal those of a search without a profile.
   - `tests/integration/test_traces.py`, `test_a_profile_is_not_traced`: after an explained search with `profile=rrf` and one with `profile=nope` that answers 422, no column of the table `spans` holds `rrf` or `nope`. The refusal's type, `UnknownProfile`, may stand there, as every refusal's does.
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py -q`. Expected: no option `--profile`, and no parameter `profile`, so nothing refuses `nope` yet, in the trace test either. What the tests say about a course that doesn't exist, a search without `profile` and the MCP tool holds already: it pins today's behavior.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py -q`. Expected: no option `--profile`, and no parameter `profile`, so nothing refuses `nope` yet, in the trace test either. What the tests say about a course that doesn't exist, a search without `profile` and the MCP tool holds already: it pins today's behavior.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - `_STATUS` gains `UnknownProfile: 422`. `Search` carries the profile to `RagSearchRequest`. The parameter has no pattern and no list of values, so that the refusal is always RAG's sentence.
   - `_format_explain` takes the used method's name from `result.settings.fusion`. The line below reads `   other methods: ` and then `<name> <total:.4f> (#<place>)` for each, separated by three spaces. Names come from the reply.
   - `--profile` helps with "Search with this retrieval profile". `--no-rerank` helps with "Return the fused order without cross-encoder reranking".
 
-- [ ] **Step 4: Regenerate the API types** as in Task 4, step 4.
+- [x] **Step 4: Regenerate the API types** as in Task 4, step 4.
 
-- [ ] **Step 5: Look for names outside RAG.** `grep -rnE "score-sum|\brrf\b|\bRRF\b" apps packages --include='*.py' --include='*.ts' --include='*.svelte' --include='*.json' --exclude-dir=node_modules` shows only the two gates' constants. The committed build in `S/static` doesn't count.
+- [x] **Step 5: Look for names outside RAG.** `grep -rnE "score-sum|\brrf\b|\bRRF\b" apps packages --include='*.py' --include='*.ts' --include='*.svelte' --include='*.json' --exclude-dir=node_modules` shows only the two gates' constants. The committed build in `S/static` doesn't count.
 
-- [ ] **Step 6: Run and commit.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py tests/server/test_handlers.py tests/architecture/test_openapi_drift.py -q`, and `GROUNDLY_PORT=<a free port> uv run --locked pytest tests/e2e/test_acceptance.py -k "test_8 or test_9" -q`, where `test_8` indexes the course that `test_9` searches. Expected: all pass. `git log --oneline origin/main..HEAD -- apps/server/src/groundly_server/hosts/mcp.py` prints nothing: the MCP tool and its description are untouched.
+- [x] **Step 6: Run and commit.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py tests/server/test_handlers.py tests/architecture/test_openapi_drift.py -q`, and `GROUNDLY_PORT=<a free port> uv run --locked pytest tests/e2e/test_acceptance.py -k "test_8 or test_9" -q`, where `test_8` indexes the course that `test_9` searches. Expected: all pass. `git log --oneline origin/main..HEAD -- apps/server/src/groundly_server/hosts/mcp.py` prints nothing: the MCP tool and its description are untouched.
 
 ---
 

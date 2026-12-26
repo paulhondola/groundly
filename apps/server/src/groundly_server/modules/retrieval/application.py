@@ -57,6 +57,7 @@ class Search(Query[SearchResult]):
     k: int = 8
     explain: bool = False
     rerank: bool = True
+    profile: str | None = None
 
 
 class SearchHandler:
@@ -76,6 +77,7 @@ class SearchHandler:
                 k=q.k,
                 explain=q.explain,
                 rerank=q.rerank,
+                profile=q.profile,
                 leave_out=[
                     RelativeFile(source=m.source, relative_path=m.relative_path)
                     for m in before

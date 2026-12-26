@@ -61,6 +61,7 @@ from groundly_server.infra.workers import (
     RagFailed,
     RagUnavailable,
     SandboxUnavailable,
+    UnknownProfile,
     WorkerBusy,
 )
 from groundly_server.modules.grounding import GetTree, MapChanged, MaterialChanged
@@ -383,8 +384,11 @@ async def search(
     k: Annotated[int, Query(ge=1, le=50)] = 8,
     explain: bool = False,
     rerank: bool = True,
+    profile: str | None = None,
 ) -> SearchResult:
-    return await mediator.send(Search(subject, q, k, explain=explain, rerank=rerank))
+    return await mediator.send(
+        Search(subject, q, k, explain=explain, rerank=rerank, profile=profile)
+    )
 
 
 @router.get("/page")
@@ -512,6 +516,7 @@ _STATUS: dict[type[Exception], int] = {
     RunQueueFull: 409,
     NotEligible: 409,
     InvalidRunRequest: 422,
+    UnknownProfile: 422,
     UnknownRunTopic: 404,
     NoAgent: 503,
     BridgeUnavailable: 503,

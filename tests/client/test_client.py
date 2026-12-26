@@ -222,10 +222,14 @@ def test_search_sends_explain_only_when_requested():
     assert explained.explain is not None and explained.explain[0].fused_rank == 1
     no_rerank = client.search("demo", "q", k=4, rerank=False)
     assert no_rerank.explain is None
+    client.search("demo", "q", profile="x")
+    client.search("demo", "q", profile="")
     assert sent == [
         ("GET", "/api/subjects/demo/search", {"q": "q", "k": "8"}),
         ("GET", "/api/subjects/demo/search", {"q": "q", "k": "3", "explain": "true"}),
         ("GET", "/api/subjects/demo/search", {"q": "q", "k": "4", "rerank": "false"}),
+        ("GET", "/api/subjects/demo/search", {"q": "q", "k": "8", "profile": "x"}),
+        ("GET", "/api/subjects/demo/search", {"q": "q", "k": "8", "profile": ""}),
     ]
 
 
