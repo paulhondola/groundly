@@ -136,7 +136,7 @@ def test_a_recorded_file_under_an_unlisted_folder_is_not_missing():
     assert [(f.relative_path, f.cls) for f in plan.files] == [("gone", FileClass.MISSING)]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can list any folder")
+@pytest.mark.skipif(os.name != "nt" and os.geteuid() == 0, reason="root can list any folder")
 def test_the_walk_reports_a_folder_it_cannot_list(tmp_path: Path):
     (tmp_path / "ok").mkdir()
     (tmp_path / "ok" / "a.pdf").write_text("a")
@@ -151,7 +151,7 @@ def test_the_walk_reports_a_folder_it_cannot_list(tmp_path: Path):
     assert list(walk.unlisted) == ["locked"] and list(walk.files) == ["ok/a.pdf"]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can list any folder")
+@pytest.mark.skipif(os.name != "nt" and os.geteuid() == 0, reason="root can list any folder")
 def test_a_root_that_cannot_be_listed_is_unreachable(tmp_path: Path):
     root = tmp_path / "course"
     root.mkdir()
