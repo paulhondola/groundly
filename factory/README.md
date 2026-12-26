@@ -99,6 +99,18 @@ A delivery refuses to start from a session that was started in another worktree,
 
 Keep the session open, and don't edit the checkout during a run.
 
+### From a project thread
+
+A thread of the Claude project can plan and deliver a phase. Ask for it in your own words instead of typing a command. Each thread opens in a worktree with a generated name and can't write to any other, so `workspace <id> --here` makes that worktree the phase's own. A new phase gets its branch there. An existing branch and its plan move there, and the worktree they leave keeps its files. The move is refused while someone holds the old worktree's writing claim, when it has uncommitted changes, and once a delivery has started in it.
+
+Three things differ from a run you type yourself:
+
+- The thread asks you to approve the plan, and builds only after your yes. A plan that changed since needs a new one.
+- The script holds the PR, so you always merge it.
+- One thread holds one phase.
+
+`/wave` and `/retro` still have to be typed.
+
 ### During a run
 
 - **Status:** invoke the delivery skill with no plan in the phase workspace. Status is read-only and available to another session.
@@ -125,7 +137,7 @@ Keep the session open, and don't edit the checkout during a run.
 
 Once the PR is ready, the run lands it. The script takes `main` in when the PR is behind and waits for CI again. It merges the PR itself when every update was exactly Git's own merge, CI is green and no blocker was waived. A blocker moved to the `later` issue doesn't hold it. When `main` and the branch both raised the same database's `SCHEMA_VERSION`, the script treats it as a conflict even if Git doesn't, because two different upgrades would share a number. If `main` moves in the meantime it runs another lap, up to five.
 
-A run is held for you instead when a `merge-resolver` had to settle a conflict, when a fix was needed after taking `main` in, or when you waived a blocker. Three reviewers (correctness, requirements, testing) read what changed since the full review, and the session shows you their findings and the diff. You merge. Several deliveries can land in any order, unless a plan's `**Lands after:**` line names a phase that isn't merged yet: then the session asks you first. One that loses a race runs one more lap.
+A run is held for you instead when a `merge-resolver` had to settle a conflict, when a fix was needed after taking `main` in, when you waived a blocker, or when it was delivered from a project thread. Three reviewers (correctness, requirements, testing) read what changed since the full review, and the session shows you their findings and the diff. You merge. Several deliveries can land in any order, unless a plan's `**Lands after:**` line names a phase that isn't merged yet: then the session asks you first. One that loses a race runs one more lap.
 
 The [landing design](../docs/superpowers/specs/2026-12-21-factory-landing-design.md) explains the rules.
 
@@ -156,6 +168,7 @@ pnpm test
 | `src/github.ts` | The PR, CI, the review and readiness |
 | `src/land.ts` | Taking `main` in, before landing too, holding a run and merging the PR |
 | `src/schema.ts` | Finds a database version that `main` or another open phase also changed |
+| `src/here.ts` | Makes a project thread's worktree the phase's own |
 | `src/session.ts` | Finds the worktree a Claude Code session was started in |
 | `src/git.ts` | Runs `git` and `gh` |
 

@@ -1,4 +1,4 @@
-import { ensureWorkspace } from "../src/workspace.ts";
+import { ensureWorkspace, register } from "../src/workspace.ts";
 import { git as gitIn } from "../src/git.ts";
 import { acquireClaim, withClaim } from "../src/claim.ts";
 import assert from "node:assert/strict";
@@ -1197,6 +1197,21 @@ test("land takes main in, waits for CI and then merges", async (t) => {
   assert.equal(nextStep(f.root)?.step, "land");
   merges(f);
   assert.equal(land(f.root).next.step, "done");
+});
+
+test("a delivery from a project thread is held for Paul, never merged by the script", async (t) => {
+  const f = await reviewed(t);
+  register({ phase: "feature", branch: f.git("branch", "--show-current"), root: f.root, gitDir: "", plan: PLAN_PATH, here: true });
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  await ready(f.root, noWait);
+  assert.equal(nextStep(f.root)?.step, "held");
+  assert.equal(land(f.root).next.step, "held");
+  f.pushMain({ "other.txt": "from main\n" });
+  land(f.root);
+  pushed(f);
+  await ci(f.root);
+  assert.equal(land(f.root).next.step, "held");
+  assert.deepEqual(mergeCalls(f.gh), []);
 });
 
 test("landing waits for the whole run", async (t) => {
