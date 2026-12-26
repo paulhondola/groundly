@@ -77,7 +77,7 @@ Task 1 tests all five.
 | `web/src/app.css` | `quick`, `web` |
 | `factory/src/run.ts` | `quick`, `factory` |
 | `apps/ui/src/app.html` | `quick`, `ui`, `browser` |
-| `services/bridge/src/x.py` | `quick`, `workspace`, `browser`, `macos`, `linux-sandbox`, `py (bridge)`, `py (cli)` |
+| `services/bridge/src/x.py` | `quick`, `workspace`, `browser`, `macos`, `linux-sandbox`, `py (bridge)`, `py (cli)`, `windows` |
 | `docs/a.md`, `packages/telemetry/ă b.py` | the same set as `packages/telemetry/x.py` alone, and not empty |
 | `uv.lock` | `every` |
 | `services/ragtime/x.py` | `every` |
@@ -112,7 +112,7 @@ Expected: `ModuleNotFoundError: No module named 'tooling.ci_jobs'`
 
 - [ ] **Step 3: Write `tooling/ci_jobs.py`**
 
-The table, checked against the imports on 2026-12-26 with no gaps:
+The table, checked with no gaps against the imports after `activity`, `search-fusion` and `safe-files` had merged (2026-12-26):
 
 ```python
 PACKAGES = {
@@ -131,10 +131,16 @@ RUNS = "tests/runs.py tests/fake_agent.py"
 STUBS = "tests/rag/conftest.py tests/rag/stub_fetcher.py tests/rag/stub_worker.py"
 
 JOBS = {
-    "py (cli)": (ANY, f"tests/cli tests/fixtures tests/server/bundles.py {RUNS}"),
+    "py (cli)": (
+        ANY,
+        "tests/cli tests/fixtures tests/server/bundles.py tests/rag/conftest.py"
+        f" tests/rag/test_retrieval.py {RUNS}",
+    ),
     "py (mcp)": (
-        "mcp client server rag contracts telemetry",
-        "tests/relay tests/fixtures tests/fake_agent.py",
+        "mcp server rag contracts telemetry",
+        "tests/relay tests/fixtures tests/fake_agent.py tests/server/stub_service.py"
+        " tests/integration/test_agent_calls.py tests/integration/test_run_scope.py"
+        " tests/integration/test_topic_map.py",
     ),
     "py (server)": ("server rag contracts telemetry", "tests/server"),
     "py (client)": ("client contracts", "tests/client"),
@@ -143,7 +149,7 @@ JOBS = {
     "py (rag)": ("server rag contracts telemetry", "tests/rag tests/fixtures bench/retrieval"),
     "py (sandbox)": ("sandbox contracts telemetry", "tests/sandbox"),
     "py (bridge)": (
-        "bridge mcp client sandbox contracts telemetry",
+        "bridge mcp sandbox contracts telemetry",
         "tests/bridge tests/fake_agent.py tests/sandbox/test_seatbelt.py",
     ),
     "workspace": (
@@ -151,12 +157,12 @@ JOBS = {
         f"bench tests/bench tests/integration tests/e2e tests/security tests/fixtures {RUNS}"
         f" {STUBS} tests/linux_bridge.py tests/bridge/test_profiles.py tests/sandbox/linux.py"
         " tests/server/__init__.py tests/server/bundles.py tests/server/fakes.py"
-        " tests/server/stub_service.py tests/server/test_handlers.py",
+        " tests/server/stub_service.py tests/server/test_handlers.py tests/server/test_scan.py",
     ),
     "browser": (
         ANY,
         "apps/ui tests/browser tests/integration tests/fixtures"
-        f" tests/server/bundles.py {RUNS}",
+        f" tests/server/bundles.py tests/server/stub_service.py {RUNS}",
     ),
     "ui": ("server contracts", "apps/ui"),
     "web": ("", "web tests/web"),
@@ -164,15 +170,15 @@ JOBS = {
     "macos": (
         ANY,
         "tests/bridge tests/cli tests/e2e tests/integration tests/sandbox tests/fixtures"
-        f" tests/linux_bridge.py tests/rag/test_engine.py {RUNS} {STUBS}",
+        f" tests/linux_bridge.py tests/rag/test_engine.py tests/rag/test_retrieval.py {RUNS} {STUBS}",
     ),
     "windows": (
-        "cli client server rag contracts telemetry",
+        ANY,
         "tests/rag tests/server tests/client tests/cli tests/integration/test_cache.py"
-        " tests/fixtures bench/retrieval",
+        f" tests/fixtures bench/retrieval {RUNS}",
     ),
     "linux-sandbox": (
-        "bridge mcp client server rag sandbox contracts telemetry",
+        "bridge mcp server rag sandbox contracts telemetry",
         "tests/sandbox tests/e2e tests/fixtures tests/linux_bridge.py"
         f" tests/bridge/test_profiles.py tests/integration/test_runs.py {RUNS} {STUBS}",
     ),
@@ -470,7 +476,7 @@ Four throwaway PRs that target `ci-changed-packages`, each adding one comment or
 | a plan in `docs/superpowers/plans/` | none, and the run is green in under 1 minute |
 | `web/src/app.css` | `quick`, `web` |
 | `factory/src/claim.ts` | `quick`, `factory` |
-| `services/bridge/src/groundly_bridge/app.py` | `quick`, `workspace`, `browser`, `macos`, `macos-models`, `linux-sandbox`, `py (bridge)`, `py (cli)` |
+| `services/bridge/src/groundly_bridge/app.py` | `quick`, `workspace`, `browser`, `macos`, `macos-models`, `linux-sandbox`, `windows`, `py (bridge)`, `py (cli)` |
 
 For the docs PR, also check that `gh run list --workflow ci.yml --commit <head> --event pull_request` reports `success`, because the factory looks for exactly that. Close all four and delete their branches.
 

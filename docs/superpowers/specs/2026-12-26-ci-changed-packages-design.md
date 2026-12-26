@@ -63,12 +63,12 @@ The table lives in the script, not in `ci.yml`.
 | --- | --- |
 | `quick` (new) | Anything except docs that no test reads |
 | `py (cli)` | cli, client, mcp, server, rag, bridge, sandbox, contracts, telemetry |
-| `py (mcp)` | mcp, client, server, rag, contracts, telemetry |
+| `py (mcp)` | mcp, server, rag, contracts, telemetry |
 | `py (server)`, `py (rag)`, `py (contracts)` | server, rag, contracts, telemetry |
 | `py (client)` | client, contracts |
 | `py (telemetry)` | telemetry, contracts |
 | `py (sandbox)` | sandbox, contracts, telemetry |
-| `py (bridge)` | bridge, mcp, client, sandbox, contracts, telemetry |
+| `py (bridge)` | bridge, mcp, sandbox, contracts, telemetry |
 | `workspace`, `browser`, `macos`, `macos-models` | any Python package. `browser` also for `apps/ui` |
 | `linux-sandbox`, `windows` | the packages their listed tests use |
 | `ui` | `apps/ui`, server, contracts |
