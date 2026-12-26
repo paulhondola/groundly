@@ -59,7 +59,7 @@ A file with a new size or time is read as well. If that fails and its folder did
 | --- | --- | --- |
 | The course folder's drive goes at any moment from the reading of its rules to the end of its hashing, also while another folder is scanned | Unavailable for this run. Nothing about it is recorded. | The job fails and the earlier copy stays. |
 | The same, while files are copied | | The job fails and the earlier copy stays. |
-| It goes and is back within the run | Unavailable, or everything unchanged, or some files reported as failed. Every record is kept, apart from the risk accepted below. | The job fails, or the copy is complete. |
+| It goes and is back within the run | Unavailable, or everything unchanged, or some files reported as failed. Every record is kept, apart from the risk accepted below. | The job fails, or the copy is complete, apart from the same risk. |
 | A drive mounted inside the course folder goes after the scan first saw its folder, and stays out | Its files keep their records and are reported | The job fails and the earlier copy stays. |
 | That inner drive was out before the scan first saw its folder, also when it went while another folder of the course was walked | Its files count as deleted, as today | The copy loses them until the next `--copy`, as today. |
 | The course folder is there but empty when the run starts | As in [5b1](2026-12-22-v2-phase-5b1-current-files-design.md#scanning-and-indexing): files leave search, passages stay, and they come back without being indexed again | Refused |
@@ -124,6 +124,8 @@ A file with a new size or time is read as well. If that fails and its folder did
 
 ### Must
 
+A drive that is back before the next look at its folder is an exception to 1, 5 and 8: see the first of the [risks accepted](#risks-accepted).
+
 **Drives and files**
 
 1. A course folder that disappears, or is replaced by an empty one on another device, is unavailable for the run, and its rows, passages and evidence are as before. Tested at each moment: while an earlier folder is scanned, while its files are listed, looked at and hashed. The next run with the folder back reports every file unchanged and sends none to RAG, apart from files edited before the drive went.
@@ -178,7 +180,7 @@ None. An agent can run every check, and approving this spec covers the messages.
 
 ## Risks accepted
 
-- **A drive inside a course folder that is out before the scan first sees its folder** looks exactly like deleted files. No check can tell them apart. The same goes for a drive, the course's own included, that is back before the next look at its folder: its files can then read as missing or failed. Its files are indexed again once it is back.
+- **A drive inside a course folder that is out before the scan first sees its folder** looks exactly like deleted files. No check can tell them apart. The same goes for a drive, the course's own included, that is back before the next look at its folder: its files can then read as missing or failed, and a copy can lack them or hold only the ignore rules. The next run or the next `--copy` with the drive in repairs that. The original folder is never touched.
 - **A course folder that stays empty** after its drive went is protected for the run in which it went. The next run reads it as an emptied folder, as 5b1 decided. Its passages stay.
 - **A pull within milliseconds of the last check** on Linux can still be missed. It was in 0 of 120 tries.
 - **A network folder that hangs** holds up its run for as long as the system waits, as today. If such folders or 14 exports at once take all of Core's threads, a stop runs out of time.
