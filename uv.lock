@@ -1327,7 +1327,6 @@ source = { editable = "apps/mcp" }
 dependencies = [
     { name = "fastmcp" },
     { name = "groundly-contracts" },
-    { name = "httpx" },
     { name = "httpx2" },
 ]
 
@@ -1335,7 +1334,6 @@ dependencies = [
 requires-dist = [
     { name = "fastmcp", specifier = ">=4.1.6,<5" },
     { name = "groundly-contracts", editable = "packages/contracts" },
-    { name = "httpx", specifier = ">=0.28" },
     { name = "httpx2", specifier = ">=2.18.1,<3" },
 ]
 

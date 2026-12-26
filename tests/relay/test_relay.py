@@ -1,12 +1,15 @@
 import shutil
+import socket
 from pathlib import Path
 
+import httpx2
 import jsonschema
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import FastMCPTransport, StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from groundly_mcp import build_relay
+from groundly_mcp.__main__ import loopback_client
 
 from tests.conftest import indexed
 
@@ -72,6 +75,19 @@ async def test_a_server_that_went_away_names_it_too():
     async with Client(relay) as c:
         with pytest.raises(ToolError, match="isn't running"):
             await c.call_tool("search", {"subject": "demo", "query": "q"})
+
+
+async def test_a_server_that_is_slow_to_answer_is_not_called_stopped():
+    def client(timeout: object = None, **kwargs) -> httpx2.AsyncClient:
+        return loopback_client(timeout=httpx2.Timeout(0.2), **kwargs)
+
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        url = f"http://127.0.0.1:{silent.getsockname()[1]}/mcp"
+        relay = build_relay(lambda: StreamableHttpTransport(url, httpx_client_factory=client))
+        async with Client(relay) as c:
+            with pytest.raises(Exception) as failure:
+                await c.call_tool("search", {"subject": "demo", "query": "q"})
+    assert "isn't running" not in str(failure.value)
 
 
 async def test_offline_search_has_the_servers_parameters(core):

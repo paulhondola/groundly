@@ -100,9 +100,15 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "The public HTTP client belongs on the consumer side"
+name = "Only the CLI imports the public HTTP client"
 type = "forbidden"
-source_modules = ["groundly_server", "groundly_rag", "groundly_bridge", "groundly_sandbox"]
+source_modules = [
+    "groundly_mcp",
+    "groundly_server",
+    "groundly_rag",
+    "groundly_bridge",
+    "groundly_sandbox",
+]
 forbidden_modules = ["groundly_client"]
 
 [[tool.importlinter.contracts]]
