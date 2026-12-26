@@ -1,5 +1,7 @@
 import json
 import os
+import re
+from importlib.metadata import requires
 from pathlib import Path
 
 import pytest
@@ -257,6 +259,16 @@ def test_the_linux_launch_opens_exactly_what_it_names(home, monkeypatch, version
         hosts=("api.anthropic.com",),
         sign_in=SignIn(str(home / "p/bin/claude"), config),
     )
+
+
+def test_the_sandbox_opens_every_groundly_package_the_relay_needs():
+    needed, left = set(), ["groundly-mcp"]
+    while left:
+        package = left.pop()
+        if package not in needed:
+            needed.add(package)
+            left += re.findall(r"^groundly-\w+", "\n".join(requires(package) or ()), re.MULTILINE)
+    assert {name.replace("_", "-") for name in profiles._RELAY} == needed
 
 
 def test_these_nodes_are_accepted(home, monkeypatch, versions):

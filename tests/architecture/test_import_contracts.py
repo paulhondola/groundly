@@ -66,15 +66,20 @@ def test_a_module_cannot_reach_another_modules_internals(tmp_path, module):
 
 
 @pytest.mark.parametrize(
-    "service", ["services/bridge/src/groundly_bridge", "services/sandbox/src/groundly_sandbox"]
+    "source",
+    [
+        "apps/mcp/src/groundly_mcp",
+        "services/bridge/src/groundly_bridge",
+        "services/sandbox/src/groundly_sandbox",
+    ],
 )
-def test_a_service_importing_the_client_breaks_the_contract(tmp_path, service):
-    package = Path(service).name
-    shutil.copytree(ROOT / service, tmp_path / package)
+def test_only_the_cli_may_import_the_client(tmp_path, source):
+    package = Path(source).name
+    shutil.copytree(ROOT / source, tmp_path / package)
     (tmp_path / package / "_probe.py").write_text("import groundly_client\n")
     result = _lint(tmp_path)
     assert result.returncode != 0
-    assert "The public HTTP client belongs on the consumer side BROKEN" in result.stdout
+    assert "Only the CLI imports the public HTTP client BROKEN" in result.stdout
 
 
 def test_a_module_importing_the_event_hub_breaks_the_contract(tmp_path):
