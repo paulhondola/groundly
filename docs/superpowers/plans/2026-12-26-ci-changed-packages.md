@@ -1,6 +1,6 @@
 # CI for changed packages Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **How this is built (Paul, 2026-12-26):** in one session. That session starts one Sonnet subagent, which does Tasks 1 to 5 in order and commits each one. The session then reads the commits against this plan, runs the named tests itself, and does Task 6. There is no review after each task: `/review` checks the whole branch at the end. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A PR runs only the CI jobs its files can affect, and a full run takes about 10 minutes instead of 19.
 
