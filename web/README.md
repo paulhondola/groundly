@@ -38,7 +38,7 @@ uv run --locked pytest tests/web -q
 
 A push to `main` that changes `web/` publishes the site to GitHub Pages, through `.github/workflows/web.yml`. It can also be started by hand from the Actions tab. The repository's Pages source must be set to GitHub Actions.
 
-Browsers keep a copy of the site, so a returning visitor's first page after a publish can still be the old one. Their next one is new, once the update has downloaded. If that copy ever causes trouble, replace everything in `src/service-worker/index.ts` with `import "./retire.ts";` and publish: each browser then removes its copy.
+Browsers keep a copy of the site, so a returning visitor's first page after a publish can still be the old one. Their next one is new, once the update has downloaded. If that copy ever causes trouble, replace everything in `src/service-worker/index.ts` with `import "./retire.ts";` and publish, and delete `tests/web/test_saved_copy.py` in the same commit: each browser then removes its copy.
 
 ## Changing things
 

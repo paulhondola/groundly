@@ -19,30 +19,42 @@ const files = [...immutable, ...assets.filter(({ path }) => !UNSEEN.includes(pat
 );
 
 async function save() {
-  const copy = await caches.open(COPY);
-  // reload: the browser's own cache may still hold files of the build before.
-  await copy.addAll([...pages, ...files].map((url) => new Request(url, { cache: "reload" })));
-  for (const page of pages) {
-    const html = await (await copy.match(page))!.text();
-    // A publish caught half-way: the page would ask for files that no longer exist.
-    for (const [file] of html.matchAll(/_app\/immutable\/[\w./-]+/g))
-      if (!files.includes(address(file))) throw new Error(`${page} is not from this build`);
+  try {
+    const copy = await caches.open(COPY);
+    // reload: the browser's own cache may still hold files of the build before.
+    await copy.addAll([...pages, ...files].map((url) => new Request(url, { cache: "reload" })));
+    for (const page of pages) {
+      const html = await (await copy.match(page))!.text();
+      // A publish caught half-way: the page would stay old until the next one.
+      if (!html.includes(version)) throw new Error(`${page} is not from this build`);
+    }
+  } catch (error) {
+    await caches.delete(COPY);
+    throw error;
   }
   await self.skipWaiting();
 }
 
+/** The copy before this one stays until the next build: a page from it may still be loading. */
 async function takeOver() {
-  const names = await caches.keys();
-  const old = names.filter((name) => name.startsWith(OURS) && name !== COPY);
-  await Promise.all(old.map((name) => caches.delete(name)));
+  const names = await caches.keys(); // oldest first
+  const others = names.filter((name) => name.startsWith(OURS) && name !== COPY);
+  await Promise.all(others.slice(0, -1).map((name) => caches.delete(name)));
   await self.clients.claim();
 }
 
-async function answer(request: Request) {
+async function saved(request: Request) {
   const { origin, pathname } = new URL(request.url);
   const url = origin + pathname;
   const copy = await caches.open(COPY);
-  return (await copy.match(url === address("./") ? address("index.html") : url)) ?? fetch(request);
+  const found = await copy.match(url === address("./") ? address("index.html") : url);
+  // Only these have a name of their own in each build, so the copy before can't give a wrong one.
+  return found ?? (pathname.includes("/immutable/") ? caches.match(url) : undefined);
+}
+
+async function answer(request: Request) {
+  // Storage can fail, and the network still has the page.
+  return (await saved(request).catch(() => undefined)) ?? fetch(request);
 }
 
 // The dev server registers this too, where a copy would hide every edit.

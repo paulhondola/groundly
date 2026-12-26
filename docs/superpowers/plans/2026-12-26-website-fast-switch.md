@@ -179,7 +179,7 @@ Run `pnpm run dev`, open Study, edit a word in `+page.svelte`, and reload. Expec
 **Decisions**
 
 - After `addAll`, install reads each saved page and throws if it names a `_app/immutable/...` file that isn't in this build. The browser then drops the new worker and tries again on a later visit.
-- Activate deletes every other cache that starts with `groundly-site-`, before `clients.claim()`.
+- Activate deletes every other cache that starts with `groundly-site-` except the newest, before `clients.claim()`. (The review changed this: a page still loading needs the files of the build before.)
 - `retire-worker.js` is a whole worker without a fetch listener. On install it calls `skipWaiting()`. On activate it deletes the `groundly-site-` caches and calls `registration.unregister()`.
 - README: after a publish, a returning visitor's first page can be the old one. To retire the worker, publish the contents of `retire-worker.js` in place of `src/service-worker/index.ts`.
 

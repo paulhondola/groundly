@@ -40,21 +40,21 @@ Measured on a local copy with 150 ms of delay per request, click to first text:
 
 - **Saves** the three pages and the scripts, styles, fonts and images they use, about 270 KB compressed. It leaves out `/swarm`, `share.png`, `llms.txt` and `sitemap.xml`.
 - **Answers** from the copy first, and from the network for anything not in it. The site's root address and `index.html` are the same page.
-- **Updates** as a whole. Each build has its own copy, downloaded past the browser's 10-minute cache so that two versions never mix. A page that names a file from another build fails the update. The new copy takes over when it is complete, and the old one is deleted. If a download fails, the old copy stays.
+- **Updates** as a whole. Each build has its own copy, downloaded past the browser's 10-minute cache so that two versions never mix. A page from another build fails the update. The new copy takes over when it is complete. The one before it stays for one more publish, so that a page still loading gets its scripts and styles; older ones are deleted. If a download fails, the new copy is deleted and the old one stays. Each page also asks for a new build itself, because a busy browser can put that off.
 
 | Case | What happens |
 | --- | --- |
 | A click before the copy is complete | The page loads from the network, as today |
 | The first page opened after a publish | It can be the old version. The next one is new, once the new copy is complete |
 | Offline, with a complete copy | All three pages open |
-| Workers unsupported or blocked, or storage full | As today |
+| Workers unsupported or blocked, or storage full or failing | As today |
 | The worker itself is broken | Publishing a worker that deletes its copy and unregisters itself brings visitors back to the network |
 
 ## Checks
 
 - **Unit:** none new. The story's timing with one extra object is already tested.
 - **Browser (`tests/web/`), phone:** as it enters the window it is not yet the phone; once its section fills the window it is. With reduced motion it is never shown part-way.
-- **Browser, switch:** with the copy complete, all three pages open with the network off, at the root and under `/groundly/`. A second build replaces the first, and its old copy is gone. A failed update keeps the old one.
+- **Browser, switch:** with the copy complete, all three pages open with the network off, at the root and under `/groundly/`. A second build replaces the first, and a third removes the first one's copy. A page still loading during an update gets its files. A failed update keeps the old copy only.
 - **Browser, dots:** with the worker in charge, they carry over. In quick switches, Chromium sometimes reveals the page a moment before they are drawn. That also happens without the worker, in 4 of 18 switches against 6 of 18 with it, and never in 18 in WebKit. So this work leaves it alone.
 - **Existing tests** run with workers blocked, so that they keep testing the pages as served.
 - **Live, after publishing:** the switch times are measured again, in Chromium and WebKit.

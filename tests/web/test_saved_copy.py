@@ -22,6 +22,18 @@ IN_CHARGE = """async () => {
   return caches.keys();
 }"""
 
+SAVED = """async (copy) => {
+  const files = await (await caches.open(copy)).keys();
+  return files.map(({ url }) => url.split("/").at(-1));
+}"""
+TAKEN_OVER = """async () => {
+  const { active, installing, waiting } = await navigator.serviceWorker.getRegistration();
+  return active?.state === "activated" && !installing && !waiting ? caches.keys() : [];
+}"""
+REGISTERED = "async () => (await navigator.serviceWorker.getRegistrations()).length"
+LEFT_OUT = ["share.png", "llms.txt", "sitemap.xml", "swarm.html", "swarm"]
+PAGES = ["index.html", "research.html", "engineering.html"]
+
 
 @pytest.fixture
 async def visitor(open_page):
@@ -32,7 +44,9 @@ async def visitor(open_page):
 async def test_every_page_opens_without_a_server(visitor, folder, prefix):
     with serve(WEBSITE / folder, prefix) as home:
         await visitor.goto(home)
-        assert len(await visitor.evaluate(IN_CHARGE)) == 1
+        [copy] = await visitor.evaluate(IN_CHARGE)
+        saved = await visitor.evaluate(SAVED, copy)
+        assert not [name for name in saved if name in LEFT_OUT]
     for address, title in {
         "": "Groundly",
         "index.html": "Groundly",
@@ -73,68 +87,160 @@ async def copies_become(page, names):
     pytest.fail(f"the browser keeps {found}")
 
 
+async def taken_over(page, name):
+    """Waits until the worker of this build is in charge, not only downloading."""
+    for _ in range(100):
+        if f"groundly-site-{name}" in await page.evaluate(TAKEN_OVER):
+            return
+        await page.wait_for_timeout(100)
+    pytest.fail(f"{name} did not take over")
+
+
 @pytest.fixture
 def published(site, tmp_path):
     """A copy of the site, its address, and a way to publish a build of it called name."""
     folder = tmp_path / "site"
     shutil.copytree(WEBSITE / "build", folder)
-    version = json.loads((folder / "_app/version.json").read_text())["version"]
-    page, worker = folder / "index.html", folder / "service-worker.js"
-    html, script = page.read_text(encoding="utf-8"), worker.read_text(encoding="utf-8")
-    assert version in script
+    now = SimpleNamespace(
+        name=json.loads((folder / "_app/version.json").read_text())["version"], files="immutable"
+    )
 
-    def publish(name, html=html):
-        page.write_text(html.replace("Pick up where", name), encoding="utf-8")
-        worker.write_text(script.replace(version, name), encoding="utf-8")
+    def publish(name, pages=PAGES):
+        """Every hashed file gets another address, and the old addresses are gone."""
+        (folder / f"_app/{now.files}").rename(folder / f"_app/{name}")
+        for file in [*pages, "service-worker.js"]:
+            text = (folder / file).read_text(encoding="utf-8")
+            assert now.name in text
+            text = text.replace(now.name, name).replace(f"_app/{now.files}/", f"_app/{name}/")
+            (folder / file).write_text(text, encoding="utf-8")
+        now.name = now.files = name
 
-    with serve(folder) as home:
-        yield SimpleNamespace(home=home, html=html, page=page, worker=worker, publish=publish)
+    with serve(folder, max_age=600) as home:
+        yield SimpleNamespace(home=home, folder=folder, publish=publish)
 
 
 async def test_a_new_build_replaces_the_copy(visitor, published):
     await visitor.goto(published.home)
-    await visitor.evaluate(IN_CHARGE)
+    [first_copy] = await visitor.evaluate(IN_CHARGE)
     await visitor.evaluate("async () => { await caches.open('another-site'); }")
-    published.publish("second")
-    await visitor.goto(published.home)  # may still be the old one, and fetches the new one
-    await copies_become(visitor, {"another-site", "groundly-site-second"})
+    before = {first_copy}
+    for name in ("second", "third"):
+        published.publish(name)
+        await visitor.goto(published.home)  # may still be the old one, and fetches the new one
+        await taken_over(visitor, name)
+        # The copy before stays for the pages that are still loading. Older ones go.
+        await copies_become(visitor, {"another-site", f"groundly-site-{name}", *before})
+        await visitor.goto(published.home)
+        assert f"_app/{name}/" in await visitor.content()
+        before = {f"groundly-site-{name}"}
+
+
+async def test_a_page_still_loading_gets_the_files_of_its_build(visitor, published):
+    """The new copy can take over between an old page and the files it asks for."""
     await visitor.goto(published.home)
-    await expect(visitor.locator("h1")).to_contain_text("second")
+    await visitor.evaluate(IN_CHARGE)
+    styles = await visitor.evaluate("document.querySelector('link[rel=stylesheet]').href")
+    published.publish("second")
+    await visitor.goto(published.home)
+    await visitor.wait_for_function("navigator.serviceWorker.controller")
+    assert "_app/second/" not in await visitor.content(), "the old page was expected"
+    await taken_over(visitor, "second")
+    # Past the browser's own cache, which would hide a missing file for ten minutes.
+    assert (
+        await visitor.evaluate(
+            "async (file) => (await fetch(file, { cache: 'no-store' })).status", styles
+        )
+        == 200
+    )
 
 
-async def test_a_page_from_another_build_changes_nothing(visitor, published):
-    """As when a publish is caught half-way: the page asks for a file the worker doesn't know."""
+async def refused(visitor, published, spoil):
+    """Publishes a build that spoil then damages, and expects the copy before to stay alone."""
     await visitor.goto(published.home)
     [old] = await visitor.evaluate(IN_CHARGE)
-    mixed = re.sub(r"nodes/2\.[\w-]+\.js", "nodes/2.other.js", published.html)
-    assert mixed != published.html
-    published.publish("mixed", mixed)
+    spoil()
     state = await visitor.evaluate(
         """async () => {
           const site = await navigator.serviceWorker.getRegistration();
+          const found = new Promise((done) =>
+            site.addEventListener("updatefound", () => done(site.installing), { once: true }));
           await site.update();
-          const worker = site.installing ?? site.waiting ?? site.active;
+          const worker = await found;
           while (!["activated", "redundant"].includes(worker.state))
             await new Promise((next) => setTimeout(next, 20));
           return worker.state;
         }"""
     )
     assert state == "redundant"
+    await copies_become(visitor, {old})
+
+
+async def test_a_page_from_another_build_changes_nothing(visitor, published):
+    """As when a publish is caught half-way. Only the version tells the page from a new one."""
+
+    def spoil():
+        worker = published.folder / "service-worker.js"
+        text = worker.read_text(encoding="utf-8")
+        version = json.loads((published.folder / "_app/version.json").read_text())["version"]
+        worker.write_text(text.replace(version, "second"), encoding="utf-8")
+
+    await refused(visitor, published, spoil)
+
+
+async def test_a_failed_download_changes_nothing(visitor, published, problems):
+    def spoil():
+        published.publish("second")
+        (published.folder / "mark.svg").rename(published.folder / "gone.svg")
+
+    await refused(visitor, published, spoil)
+    problems.clear()  # the 404 is expected
+
+
+async def test_an_open_page_asks_for_the_new_build(visitor, site):
+    """The browser asks by itself too, but not while the moving dots keep a slow machine busy."""
+    await visitor.add_init_script(
+        """{
+          const { update } = ServiceWorkerRegistration.prototype;
+          window.asked = 0;
+          ServiceWorkerRegistration.prototype.update = function () {
+            window.asked += 1;
+            return update.call(this);
+          };
+        }"""
+    )
+    await visitor.goto(site)
+    await visitor.evaluate(IN_CHARGE)
+    await visitor.goto(site + "research.html")
+    await visitor.wait_for_function("window.asked === 1")
+
+
+async def test_broken_storage_leaves_the_network(visitor, published):
+    worker = published.folder / "service-worker.js"
+    broken = """
+self.addEventListener("activate", () => {
+  CacheStorage.prototype.open = CacheStorage.prototype.match = async () => {
+    throw new Error("broken");
+  };
+});"""
+    worker.write_text(worker.read_text(encoding="utf-8") + broken, encoding="utf-8")
     await visitor.goto(published.home)
-    await expect(visitor.locator("h1")).to_contain_text("Pick up where")
-    assert old in await visitor.evaluate("caches.keys()")
+    await visitor.evaluate(IN_CHARGE)
+    await visitor.goto(published.home + "research.html")
+    await expect(visitor).to_have_title("Groundly research")
 
 
 async def test_the_copy_can_be_retired(visitor, published):
     await visitor.goto(published.home)
     await visitor.evaluate(IN_CHARGE)
+    await visitor.evaluate("async () => { await caches.open('another-site'); }")
     # As built: its one import only gives self a type.
     retire = (WEBSITE / "src/service-worker/retire.ts").read_text(encoding="utf-8")
-    published.worker.write_text(
-        re.sub("^import .*", "", retire, flags=re.MULTILINE), encoding="utf-8"
-    )
+    worker = published.folder / "service-worker.js"
+    worker.write_text(re.sub("^import .*", "", retire, flags=re.MULTILINE), encoding="utf-8")
     await visitor.goto(published.home)
-    await copies_become(visitor, set())
-    published.page.write_text(published.html.replace("Pick up where", "third"), encoding="utf-8")
-    await visitor.goto(published.home)
-    await expect(visitor.locator("h1")).to_contain_text("third")
+    await copies_become(visitor, {"another-site"})
+    for _ in range(100):
+        if not await visitor.evaluate(REGISTERED):
+            return
+        await visitor.wait_for_timeout(100)
+    pytest.fail("the worker is still registered")
