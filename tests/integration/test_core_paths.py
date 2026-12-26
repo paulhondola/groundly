@@ -9,6 +9,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ResourceError, ToolError
 from groundly_mcp import build_relay
+from groundly_rag.fusion import METHODS
 from groundly_server.app import build_app
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.retrieval import citation_uri
@@ -18,6 +19,7 @@ from groundly_server.settings import Settings
 from mcp.shared.exceptions import MCPError
 
 from tests.conftest import indexed, running
+from tests.server.test_scan import _snapshot
 from tests.worker import FixedWorker, no_agents
 
 PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
@@ -257,6 +259,37 @@ async def test_a_removed_subject_can_be_indexed_again(core, tmp_path):
     assert hits[0]["uri"] == "groundly://demo/corpus/Lectures/01-processes.pdf#page=3"
 
 
+@pytest.mark.parametrize("command", ["index", "remove"])
+async def test_a_removal_cut_before_the_folder_moves_is_ended_by_the_next_command(
+    core, tmp_path, monkeypatch, command
+):
+    _app, client = core
+    folder = corpus(tmp_path)
+    await indexed(client, "demo", path=str(folder))
+    before = _snapshot(folder)
+
+    def cut(self, subject):
+        raise RuntimeError("cut")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FileRegistry, "remove", cut)
+        with pytest.raises(RuntimeError, match="cut"):
+            await client.post("/api/subjects/demo/remove", json={})
+    listed = (await client.get("/api/subjects")).json()["subjects"]
+    assert [s["name"] for s in listed] == ["demo"]
+    if command == "index":
+        job = await indexed(client, "demo")
+        assert [f["status"] for f in job["items"]] == ["indexed"]
+        hits = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"]
+        assert hits[0]["uri"] == "groundly://demo/corpus/Lectures/01-processes.pdf#page=3"
+    else:
+        r = await client.post("/api/subjects/demo/remove", json={})
+        assert r.status_code == 200, r.text
+        assert (await client.get("/api/subjects")).json()["subjects"] == []
+        assert not (tmp_path / "home/subjects/demo").exists()
+    assert _snapshot(folder) == before
+
+
 async def test_get_page_round_trips_a_search_uri(core, tmp_path):
     app, client = core
     folder = corpus(tmp_path)
@@ -403,6 +436,29 @@ async def test_http_search_explain_stays_off_mcp_search(core, tmp_path):
             await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
         ).structured_content["hits"]
     assert mcp_hits == explained["hits"]
+
+
+async def test_a_profile_is_chosen_over_http_and_never_by_an_agent(core, tmp_path):
+    app, client = core
+    url = "/api/subjects/demo/search"
+    unknown = {"q": QUERY, "profile": "nope"}
+    assert (await client.get(url, params=unknown)).status_code == 404  # no such course
+    await indexed(client, "demo", path=str(corpus(tmp_path)))
+
+    r = await client.get(url, params=unknown)
+    assert r.status_code == 422
+    assert r.json()["detail"] == "unknown profile \u2014 use one of: " + ", ".join(METHODS)
+    plain = (await client.get(url, params={"q": QUERY})).json()
+    assert plain["settings"]["profile"] == "rrf"
+
+    async with Client(app.state.mcp) as mcp:
+        tools = {t.name: t.input_schema for t in await mcp.list_tools()}
+        assert "profile" not in tools["search"]["properties"]
+        found = (
+            await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
+        ).structured_content
+    assert "settings" not in found
+    assert found["hits"] == plain["hits"]
 
 
 async def test_context_is_never_cited(core, tmp_path):

@@ -69,7 +69,7 @@ A run goes through these steps:
 
 1. **Check the ignore files** of every source the run will scan, including sources added because the index lost their files. [Any fault](#ignore-rules) fails the job. Nothing has changed at that point: no scan recorded, no copy replaced, no model loaded, no file sent. The rules read here are the ones the whole run uses.
 2. **Mirror** a `--copy` source (9a). An original that couldn't be reached in step 1 fails the copy, even if it is back by now.
-3. **Scan**, as today, with the ignore rules applied. A source that couldn't be reached in step 1 stays unavailable for this run, even if it is back by now, because its rules weren't read. So does a source whose folder, once its files are hashed, is gone, can't be listed or entered, or is no longer the folder the scan started on: a drive unplugged during a scan loses no file.
+3. **Scan**, as today, with the ignore rules applied. A source that couldn't be reached in step 1 stays unavailable for this run, even if it is back by now, because its rules weren't read. So does a source whose folder, once its files are hashed, is gone, can't be listed or entered, or is no longer the folder the scan started on: a drive unplugged during a scan loses no file. Until [`safe-files`](2026-12-25-v2-phase-safe-files-design.md), that holds only for a drive unplugged while its own folder is scanned. From then on it holds from the reading of the rules on, for the drive the course folder itself is on, unless that drive is [back before the next look](2026-12-25-v2-phase-safe-files-design.md#risks-accepted). [What happens to a drive mounted inside it](2026-12-25-v2-phase-safe-files-design.md#when-a-drive-goes) depends on the moment.
 4. **Record the scan** in one transaction, before any file is sent to RAG: every new row and revision, size and time, which files were found, and which weren't.
    - The transaction also clears outcomes the index has lost, for every source of the subject, unplugged ones included. An outcome is lost when it is `indexed` and the index doesn't hold that file at the outcome's own revision. Failed and skipped outcomes stay, because the index never holds those files.
    - It also marks the files of a source no longer in `sources.toml` as not found.
@@ -162,7 +162,7 @@ A source may hold one file of rules, `.groundly/ignore`, at its top. The student
 - An unplugged source isn't checked and doesn't fail the run. Unplugged means here what it means to the scan: the folder is gone, leads elsewhere, or can't be listed or entered.
 - Rules only choose files within their own source. They can't install, run or reach anything, and no pattern can hold up a scan.
 
-**With `--copy` (9a).** The original folder's rules are checked before the copy is replaced, and applied while copying. The copy's own rules aren't checked in such a run, since it replaces them. The rules file is written into the copy from the bytes that were checked, so a later `groundly index` without a folder applies the same rules. Without a rules file in the original, the copy has none. Rules that leave out every file empty the copy. An original that is empty without rules having caused it still fails, as today. A bundle doesn't carry the rules file, because it holds only indexed files.
+**With `--copy` (9a).** The original folder's rules are checked before the copy is replaced, and applied while copying. The copy's own rules aren't checked in such a run, since it replaces them. The rules file is written into the copy from the bytes that were checked, so a later `groundly index` without a folder applies the same rules. Without a rules file in the original, the copy has none. Rules that leave out every file empty the copy. An original that is empty without rules having caused it still fails, as today, but only while the copy holds files. From [`safe-files`](2026-12-25-v2-phase-safe-files-design.md), a first copy of one is refused too. A bundle doesn't carry the rules file, because it holds only indexed files.
 
 ## Storage
 
@@ -256,7 +256,8 @@ These go into the issue "Phase 5b1: later" when the PR opens.
 
 - 5b2: a second index, presets, switching, deleting, finding saved citations by text, and which index a bundle carries ([design](2026-12-22-v2-phase-5b2-several-indexes-design.md)). `evidence_confirmations` holds one handle per passage. 5b2 stores one per index, so `subject.db` is upgraded once more.
 - 5d: `.groundly/config.toml` with OCR languages.
-- 9b: a first `--copy` that fails says "the copy is unchanged", and when a later folder of a copy job fails, the earlier copies aren't scanned until the next run ([issue 77](https://github.com/paulhondola/groundly/issues/77)).
+- [`safe-files`](2026-12-25-v2-phase-safe-files-design.md): a first `--copy` that fails says "the copy is unchanged".
+- 9b: when a later folder of a copy job fails, the earlier copies aren't scanned until the next run ([issue 77](https://github.com/paulhondola/groundly/issues/77)).
 
 ## Left to the builder
 

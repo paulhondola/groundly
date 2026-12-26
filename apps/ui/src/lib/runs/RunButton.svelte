@@ -7,6 +7,7 @@
   import { agentsQuery, startRun } from "#lib/runs/queries.js";
   import RunStrip from "#lib/runs/RunStrip.svelte";
   import { stripOf } from "#lib/runs/visit.svelte.js";
+  import { lost, said, statusSeen } from "#lib/status/queries.js";
   import { subjectsQuery } from "#lib/subjects/queries.js";
 
   interface Props {
@@ -45,12 +46,14 @@
   // Nothing is offered before the jobs are read: a run may already be doing this.
   const offering = $derived(offer && !live && !jobs.isPending);
   const agents = createQuery(() => ({ ...agentsQuery(), enabled: offering }));
+  const status = createQuery(() => statusSeen());
+  // Groundly being gone takes neither the button nor the reason away; any other failure does.
+  const without = $derived(lost(agents, status.data));
+  const unread = $derived(said(agents, status.data));
   // The one Core would start; with none available, the first says why.
   const agent = $derived(agents.data?.agents.find((a) => a.available) ?? agents.data?.agents[0]);
-  const available = $derived(!agents.isError && !!agents.data?.agents.some((a) => a.available));
-  const cause = $derived(
-    agents.isError ? agents.error.message : (agent?.cause ?? "No agent is available"),
-  );
+  const available = $derived(!without && !!agents.data?.agents.some((a) => a.available));
+  const cause = $derived(unread ?? agent?.cause ?? "No agent is available");
 
   // A failed start belongs to the state it was asked in, and goes when the run moves on.
   const stamp = $derived(`${run?.id}:${live}`);
@@ -94,7 +97,7 @@
       {#if run}<RunStrip {subject} {run} />{/if}
     </div>
     <div class="flex flex-col items-start gap-2">
-      {#if offering && (agents.data || agents.isError)}
+      {#if offering && ((agents.data && !without) || unread !== null)}
         {#if available}
           <Button
             variant="outline"
@@ -121,7 +124,7 @@
           {/if}
           <p class="text-muted-foreground">
             {cause}
-            {#if !agents.isError && agent?.install_command}
+            {#if unread === null && agent?.install_command}
               <code class="block font-mono text-foreground">{agent.install_command}</code>
             {/if}
           </p>

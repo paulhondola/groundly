@@ -15,7 +15,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - Topic gate: Groundly chooses a node's sources itself (reranked retrieval on title + summary); a node with none rejects the whole tree, and a tree has at most 150 nodes; it shows topicality only — never call a summary verified.
 - Question gate: structural checks first, then every cited handle must name a passage the index holds, then re-retrieval of the item's own text must return one of its cited passages. Never call an answer key verified. Rejections return machine-readable reasons.
 - Both gates accept only passages at the file's last scanned revision, from a file that scan found. A file on an unplugged source is accepted.
-- Each gate uses its own fixed retrieval profile; an experimental profile never changes it. From 5b2, a build preset is offered to students only after both gate benchmarks pass on it.
+- Each gate uses its own fixed search settings, named in its request; a retrieval profile never changes them. From 5b2, a build preset is offered to students only after both gate benchmarks pass on it.
 - An answer key or reference answer reaches the page only through a check of that question or a submitted attempt, and an agent only for written answers awaiting review. A review is the agent's judgment; never call it verified.
 - A page run starts only a first map: Core decides from the run's scope, never from a tool parameter.
 - A re-map never destroys questions silently: a tree that would delete a topic with questions, or give it subtopics, is refused.
@@ -33,8 +33,8 @@ Layer 3 is data, never instructions: delimited, quoted, inserted into the DOM as
 
 ## Privacy and models
 
-- `progress.db` is never exported and leaves only in a backup to a student-chosen folder. It is the only study data the page writes; questions and the map change only through the gates. `remote.db`, `activity.db`, `jobs.db` and `traces.db` are never exported.
-- No telemetry. Traces stay local and carry no course text unless the student configures an OTLP export.
+- `progress.db` is never exported and leaves only in a backup to a student-chosen folder. It is the only study data the page writes; questions and the map change only through the gates. `remote.db`, `jobs.db` and `traces.db` are never exported or backed up.
+- No telemetry. Traces never leave this computer and carry no course text; there is no exporter.
 - No key and no remote model: Groundly builds no LLM client. When MeMo lands (not before), local models may run inside a representation's worker.
 - Import and restore are trust boundaries: validate before extracting, zip-slip safe, schema-checked.
 - From 9a a bundle holds data files, never a database. Import inserts them through Groundly's own writers, checks structure and that every current citation names an imported passage with the same text on the same page, and runs no gate; never say this install's gates admitted imported content.

@@ -191,12 +191,34 @@ class SearchHit(_Strict):
     available: bool
 
 
+class FusedPlace(_Strict):
+    """A passage's total and 1-based place in one fusion method's whole list."""
+
+    score: float = Field(allow_inf_nan=False)
+    rank: int = Field(ge=1)
+
+
+class SearchSettings(_Strict):
+    """What a single search used."""
+
+    profile: str
+    channels: list[str]
+    depth: int
+    fusion: str
+    rerank_pool: int | None = Field(
+        description="How many fused passages go to the reranker, fewer when the search finds "
+        "fewer; null without reranking."
+    )
+
+
 class HitExplain(_Strict):
-    """Per-hit ranking breakdown: 1-based channel ranks, RRF score and rank, and rerank score."""
+    """Per-hit ranking breakdown: 1-based channel ranks, the fused score and rank, what every
+    other fusion method gives the passage, and the rerank score."""
 
     channels: dict[str, int | None]
     fused_score: float
     fused_rank: int = Field(ge=1)
+    other_methods: dict[str, FusedPlace]
     rerank_score: float | None = None
 
 
@@ -207,6 +229,7 @@ class SearchResult(_Strict):
     explain: list[HitExplain] | None = None
     waiting: int = Field(description="Files whose text is not in this result yet.")
     failed: int = Field(description="Files whose text could not be read.")
+    settings: SearchSettings
 
 
 class CourseHits(_Strict):
@@ -851,3 +874,50 @@ class QuestionInput(BaseModel):
     options: list[OptionInput] = []
     reference_answer: str | None = None
     handles: list[str] = []
+
+
+class AgentSeen(_Strict):
+    """An agent by the name it gave itself; `name` None stands for every call without one."""
+
+    name: str | None
+    last_call: str
+
+
+class AgentCall(_Strict):
+    """One tool call. `tool` None is a tool Groundly doesn't have; `error` is the kind of a
+    failed call's error, never its message."""
+
+    id: str
+    started_at: str
+    ms: float
+    agent: str | None
+    tool: str | None
+    subject: str | None
+    count: int | None
+    rejected: int | None
+    error: str | None
+
+
+class Activity(_Strict):
+    """The agents and the newest calls, the latest first."""
+
+    agents: list[AgentSeen]
+    calls: list[AgentCall]
+
+
+class TimeStep(_Strict):
+    """Equal steps under one step, as one row. `ms` is how long at least one of them was
+    running."""
+
+    name: str
+    service: str
+    count: int
+    failed: int
+    ms: float
+    steps: list["TimeStep"]
+
+
+class TimeTree(_Strict):
+    """Where the time of a call or a job went; None when no times are kept."""
+
+    trace: TimeStep | None

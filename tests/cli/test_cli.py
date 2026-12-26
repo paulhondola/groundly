@@ -1,4 +1,5 @@
 import asyncio
+import os
 import re
 import shutil
 import threading
@@ -16,6 +17,7 @@ from groundly_contracts.api import (
     ExportInfo,
     ExportPart,
     FileOutcome,
+    FusedPlace,
     HitExplain,
     ImportInfo,
     JobDetail,
@@ -24,6 +26,7 @@ from groundly_contracts.api import (
     Removed,
     SearchHit,
     SearchResult,
+    SearchSettings,
     SourceInfo,
     SubjectInfo,
     SubjectList,
@@ -33,6 +36,7 @@ from groundly_contracts.runtime import NOT_RUNNING, StartInfo, start_path
 from groundly_contracts.sandbox import SandboxSupport
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.fusion import METHODS
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.modules.system import application as system_application
@@ -41,6 +45,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
 from tests.conftest import running
+from tests.rag.test_retrieval import reversed_rrf
 from tests.runs import run_core
 from tests.worker import FixedWorker, no_agents
 
@@ -362,64 +367,81 @@ def test_search_explain_prints_channel_ranks_and_fused_score(inprocess):
     assert "rerank" not in unreranked.output
 
 
+_SETTINGS = SearchSettings(
+    profile="rrf",
+    channels=["dense", "sparse", "bm25"],
+    depth=50,
+    fusion="rrf",
+    rerank_pool=12,
+)
+
+
+class FakeSearchClient:
+    calls: ClassVar[list] = []
+    other_methods: ClassVar[dict[str, FusedPlace]] = {}
+
+    def search(self, subject, query, k=8, *, explain=False, rerank=True, profile=None):
+        self.calls.append((subject, query, k, explain, rerank))
+        return SearchResult(
+            subject=subject,
+            query=query,
+            hits=[
+                SearchHit(
+                    uri="groundly://demo/corpus/a.pdf#page=1",
+                    handle="a" * 16,
+                    source="corpus",
+                    relative_path="a.pdf",
+                    page=1,
+                    heading_path="Intro",
+                    text="first chunk",
+                    score=0.91,
+                    available=True,
+                ),
+                SearchHit(
+                    uri="groundly://demo/corpus/b.pdf#page=2",
+                    handle="b" * 16,
+                    source="corpus",
+                    relative_path="b.pdf",
+                    page=2,
+                    heading_path=None,
+                    text="second chunk",
+                    score=1 / 61,
+                    available=True,
+                ),
+            ],
+            explain=[
+                HitExplain(
+                    channels={"dense": 3, "sparse": 1, "bm25": None},
+                    fused_score=0.0489,
+                    fused_rank=1,
+                    other_methods=self.other_methods,
+                    rerank_score=0.91 if rerank else None,
+                ),
+                HitExplain(
+                    channels={"dense": 1},
+                    fused_score=1 / 61,
+                    fused_rank=2,
+                    other_methods=self.other_methods,
+                    rerank_score=None,
+                ),
+            ],
+            waiting=0,
+            failed=0,
+            settings=_SETTINGS,
+        )
+
+
 def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch):
-    calls = []
-
-    class FakeSearchClient:
-        def search(self, subject, query, k=8, *, explain=False, rerank=True):
-            calls.append((subject, query, k, explain, rerank))
-            return SearchResult(
-                subject=subject,
-                query=query,
-                hits=[
-                    SearchHit(
-                        uri="groundly://demo/corpus/a.pdf#page=1",
-                        handle="a" * 16,
-                        source="corpus",
-                        relative_path="a.pdf",
-                        page=1,
-                        heading_path="Intro",
-                        text="first chunk",
-                        score=0.91,
-                        available=True,
-                    ),
-                    SearchHit(
-                        uri="groundly://demo/corpus/b.pdf#page=2",
-                        handle="b" * 16,
-                        source="corpus",
-                        relative_path="b.pdf",
-                        page=2,
-                        heading_path=None,
-                        text="second chunk",
-                        score=1 / 61,
-                        available=True,
-                    ),
-                ],
-                explain=[
-                    HitExplain(
-                        channels={"dense": 3, "sparse": 1, "bm25": None},
-                        fused_score=0.0489,
-                        fused_rank=1,
-                        rerank_score=0.91 if rerank else None,
-                    ),
-                    HitExplain(
-                        channels={"dense": 1},
-                        fused_score=1 / 61,
-                        fused_rank=2,
-                        rerank_score=None,
-                    ),
-                ],
-                waiting=0,
-                failed=0,
-            )
-
     monkeypatch.setattr(cli, "Client", FakeSearchClient)
+    calls = FakeSearchClient.calls
+    calls.clear()
     r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
     assert r.exit_code == 0, r.output
     assert calls == [("demo", "q", 8, True, True)]
     lines = r.output.splitlines()
     assert "   dense #3   sparse #1   bm25 \u2014   rrf 0.0489 (#1)   rerank 0.91" in lines
     assert "   dense #1   rrf 0.0164 (#2)" in lines
+    assert not any(line.startswith("   other methods") for line in lines)
     assert not any("rerank" in line for line in lines if "dense #1" in line)
 
     calls.clear()
@@ -427,6 +449,134 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
     assert r_no.exit_code == 0, r_no.output
     assert calls == [("demo", "q", 8, True, False)]
     assert "rerank" not in r_no.output
+
+
+def test_search_without_explain_prints_what_it_always_did(monkeypatch):
+    def hit(name, heading, available):
+        return SearchHit(
+            uri=f"groundly://demo/corpus/{name}.pdf#page=1",
+            handle=name * 16,
+            source="corpus",
+            relative_path=f"{name}.pdf",
+            page=1,
+            heading_path=heading,
+            text=f"chunk of {name}",
+            score=0.5,
+            available=available,
+        )
+
+    class FakePlainClient:
+        def search(self, subject, query, k=8, *, explain=False, rerank=True, profile=None):
+            return SearchResult(
+                subject=subject,
+                query=query,
+                hits=[hit("a", "Intro", True), hit("b", None, False)],
+                waiting=1,
+                failed=0,
+                settings=_SETTINGS,
+            )
+
+    monkeypatch.setattr(cli, "Client", FakePlainClient)
+    r = CliRunner().invoke(app, ["search", "demo", "q"])
+    assert r.exit_code == 0, r.output
+    assert r.output == (
+        "1. groundly://demo/corpus/a.pdf#page=1  (0.500)\n"
+        "   Intro\n"
+        "   chunk of a\n"
+        "2. groundly://demo/corpus/b.pdf#page=1  (0.500)  [unavailable]\n"
+        "   chunk of b\n"
+        "1 file is waiting to be indexed. Their text is not in these results. "
+        "Run `groundly index demo`.\n"
+    )
+
+
+def test_an_explained_search_prints_what_it_did(monkeypatch):
+    monkeypatch.setattr(cli, "Client", FakeSearchClient)
+    r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
+    assert r.exit_code == 0, r.output
+    assert r.output == (
+        "1. groundly://demo/corpus/a.pdf#page=1  (0.910)\n"
+        "   dense #3   sparse #1   bm25 \u2014   rrf 0.0489 (#1)   rerank 0.91\n"
+        "   Intro\n"
+        "   first chunk\n"
+        "2. groundly://demo/corpus/b.pdf#page=2  (0.016)\n"
+        "   dense #1   rrf 0.0164 (#2)\n"
+        "   second chunk\n"
+    )
+
+
+def test_an_explained_search_names_the_other_methods_of_the_reply(monkeypatch):
+    monkeypatch.setattr(cli, "Client", FakeSearchClient)
+    monkeypatch.setattr(
+        FakeSearchClient,
+        "other_methods",
+        {"a": FusedPlace(score=1.74, rank=1), "b": FusedPlace(score=0.5, rank=4)},
+    )
+    others = "   other methods: a 1.7400 (#1)   b 0.5000 (#4)\n"
+    r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
+    assert r.exit_code == 0, r.output
+    assert r.output == (
+        "1. groundly://demo/corpus/a.pdf#page=1  (0.910)\n"
+        "   dense #3   sparse #1   bm25 \u2014   rrf 0.0489 (#1)   rerank 0.91\n"
+        f"{others}"
+        "   Intro\n"
+        "   first chunk\n"
+        "2. groundly://demo/corpus/b.pdf#page=2  (0.016)\n"
+        "   dense #1   rrf 0.0164 (#2)\n"
+        f"{others}"
+        "   second chunk\n"
+    )
+
+
+def test_an_explained_search_without_hits_prints_nothing(monkeypatch):
+    class Nothing:
+        def search(self, subject, query, k=8, *, explain=False, rerank=True, profile=None):
+            return SearchResult(
+                subject=subject,
+                query=query,
+                hits=[],
+                explain=[],
+                waiting=0,
+                failed=0,
+                settings=_SETTINGS,
+            )
+
+    monkeypatch.setattr(cli, "Client", Nothing)
+    r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
+    assert (r.exit_code, r.output) == (0, "")
+
+
+def _index_one_note(folder: Path) -> None:
+    notes = folder / "notes"
+    notes.mkdir()
+    (notes / "faults.md").write_text("# Faults\n\nA page fault occurs on a missing page.")
+    assert CliRunner().invoke(app, ["index", "demo", str(notes)]).exit_code == 0
+
+
+def test_a_method_registered_in_one_place_reaches_the_cli(inprocess, monkeypatch):
+    monkeypatch.setitem(METHODS, "reversed", reversed_rrf)
+    _index_one_note(inprocess)
+    search = ["search", "demo", "page fault", "--explain", "--no-rerank"]
+
+    chosen = CliRunner().invoke(app, [*search, "--profile", "reversed"])
+    assert chosen.exit_code == 0, chosen.output
+    lines = chosen.output.splitlines()
+    assert "reversed 1.0000 (#1)" in lines[1]
+    assert lines[2].startswith("   other methods: rrf ")
+
+    default = CliRunner().invoke(app, search)
+    assert default.exit_code == 0, default.output
+    lines = default.output.splitlines()
+    assert "   rrf " in lines[1]
+    assert lines[2].startswith("   other methods: ") and "reversed " in lines[2]
+
+
+@pytest.mark.parametrize("name", ["nope", ""])
+def test_search_names_the_profiles_that_exist(inprocess, name):
+    _index_one_note(inprocess)
+    r = CliRunner().invoke(app, ["search", "demo", "page fault", "--profile", name])
+    assert r.exit_code == 1, r.output
+    assert "unknown profile \u2014 use one of: " + ", ".join(METHODS) in r.output
 
 
 class FakeSubjects:
@@ -1419,8 +1569,8 @@ class FakeExporter:
             failed=self.counts[1],
         )
 
-    def export(self, subject, to, parts=None):
-        self.calls.append((subject, to, parts))
+    def export(self, subject, to, parts=None, replace=False):
+        self.calls.append((subject, to, parts, replace))
         to.write_bytes(b"new")
 
 
@@ -1439,7 +1589,7 @@ def test_export_prints_what_the_bundle_holds_and_writes_it_here(exporter):
     assert r.exit_code == 0, r.output
     assert "this bundle contains only the files indexed in apd" in r.output
     assert re.search(r"materials\s+2\.5 MB\s+12 files", r.output)
-    assert exporter.calls == [("apd", Path("apd.groundly"), "materials")]
+    assert exporter.calls == [("apd", Path("apd.groundly"), "materials", False)]
 
 
 def test_an_existing_file_is_replaced_only_after_a_yes(exporter, tmp_path):
@@ -1449,16 +1599,21 @@ def test_an_existing_file_is_replaced_only_after_a_yes(exporter, tmp_path):
     assert r.exit_code == 1 and target.read_bytes() == b"old" and exporter.calls == []
     r = CliRunner().invoke(app, ["export", "apd"], input="y\n")
     assert r.exit_code == 0 and target.read_bytes() == b"new"
+    assert exporter.calls[-1][3] is True
     target.write_bytes(b"old")
     r = CliRunner().invoke(app, ["export", "apd", "-y"])
     assert r.exit_code == 0 and "[y/N]" not in r.output and target.read_bytes() == b"new"
+    assert exporter.calls[-1][3] is True
+    target.unlink()
+    r = CliRunner().invoke(app, ["export", "apd", "-y"])
+    assert r.exit_code == 0 and exporter.calls[-1][3] is True
 
 
 def test_to_a_folder_writes_the_bundle_inside_it(exporter, tmp_path):
     folder = tmp_path / "out"
     folder.mkdir()
     r = CliRunner().invoke(app, ["export", "apd", "--to", str(folder)])
-    assert r.exit_code == 0 and exporter.calls == [("apd", folder / "apd.groundly", None)]
+    assert r.exit_code == 0 and exporter.calls == [("apd", folder / "apd.groundly", None, False)]
     r = CliRunner().invoke(app, ["export", "apd", "--to", str(folder)], input="n\n")
     assert r.exit_code == 1 and len(exporter.calls) == 1
 
@@ -1612,7 +1767,7 @@ def test_text_from_the_server_is_printed_without_control_characters(importer, mo
         FakeImporter,
         "search",
         lambda self, *a, **k: SearchResult(
-            subject="apd", query="q", hits=[hit], waiting=0, failed=0
+            subject="apd", query="q", hits=[hit], waiting=0, failed=0, settings=_SETTINGS
         ),
         raising=False,
     )
@@ -1641,6 +1796,41 @@ def test_export_to_a_folder_that_is_not_there_is_refused_before_core_is_asked(
     r = CliRunner().invoke(app, ["export", "apd", "--to", str(tmp_path / "gone" / "x.groundly")])
     assert r.exit_code == 1 and f"no folder at {tmp_path / 'gone'}" in r.output, r.output
     assert asked == [] and exporter.calls == []
+
+
+@pytest.mark.parametrize(
+    ("to", "folder"),
+    [("backups/", "backups"), ("backups/.", "backups"), ("gone/apd.groundly", "gone")],
+)
+def test_to_a_folder_that_is_not_there_is_refused(exporter, monkeypatch, tmp_path, to, folder):
+    asked, export_info = [], exporter.export_info
+    monkeypatch.setattr(exporter, "export_info", lambda *a: asked.append(a) or export_info(*a))
+    r = CliRunner().invoke(app, ["export", "apd", "--to", to])
+    assert r.exit_code == 1 and f"no folder at {folder} — check the path" in r.output, r.output
+    assert asked == [] and exporter.calls == [] and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="a mode locks no folder here")
+def test_a_target_below_a_locked_folder_is_refused(exporter, tmp_path):
+    locked = tmp_path / "locked"
+    (locked / "in").mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        to = str(locked / "in" / "apd.groundly")
+        r = CliRunner().invoke(app, ["export", "apd", "--to", to])
+    finally:
+        locked.chmod(0o755)
+    assert r.exit_code == 1, r.output
+    assert f"no folder at {locked / 'in'} — check the path" in r.output, r.output
+    assert exporter.calls == []
+
+
+def test_a_broken_link_at_the_target_is_asked_about(exporter, tmp_path):
+    target = tmp_path / "apd.groundly"
+    target.symlink_to("gone")
+    r = CliRunner().invoke(app, ["export", "apd"], input="n\n")
+    assert r.exit_code == 1 and "Replace apd.groundly?" in r.output, r.output
+    assert exporter.calls == [] and target.is_symlink()
 
 
 @pytest.mark.parametrize("verb", ["cancel", "retry"])
@@ -1684,7 +1874,10 @@ def test_search_says_what_its_results_lack(monkeypatch, found):
 
     class Searching:
         def search(self, subject, query, k, **_):
-            return SearchResult(subject=subject, query=query, hits=[hit] if found else [], **counts)
+            hits = [hit] if found else []
+            return SearchResult(
+                subject=subject, query=query, hits=hits, settings=_SETTINGS, **counts
+            )
 
     monkeypatch.setattr(cli, "Client", Searching)
     note = (

@@ -5,6 +5,7 @@ import hashlib
 import os
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -13,11 +14,13 @@ from pathlib import Path
 import httpx
 import psutil
 import pytest
+from groundly_cli import app as cli
 from groundly_client import Client, GroundlyError
 from groundly_contracts import runtime
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.subjects import Manifest, Material, Source
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from typer.testing import CliRunner
 
 pytestmark = pytest.mark.slow
 
@@ -89,6 +92,56 @@ STUB_WORKER = Path(__file__).parents[1] / "rag" / "stub_worker.py"
 FILES = 6  # each takes the stub worker 1.8 s, so a stop or kill lands mid-run
 
 
+def _of_home(home: Path) -> list[psutil.Process]:
+    """Every process started with this GROUNDLY_HOME: Cores that are ending or frozen too,
+    which start.json no longer finds, and their services."""
+    found = []
+    for process in psutil.process_iter():
+        with contextlib.suppress(psutil.Error):
+            if process.pid != os.getpid() and process.environ().get("GROUNDLY_HOME") == str(home):
+                found.append(process)
+    return found
+
+
+def _kill_all(home: Path) -> None:
+    for process in _of_home(home):
+        with contextlib.suppress(psutil.Error):
+            process.kill()
+
+
+def _env(home: Path, monkeypatch) -> dict[str, str]:
+    """A home and a port of their own, for the test process too."""
+    monkeypatch.setenv("GROUNDLY_HOME", str(home))
+    return {
+        **os.environ,
+        "GROUNDLY_HOME": str(home),
+        "GROUNDLY_PORT": str(_free_port()),
+        "GROUNDLY_RAG_EMBEDDER": "hash",
+    }
+
+
+def _cli(env: dict[str, str]):
+    def groundly(*argv):
+        return subprocess.run(
+            ["groundly", *argv], env=env, capture_output=True, text=True, timeout=120, check=False
+        )
+
+    return groundly
+
+
+@contextlib.contextmanager
+def _core(env: dict[str, str], code: str | None = None, **popen):
+    """A Core that is the test's own child, running `code` in place of the module. Whatever
+    was started in its home is gone afterwards."""
+    argv = ["-c", code] if code else ["-m", "groundly_server"]
+    core = subprocess.Popen([sys.executable, *argv], env=env, **popen)
+    try:
+        yield core
+    finally:
+        _kill_all(Path(env["GROUNDLY_HOME"]))
+        core.wait(20)
+
+
 def _until(check, what: str, timeout: float = 60):
     """Poll `check` until it returns something truthy; fail naming `what` after `timeout`."""
     deadline = time.monotonic() + timeout
@@ -109,19 +162,12 @@ def slow_core(tmp_path, monkeypatch):
     for n in range(FILES):
         (course / f"slowpages-{n}.txt").write_text(f"note {n}\n")
     env = {
-        **os.environ,
-        "GROUNDLY_HOME": str(home),
-        "GROUNDLY_PORT": str(_free_port()),
-        "GROUNDLY_RAG_EMBEDDER": "hash",
+        **_env(home, monkeypatch),
         "GROUNDLY_RAG_EXTRACTOR": str(STUB_WORKER),
+        # A test reads the RAG service's spans while its job still runs.
+        "OTEL_BSP_SCHEDULE_DELAY": "200",
     }
-    monkeypatch.setenv("GROUNDLY_HOME", str(home))
-
-    def groundly(*argv):
-        return subprocess.run(
-            ["groundly", *argv], env=env, capture_output=True, text=True, timeout=120, check=False
-        )
-
+    groundly = _cli(env)
     started = groundly("start")
     assert started.returncode == 0, started.stdout + started.stderr
     try:
@@ -130,8 +176,7 @@ def slow_core(tmp_path, monkeypatch):
         info = runtime.read_start()
         if info is not None:
             groundly("stop")
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(info.pid, signal.SIGKILL)
+        _kill_all(home)
 
 
 def _client() -> Client:
@@ -222,12 +267,24 @@ def test_killing_rag_fails_one_search_and_the_next_one_works(slow_core):
     assert result.hits
 
 
+def _file_spans(db: Path) -> int:
+    if not db.exists():
+        return 0
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        try:
+            return conn.execute("select count(*) from spans where name = 'file'").fetchone()[0]
+        except sqlite3.OperationalError:  # the table isn't there yet
+            return 0
+
+
 def test_killing_rag_mid_index_fails_the_job_and_keeps_committed_files(slow_core):
     groundly, course = slow_core
     job_id = _index_until_one_file_is_committed(course)
 
     info = runtime.read_start()
     assert info is not None
+    traces = course.parent / "home" / "traces.db"
+    _until(lambda: _file_spans(traces), "a file's span to reach traces.db")
     rag = next(p for p in psutil.Process(info.pid).children() if "groundly_rag" in _cmdline(p))
     extractor = next(p for p in rag.children() if "stub_worker" in _cmdline(p))
     rag.kill()
@@ -245,6 +302,13 @@ def test_killing_rag_mid_index_fails_the_job_and_keeps_committed_files(slow_core
     committed = _indexed(failed)
     assert committed
     assert {m.name for m in _client().outline("demo").sources[0].children} >= committed
+
+    # The files read before the crash are in the job's tree, without the request they ran in.
+    tree = _until(
+        lambda: httpx.get(f"{info.url}/api/jobs/{job_id}/trace").json()["trace"],
+        f"the tree of job {job_id}",
+    )
+    assert any(s["name"] == "file" and s["count"] >= 1 for s in tree["steps"]), tree
 
     retried = groundly("jobs", "retry", str(job_id))
     assert retried.returncode == 0, retried.stdout + retried.stderr
@@ -365,10 +429,7 @@ def test_stopping_core_leaves_no_service(slow_core):
     status = httpx.get(f"{info.url}/api/status").json()
     assert status["bridge"]["state"] == status["sandbox"]["state"] == "running", status
 
-    stopped = groundly("stop")
-    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
-    # The stop returns before the services have ended.
-    _until(lambda: not any(_alive(p) for p in services.values()), "the services to end", timeout=10)
+    _stop_ends_everything(groundly)
 
 
 def _alive(process: psutil.Process) -> bool:
@@ -376,6 +437,273 @@ def _alive(process: psutil.Process) -> bool:
         return process.status() != psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
         return False
+
+
+def _files(home: Path) -> dict[Path, tuple[int, int]]:
+    return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in home.rglob("*") if p.is_file()}
+
+
+def _stop_ends_everything(groundly) -> None:
+    """`groundly stop` with a real Core, and everything a successful one promises."""
+    info = runtime.read_start()
+    assert info is not None
+    core = psutil.Process(info.pid)
+    processes = [core, *core.children(recursive=True)]
+    stopped = groundly("stop")
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    assert stopped.stdout == "Groundly stopped\n"
+    assert not [p for p in processes if _alive(p)]
+    before = _files(runtime.home())
+    time.sleep(1)
+    assert _files(runtime.home()) == before
+    assert not runtime.start_path().exists()
+
+
+def _job_after_a_restart(groundly, job_id: int):
+    started = groundly("start")
+    assert started.returncode == 0, started.stdout + started.stderr
+    return _client().job(job_id)
+
+
+def test_a_stop_ends_core_while_it_hashes_a_large_file(slow_core):
+    groundly, course = slow_core
+    large = course.parent / "large"
+    large.mkdir()
+    with open(large / "lecture.md", "wb") as lecture:
+        lecture.truncate(60 * 10**9)  # sparse: it takes no space, and half a minute to hash
+    job = _client().index("demo", large)
+    _until(lambda: _client().job(job.id).state == "running", f"job {job.id} to run")
+    time.sleep(1)
+
+    _stop_ends_everything(groundly)
+
+    cut = _job_after_a_restart(groundly, job.id)
+    assert (cut.state, cut.reason, cut.items) == ("interrupted", "server stopped", [])
+
+
+def test_a_stop_during_a_copy_leaves_no_part_of_it(slow_core):
+    groundly, course = slow_core
+    many = course.parent / "many"
+    many.mkdir()
+    for n in range(4000):
+        (many / f"note-{n}.md").write_text(f"note {n}\n")
+    job = _client().index("demo", many, copy=True)
+    home = runtime.home()
+    _until(
+        lambda: any(p.is_file() for p in home.glob("transfers/copy-*/**/*")),
+        "the first file to be copied",
+    )
+
+    _stop_ends_everything(groundly)
+
+    copies = home / "subjects" / "demo" / "materials"
+    cut = _job_after_a_restart(groundly, job.id)
+    assert (cut.state, cut.reason) == ("interrupted", "server stopped")
+    assert not list(home.glob("transfers/copy-*"))
+    assert len(list(copies.rglob("*.md"))) in (0, 4000)
+    retried = _client().retry_job(job.id)
+    done = _until(
+        lambda: j if (j := _client().job(retried.id)).state not in ("queued", "running") else None,
+        "the retry to end",
+        timeout=300,
+    )
+    assert done.state == "succeeded", done.error
+    assert len(list(copies.rglob("*.md"))) == 4000
+
+
+def _seed_course(tmp_path: Path, home: Path, content: bytes) -> None:
+    """A course `apd` with one indexed file of a linked folder."""
+    course = tmp_path / "course"
+    course.mkdir()
+    (course / "big.pdf").write_bytes(content)
+    registry = FileRegistry(home)
+    registry.write_manifest(Manifest("apd", None, "t"))
+    registry.write_sources("apd", [Source("course", course)])
+    row = Material(
+        "course",
+        "big.pdf",
+        hashlib.sha256(content).hexdigest(),
+        len(content),
+        1,
+        "indexed",
+        True,
+        1,
+        1,
+        None,
+        "t",
+    )
+    asyncio.run(SqlSubjectStore(SubjectDatabase(home)).save("apd", [row]))
+
+
+# An export that stays on its first file.
+SLOW_EXPORT = """
+import time
+from groundly_server.modules.sharing import adapters
+adapters._copy = lambda *_: time.sleep(120)
+from groundly_server.__main__ import main
+main()
+"""
+
+
+def test_a_stop_during_an_export_cuts_it_off(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    _seed_course(tmp_path, home, b"a lecture")
+    target = tmp_path / "out"
+    target.mkdir()
+    env = _env(home, monkeypatch)
+    groundly = _cli(env)
+    with _core(env, SLOW_EXPORT), concurrent.futures.ThreadPoolExecutor(1) as pool:
+        _until(runtime.read_start, "Core to start")
+        export = pool.submit(groundly, "export", "apd", "--to", str(target), "--parts", "materials")
+        _until(lambda: list(home.glob("transfers/export-*/*.groundly")), "the bundle to be staged")
+
+        _stop_ends_everything(groundly)
+
+        cut = export.result(timeout=30)
+        assert cut.returncode == 1 and "Groundly isn't running" in cut.stderr, cut.stderr
+        assert not list(target.iterdir())
+        assert groundly("start").returncode == 0
+        assert not list((home / "transfers").iterdir())
+
+
+def _service(info: runtime.StartInfo, name: str) -> psutil.Process:
+    return next(p for p in psutil.Process(info.pid).children() if name in _cmdline(p))
+
+
+def _listening(info: runtime.StartInfo) -> bool:
+    """Whether Core still answers a route that asks no service."""
+    try:
+        httpx.get(f"{info.url}/api/subjects", timeout=1)
+    except httpx.TransportError:
+        return False
+    return True
+
+
+def test_a_start_during_a_stop_is_refused_and_two_starts_give_one_core(slow_core):
+    groundly, course = slow_core
+    one = course.parent / "one"
+    one.mkdir()
+    (one / "note.txt").write_text("note\n")
+    job = _client().index("demo", one)
+    _until(lambda: _client().job(job.id).state == "succeeded", f"job {job.id} to succeed")
+    info = runtime.read_start()
+    assert info is not None
+    assert httpx.get(f"{info.url}/api/runs/agents", timeout=90).status_code == 200
+    core = psutil.Process(info.pid)
+    # Frozen, each is waited for 5 s after Core has stopped serving.
+    for name in ("groundly_rag", "groundly_bridge", "groundly_sandbox"):
+        _service(info, name).suspend()
+
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        stopping = pool.submit(groundly, "stop")
+        _until(lambda: not _listening(info), "Core to stop serving")
+        early = groundly("start")
+        assert _alive(core), "the first Core had ended before the second start was over"
+        assert early.returncode == 1, early.stdout
+        assert "Groundly is still stopping" in early.stderr, early.stderr
+        stopped = stopping.result(timeout=60)
+        assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+
+        both = [pool.submit(groundly, "start") for _ in range(2)]
+        outputs = [start.result(timeout=90) for start in both]
+
+    def cores() -> list[int]:
+        found = []
+        for process in _of_home(runtime.home()):
+            with contextlib.suppress(psutil.Error):
+                if "groundly_server" in process.cmdline():
+                    found.append(process.pid)
+        return found
+
+    assert any(o.returncode == 0 for o in outputs), [o.stderr for o in outputs]
+    _until(lambda: len(cores()) == 1, "the refused Core to end")
+    time.sleep(1)
+    winner = runtime.read_start()
+    assert winner is not None and cores() == [winner.pid]
+
+
+def test_a_stop_that_runs_out_of_time_names_the_process(slow_core, monkeypatch):
+    info = runtime.read_start()
+    assert info is not None
+    kill = os.kill
+
+    def freeze_first(pid: int, signum: int) -> None:
+        if signum == signal.SIGTERM:
+            kill(pid, signal.SIGSTOP)
+        kill(pid, signum)
+
+    monkeypatch.setattr(cli, "_STOP_SECONDS", 1)
+    try:
+        with monkeypatch.context() as patched:  # psutil signals through os.kill too
+            patched.setattr(os, "kill", freeze_first)
+            stopped = CliRunner().invoke(cli.app, ["stop"])
+        assert stopped.exit_code == 1, stopped.output
+        assert stopped.stderr == (
+            f"Groundly did not stop within 1 s — process {info.pid} is still ending."
+            " Wait before you start it again.\n"
+        )
+        assert runtime.start_path().exists()
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(info.pid, signal.SIGCONT)
+        core = psutil.Process(info.pid) if psutil.pid_exists(info.pid) else None
+        _until(lambda: core is None or not _alive(core), "Core to end from the signal it got")
+
+
+# A Core that serves until the file `fail` appears in its home, and then has a thread of its
+# own still busy.
+FAILS_WHILE_SERVING = """
+import asyncio, threading, time
+import uvicorn
+from groundly_contracts.runtime import home
+
+async def main_loop(self):
+    while not (home() / "fail").exists():
+        await asyncio.sleep(0.1)
+    threading.Thread(target=time.sleep, args=(120,)).start()
+    raise {error}("made to fail")
+
+uvicorn.Server.main_loop = main_loop
+from groundly_server.__main__ import main
+main()
+"""
+
+
+@pytest.mark.parametrize("error", ["RuntimeError", "OSError", "SystemExit"])
+def test_a_core_that_fails_while_it_serves_ends_and_cleans_up(tmp_path, monkeypatch, error):
+    env = _env(tmp_path, monkeypatch)
+    with _core(env, FAILS_WHILE_SERVING.format(error=error)) as core:
+        info = _until(runtime.read_start, "Core to start")
+        assert httpx.get(f"{info.url}/api/runs/agents", timeout=90).status_code == 200
+        services = psutil.Process(core.pid).children(recursive=True)
+        assert {"groundly_bridge", "groundly_sandbox"} <= {a for p in services for a in p.cmdline()}
+
+        (tmp_path / "fail").touch()
+
+        assert core.wait(60) != 0
+        assert not [p for p in services if _alive(p)]
+        assert not runtime.start_path().exists()
+
+
+CANNOT_START = """
+from groundly_server.modules.subjects.adapters import FileRegistry
+
+def recover(self):
+    raise OSError("made to fail")
+
+FileRegistry.recover = recover
+from groundly_server.__main__ import main
+main()
+"""
+
+
+def test_a_core_that_cannot_start_says_why_and_leaves_no_file(tmp_path, monkeypatch):
+    env = _env(tmp_path, monkeypatch)
+    with _core(env, CANNOT_START, stderr=subprocess.PIPE, text=True) as core:
+        _, errors = core.communicate(timeout=60)
+    assert core.returncode == 3, errors
+    assert errors.rstrip().endswith("Application startup failed. Exiting."), errors
+    assert not runtime.start_path().exists()
 
 
 def test_stop_is_not_held_up_by_an_open_event_stream(slow_core):
@@ -393,6 +721,8 @@ def test_stop_is_not_held_up_by_an_open_event_stream(slow_core):
         took = time.monotonic() - started
         assert stopped.returncode == 0, stopped.stdout + stopped.stderr
         reading.result(timeout=10)
+        again = groundly("start")  # the page is still open
+        assert again.returncode == 0, again.stdout + again.stderr
     assert took < 4, f"the stop waited {took:.1f} s for the open stream"
 
 
@@ -430,28 +760,9 @@ def test_a_start_clears_transfers_and_restores_a_subject_and_a_copy_moved_aside(
 
 
 def test_a_client_gone_before_the_first_byte_leaves_no_staging_folder(tmp_path, monkeypatch):
-    course = tmp_path / "course"
-    course.mkdir()
-    content = os.urandom(32 * 1024 * 1024)  # long enough to compress for the folder to be seen
-    (course / "big.pdf").write_bytes(content)
     home = tmp_path / "home"
-    registry = FileRegistry(home)
-    registry.write_manifest(Manifest("apd", None, "t"))
-    registry.write_sources("apd", [Source("course", course)])
-    row = Material(
-        "course",
-        "big.pdf",
-        hashlib.sha256(content).hexdigest(),
-        len(content),
-        1,
-        "indexed",
-        True,
-        1,
-        1,
-        None,
-        "t",
-    )
-    asyncio.run(SqlSubjectStore(SubjectDatabase(home)).save("apd", [row]))
+    # Long enough to compress for the folder to be seen.
+    _seed_course(tmp_path, home, os.urandom(32 * 1024 * 1024))
     port = _free_port()
     env = {
         **os.environ,

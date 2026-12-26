@@ -103,7 +103,7 @@ Material identity is immutable source name plus POSIX relative path. The content
 | Validated extraction streams from 5a | RAG, shared by compatible builds in a single subject. Disposable, excluded from exports and backups. |
 | Indexed text, chunks, vectors, lexical indexes | RAG, in a per-representation `index.db`. Rebuildable derived data. |
 | Attempts, grades, progress | Core, in `progress.db`. Student private. Included only in a backup to a student-chosen location. |
-| Jobs, traces, remote access, activity | Separate operational stores with their own retention. Excluded from subject exports. |
+| Jobs, traces, remote access | Separate operational stores with their own retention. Excluded from subject exports. |
 | Original files | Student-owned linked folders. Managed copies are a later import and packaging feature. |
 
 ```mermaid
@@ -126,7 +126,7 @@ Use plain dataclasses for domain entities, SQLAlchemy imperative mapping for tra
 
 A subject can hold multiple representations of the same materials while sharing its topic tree, question bank, and progress. A provider declares its capabilities: `RepresentationBuilder`, `EvidenceSearcher`, `KnowledgeRecaller`, `CitationResolver`, `IncrementalUpdater`, and `RepresentationInspector`. Classic RAG implements the evidence and inspection path. Later MeMo would implement recall, exposed separately from `search`. From 5b2 only the active evidence representation supplies cited source passages, and plain indexing updates it. From 5b1 search leaves out files that aren't indexed at their last scanned revision and reports how many. MeMo's possible generated answers would carry independently retrieved support or an explicit indication that no supporting evidence was found. MeMo, AST indexing, shared extraction across providers, and sandbox execution are future work.
 
-Classic RAG owns extraction and OCR, chunking, embeddings, dense/sparse/BM25 channels, fusion, and reranking. Typed strategies are explicitly registered and composed from named declarative profiles. Initialization is lazy. A **representation** identifies the built index and its compatibility choices. A **retrieval profile** configures how that index is queried. Changes to fusion, candidate counts, filters, top-k, or reranking can reuse a compatible index. Changing OCR, chunking, or embedding identity requires reprocessing. Preserve the pinned BGE-M3 revision and embedding interchange tolerance across MLX and non-Apple backends. Phase 1 proves the dense path. Later phases add the other channels and RRF. The agreed OCR set is Docling + RapidOCR by default, Granite-Docling as the second bundled adapter, and MinerU2.5 in the research extra. The [Phase 5 overview](../superpowers/specs/2026-12-14-v2-phase-5-extension-proofs-design.md) separates extraction reuse, representation selection, fusion, OCR adapters and experimental semantic chunking into six PRs.
+Classic RAG owns extraction and OCR, chunking, embeddings, dense/sparse/BM25 channels, fusion, and reranking. Typed strategies are explicitly registered and composed from named, built-in choices. Initialization is lazy. A **representation** identifies the built index and its compatibility choices. A **retrieval profile** configures how that index is queried. A profile's channels, depth, fusion method and rerank pool can change on a compatible index, and so can the result count and reranking, which are options of each search. Changing OCR, chunking, or embedding identity requires reprocessing. Preserve the pinned BGE-M3 revision and embedding interchange tolerance across MLX and non-Apple backends. Phase 1 proves the dense path. Later phases add the other channels and RRF. The agreed OCR set is Docling + RapidOCR by default, Granite-Docling as the second bundled adapter, and MinerU2.5 in the research extra. The [Phase 5 overview](../superpowers/specs/2026-12-14-v2-phase-5-extension-proofs-design.md) separates extraction reuse, representation selection, fusion, OCR adapters and experimental semantic chunking into six PRs.
 
 ```mermaid
 flowchart LR
@@ -137,7 +137,7 @@ flowchart LR
     Channels --> Fusion["Fusion"] --> Rerank["Optional reranking"] --> Hits["Cited evidence"]
 ```
 
-Verification has its own fixed retrieval profile. For questions, Core checks structure, re-retrieves the item's text, and requires one of the proposed cited passages to return. For topics, Core selects sources from each node's title and summary and rejects the whole tree if a node lacks support. A citation makes the source passage inspectable. The gate's claim is limited to evidence support or topicality. Answer correctness and the truth of generated summaries are outside that claim.
+Each gate names its own fixed search settings. For questions, Core checks structure, re-retrieves the item's text, and requires one of the proposed cited passages to return. For topics, Core selects sources from each node's title and summary and rejects the whole tree if a node lacks support. A citation makes the source passage inspectable. The gate's claim is limited to evidence support or topicality. Answer correctness and the truth of generated summaries are outside that claim.
 
 ```mermaid
 flowchart LR
@@ -145,7 +145,7 @@ flowchart LR
     Evidence --> Search["Cited search"] --> Agent["External agent"]
     Recall["Future MeMo recall"] -.->|Generation input| Agent
     Agent -->|Proposed question and citations| Gate["Core question gate"]
-    Evidence -->|Fixed verification profile| Gate
+    Evidence -->|Fixed gate settings| Gate
     Gate -->|Pass| Saved["Question and evidence snapshot"]
     Gate -->|Fail| Rejected["Machine-readable reason"]
 ```
@@ -171,7 +171,7 @@ The frontend uses SvelteKit and Svelte 5 as a static SPA served by Core. The bui
 
 ## 8. Observability, enforcement, and review evidence
 
-OpenTelemetry traces follow Core operations across HTTP into RAG. Groundly emits a span per Mediary operation with bounded failure categories and no automatic exception capture. Course content and raw exception text stay out of default spans. Local batches go to `traces.db` with retention limits, logs carry trace and span IDs, and external OTLP export is opt-in. The conversation explored a combined metrics, logs, and trace dashboard. The v2 spec scopes early work to traces, with metrics later and a minimal inspector in Phase 9.
+OpenTelemetry traces follow Core operations across HTTP into RAG. Groundly emits a span per Mediary operation with bounded failure categories and no automatic exception capture. Course content and raw exception text stay out of default spans. Local batches go to `traces.db` with retention limits, logs carry trace and span IDs, and nothing exports them. The conversation explored a combined metrics, logs, and trace dashboard. The v2 spec scopes early work to traces, with metrics later and a tree of times for one call or job in the `activity` card.
 
 Static checks enforce package and module dependencies, cycle restrictions, typing, formatting, and API drift. Contract and behavioral tests prove what import rules cannot: storage ownership, worker isolation and authentication, transactions, cancellation, evidence integrity, grounding, and import/export trust boundaries. Use deterministic fakes, real temporary SQLite, and in-process HTTP for routine tests. Run real OCR, embeddings, retrieval evaluation, and performance separately on versioned fixtures or controlled thesis datasets. Coverage prioritizes risks over a global percentage.
 

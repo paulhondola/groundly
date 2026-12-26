@@ -9,6 +9,7 @@ exported."""
 
 import json
 import os
+import socket
 import stat
 import tempfile
 import urllib.request
@@ -122,12 +123,37 @@ def read_start() -> StartInfo | None:
     return info if _answers_as_this_version(info) else None
 
 
-def remove_start() -> None:
-    """Delete the file only while it names this process: a later Core may have replaced it."""
+def _remove_naming(pid: int) -> None:
     info = _load()
-    if info is None or info.pid != os.getpid():
+    if info is None or info.pid != pid:
         return
     try:
         start_path().unlink()
     except OSError:
         pass
+
+
+def remove_start() -> None:
+    """Delete the file only while it names this process: a later Core may have replaced it."""
+    _remove_naming(os.getpid())
+
+
+def stopped(info: StartInfo) -> bool:
+    """Whether the Core that `info` names has ended. Core holds its port until its process is
+    gone, so only a refused connection says so. On Windows the signal ends it outright: it has
+    ended once it no longer answers, and its file is deleted here."""
+    current = _load()
+    if current is not None and current != info:
+        return True  # a later Core has started
+    if _WINDOWS:
+        if read_start() is not None:
+            return False
+        _remove_naming(info.pid)
+        return True
+    try:
+        socket.create_connection(("127.0.0.1", info.port), timeout=1).close()
+    except ConnectionRefusedError:
+        return True
+    except OSError:  # a timeout too: the port is held
+        return False
+    return False

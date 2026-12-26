@@ -5,6 +5,7 @@ The maps, questions and course materials stay on the student's machine (git igno
 bench/reference)."""
 
 import asyncio
+import hashlib
 import json
 import platform
 import random
@@ -20,6 +21,7 @@ from urllib.parse import quote
 
 from fastmcp import Client as McpClient
 from groundly_client import Client
+from groundly_contracts.api import TopicNode
 from groundly_contracts.runtime import read_start
 
 from bench.retrieval.run import (
@@ -79,6 +81,28 @@ def _empty_leaf(topics: list[dict]) -> int:
     raise LookupError("every leaf holds questions")
 
 
+def _decision(result: dict[str, Any]) -> dict[str, Any]:
+    """What one submit_questions call decided, by the questions' places in it."""
+    return {
+        "accepted": [a["index"] for a in result["accepted"]],
+        "rejected": [[r["index"], r["reason"]] for r in result["rejected"]],
+    }
+
+
+def _passages(topics: list[TopicNode]) -> list[list[list]]:
+    """Each topic's passages, a topic before its subtopics, named without a title or a text."""
+    found = []
+    for topic in topics:
+        found.append(
+            [
+                [s.relative_path, s.page, hashlib.sha256(s.text.encode()).hexdigest()[:16]]
+                for s in topic.sources
+            ]
+        )
+        found += _passages(topic.subtopics)
+    return found
+
+
 def _words(text: str) -> set[str]:
     return set(re.findall(r"\w+", text.lower()))
 
@@ -90,6 +114,7 @@ class Course:
         self.mcp, self.subject, self.folder = mcp, subject, folder
         self.pages: dict[tuple[str, int | None], list[dict]] = {}
         self.source = ""
+        self.calls: list[dict[str, Any]] = []  # every submit_questions decision, in order
 
     async def tool(self, name: str, **arguments: Any) -> Any:
         result = await self.mcp.call_tool(name, {"subject": self.subject, **arguments})
@@ -143,7 +168,9 @@ class Course:
             "submit_questions",
             {"subject": self.subject, "topic_id": topic_id, "questions": drafts},
         )
-        return result.structured_content, time.perf_counter() - started
+        elapsed = time.perf_counter() - started
+        self.calls.append(_decision(result.structured_content))
+        return result.structured_content, elapsed
 
     async def remove(self, result: dict[str, Any]) -> None:
         ids = [a["id"] for a in result["accepted"]]
@@ -258,6 +285,9 @@ async def _course(url: str, subject: str, folder: Path, out: dict[str, Any]) -> 
     async with McpClient(f"{url}/mcp", timeout=600) as mcp:
         course = Course(mcp, subject, folder)
         pruned = await _accepted_tree(course, tree, out[subject])
+        # Read before anything submits a map again.
+        stored = await asyncio.to_thread(Client(url).tree, subject)
+        out["decisions"][subject] = {"calls": course.calls, "passages": _passages(stored.topics)}
         outline = await course.outline()
         course.source = outline["sources"][0]["name"]
         if subject == "apd":
@@ -287,6 +317,7 @@ def _measure(groundly_bin: str, out: dict[str, Any]) -> None:
                 )
                 if indexed.returncode != 0:
                     raise SystemExit(f"groundly index {name} failed")
+            out["decisions"] = {}
             for name in COURSES:
                 out[name] = {}
                 asyncio.run(_course(info.url, name, REFERENCE / f"{name}-materials", out))

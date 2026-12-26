@@ -1,6 +1,129 @@
 {
   "components": {
     "schemas": {
+      "Activity": {
+        "additionalProperties": false,
+        "description": "The agents and the newest calls, the latest first.",
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSeen"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCall"
+            },
+            "title": "Calls",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agents",
+          "calls"
+        ],
+        "title": "Activity",
+        "type": "object"
+      },
+      "AgentCall": {
+        "additionalProperties": false,
+        "description": "One tool call. `tool` None is a tool Groundly doesn't have; `error` is the kind of a\nfailed call's error, never its message.",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ms": {
+            "title": "Ms",
+            "type": "number"
+          },
+          "rejected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "required": [
+          "id",
+          "started_at",
+          "ms",
+          "agent",
+          "tool",
+          "subject",
+          "count",
+          "rejected",
+          "error"
+        ],
+        "title": "AgentCall",
+        "type": "object"
+      },
       "AgentInfo": {
         "additionalProperties": false,
         "properties": {
@@ -64,6 +187,33 @@
           "agents"
         ],
         "title": "AgentList",
+        "type": "object"
+      },
+      "AgentSeen": {
+        "additionalProperties": false,
+        "description": "An agent by the name it gave itself; `name` None stands for every call without one.",
+        "properties": {
+          "last_call": {
+            "title": "Last Call",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "name",
+          "last_call"
+        ],
+        "title": "AgentSeen",
         "type": "object"
       },
       "AnswerInput": {
@@ -953,6 +1103,27 @@
         "title": "FileOutcome",
         "type": "object"
       },
+      "FusedPlace": {
+        "additionalProperties": false,
+        "description": "A passage's total and 1-based place in one fusion method's whole list.",
+        "properties": {
+          "rank": {
+            "minimum": 1.0,
+            "title": "Rank",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "score",
+          "rank"
+        ],
+        "title": "FusedPlace",
+        "type": "object"
+      },
       "GateWrites": {
         "additionalProperties": false,
         "properties": {
@@ -995,7 +1166,7 @@
       },
       "HitExplain": {
         "additionalProperties": false,
-        "description": "Per-hit ranking breakdown: 1-based channel ranks, RRF score and rank, and rerank score.",
+        "description": "Per-hit ranking breakdown: 1-based channel ranks, the fused score and rank, what every\nother fusion method gives the passage, and the rerank score.",
         "properties": {
           "channels": {
             "additionalProperties": {
@@ -1020,6 +1191,13 @@
             "title": "Fused Score",
             "type": "number"
           },
+          "other_methods": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FusedPlace"
+            },
+            "title": "Other Methods",
+            "type": "object"
+          },
           "rerank_score": {
             "anyOf": [
               {
@@ -1035,7 +1213,8 @@
         "required": [
           "channels",
           "fused_score",
-          "fused_rank"
+          "fused_rank",
+          "other_methods"
         ],
         "title": "HitExplain",
         "type": "object"
@@ -2354,6 +2533,9 @@
             "title": "Query",
             "type": "string"
           },
+          "settings": {
+            "$ref": "#/components/schemas/SearchSettings"
+          },
           "subject": {
             "title": "Subject",
             "type": "string"
@@ -2369,9 +2551,56 @@
           "query",
           "hits",
           "waiting",
-          "failed"
+          "failed",
+          "settings"
         ],
         "title": "SearchResult",
+        "type": "object"
+      },
+      "SearchSettings": {
+        "additionalProperties": false,
+        "description": "What a single search used.",
+        "properties": {
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "fusion": {
+            "title": "Fusion",
+            "type": "string"
+          },
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "rerank_pool": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many fused passages go to the reranker, fewer when the search finds fewer; null without reranking.",
+            "title": "Rerank Pool"
+          }
+        },
+        "required": [
+          "profile",
+          "channels",
+          "depth",
+          "fusion",
+          "rerank_pool"
+        ],
+        "title": "SearchSettings",
         "type": "object"
       },
       "ServiceStatus": {
@@ -2799,6 +3028,70 @@
         "title": "SubjectTree",
         "type": "object"
       },
+      "TimeStep": {
+        "additionalProperties": false,
+        "description": "Equal steps under one step, as one row. `ms` is how long at least one of them was\nrunning.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "ms": {
+            "title": "Ms",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/TimeStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "service",
+          "count",
+          "failed",
+          "ms",
+          "steps"
+        ],
+        "title": "TimeStep",
+        "type": "object"
+      },
+      "TimeTree": {
+        "additionalProperties": false,
+        "description": "Where the time of a call or a job went; None when no times are kept.",
+        "properties": {
+          "trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimeStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "trace"
+        ],
+        "title": "TimeTree",
+        "type": "object"
+      },
       "TitleBody": {
         "additionalProperties": false,
         "description": "A subject's title is a label shown beside its name, never accepted in its place.",
@@ -3098,6 +3391,64 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/activity": {
+      "get": {
+        "description": "Which agents called Groundly's tools and their newest calls, a page run's left out.",
+        "operationId": "activity_api_activity_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Activity"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Activity"
+      }
+    },
+    "/api/activity/{call}/trace": {
+      "get": {
+        "operationId": "call_trace_api_activity__call__trace_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call",
+            "required": true,
+            "schema": {
+              "title": "Call",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeTree"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Call Trace"
+      }
+    },
     "/api/cache": {
       "get": {
         "operationId": "cache_api_cache_get",
@@ -3443,6 +3794,45 @@
           }
         },
         "summary": "Retry"
+      }
+    },
+    "/api/jobs/{job_id}/trace": {
+      "get": {
+        "operationId": "job_trace_api_jobs__job_id__trace_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeTree"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Job Trace"
       }
     },
     "/api/models": {
@@ -4269,6 +4659,22 @@
               "default": true,
               "title": "Rerank",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Profile"
             }
           }
         ],

@@ -1,6 +1,7 @@
 """Retrieval channels: each channel owns its SQLite tables and searches them for one query."""
 
 import json
+import math
 import sqlite3
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -8,6 +9,7 @@ from typing import Any, Protocol
 import sqlite_vec
 
 from groundly_rag.embedder import Encoded
+from groundly_rag.fusion.base import Ranking
 from groundly_rag.pins import EMBEDDING_DIM
 
 
@@ -30,10 +32,18 @@ class Channel(Protocol):
 
     def search(
         self, conn: sqlite3.Connection, query: EncodedQuery, k: int, filtered: bool = False
-    ) -> list[int]:
-        """With `filtered`, the passages in `temp.left_out(chunk_id)` are left out before the
-        channel picks its `k`."""
+    ) -> Ranking:
+        """The channel's best `k` passages, each with its score, higher is better. A passage
+        without a finite score is left out, so fewer than `k` may come back. With `filtered`,
+        the passages in `temp.left_out(chunk_id)` are left out before the channel picks its
+        `k`."""
         ...
+
+
+def _finite(rows: list[tuple[int, float | None]]) -> Ranking:
+    """The rows that have a finite score. An imported index can hold a vector or weights that
+    give none."""
+    return [(i, score) for i, score in rows if score is not None and math.isfinite(score)]
 
 
 class DenseChannel:
@@ -60,7 +70,7 @@ class DenseChannel:
 
     def search(
         self, conn: sqlite3.Connection, query: EncodedQuery, k: int, filtered: bool = False
-    ) -> list[int]:
+    ) -> Ranking:
         if k <= 0:
             return []
         # A list to keep, not `NOT IN` on the left-out ids: vec0 would pick its k nearest first
@@ -72,10 +82,11 @@ class DenseChannel:
             else ""
         )
         rows = conn.execute(
-            f"SELECT chunk_id FROM vectors WHERE embedding MATCH ? AND k = ?{keep} ORDER BY distance",
+            "SELECT chunk_id, 1 - distance FROM vectors "
+            f"WHERE embedding MATCH ? AND k = ?{keep} ORDER BY distance",
             (sqlite_vec.serialize_float32(query.dense), k),
         ).fetchall()
-        return [r[0] for r in rows]
+        return _finite(rows)
 
 
 _SPARSE_VALUES_LIMIT = 450
@@ -111,7 +122,7 @@ class SparseChannel:
 
     def search(
         self, conn: sqlite3.Connection, query: EncodedQuery, k: int, filtered: bool = False
-    ) -> list[int]:
+    ) -> Ranking:
         weights = query.sparse
         if k <= 0 or not weights:
             return []
@@ -135,7 +146,7 @@ class SparseChannel:
                 "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
                 (query_json, k),
             ).fetchall()
-        return [r[0] for r in rows]
+        return _finite(rows)
 
 
 class Bm25Channel:
@@ -169,7 +180,7 @@ class Bm25Channel:
 
     def search(
         self, conn: sqlite3.Connection, query: EncodedQuery, k: int, filtered: bool = False
-    ) -> list[int]:
+    ) -> Ranking:
         # Each term is individually double-quoted before joining with OR so stray FTS5
         # operators, quotes, or wildcards are matched as literals and never raise syntax errors.
         # FTS5 treats a NUL as the end of the expression, even inside a quoted term.
@@ -180,11 +191,11 @@ class Bm25Channel:
         # The left-out ids with `+rowid`, never a list of rowids to keep: FTS5 takes 400 ms then.
         keep = " AND +rowid NOT IN (SELECT chunk_id FROM temp.left_out)" if filtered else ""
         rows = conn.execute(
-            f"SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ?{keep}"
+            f"SELECT rowid, -bm25(chunks_fts) FROM chunks_fts WHERE chunks_fts MATCH ?{keep}"
             " ORDER BY bm25(chunks_fts) LIMIT ?",
             (match_expr, k),
         ).fetchall()
-        return [r[0] for r in rows]
+        return _finite(rows)
 
 
 CHANNELS: tuple[Channel, ...] = (DenseChannel(), SparseChannel(), Bm25Channel())

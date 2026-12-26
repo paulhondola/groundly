@@ -63,6 +63,12 @@ class IndexExecutor(Protocol):
         ...
 
 
+class CopyCheck(Protocol):
+    async def refuse_empty(self, folder: Path) -> None:
+        """Raises CopyFailed when `folder` holds no file that could be copied."""
+        ...
+
+
 class ImportExecutor(Protocol):
     async def run(
         self,

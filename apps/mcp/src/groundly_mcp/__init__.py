@@ -4,36 +4,49 @@ It loads no model and holds no data; with no server, every tool names the missin
 from collections.abc import Callable
 from typing import Annotated
 
-import httpx
 import httpx2
 from fastmcp import FastMCP
 from fastmcp.client.transports import ClientTransport, FastMCPTransport
 from fastmcp.exceptions import NotFoundError, ToolError
+from fastmcp.server.dependencies import get_context
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers.proxy import FastMCPProxy, ProxyClient
 from groundly_contracts.api import QuestionInput, ReviewInput, TopicInput
 from groundly_contracts.mcp import SERVER_INSTRUCTIONS
 from groundly_contracts.runtime import NOT_RUNNING
+from mcp.types import Implementation
 from pydantic import Field
 
 __all__ = ["build_relay"]
 
 # httpx2.ConnectError: a unix socket that is not there raises no ConnectionError underneath.
-_UNREACHABLE = (httpx.TransportError, httpx2.ConnectError, ConnectionError)
+_UNREACHABLE = (httpx2.ConnectError, ConnectionError)
 
 
 def _unreachable(exc: BaseException) -> bool:
-    """True when `exc`, or anything it was raised from, says the server cannot be reached."""
+    """True when `exc`, or anything it was raised from, says the server cannot be reached.
+    A server that is slow to answer is running."""
     seen: BaseException | None = exc
     while seen is not None:
-        if isinstance(seen, httpx.TimeoutException):
-            return False  # running but slow
         if isinstance(seen, _UNREACHABLE):
             return True
         if isinstance(seen, BaseExceptionGroup):
             return any(_unreachable(e) for e in seen.exceptions)
         seen = seen.__cause__ or seen.__context__
     return False
+
+
+def _agent() -> Implementation:
+    """The name and version the relay's own agent gave it, both empty when it gave none: left
+    out, FastMCP would send its own name."""
+    try:
+        params = get_context().session.client_params
+    except RuntimeError:  # no request of the agent's is being served
+        params = None
+    info = params.client_info if params else None
+    if info is None:
+        return Implementation(name="", version="")
+    return Implementation(name=info.name, version=info.version)
 
 
 def _offline() -> FastMCP:
@@ -149,7 +162,8 @@ def build_relay(resolve: Callable[[], ClientTransport | None]) -> FastMCP:
 
     def client() -> ProxyClient:
         target = resolve()
-        return ProxyClient(target if target is not None else FastMCPTransport(offline))
+        transport = target if target is not None else FastMCPTransport(offline)
+        return ProxyClient(transport, client_info=_agent())
 
     # Its own instructions: a host that spawned the relay before Core started still gets the
     # retrieval norm, which is sent only once, at initialize.

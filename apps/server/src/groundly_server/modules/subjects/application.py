@@ -68,7 +68,7 @@ REGISTRY_WRITE = threading.Lock()
 async def _source_presence(sources: Sequence[Source]) -> dict[Source, bool]:
     """Probe exactly the listed source paths off the event loop: an unplugged network drive
     can hang a directory check."""
-    return {s: await asyncio.to_thread(s.path.is_dir) for s in sources}
+    return {s: await asyncio.to_thread(os.path.isdir, s.path) for s in sources}
 
 
 async def source_availability(registry: SubjectRegistry, subject: str) -> dict[str, bool]:
@@ -122,9 +122,9 @@ def link_source(
     subject = SubjectName.parse(subject)
     if not folder.is_absolute():
         raise FolderNotAbsolute(folder)
-    if folder.is_file():
+    if os.path.isfile(folder):
         raise NotAFolder(folder, subject)
-    if not folder.is_dir():
+    if not os.path.isdir(folder):
         raise FolderNotFound(folder)
     home = registry.home
     if within(folder, home) or within(home, folder):

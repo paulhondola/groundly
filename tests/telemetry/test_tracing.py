@@ -1,6 +1,10 @@
 import json
 import logging
+import os
 import sqlite3
+import subprocess
+import sys
+import threading
 import time
 
 import httpx
@@ -10,6 +14,7 @@ from groundly_telemetry import (
     ATTRIBUTES,
     FASTAPI_TELEMETRY_OFF,
     TracingMiddleware,
+    flush_tracing,
     inject_headers,
     prune_spans,
     setup_logging,
@@ -248,3 +253,118 @@ def test_httpx_request_lines_stay_out_of_a_services_log(capfd):
     err = capfd.readouterr().err
     assert "HTTP Request" not in err
     assert "a warning" in err and "an error" in err
+
+
+async def test_a_request_that_asks_not_to_be_recorded_is_recorded(tmp_path):
+    db = tmp_path / "traces.db"
+    setup_tracing("groundly-server", db)
+    app = FastAPI(telemetry=FASTAPI_TELEMETRY_OFF)
+
+    @app.get("/x")
+    async def x() -> dict:
+        return {}
+
+    app.add_middleware(TracingMiddleware)
+    trace_id = "a" * 32
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://x") as c:
+        await c.get("/x", headers={"traceparent": f"00-{trace_id}-{'b' * 16}-00"})
+    shutdown_tracing()
+    assert [(r[0], r[2]) for r in _rows(db)] == [(trace_id, "GET /x")]
+
+
+def test_spans_are_kept_whatever_the_environment_says(tmp_path):
+    db = tmp_path / "traces.db"
+    script = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from groundly_telemetry import setup_tracing, shutdown_tracing, traced\n"
+        "setup_tracing('groundly-server', Path(sys.argv[1]))\n"
+        "with traced('x'):\n"
+        "    pass\n"
+        "shutdown_tracing()\n"
+    )
+    subprocess.run(
+        [sys.executable, "-c", script, str(db)],
+        env={**os.environ, "OTEL_TRACES_SAMPLER": "always_off"},
+        check=True,
+    )
+    assert [r[2] for r in _rows(db)] == ["x"]
+
+
+def _flush_threads() -> int:
+    return sum(t.name == "groundly-flush" for t in threading.enumerate())
+
+
+def _locked_traces_db(db):
+    """A second connection holding the write lock of a traces.db that already exists in WAL mode
+    (on a new file the exporter fails at once instead of waiting)."""
+    setup_tracing("groundly-server", db)
+    with traced("first"):
+        pass
+    flush_tracing()
+    lock = sqlite3.connect(db)
+    lock.execute("BEGIN IMMEDIATE")
+    return lock
+
+
+def test_a_flush_writes_the_span_that_just_ended(tmp_path):
+    db = tmp_path / "traces.db"
+    setup_tracing("groundly-server", db)
+    with traced("x"):
+        pass
+    flush_tracing()
+    assert [r[2] for r in _rows(db)] == ["x"]
+    shutdown_tracing()
+
+
+def test_a_flush_waits_no_longer_than_it_is_told(tmp_path):
+    db = tmp_path / "traces.db"
+    lock = _locked_traces_db(db)
+    try:
+        with traced("held"):
+            pass
+        start = time.monotonic()
+        flush_tracing(0.2)
+        assert time.monotonic() - start < 1
+    finally:
+        lock.rollback()
+        lock.close()
+    flush_tracing(5)
+    assert [r[2] for r in _rows(db)] == ["first", "held"]
+    shutdown_tracing()
+
+
+def test_waiting_flushes_share_one_thread(tmp_path):
+    lock = _locked_traces_db(tmp_path / "traces.db")
+    took: list[float] = []
+
+    def flush() -> None:
+        start = time.monotonic()
+        flush_tracing(0.3)
+        took.append(time.monotonic() - start)
+
+    try:
+        with traced("held"):
+            pass
+        callers = [threading.Thread(target=flush) for _ in range(4)]
+        for caller in callers:
+            caller.start()
+        most = 0
+        while any(caller.is_alive() for caller in callers):
+            most = max(most, _flush_threads())
+            time.sleep(0.01)
+    finally:
+        lock.rollback()
+        lock.close()
+    assert most == 1
+    assert len(took) == 4 and max(took) < 1.5
+    flush_tracing(5)
+    shutdown_tracing()
+
+
+def test_a_flush_without_tracing_does_nothing():
+    shutdown_tracing()
+    start = time.monotonic()
+    flush_tracing()
+    assert time.monotonic() - start < 0.5
+    assert _flush_threads() == 0

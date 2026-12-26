@@ -16,7 +16,7 @@ from typing import TypeVar
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
-from groundly_contracts.api import CacheWarning, ModelList
+from groundly_contracts.api import CacheWarning, ModelList, SearchSettings
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagBatchSearchResponse,
@@ -53,7 +53,8 @@ from groundly_contracts.rag import (
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_telemetry.service import BearerToken
 
-from groundly_rag import retrieval
+from groundly_rag import profiles, retrieval
+from groundly_rag.channels import CHANNELS
 from groundly_rag.chunking import Chunker
 from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
@@ -64,6 +65,7 @@ from groundly_rag.extraction_cache import (
     ExtractionCache,
     ExtractionCacheError,
 )
+from groundly_rag.fusion import METHODS
 from groundly_rag.index_store import (
     IndexMissing,
     IndexOutdated,
@@ -343,6 +345,11 @@ def create_app(
                 active_searches -= 1
 
     def _search(req: RagSearchRequest) -> RagSearchResponse:
+        # Before any model loads or downloads.
+        try:
+            profile = profiles.find(req.profile)
+        except profiles.UnknownProfile as exc:
+            raise HTTPException(422, str(exc)) from exc
         with _searching(req, lambda: retrieval.encode_query(emb, req.query)) as (store, encoded):
             return RagSearchResponse(
                 hits=retrieval.search(
@@ -354,11 +361,24 @@ def create_app(
                     explain=req.explain,
                     rerank=req.rerank,
                     encoded=encoded,
+                    profile=profile,
                     leave_out=req.leave_out,
-                )
+                ),
+                settings=SearchSettings(
+                    profile=profile.name,
+                    channels=list(profile.channels),
+                    depth=profile.depth,
+                    fusion=profile.fusion,
+                    rerank_pool=profile.rerank_pool(req.k, req.rerank),
+                ),
             )
 
     def _search_batch(req: RagBatchSearchRequest) -> RagBatchSearchResponse:
+        # Before any model loads: a gate is never searched with a setting it didn't name.
+        if not set(req.channels) <= {channel.name for channel in CHANNELS}:
+            raise HTTPException(422, "unknown channel")
+        if req.fusion not in METHODS:
+            raise HTTPException(422, "unknown fusion method")
         with _searching(req, lambda: retrieval.encode_queries(emb, req.queries)) as (
             store,
             encoded,
@@ -370,6 +390,9 @@ def create_app(
                     rer,
                     req.queries,
                     req.k,
+                    channels=req.channels,
+                    depth=req.depth,
+                    fusion=req.fusion,
                     rerank=req.rerank,
                     encoded=encoded,
                     leave_out=req.leave_out,

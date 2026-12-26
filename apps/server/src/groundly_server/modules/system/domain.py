@@ -20,3 +20,8 @@ class WorkerState:
 class InvalidCacheClearTarget(ValueError):
     def __init__(self) -> None:
         super().__init__("pass either subject or all_subjects=True, never both")
+
+
+class UnknownCall(LookupError):
+    def __init__(self) -> None:
+        super().__init__("that call isn't kept")

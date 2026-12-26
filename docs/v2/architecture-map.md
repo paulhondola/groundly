@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here and the Planned labels on the website; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 8a, in 8c, in 8d and in 9a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 8a, in 8c, in 8d, in 9a and by `activity`. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -221,8 +221,8 @@ flowchart TB
     CH --> DEN[dense]:::built
     CH --> SPA[sparse]:::built
     CH --> BM[BM25]:::built
-    DEN & SPA & BM --> RRF[RRF]:::built
-    RRF --> RR[Reranker]:::built
+    DEN & SPA & BM --> FUS[Fusion method]:::built
+    FUS --> RR[Reranker]:::built
     RR --> HITS[Hits]:::built
 
     DEN & SPA & BM --> IDB[(index.db)]:::built
@@ -239,10 +239,10 @@ flowchart TB
 | Passages and vectors as data files: export of the listed files, build of a staged index through the indexing writer, passage lookup in it; folders under `transfers/` only | 9a |
 | Files left out of each channel before ranking | 5b1 |
 | Named presets, several representations and activation | 5b2 |
-| Retrieval profiles | 5c |
-| Fusion protocol, OCR extensions, experimental semantic chunker | 5c–5e |
+| Retrieval profiles, fusion methods `rrf` and `score-sum`, scores from each channel | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) |
+| OCR extensions, experimental semantic chunker | 5d–5e |
 
-A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker; later extractor, chunker, fusion) and a registry by name in Phase 5.
+A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker, fusion; later extractor, chunker) and a registry by name in Phase 5; fusion methods are registered by name.
 
 ## 7. Agent runs
 
@@ -334,7 +334,7 @@ flowchart TB
     subgraph Home["~/.groundly"]
         RT[start.json · jobs.db · traces.db]:::built
         CFG[config.toml]:::built
-        OPS[remote.db · activity.db]:::planned
+        OPS[remote.db]:::planned
         MOD[models]:::built
         TR[transfers]:::built
         subgraph Subject["subjects/name"]
@@ -370,7 +370,6 @@ flowchart TB
 | Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/` (cleared at the next start; what a stopped replace set aside is put back first; a set-aside subject whose name was taken again is deleted only when an import took it) | 9a |
 | General configuration commands | 9b |
 | `remote.db` | 9c |
-| `activity.db` | 9d |
 
 The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders. A source is linked or copied: a linked folder is indexed in place; `--copy` and import give the subject its own files under `materials/`, and never modify the folder they came from. v2 assumes a v2-only home (no users of v1 data).
 
@@ -514,15 +513,14 @@ flowchart LR
     RAG[RAG spans]:::built --> TDB
     SVC[Bridge · sandbox spans]:::built --> TDB
     PRUNE[7-day prune]:::built -.-> TDB
-    TDB -.-> VIEW[Trace view]:::planned
-    TDB -.-> OTLP[OTLP export]:::planned
+    TDB --> VIEW[Trace view]:::built
 ```
 
 | Part | Phase |
 | --- | --- |
 | Span per request, per Mediary operation and per service endpoint, `traceparent` across processes, batched SQLite writes | 1 |
 | Lifecycle and pipeline spans, job spans linked to the original admitting operation, 7-day retention (at startup and hourly), bounded attributes (job id, subject, file ordinal, pages, chunks, outcome, engine, timings), trace ids in logs | 4 |
-| Trace view on the page, opt-in OTLP export | 9 |
+| A span per agent call, the list of calls and the tree of times in Settings | `activity` |
 
 Traces serve debugging. Every process writes its own spans to the one file; no collector service. No course text, file names or paths in spans.
 
@@ -539,7 +537,7 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | [5a](../superpowers/specs/2026-12-14-v2-phase-5a-pipeline-design.md) | Verified snapshots, shared extraction cache, `groundly cache`, structural chunking and fixed-size benchmark windows. |
 | [5b1](../superpowers/specs/2026-12-22-v2-phase-5b1-current-files-design.md) | Search only files at their last scanned revision, count the files left out, and read ignore rules. |
 | [5b2](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes, choose the chunker by preset, switch the active one and match saved citations by text. |
-| 5c | Select and explain an alternative to RRF on a compatible index. |
+| [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) | Select and explain an alternative to RRF on a compatible index. |
 | 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
 | 5f | The research lab, a page that compares experiments in one table. |
@@ -551,3 +549,4 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | 8b | Codex, the agent switcher, usage and the quota check; Antigravity when it speaks ACP v2. |
 | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) | The Linux sandbox. |
 | [9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md) | Delivered: `sharing` module, bundles of data files in parts, export and import, import as a job, copied sources with `index --copy`. No page change. |
+| [safe-files](../superpowers/specs/2026-12-25-v2-phase-safe-files-design.md) | Delivered: a run compares each folder's drive before and after reading it; Core holds its port until its process is gone and ends hard, so whatever it writes survives a cut; `groundly remove` goes through `transfers/`. |
