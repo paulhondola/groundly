@@ -17,6 +17,7 @@
   import { seenAt } from "#lib/courses/seen.svelte.js";
   import { standingsQuery } from "#lib/courses/standings.js";
   import { jobsQuery } from "#lib/jobs/queries.js";
+  import { said, statusSeen } from "#lib/status/queries.js";
   import StatusGroup from "#lib/status/StatusGroup.svelte";
   import { unfinished } from "#lib/practice/session.svelte.js";
   import { read, write } from "#lib/storage.js";
@@ -29,6 +30,8 @@
   const subjects = createQuery(() => subjectsQuery());
   const standings = createQuery(() => standingsQuery());
   const jobs = createQuery(() => jobsQuery());
+  const status = createQuery(() => statusSeen());
+  const unlisted = $derived(said(subjects, status.data));
 
   const onTest = $derived(page.route.id === "/s/[subject]/test");
   const roomy = new MediaQuery("min-width: 1100px");
@@ -174,9 +177,9 @@
   {/if}
 
   {#if !subjects.data && subjects.isError}
-    {#if !folded}
+    {#if !folded && unlisted}
       <div class="flex flex-col items-start gap-2 px-1 text-sm [overflow-wrap:anywhere]">
-        <p class="text-destructive">{subjects.error.message}</p>
+        <p class="text-destructive">{unlisted}</p>
         <Button variant="outline" size="sm" onclick={() => subjects.refetch()}>Try again</Button>
       </div>
     {/if}

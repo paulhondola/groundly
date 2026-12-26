@@ -1,1 +1,0 @@
-var e=e=>e===`local`?localStorage:sessionStorage;function t(t,n=`local`){try{return e(n).getItem(t)}catch{return null}}function n(t,n,r=`local`){try{e(r).setItem(t,n)}catch{}}export{n,t};

@@ -3,7 +3,7 @@
   import { tick, untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { api, UNREACHABLE } from "#lib/api/client.js";
+  import { api, unreached } from "#lib/api/client.js";
   import { errorCode, message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import Question from "#lib/practice/Question.svelte";
@@ -23,7 +23,7 @@
     type Drawn,
     type StoredTest,
   } from "#lib/practice/session.svelte.js";
-  import { down, statusQuery } from "#lib/status/queries.js";
+  import { down, type Failed, said, statusQuery } from "#lib/status/queries.js";
   import type { PageProps } from "./$types.js";
 
   let { params }: PageProps = $props();
@@ -51,8 +51,14 @@
   let test = $state<StoredTest | null>(null);
   let loading = $state(true);
   let empty = $state(false);
-  // `lost` is set when Core wasn't reached: how many status reads had ended by then.
-  let failure = $state<{ text: string; retry: boolean; lost: number | null } | null>(null);
+  // `lost` is set when Core wasn't reached: how many status reads had ended by then. Only such a
+  // draw has a `read`, which says when its message stays quiet.
+  let failure = $state<{
+    text: string;
+    retry: boolean;
+    lost: number | null;
+    read?: Failed;
+  } | null>(null);
   let over = $state<{ text: string; code: string } | null>(null);
   let submitting = $state(false);
   let submitError = $state<string | null>(null);
@@ -129,8 +135,13 @@
       }
     } catch (error) {
       if (mine === generation) {
-        const text = message(error, "could not draw a test");
-        failure = { text, retry: true, lost: text === UNREACHABLE ? statusReads() : null };
+        const gone = unreached(error);
+        failure = {
+          text: message(error, "could not draw a test"),
+          retry: true,
+          lost: gone ? statusReads() : null,
+          read: gone ? { error: error as Error, errorUpdatedAt: Date.now() } : undefined,
+        };
       }
     }
     if (mine === generation) loading = false;
@@ -149,6 +160,7 @@
   });
 
   const coreStatus = createQuery(() => statusQuery(false));
+  const quiet = $derived(!!failure?.read && said(failure.read, coreStatus.data) === null);
   const statusReads = () => client.getQueryState(["status"])?.dataUpdateCount ?? 0;
   let wasDown = false;
   let redrawn = false;
@@ -351,7 +363,7 @@
     </div>
   {:else if loading}
     <p class="text-muted-foreground">Drawing your test…</p>
-  {:else if failure}
+  {:else if failure && !quiet}
     <div class="flex flex-col items-start gap-3">
       <p class="text-destructive" role="alert">{failure.text}</p>
       <div class="flex gap-2">

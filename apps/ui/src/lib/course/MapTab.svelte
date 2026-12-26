@@ -15,6 +15,7 @@
     /** Undefined until the map was read. */
     topics: TopicNode[] | undefined;
     pending: boolean;
+    /** Whether the failed read takes the run button with it, as `lost` says; `listFailed` too. */
     mapFailed: boolean;
     /** Core's word that there is indexed material; undefined while that is unknown. */
     indexed: boolean | undefined;

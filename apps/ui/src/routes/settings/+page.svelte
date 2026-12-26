@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentCalls from "#lib/activity/AgentCalls.svelte";
   import CopyField from "#lib/components/CopyField.svelte";
   import JobsPanel from "#lib/jobs/JobsPanel.svelte";
   import { theme, type Mode } from "#lib/theme.svelte.js";
@@ -49,6 +50,13 @@
 
   <section class="flex flex-col gap-3" aria-labelledby="activity">
     <h2 id="activity" class="text-sm font-semibold">Activity</h2>
-    <JobsPanel />
+    <div class="flex flex-col gap-2">
+      <h3 class="text-sm font-medium text-muted-foreground">Agents</h3>
+      <AgentCalls />
+    </div>
+    <div class="mt-3 flex flex-col gap-2">
+      <h3 class="text-sm font-medium text-muted-foreground">Jobs</h3>
+      <JobsPanel />
+    </div>
   </section>
 </main>

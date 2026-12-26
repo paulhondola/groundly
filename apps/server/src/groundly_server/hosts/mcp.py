@@ -36,6 +36,7 @@ from mcp.types import INVALID_REQUEST
 from mediary import Mediator
 from pydantic import Field
 
+from groundly_server.hosts.mcp_calls import RecordCalls
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.grounding import (
     GetTopic,
@@ -178,6 +179,7 @@ def build_mcp(container: AsyncContainer) -> FastMCP:
             finally:
                 run_token.reset(reset)
 
+    mcp.add_middleware(RecordCalls(lambda: _bearer() is not None))  # outermost
     mcp.add_middleware(_RunTools(send))
 
     @mcp.tool

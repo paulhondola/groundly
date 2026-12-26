@@ -1,6 +1,6 @@
 import type { QueryClient, QueryFilters } from "@tanstack/svelte-query";
 import type { components } from "#lib/api/schema.js";
-import { UNREACHABLE } from "#lib/api/client.js";
+import { unreached } from "#lib/api/client.js";
 import { FINISHED } from "#lib/jobs/queries.js";
 import { readStatus } from "#lib/status/queries.js";
 
@@ -106,8 +106,7 @@ export function followEvents(client: QueryClient): () => void {
       connected = true;
       // A search is asked again only if it never reached Core.
       void reread({
-        predicate: ({ queryKey, state }) =>
-          queryKey[0] !== "search" || state.error?.message === UNREACHABLE,
+        predicate: ({ queryKey, state }) => queryKey[0] !== "search" || unreached(state.error),
       });
     };
     source.onerror = () => {

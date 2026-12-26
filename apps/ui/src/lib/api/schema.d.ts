@@ -4,6 +4,43 @@
  */
 
 export interface paths {
+  "/api/activity": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Activity
+     * @description Which agents called Groundly's tools and their newest calls, a page run's left out.
+     */
+    get: operations["activity_api_activity_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/activity/{call}/trace": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Call Trace */
+    get: operations["call_trace_api_activity__call__trace_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/cache": {
     parameters: {
       query?: never;
@@ -166,6 +203,23 @@ export interface paths {
      * @description A new job, linked to this failed, interrupted or cancelled one, that scans again.
      */
     post: operations["retry_api_jobs__job_id__retry_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}/trace": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Job Trace */
+    get: operations["job_trace_api_jobs__job_id__trace_get"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -591,6 +645,41 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * Activity
+     * @description The agents and the newest calls, the latest first.
+     */
+    Activity: {
+      /** Agents */
+      agents: components["schemas"]["AgentSeen"][];
+      /** Calls */
+      calls: components["schemas"]["AgentCall"][];
+    };
+    /**
+     * AgentCall
+     * @description One tool call. `tool` None is a tool Groundly doesn't have; `error` is the kind of a
+     *     failed call's error, never its message.
+     */
+    AgentCall: {
+      /** Agent */
+      agent: string | null;
+      /** Count */
+      count: number | null;
+      /** Error */
+      error: string | null;
+      /** Id */
+      id: string;
+      /** Ms */
+      ms: number;
+      /** Rejected */
+      rejected: number | null;
+      /** Started At */
+      started_at: string;
+      /** Subject */
+      subject: string | null;
+      /** Tool */
+      tool: string | null;
+    };
     /** AgentInfo */
     AgentInfo: {
       /** Available */
@@ -608,6 +697,16 @@ export interface components {
     AgentList: {
       /** Agents */
       agents: components["schemas"]["AgentInfo"][];
+    };
+    /**
+     * AgentSeen
+     * @description An agent by the name it gave itself; `name` None stands for every call without one.
+     */
+    AgentSeen: {
+      /** Last Call */
+      last_call: string;
+      /** Name */
+      name: string | null;
     };
     /** AnswerInput */
     AnswerInput: {
@@ -1572,6 +1671,32 @@ export interface components {
       topics: components["schemas"]["TopicNode"][];
     };
     /**
+     * TimeStep
+     * @description Equal steps under one step, as one row. `ms` is how long at least one of them was
+     *     running.
+     */
+    TimeStep: {
+      /** Count */
+      count: number;
+      /** Failed */
+      failed: number;
+      /** Ms */
+      ms: number;
+      /** Name */
+      name: string;
+      /** Service */
+      service: string;
+      /** Steps */
+      steps: components["schemas"]["TimeStep"][];
+    };
+    /**
+     * TimeTree
+     * @description Where the time of a call or a job went; None when no times are kept.
+     */
+    TimeTree: {
+      trace: components["schemas"]["TimeStep"] | null;
+    };
+    /**
      * TitleBody
      * @description A subject's title is a label shown beside its name, never accepted in its place.
      */
@@ -1687,6 +1812,57 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  activity_api_activity_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Activity"];
+        };
+      };
+    };
+  };
+  call_trace_api_activity__call__trace_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        call: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TimeTree"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   cache_api_cache_get: {
     parameters: {
       query?: {
@@ -1948,6 +2124,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["JobInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  job_trace_api_jobs__job_id__trace_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TimeTree"];
         };
       };
       /** @description Validation Error */
