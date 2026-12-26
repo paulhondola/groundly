@@ -78,7 +78,7 @@ The table lives in the script, not in `ci.yml`.
 
 A job also runs when its own test folder changes, or a helper, fixture or `bench` file its tests load. That includes helpers in another job's folder: `tests/browser`, for example, imports from `tests/integration`.
 
-**`quick`** takes over ruff, the format check, the import contracts and `tests/architecture` from `workspace`. They take seconds, and they cover the whole repository, so they can't depend on one package.
+**`quick`** takes over ruff, the format check, the import contracts and `tests/architecture` from `workspace`. They take seconds, and they cover the whole repository, so they can't depend on one package. Ruff skips `docs/`, `README.md` and `PRODUCT.md`, whose changes run no job.
 
 **Docs that tests read:** `docs/v2/`, `docs/agents/`, the v2 architecture spec, `AGENTS.md`, `CLAUDE.md`, `factory/README.md` and `.claude/`. They run `quick`. The website tests also check that two of these documents exist, because `llms.txt` links to them. That one check moves to `tests/architecture`, so a docs change never needs the `web` job. All other docs, such as specs, plans, `README.md` and `PRODUCT.md`, run nothing after `changes`.
 
@@ -102,7 +102,7 @@ The script gets tests of its own: docs only, one package, a shared file, an unkn
 ### Shortening
 
 - **Side by side:** `browser`, `workspace` and `web` run their tests with `pytest-xdist`, starting with 4 workers. It joins the dev dependencies and is turned on only in those CI commands, so a local `pytest` works as before.
-- **`macos` becomes two jobs**, because its tests load real models that may not fit in one machine's memory together. `macos` keeps its name and the sandbox and agent tests. `macos-models` gets the tests that load real models. Their run times decide where the rest go. Together they run every `slow` test that `macos` runs today, and a test checks that none is lost.
+- **`macos` becomes two jobs**, because its tests load real models that may not fit in one machine's memory together. `macos` keeps its name and the sandbox and agent tests. `macos-models` gets the tests that load the real embedding and reranking models. Their run times decide where the rest go. Together they run every `slow` test that `macos` runs today, and a test checks that none is lost.
 - **The factory** starts a review without waiting for its `SLOW_JOBS`. `macos-models` joins that list, and the test that pins it.
 - **No uv cache on Linux x86.** Restoring its 3.1 GB takes about 50 s and the install another 16 s. Jobs without the cache need about 31 s in all.
 - **Old runs are cancelled** when a PR gets a newer commit. Runs on `main` never are.
@@ -110,12 +110,12 @@ The script gets tests of its own: docs only, one package, a shared file, an unkn
 
 ### Words to update
 
-`AGENTS.md` says in two places that CI runs the full suite. Both become: CI runs the full suite on `main`, and on a PR every job the change can affect. The agent and skill files in `.claude/` keep their sentence, because its point is that agents don't run the suite, and that stays true.
+`AGENTS.md` says in two places that CI runs the full suite. Both become: CI runs the full suite on `main`, and on a PR every job the change can affect. The agent and skill files in `.claude/` keep their sentence, because its point is that agents don't run the suite, and that stays true. The v2 architecture spec said the browser tests run on every PR; it now says on every PR that can affect the page.
 
 ## Trial before merging
 
 1. Run the full set five times on GitHub, on the PR's branch.
-2. Every run passes, and none takes more than 12 minutes. Note each job's time. After the first runs Paul accepted up to about 15 minutes when GitHub gives `macos` a slow machine, instead of a third macOS job.
+2. Every run passes, and none takes more than 12 minutes. Note each job's time. After the first runs Paul accepted up to about 15 minutes when GitHub gives `macos` a slow machine, instead of a third macOS job, and then 12 to 13 minutes as the usual time.
 3. If a job fails at random, find the cause and fix the test if it wrongly assumes a quiet machine. Never loosen what it checks. If that isn't enough, only that job moves to approach B, and Paul hears about it first. The same goes for a job that is stable but takes more than 12 minutes.
 4. Check the skipping with four small throwaway PRs that target this branch: one doc, one file in `web/`, one in `factory/`, one in `services/bridge`. On the branch itself every commit runs everything, because the PR changes `ci.yml`. Compare the jobs that ran with the table, then close them.
 
@@ -123,7 +123,7 @@ The script gets tests of its own: docs only, one package, a shared file, an unkn
 
 Measured on 2026-12-26 and 2026-12-27 on PR 158.
 
-**Five full runs of the final code, all green.** They took 12.0, 12.2, 12.0, 11.8 and 12.3 minutes. Earlier runs on the PR took 10 to 13 minutes, and one took 15.1, most likely because GitHub gave `macos` a slow machine. The last three pushes to `main` before this took 19 to 23 minutes. A full run uses about 80 job-minutes.
+**Five full runs, all green.** They took 12.0, 12.2, 12.0, 11.8 and 12.3 minutes. Earlier runs on the PR took 10 to 13 minutes, and one took 15.1, most likely because GitHub gave `macos` a slow machine. The last three pushes to `main` before this took 19 to 23 minutes. A full run uses about 80 job-minutes.
 
 | Slow job | Median | Longest |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ Measured on 2026-12-26 and 2026-12-27 on PR 158.
 
 The app target was "about 10 minutes" and is corrected above. There is no room to spare: new tests in `workspace` or `macos` make a full run longer. GitHub runs at most five macOS jobs at once and a full run needs two, so a third full run at the same time waits for a free machine.
 
-**Random failures.** Before those five runs, five tests failed at random, each once. All five assumed a quiet machine, and no fix loosened what a test checks. More can turn up after the merge.
+**Random failures.** Before those five runs, five tests failed at random, each once. All five were timing mistakes in the tests' own setup, and no fix loosened what a test checks. The last fix got one more change after the five runs: each agent writes a file of its own, because agents sharing one could crash each other. More failures can turn up after the merge.
 
 | Job | What the test assumed | Fix |
 | --- | --- | --- |
@@ -143,9 +143,9 @@ The app target was "about 10 minutes" and is corrected above. There is no room t
 | `browser` | an agent starts within a few seconds | it waits up to 60 s |
 | `workspace` | the server keeps an idle connection as long as its client does | the test servers keep it for 60 s |
 | `web` | the page can go back again at once | it waits until the page has taken over |
-| `workspace` | the fake agent's record is always complete | the record appears only once it is whole |
+| `workspace` | the fake agent's record is always complete | each agent writes its own file and renames it once it is whole |
 
-**Skipping.** Each throwaway PR ran exactly the jobs the table names.
+**Skipping.** Each throwaway PR ran exactly the jobs the table names. The `services/bridge` one failed `quick` on the format of its throwaway line.
 
 | Change | Jobs besides `changes` | Wait |
 | --- | --- | --- |

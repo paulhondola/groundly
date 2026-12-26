@@ -41,7 +41,7 @@ Checks, from the repository root:
 
 ```sh
 uv sync --locked
-uv run --locked pytest  # the full suite: CI runs it on main, agents don't
+uv run --locked pytest  # the full suite: CI runs it on main, and on a PR every job the change can affect; agents don't
 uv run --locked --all-packages lint-imports --no-cache
 uv run --locked --all-packages pyrefly check
 uv run --locked --all-packages ruff check src apps packages services tests
