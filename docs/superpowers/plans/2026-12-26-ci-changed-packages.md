@@ -65,7 +65,7 @@ Task 1 tests all five.
   - `changed_files(base: str) -> list[str] | None`
   - `main() -> None`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `every = {*JOBS, "quick"}`. Parametrize `test_a_change_runs_only_what_it_can_affect(files, jobs)`:
 
@@ -105,12 +105,12 @@ For `main()`, with `GITHUB_OUTPUT` a temporary file, and `changed_files` replace
 - `test_the_output_names_the_jobs_and_the_matrix`: for `["packages/client/x.py"]`, `jobs` holds `py`, `workspace` and `quick` but no name starting with `py (`, and `py` holds `{"name": "client", "src": "packages/client", "tests": "tests/client"}` and no entry named `telemetry`.
 - `test_no_python_job_leaves_an_empty_matrix`: for `["web/x"]`, `jobs` has no `py`, and `py` is `[]`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --locked pytest tests/architecture/test_ci_jobs.py -q`
 Expected: `ModuleNotFoundError: No module named 'tooling.ci_jobs'`
 
-- [ ] **Step 3: Write `tooling/ci_jobs.py`**
+- [x] **Step 3: Write `tooling/ci_jobs.py`**
 
 The table, checked with no gaps against the imports after `activity`, `search-fusion` and `safe-files` had merged (2026-12-26):
 
@@ -209,12 +209,12 @@ With `on_main`, any result beyond `quick` becomes every job.
 
 `changed_files` runs `git diff --name-only --no-renames -z <base> HEAD`, and returns `None` when Git fails. `main` reads the environment variables `BASE` and `GITHUB_EVENT_NAME` (`push` means `main`), appends the lines `jobs=<JSON list>` and `py=<JSON list>` to `GITHUB_OUTPUT`, and prints the files and the jobs to the log. In `jobs`, all `py (…)` names become one `py`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --locked pytest tests/architecture/test_ci_jobs.py -q`
 Expected: all pass
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tooling/ci_jobs.py tests/architecture/test_ci_jobs.py

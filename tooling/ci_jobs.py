@@ -1,0 +1,174 @@
+"""Which CI jobs a change can affect. A first job in ci.yml runs this, with no install step.
+
+Every path is one of: shared by all jobs, a job's own, checked by `quick`, or a doc nothing
+reads. A path that fits none runs everything.
+"""
+
+import json
+import os
+import subprocess
+
+PACKAGES = {
+    "cli": "apps/cli",
+    "mcp": "apps/mcp",
+    "server": "apps/server",
+    "client": "packages/client",
+    "contracts": "packages/contracts",
+    "telemetry": "packages/telemetry",
+    "bridge": "services/bridge",
+    "rag": "services/rag",
+    "sandbox": "services/sandbox",
+}
+ANY = " ".join(PACKAGES)
+RUNS = "tests/runs.py tests/fake_agent.py"
+STUBS = "tests/rag/conftest.py tests/rag/stub_fetcher.py tests/rag/stub_worker.py"
+
+# A job to the packages and the other paths it depends on.
+JOBS = {
+    "py (cli)": (
+        ANY,
+        (
+            "tests/cli tests/fixtures tests/server/bundles.py tests/rag/conftest.py"
+            f" tests/rag/test_retrieval.py {RUNS}"
+        ),
+    ),
+    "py (mcp)": (
+        "mcp server rag contracts telemetry",
+        (
+            "tests/relay tests/fixtures tests/fake_agent.py tests/server/stub_service.py"
+            " tests/integration/test_agent_calls.py tests/integration/test_run_scope.py"
+            " tests/integration/test_topic_map.py"
+        ),
+    ),
+    "py (server)": ("server rag contracts telemetry", "tests/server"),
+    "py (client)": ("client contracts", "tests/client"),
+    "py (contracts)": ("server rag contracts telemetry", "tests/contracts tests/fixtures"),
+    "py (telemetry)": ("telemetry contracts", "tests/telemetry"),
+    "py (rag)": ("server rag contracts telemetry", "tests/rag tests/fixtures bench/retrieval"),
+    "py (sandbox)": ("sandbox contracts telemetry", "tests/sandbox"),
+    "py (bridge)": (
+        "bridge mcp sandbox contracts telemetry",
+        "tests/bridge tests/fake_agent.py tests/sandbox/test_seatbelt.py",
+    ),
+    "workspace": (
+        ANY,
+        (
+            f"bench tests/bench tests/integration tests/e2e tests/security tests/fixtures {RUNS}"
+            f" {STUBS} tests/linux_bridge.py tests/bridge/test_profiles.py tests/sandbox/linux.py"
+            " tests/server/__init__.py tests/server/bundles.py tests/server/fakes.py"
+            " tests/server/stub_service.py tests/server/test_handlers.py tests/server/test_scan.py"
+        ),
+    ),
+    "browser": (
+        ANY,
+        (
+            "apps/ui tests/browser tests/integration tests/fixtures"
+            f" tests/server/bundles.py tests/server/stub_service.py {RUNS}"
+        ),
+    ),
+    "ui": ("server contracts", "apps/ui"),
+    "web": ("", "web tests/web"),
+    "factory": ("", "factory"),
+    "macos": (
+        ANY,
+        (
+            "tests/bridge tests/cli tests/e2e tests/integration tests/sandbox tests/fixtures"
+            " tests/linux_bridge.py tests/rag/test_engine.py tests/rag/test_retrieval.py"
+            f" {RUNS} {STUBS}"
+        ),
+    ),
+    "windows": (
+        ANY,
+        (
+            "tests/rag tests/server tests/client tests/cli tests/integration/test_cache.py"
+            f" tests/fixtures bench/retrieval {RUNS}"
+        ),
+    ),
+    "linux-sandbox": (
+        "bridge mcp server rag sandbox contracts telemetry",
+        (
+            "tests/sandbox tests/e2e tests/fixtures tests/linux_bridge.py"
+            f" tests/bridge/test_profiles.py tests/integration/test_runs.py {RUNS} {STUBS}"
+        ),
+    ),
+}
+# Shared by all jobs.
+EVERYTHING = (
+    ".github/workflows/ci.yml tooling/ci_jobs.py pyproject.toml uv.lock .python-version"
+    " tests/__init__.py tests/conftest.py tests/worker.py"
+)
+# Read by the checks in `quick`.
+QUICK = (
+    "docs/v2 docs/agents docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
+    " AGENTS.md CLAUDE.md .claude tests/architecture tooling lefthook.yml"
+    " .github/workflows/web.yml .github/hooks .impeccable"
+)
+# Read by no test.
+NOTHING = "docs README.md PRODUCT.md LICENSE"
+
+# A matrix entry of `py` to its source folder and its test folder.
+PY = {
+    name: (folder, "tests/relay" if name == "mcp" else f"tests/{name}")
+    for name, folder in PACKAGES.items()
+}
+
+
+def covers(entries: str, path: str) -> bool:
+    """True when `path` is one of the space-separated entries, or lies below one."""
+    return any(path == entry or path.startswith(f"{entry}/") for entry in entries.split())
+
+
+def jobs_for(files: list[str] | None, on_main: bool = False) -> set[str]:
+    """The jobs a set of changed files needs. None, when there is no comparison, needs all."""
+    every = {*JOBS, "quick"}
+    if files is None:
+        return every
+    jobs: set[str] = set()
+    for path in files:
+        if covers(EVERYTHING, path):
+            return every
+        rows = {
+            job
+            for job, (packages, paths) in JOBS.items()
+            if covers(paths, path) or any(covers(PACKAGES[p], path) for p in packages.split())
+        }
+        if rows:
+            jobs |= {*rows, "quick"}
+        elif covers(QUICK, path):
+            jobs.add("quick")
+        elif not covers(NOTHING, path):
+            return every
+    # On main anything more than the quick checks runs everything, to catch a wrong table.
+    return every if on_main and jobs - {"quick"} else jobs
+
+
+def changed_files(base: str) -> list[str] | None:
+    """Every path that differs between `base` and HEAD, a rename at both, or None if Git fails."""
+    diff = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    if diff.returncode:
+        return None
+    return [name.decode("utf-8", "surrogateescape") for name in diff.stdout.split(b"\0") if name]
+
+
+def main() -> None:
+    """Write the jobs and the `py` matrix to the step's output."""
+    files = changed_files(os.environ["BASE"])
+    jobs = jobs_for(files, on_main=os.environ["GITHUB_EVENT_NAME"] == "push")
+    matrix = [
+        {"name": name, "src": src, "tests": tests}
+        for name, (src, tests) in PY.items()
+        if f"py ({name})" in jobs
+    ]
+    names = sorted({"py" if job.startswith("py (") else job for job in jobs})
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write(f"jobs={json.dumps(names)}\npy={json.dumps(matrix)}\n")
+    print("changed:", "unknown" if files is None else ascii(files))
+    print("jobs:", ", ".join(sorted(jobs)) or "none")
+
+
+if __name__ == "__main__":
+    main()
