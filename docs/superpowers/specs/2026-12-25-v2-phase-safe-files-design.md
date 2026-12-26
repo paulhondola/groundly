@@ -114,7 +114,7 @@ A file with a new size or time is read as well. If that fails and its folder did
 | A file appeared during an export | `<target> appeared while the bundle was written, and was left alone — export again, or choose another place with --to` |
 | `--to` names a folder that isn't there | `no folder at backups — check the path` |
 | `--copy` of a folder without a file | `<folder> holds no file to index — nothing was copied`. In a job with an earlier copy: `— the copy is unchanged` |
-| The drive went during a copy | `cannot reach <folder> — is its drive plugged in? nothing was copied`, or `the copy is unchanged` |
+| The drive went during a copy | `cannot reach <folder> — is its drive plugged in? nothing was copied`, or `the copy is unchanged`. For a drive inside the course that goes while its files are copied, as today: `could not copy <folder>: <error>`, with the same ending |
 | A file can't be looked at | `cannot look at the file: <cause>` |
 | A folder can't be listed | `cannot list folder — check its permissions, or whether its drive is plugged in` |
 | Core didn't end in time | `Groundly did not stop within 30 s — process <N> is still ending. Wait before you start it again.` |
