@@ -4,7 +4,6 @@ It loads no model and holds no data; with no server, every tool names the missin
 from collections.abc import Callable
 from typing import Annotated
 
-import httpx
 import httpx2
 from fastmcp import FastMCP
 from fastmcp.client.transports import ClientTransport, FastMCPTransport
@@ -21,15 +20,14 @@ from pydantic import Field
 __all__ = ["build_relay"]
 
 # httpx2.ConnectError: a unix socket that is not there raises no ConnectionError underneath.
-_UNREACHABLE = (httpx.TransportError, httpx2.ConnectError, ConnectionError)
+_UNREACHABLE = (httpx2.ConnectError, ConnectionError)
 
 
 def _unreachable(exc: BaseException) -> bool:
-    """True when `exc`, or anything it was raised from, says the server cannot be reached."""
+    """True when `exc`, or anything it was raised from, says the server cannot be reached.
+    A server that is slow to answer is running."""
     seen: BaseException | None = exc
     while seen is not None:
-        if isinstance(seen, httpx.TimeoutException):
-            return False  # running but slow
         if isinstance(seen, _UNREACHABLE):
             return True
         if isinstance(seen, BaseExceptionGroup):

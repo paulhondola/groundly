@@ -14,7 +14,8 @@
   import { shareCopies } from "#lib/swarm/objects/share-copies.ts";
 
   const COURSE = [orb, book, connectPlug, agentPlay, map, question];
-  const AWAY = [phoneLink, shareCopies];
+  // The question mark, the last shape of the story above, becomes the phone on the way in.
+  const AWAY = [question, phoneLink, shareCopies];
 
   let paused = $state(false); // both stories and the practice badge pause together
 </script>
