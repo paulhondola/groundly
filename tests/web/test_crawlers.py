@@ -87,15 +87,13 @@ def test_a_home_screen_icon_is_opaque_and_180_wide(home, name):
     assert _png(_get(urljoin(home + name, icon))) == (180, 180, 2)
 
 
-def test_llms_txt_names_every_page_and_documents_that_exist(home):
+def test_llms_txt_names_every_page_and_the_documents(home):
     for name in PAGES:
         assert _tags(_get(home + name).decode(), "describedby") == [SITE + "llms.txt"]
     links = re.findall(r"\]\(([^)]*)\)", _get(home + "llms.txt").decode())
     assert [link for link in links if link.startswith(SITE)] == _sitemap(home)
     documents = [link.removeprefix(RAW) for link in links if link.startswith(RAW)]
     assert documents == DOCUMENTS
-    for document in documents:
-        assert (WEBSITE.parent / document).is_file(), document
 
 
 def test_llms_txt_has_the_commands_of_the_page(home):

@@ -292,7 +292,7 @@ git commit -m "test(ci): compare the job table with what the tests use"
 - Consumes: the outputs `jobs` and `py` of `tooling/ci_jobs.py`; `JOBS`, `PY`
 - Produces: the jobs `changes` and `quick`
 
-- [ ] **Step 1: Write the failing tests in `test_ci_matrix.py`**
+- [x] **Step 1: Write the failing tests in `test_ci_matrix.py`**
 
 - `test_every_job_waits_for_the_choice`: the jobs in `ci.yml` are `changes`, `quick`, `py` and every name in `JOBS` that doesn't start with `py (`. Each one except `changes` contains `needs: changes` and `if: contains(fromJSON(needs.changes.outputs.jobs), '<its name>')`.
 - `test_a_run_always_starts`: the text before `jobs:` contains neither `paths:` nor `paths-ignore:`.
@@ -301,7 +301,7 @@ git commit -m "test(ci): compare the job table with what the tests use"
 Run: `uv run --locked pytest tests/architecture/test_ci_matrix.py -q`
 Expected: the first fails because `changes` and `quick` don't exist
 
-- [ ] **Step 2: Add `changes` and `quick`**
+- [x] **Step 2: Add `changes` and `quick`**
 
 ```yaml
 concurrency:
@@ -329,29 +329,29 @@ jobs:
 
 `quick` runs, after `uv sync --locked`: `ruff check .`, `ruff format --check .`, `lint-imports`, and `pytest tests/architecture -m "not slow" -q`, each through `uv run --locked`. Remove those four from `workspace`.
 
-- [ ] **Step 3: Give every other job its condition**
+- [x] **Step 3: Give every other job its condition**
 
 Add `needs: changes` and its `if`. The matrix of `py` becomes `include: ${{ fromJSON(needs.changes.outputs.py) }}`, and its commands keep using `matrix.src`, `matrix.tests` and `matrix.name`.
 
-- [ ] **Step 4: Drop the uv cache on Linux x86**
+- [x] **Step 4: Drop the uv cache on Linux x86**
 
 `enable-cache: false` for `setup-uv` in `quick`, `py`, `workspace`, `browser` and `web`, with the comment `# Restoring 3 GB takes longer than downloading.` `windows` keeps its cache.
 
-- [ ] **Step 5: Move the check of the linked docs**
+- [x] **Step 5: Move the check of the linked docs**
 
 `test_website_documents.py` gets `test_every_document_llms_txt_links_exists`: every link in `web/static/llms.txt` that starts with `https://raw.githubusercontent.com/paulhondola/groundly/main/` names a file in the repository, and there is at least one. Remove the loop over `documents` and its `is_file` assertion from `test_crawlers.py`, and rename that test to `test_llms_txt_names_every_page_and_the_documents`.
 
-- [ ] **Step 6: Update `AGENTS.md`**
+- [x] **Step 6: Update `AGENTS.md`**
 
 - Line 44: `# the full suite: CI runs it on main, agents don't`
 - Line 56: replace "CI runs the full suite." with "CI runs the full suite on `main`, and on a PR every job the change can affect."
 
-- [ ] **Step 7: Run the tests**
+- [x] **Step 7: Run the tests**
 
 Run: `uv run --locked pytest tests/architecture -q` and `uvx --from actionlint-py actionlint .github/workflows/ci.yml`
 Expected: all pass, and `actionlint` prints nothing. If it only complains about an unknown `ubuntu-26.04` runner, that is its own list being old.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add .github/workflows/ci.yml AGENTS.md tests/architecture tests/web/test_crawlers.py
