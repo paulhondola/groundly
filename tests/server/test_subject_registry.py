@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -19,7 +20,7 @@ from groundly_server.modules.subjects import (
     check_link,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, files
-from groundly_server.modules.subjects.application import SubjectCatalog
+from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 from groundly_server.modules.subjects.domain import (
     InvalidSourceName,
     SourceNameTaken,
@@ -28,6 +29,7 @@ from groundly_server.modules.subjects.domain import (
 
 from tests.server.bundles import CaseTellingRegistry
 from tests.server.fakes import InMemorySubjectStore
+from tests.server.test_scan import _snapshot
 
 NOTE = Imported("2026-12-01T10:00:00+00:00", "2.0.0")
 
@@ -164,6 +166,31 @@ def test_remove_never_follows_a_symlinked_subject_folder(tmp_path):
     reg.remove("os")  # already missing is fine
 
 
+def test_remove_deletes_in_place_when_subjects_is_on_another_disk(tmp_path, monkeypatch):
+    home, course = tmp_path / "home", tmp_path / "course"
+    _write(course / "a.md", "a")
+    registry = FileRegistry(home)
+    before = _tree(course)
+
+    def refuse(code):
+        def rename(*_args):
+            raise OSError(code, os.strerror(code))
+
+        monkeypatch.setattr(files.os, "rename", rename)
+
+    link_source(registry, "os", course, None)
+    refuse(errno.EXDEV)
+    registry.remove("os")
+    assert not (home / "subjects/os").exists() and _tree(course) == before
+    assert list((home / "transfers").iterdir()) == []
+
+    link_source(registry, "db", course, None)
+    refuse(errno.EACCES)
+    with pytest.raises(PermissionError):
+        registry.remove("db")
+    assert registry.manifest("db") and registry.sources("db") and _tree(course) == before
+
+
 def test_remove_reports_a_failed_delete(tmp_path):
     reg = FileRegistry(tmp_path)
     reg.write_manifest(Manifest("os", None, "t"))
@@ -174,6 +201,54 @@ def test_remove_reports_a_failed_delete(tmp_path):
             reg.remove("os")
     finally:
         folder.chmod(0o700)
+
+
+class _Cut(BaseException):
+    """A stop in the middle of a delete: nothing handles it."""
+
+
+def _linking(home: Path) -> tuple[FileRegistry, Path]:
+    """A course `os` that links one folder."""
+    linked = home / "linked"
+    _write(linked / "week1" / "a.md", "a")
+    registry = FileRegistry(home)
+    registry.write_manifest(Manifest("os", None, "t"))
+    registry.write_sources("os", [Source("linked", linked)])
+    return registry, linked
+
+
+def test_a_removal_that_is_cut_off_is_finished_by_the_next_start(tmp_path, monkeypatch):
+    registry, linked = _linking(tmp_path)
+    before = _snapshot(linked)
+
+    def cut(path, *args, **kwargs):
+        raise _Cut
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files.shutil, "rmtree", cut)
+        with pytest.raises(_Cut):
+            registry.remove("os")
+    assert registry.manifests() == [] and registry.leftover("os") is None
+    registry.write_manifest(Manifest("os", "New", "t"))
+    registry.recover()
+    assert registry.manifest("os") == Manifest("os", "New", "t")
+    assert list((tmp_path / "transfers").iterdir()) == []
+    assert _snapshot(linked) == before
+
+
+def test_a_failed_delete_is_reported_and_the_course_is_gone(tmp_path, monkeypatch):
+    registry, _linked = _linking(tmp_path)
+
+    def locked(path, *args, **kwargs):
+        raise PermissionError(13, "locked", str(path))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files.shutil, "rmtree", locked)
+        with pytest.raises(PermissionError):
+            registry.remove("os")
+    assert registry.manifests() == [] and registry.leftover("os") is None
+    registry.recover()
+    assert list((tmp_path / "transfers").iterdir()) == []
 
 
 def test_a_copied_source_is_stored_without_a_path(tmp_path):
@@ -555,6 +630,71 @@ def test_recover_never_raises(tmp_path, monkeypatch, caplog):
     FileRegistry(tmp_path).recover()
     assert len(_set_aside(tmp_path)) == 1  # the other one was still put back
     assert "OSError" in caplog.text and str(tmp_path) not in caplog.text
+
+
+class _Cut(BaseException):
+    pass
+
+
+def _cut(*_args, **_kwargs):
+    raise _Cut
+
+
+@pytest.mark.parametrize(
+    "module, name",
+    [(files.tempfile, "mkstemp"), (files.os, "replace")],
+    ids=["after mkdir", "before the manifest rename"],
+)
+def test_recover_clears_what_a_cut_first_link_left(tmp_path, monkeypatch, module, name):
+    home, course = tmp_path / "home", tmp_path / "course"
+    course.mkdir()
+    registry = FileRegistry(home)
+    with monkeypatch.context() as patch:
+        patch.setattr(module, name, _cut)
+        patch.setattr(files.Path, "unlink", lambda *_a, **_k: None)  # a cut runs no cleanup
+        with pytest.raises(_Cut):
+            link_source(registry, "os", course, None)
+    assert registry.leftover("os")
+    registry.recover()
+    assert not (home / "subjects/os").exists()
+    assert link_source(registry, "os", course, None).created
+
+
+def test_recover_keeps_a_folder_that_holds_anything_else(tmp_path):
+    subjects, outside = tmp_path / "subjects", tmp_path / "outside"
+    for name in ("subject.db", ".DS_Store", "sources.toml"):
+        _write(subjects / name / name, "data")
+        _write(subjects / name / "manifest.jsonabc.tmp", "{")
+    (subjects / "folder/manifest.jsonabc.tmp").mkdir(parents=True)
+    _write(outside / "temp-only/manifest.jsonabc.tmp", "{")
+    (outside / "empty").mkdir()
+    (subjects / "file").mkdir()
+    (subjects / "file/manifest.jsonabc.tmp").symlink_to(outside / "temp-only/manifest.jsonabc.tmp")
+    for name in ("empty", "temp-only"):
+        (subjects / name).symlink_to(outside / name, target_is_directory=True)
+    before = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*"))
+    FileRegistry(tmp_path).recover()
+    assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
+
+
+def test_recover_skips_what_it_cannot_list(tmp_path, monkeypatch, caplog):
+    for name in ("aa", "bb"):
+        (tmp_path / "subjects" / name).mkdir(parents=True)
+    scandir = os.scandir
+
+    def locked(path):
+        if Path(path).name == refused:
+            raise PermissionError(13, "Permission denied", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(files.os, "scandir", locked)
+    refused = "aa"
+    FileRegistry(tmp_path).recover()
+    assert os.listdir(tmp_path / "subjects") == ["aa"]
+    refused = "subjects"
+    FileRegistry(tmp_path).recover()
+    assert os.listdir(tmp_path / "subjects") == ["aa"]
+    assert "PermissionError" in caplog.text and str(tmp_path) not in caplog.text
 
 
 @pytest.mark.parametrize("replace", [False, True])

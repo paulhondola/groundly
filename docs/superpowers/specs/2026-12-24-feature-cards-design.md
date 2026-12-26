@@ -248,9 +248,9 @@ The 5b2 spec, `2026-12-22-v2-phase-5b2-several-indexes-design.md`, is approved a
 
 The [approved design](2026-12-26-v2-backup-and-sharing-design.md) replaces what this section says about the content of these cards. All five land after `safe-files`.
 
-**`bundle-fixes`: Make export, import and copies safe, quick and clear.** Export never overwrites a file that appeared while it worked. Failures name the real cause, and long work shows progress.
+**`bundle-fixes`: Make export, import and copies quick and clear.** Failures name the real cause, and long work shows progress.
 
-- **Takes over:** issue 77, except the items named under other cards here and the paths in `server.log`, which 8d fixes.
+- **Takes over:** issue 77, except the items named under other cards here, the paths in `server.log`, which 8d fixes, and what [`safe-files`](2026-12-25-v2-phase-safe-files-design.md) builds: an export that never overwrites a file that appeared meanwhile, the wording of a failed first copy, `--to` with a folder that isn't there, and an export that stops when Core stops.
 - **Better after:** `citations-by-text`, which rewrites the same import check, and `engine-choice`.
 
 **`replace-safety`: Keep a replaced course and its successor apart.** A set-aside course has a recorded owner, and agent tools refuse IDs read before a course was replaced.

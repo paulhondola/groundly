@@ -94,6 +94,7 @@ from groundly_server.modules.jobs.application import (
     RetryJobHandler,
 )
 from groundly_server.modules.jobs.ports import (
+    CopyCheck,
     ImportExecutor,
     IndexExecutor,
     JobEvents,
@@ -554,7 +555,7 @@ class CoreProvider(Provider):
 
     # APP scope: its dependencies are file and HTTP adapters holding no live connection.
     revalidator = provide(Revalidator, provides=EvidenceRevalidator)
-    source_indexer = provide(SourceIndexer)
+    source_indexer = provide(SourceIndexer, provides=AnyOf[SourceIndexer, CopyCheck])
     index_executor = provide(DispatchingExecutor, provides=IndexExecutor)
     import_executor = provide(DispatchingImporter, provides=ImportExecutor)
 

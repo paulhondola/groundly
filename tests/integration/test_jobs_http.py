@@ -1,6 +1,7 @@
 """Indexing over HTTP runs as a job: the request enqueues, the job does the work."""
 
 import asyncio
+import os
 import shutil
 import sqlite3
 from pathlib import Path
@@ -577,6 +578,103 @@ async def test_a_second_copy_follows_an_added_a_changed_and_a_removed_file(core,
         ("swap.md", "indexed"),
         ("tlb.md", "missing"),
     ]
+
+
+async def _copy_request(client, path, copy: bool = True):
+    return await client.post("/api/subjects/demo/index", json={"path": str(path), "copy": copy})
+
+
+async def _jobs(client) -> list:
+    return (await client.get("/api/jobs")).json()["jobs"]
+
+
+@pytest.mark.parametrize("holds", ["nothing", "hidden files", "a link", "tooling"])
+async def test_a_copy_of_a_folder_without_a_file_is_refused_and_writes_nothing(
+    core, tmp_path, holds
+):
+    _app, client = core
+    folder = tmp_path / "course"
+    folder.mkdir()
+    match holds:
+        case "hidden files":
+            (folder / ".git").mkdir()
+            (folder / ".git" / "a.md").write_text("a")
+            (folder / ".notes.md").write_text("a")
+        case "a link":
+            (tmp_path / "a.md").write_text("a")
+            (folder / "a.md").symlink_to(tmp_path / "a.md")
+        case "tooling":
+            (folder / "node_modules").mkdir()
+            (folder / "node_modules" / "a.md").write_text("a")
+    r = await _copy_request(client, folder)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == f"{folder} holds no file to index — nothing was copied"
+    assert not (tmp_path / "home/subjects/demo").exists()
+    assert await _jobs(client) == []
+
+
+async def test_a_copy_through_a_link_or_of_ignored_files_is_not_refused(core, tmp_path):
+    _app, client = core
+    folder = tmp_path / "course"
+    (folder / "deep" / "er").mkdir(parents=True)
+    (folder / "deep" / "er" / "a.md").write_text("# A")
+    (folder / ".groundly").mkdir()
+    (folder / ".groundly" / "ignore").write_text("*.md\n")
+    (tmp_path / "link").symlink_to(folder)
+    job = await indexed(client, "demo", path=str(tmp_path / "link"), copy=True)
+    assert job["state"] == "succeeded" and job["items"] == [], job
+    copy = tmp_path / "home/subjects/demo/materials/course"
+    assert [p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file()] == [
+        ".groundly/ignore"
+    ]
+
+
+async def test_a_copy_that_exists_stays_when_its_folder_is_emptied(core, tmp_path):
+    _app, client = core
+    folder = notes(tmp_path)
+    assert (await indexed(client, "demo", path=str(folder), copy=True))["state"] == "succeeded"
+    for file in folder.iterdir():
+        file.unlink()
+    r = await _copy_request(client, folder)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == f"{folder} holds no file to index — nothing was copied"
+    assert (tmp_path / "home/subjects/demo/materials/notes/faults.md").is_file()
+    assert len(await _jobs(client)) == 1
+
+
+@pytest.mark.parametrize("given", ["a file", "a missing path", "a relative path"])
+async def test_a_copy_of_no_folder_names_that_instead(core, tmp_path, given):
+    _app, client = core
+    (tmp_path / "a.md").write_text("a")
+    path = {
+        "a file": tmp_path / "a.md",
+        "a missing path": tmp_path / "gone",
+        "a relative path": "course",
+    }[given]
+    copied, linked = [await _copy_request(client, path, copy) for copy in (True, False)]
+    assert copied.status_code == linked.status_code != 202
+    assert copied.json() == linked.json()
+    assert "holds no file" not in copied.text
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="a mode locks no folder here")
+async def test_a_copy_whose_only_files_cannot_be_listed_names_their_folder(core, tmp_path):
+    _app, client = core
+    folder = tmp_path / "course"
+    (folder / "locked").mkdir(parents=True)
+    (folder / "locked" / "a.md").write_text("# A\n\nA page fault.")
+    (folder / "locked").chmod(0)
+    try:
+        job = await indexed(client, "demo", path=str(folder), copy=True)
+    finally:
+        (folder / "locked").chmod(0o700)
+    assert job["state"] == "failed"
+    assert job["error"] == (
+        f"{folder / 'locked'}: cannot list folder — check its permissions, "
+        "or whether its drive is plugged in; nothing was copied"
+    )
+    assert (await indexed(client, "demo", path=str(folder), copy=True))["state"] == "succeeded"
+    assert (tmp_path / "home/subjects/demo/materials/course/locked/a.md").is_file()
 
 
 async def test_a_deleted_files_words_leave_the_index(core, tmp_path):

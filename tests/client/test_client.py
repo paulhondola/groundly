@@ -1,4 +1,6 @@
+import errno
 import json
+import os
 from pathlib import Path
 
 import httpx
@@ -414,6 +416,65 @@ def test_a_cut_off_export_leaves_the_old_file_and_is_not_named_a_missing_server(
 def test_an_export_to_a_folder_that_is_not_there_is_named(tmp_path):
     with pytest.raises(GroundlyError, match="could not write"):
         _bundles().export("apd", tmp_path / "gone/apd.groundly")
+
+
+def _meanwhile(put):
+    """A client whose response has `put` change the folder halfway through."""
+
+    def chunks():
+        yield b"PK"
+        put()
+        yield b"bundle"
+
+    return _bundles(chunks=chunks())
+
+
+@pytest.mark.parametrize("appears", ["file", "folder", "broken link"])
+def test_an_export_leaves_alone_what_appeared_meanwhile(tmp_path, appears):
+    target = tmp_path / "apd.groundly"
+
+    def put():
+        if appears == "file":
+            target.write_bytes(b"theirs")
+        elif appears == "folder":
+            target.mkdir()
+            (target / "theirs").write_bytes(b"theirs")
+        else:
+            target.symlink_to("elsewhere")
+
+    with pytest.raises(GroundlyError) as refused:
+        _meanwhile(put).export("apd", target)
+    assert str(refused.value) == (
+        f"{target} appeared while the bundle was written, and was left alone — "
+        "export again, or choose another place with --to"
+    )
+    assert [p.name for p in tmp_path.iterdir()] == [target.name]
+    if appears == "file":
+        assert target.read_bytes() == b"theirs"
+    elif appears == "folder":
+        assert [p.read_bytes() for p in target.iterdir()] == [b"theirs"]
+    else:
+        assert os.readlink(target) == "elsewhere" and not (tmp_path / "elsewhere").exists()
+
+
+def test_a_yes_covers_a_file_that_appeared_meanwhile(tmp_path):
+    target = tmp_path / "apd.groundly"
+    _meanwhile(lambda: target.write_bytes(b"theirs")).export("apd", target, replace=True)
+    assert [p.read_bytes() for p in tmp_path.iterdir()] == [b"PKbundle"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows takes no name before the last move")
+def test_an_export_whose_last_move_fails_deletes_only_its_own_file(tmp_path, monkeypatch):
+    target = tmp_path / "apd.groundly"
+
+    def fail(source, destination):
+        target.write_bytes(b"theirs")
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(GroundlyError, match="could not write"):
+        _bundles().export("apd", target)
+    assert [p.read_bytes() for p in tmp_path.iterdir()] == [b"theirs"]
 
 
 def test_export_info_asks_for_the_parts_without_a_timeout():

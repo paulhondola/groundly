@@ -136,7 +136,7 @@ def test_a_recorded_file_under_an_unlisted_folder_is_not_missing():
     assert [(f.relative_path, f.cls) for f in plan.files] == [("gone", FileClass.MISSING)]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can list any folder")
+@pytest.mark.skipif(os.name != "nt" and os.geteuid() == 0, reason="root can list any folder")
 def test_the_walk_reports_a_folder_it_cannot_list(tmp_path: Path):
     (tmp_path / "ok").mkdir()
     (tmp_path / "ok" / "a.pdf").write_text("a")
@@ -148,10 +148,10 @@ def test_the_walk_reports_a_folder_it_cannot_list(tmp_path: Path):
     finally:
         locked.chmod(0o700)
     assert walk is not None
-    assert walk.unlisted == ["locked"] and list(walk.files) == ["ok/a.pdf"]
+    assert list(walk.unlisted) == ["locked"] and list(walk.files) == ["ok/a.pdf"]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can list any folder")
+@pytest.mark.skipif(os.name != "nt" and os.geteuid() == 0, reason="root can list any folder")
 def test_a_root_that_cannot_be_listed_is_unreachable(tmp_path: Path):
     root = tmp_path / "course"
     root.mkdir()
@@ -195,7 +195,7 @@ def test_an_ignored_folder_is_not_entered(tmp_path: Path):
     assert list(walk.files) == ["a.md", "other/d.md"]
     # `kept/` names folders only, and a link to one is not a folder.
     assert walk.symlinks == ["kept"]
-    assert walk.unlisted == []
+    assert walk.unlisted == {}
 
 
 def test_no_rule_brings_back_a_fixed_exclusion(tmp_path: Path):
@@ -209,6 +209,12 @@ def test_a_known_file_under_an_unlisted_folder_is_missing_once_a_rule_covers_it(
     ignored = _rules("*.pdf\n").covers
     plan = plan_source("s", {}, recorded, _no_read, unlisted=["sub"], ignored=ignored)
     assert [(f.relative_path, f.cls) for f in plan.files] == [("sub/a.pdf", FileClass.MISSING)]
+
+
+def test_a_file_that_cannot_be_looked_at_shields_no_other_name():
+    recorded = {"a.md": _rec("1"), "a.md.txt": _rec("2"), "b/c.md": _rec("3")}
+    plan = plan_source("s", {}, recorded, _no_read, unlisted=["a.md", "b"])
+    assert [(f.relative_path, f.cls) for f in plan.files] == [("a.md.txt", FileClass.MISSING)]
 
 
 class Copied:
@@ -424,15 +430,17 @@ async def test_an_unreachable_folder_fails_and_keeps_the_copy(tmp_path: Path):
     assert _snapshot(c.copy) == before
 
 
-async def test_an_empty_folder_fails_while_the_copy_holds_files(tmp_path: Path):
+async def test_an_empty_folder_is_never_copied(tmp_path: Path):
     c = Copied(tmp_path)
-    await c.mirror()  # the first mirror of an empty folder is accepted
-    assert c.copy.is_dir() and list(c.copy.iterdir()) == []
+    refused = f"{c.folder} holds no file to index — "
+    with pytest.raises(CopyFailed, match=f"{refused}nothing was copied"):
+        await c.mirror()
+    assert not c.copy.exists() and c.staging() == []
     c.write({"a.md": "a"})
     await c.mirror()
     before = _snapshot(c.copy)
     (c.folder / "a.md").unlink()
-    with pytest.raises(CopyFailed, match=f"{c.folder} holds no file"):
+    with pytest.raises(CopyFailed, match=f"{refused}the copy is unchanged"):
         await c.mirror()
     assert _snapshot(c.copy) == before
 

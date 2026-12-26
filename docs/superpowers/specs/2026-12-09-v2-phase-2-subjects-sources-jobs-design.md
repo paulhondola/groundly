@@ -42,7 +42,7 @@ Like Phase 1, it is an end-to-end path, not a feature for students yet: it prove
 - The name is the ID, from the strict character set (decision 42); the title is a label, never accepted in its place. A subject is created by its first `index`; there is no separate create command.
 - `~/.groundly/subjects/<name>/manifest.json` (name, title, created time, format version) is the discovery record. Core lists subjects by reading manifests; there is no registry database. A folder under `subjects/` without a manifest is not a subject: indexing into that name is refused with a message naming the folder (this catches Phase 1 development data).
 - `manifest.json` and `sources.toml` are written atomically (temporary file, then rename).
-- Commands and queries: list, set title, remove. Remove asks for confirmation (`-y` skips it), is refused while the subject has a job running or queued (the message names the job), asks the RAG service to drop the subject's representations (the service owns `index.db`), then deletes the rest of `subjects/<name>/`. Linked folders are never touched. Job history for the subject stays.
+- Commands and queries: list, set title, remove. Remove asks for confirmation (`-y` skips it), is refused while the subject has a job running or queued (the message names the job), asks the RAG service to drop the subject's representations (the service owns `index.db`), then deletes the rest of `subjects/<name>/` (from [`safe-files`](2026-12-25-v2-phase-safe-files-design.md), by moving it to `transfers/` first, so a stop leaves nothing half removed). Linked folders are never touched. Job history for the subject stays.
 
 ### Sources
 - Linking is done by the request, before any job exists: the folder checks, name and nesting refusals answer immediately (HTTP 4xx, CLI error), and `manifest.json` and `sources.toml` are written then. A link whose job is later cancelled stays linked; the next `index` indexes it.
@@ -110,7 +110,7 @@ Like Phase 1, it is an end-to-end path, not a feature for students yet: it prove
 - If Core dies after the RAG service committed a file but before Core recorded it, the next scan sees a revision mismatch and reprocesses that file; replacing a file's chunks is idempotent.
 
 ### Stop, crash and retry
-- `groundly stop` does not wait for the current file. Core marks its running, cancelling and queued jobs interrupted (reason: server stopped), then exits; committed files stay.
+- `groundly stop` does not wait for the current file. Core marks its running, cancelling and queued jobs interrupted (reason: server stopped), then exits; committed files stay. From [`safe-files`](2026-12-25-v2-phase-safe-files-design.md), the command returns once Core and its services have ended, and other work is cut off as in a crash.
 - Startup reconciliation: a job left queued, running or cancelling by a crash (`kill -9`) becomes interrupted (reason: Core exited unexpectedly). Nothing restarts on its own.
 - `retry` is allowed for failed, interrupted and cancelled jobs; it creates a new job linked to the old one and scans again (it does not replay the old file list).
 

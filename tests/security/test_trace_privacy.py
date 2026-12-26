@@ -359,13 +359,18 @@ async def test_export_and_import_spans_carry_no_path_name_or_text(core, tmp_path
         assert failed["state"] == "failed" and "SECRET_entry" in failed["error"], failed
         r = await client.post("/api/import", json={"path": str(tmp_path / "SECRET_gone")})
         assert r.status_code == 404 and "SECRET_gone" in r.text
-        # The folder left empty, as by an unplugged drive: the mirror refuses to copy nothing
-        # over the copy. A retry then finds the folder gone.
+        # A file that cannot be read fails the mirror. Once it is gone the folder is refused,
+        # and a retry then finds the folder gone.
+        (folder / "SECRET_notes.md").chmod(0)
+        unread = await indexed(client, "course", path=str(folder), copy=True)
+        assert unread["state"] == "failed" and "SECRET_folder" in unread["error"], unread
         (folder / "SECRET_notes.md").unlink()
-        empty = await indexed(client, "course", path=str(folder), copy=True)
-        assert empty["state"] == "failed" and "SECRET_folder" in empty["error"], empty
+        r = await client.post(
+            "/api/subjects/course/index", json={"path": str(folder), "copy": True}
+        )
+        assert r.status_code == 422 and "SECRET_folder" in r.text, r.text
         folder.rmdir()
-        r = await client.post(f"/api/jobs/{empty['id']}/retry", json={})
+        r = await client.post(f"/api/jobs/{unread['id']}/retry", json={})
         assert r.status_code == 200, r.text
         gone = await wait_job(client, r.json()["id"])
         assert gone["state"] == "failed" and "SECRET_folder" in gone["error"], gone

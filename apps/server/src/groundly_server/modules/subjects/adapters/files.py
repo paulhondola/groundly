@@ -1,9 +1,11 @@
 """Subject registry on plain files: manifest.json and sources.toml per subject folder."""
 
+import errno
 import json
 import logging
 import os
 import shutil
+import stat
 import tempfile
 import tomllib
 from dataclasses import asdict
@@ -70,6 +72,16 @@ def _clear_unclaimed(folder: Path) -> None:
     """Remove a folder without a manifest, such as a reader makes between two renames."""
     if not (folder / "manifest.json").is_file():
         _delete(folder)
+
+
+def _manifest_temp(entry: os.DirEntry) -> bool:
+    """A file a cut `_atomic_write` of the manifest left."""
+    name = entry.name
+    return (
+        entry.is_file(follow_symlinks=False)
+        and name.startswith("manifest.json")
+        and name.endswith(".tmp")
+    )
 
 
 def _entries(folder: Path) -> list[Path]:
@@ -291,7 +303,18 @@ class FileRegistry:
         if folder.is_symlink():
             folder.unlink()  # drop the link itself, never what it points to
         elif folder.exists():
-            shutil.rmtree(folder)
+            # One rename takes the whole course out of every list and frees its name. A delete
+            # cut off after it leaves only what recover() deletes.
+            removed = self.transfer("removed")
+            try:
+                os.rename(folder, removed / folder.name)
+            except OSError as error:
+                if error.errno != errno.EXDEV:
+                    raise
+                removed.rmdir()
+                shutil.rmtree(folder)  # subjects/ is on another disk: no rename can cross it
+            else:
+                shutil.rmtree(removed)
 
     def _clear_set_aside(self, subject: str) -> None:
         """Delete what a finished replace of this subject set aside. An unfinished one's subject
@@ -395,6 +418,31 @@ class FileRegistry:
                     _delete(entry)
                 except OSError as error:
                     _log("clearing transfers", error)
+        self._clear_unregistered()
+
+    def _clear_unregistered(self) -> None:
+        """Remove each course folder that a cut left before its manifest was in place: an empty
+        one, or one with only the manifest's temp files. A folder with anything else stays, and
+        a link or a junction is never looked through."""
+        try:
+            folders = list(os.scandir(self._root))
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            _log("reading subjects", error)
+            return
+        for folder in folders:
+            try:
+                st = os.lstat(folder.path)
+                if not stat.S_ISDIR(st.st_mode) or getattr(st, "st_reparse_tag", 0):
+                    continue
+                inside = list(os.scandir(folder.path))
+                if all(map(_manifest_temp, inside)):
+                    for entry in inside:
+                        os.unlink(entry.path)
+                    os.rmdir(folder.path)
+            except OSError as error:
+                _log("clearing an unregistered subject", error)
 
     def _recover_subject(self, old: Path) -> None:
         if old.is_symlink():

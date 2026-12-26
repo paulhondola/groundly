@@ -189,8 +189,11 @@ class Client:
         path = f"/api/subjects/{subject}/export/info"
         return self._call(ExportInfo, "GET", path, params=params, timeout=None)
 
-    def export(self, subject: str, to: Path, parts: str | None = None) -> None:
-        """Write the subject's bundle to `to`, which appears only once it is complete."""
+    def export(
+        self, subject: str, to: Path, parts: str | None = None, replace: bool = False
+    ) -> None:
+        """Write the subject's bundle to `to`, which gets it only once it is complete. Without
+        `replace`, whatever is at `to` by then is left alone."""
         if self._http is None:
             raise NotRunning()
         params = None if parts is None else {"parts": parts}
@@ -207,9 +210,22 @@ class Client:
                             out.write(chunk)
                 except httpx.TransportError as exc:
                     raise GroundlyError("the export was cut off — try again") from exc
-            os.replace(temporary, to)
+            if replace:
+                os.replace(temporary, to)
+            elif os.name == "nt":
+                os.rename(temporary, to)  # refuses a name that is taken
+            else:
+                # Creating the file takes a free name on every file system. exFAT and FAT32
+                # have neither hard links nor an exclusive rename.
+                to.open("xb").close()
+                os.replace(temporary, to)
         except httpx.TransportError as exc:
             raise NotRunning() from exc
+        except FileExistsError as exc:
+            raise GroundlyError(
+                f"{to} appeared while the bundle was written, and was left alone — "
+                "export again, or choose another place with --to"
+            ) from exc
         except OSError as exc:
             raise GroundlyError(f"could not write {to}: {exc.strerror}") from exc
         finally:

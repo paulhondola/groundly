@@ -1,4 +1,5 @@
 import asyncio
+import os
 import re
 import shutil
 import threading
@@ -1568,8 +1569,8 @@ class FakeExporter:
             failed=self.counts[1],
         )
 
-    def export(self, subject, to, parts=None):
-        self.calls.append((subject, to, parts))
+    def export(self, subject, to, parts=None, replace=False):
+        self.calls.append((subject, to, parts, replace))
         to.write_bytes(b"new")
 
 
@@ -1588,7 +1589,7 @@ def test_export_prints_what_the_bundle_holds_and_writes_it_here(exporter):
     assert r.exit_code == 0, r.output
     assert "this bundle contains only the files indexed in apd" in r.output
     assert re.search(r"materials\s+2\.5 MB\s+12 files", r.output)
-    assert exporter.calls == [("apd", Path("apd.groundly"), "materials")]
+    assert exporter.calls == [("apd", Path("apd.groundly"), "materials", False)]
 
 
 def test_an_existing_file_is_replaced_only_after_a_yes(exporter, tmp_path):
@@ -1598,16 +1599,21 @@ def test_an_existing_file_is_replaced_only_after_a_yes(exporter, tmp_path):
     assert r.exit_code == 1 and target.read_bytes() == b"old" and exporter.calls == []
     r = CliRunner().invoke(app, ["export", "apd"], input="y\n")
     assert r.exit_code == 0 and target.read_bytes() == b"new"
+    assert exporter.calls[-1][3] is True
     target.write_bytes(b"old")
     r = CliRunner().invoke(app, ["export", "apd", "-y"])
     assert r.exit_code == 0 and "[y/N]" not in r.output and target.read_bytes() == b"new"
+    assert exporter.calls[-1][3] is True
+    target.unlink()
+    r = CliRunner().invoke(app, ["export", "apd", "-y"])
+    assert r.exit_code == 0 and exporter.calls[-1][3] is True
 
 
 def test_to_a_folder_writes_the_bundle_inside_it(exporter, tmp_path):
     folder = tmp_path / "out"
     folder.mkdir()
     r = CliRunner().invoke(app, ["export", "apd", "--to", str(folder)])
-    assert r.exit_code == 0 and exporter.calls == [("apd", folder / "apd.groundly", None)]
+    assert r.exit_code == 0 and exporter.calls == [("apd", folder / "apd.groundly", None, False)]
     r = CliRunner().invoke(app, ["export", "apd", "--to", str(folder)], input="n\n")
     assert r.exit_code == 1 and len(exporter.calls) == 1
 
@@ -1790,6 +1796,41 @@ def test_export_to_a_folder_that_is_not_there_is_refused_before_core_is_asked(
     r = CliRunner().invoke(app, ["export", "apd", "--to", str(tmp_path / "gone" / "x.groundly")])
     assert r.exit_code == 1 and f"no folder at {tmp_path / 'gone'}" in r.output, r.output
     assert asked == [] and exporter.calls == []
+
+
+@pytest.mark.parametrize(
+    ("to", "folder"),
+    [("backups/", "backups"), ("backups/.", "backups"), ("gone/apd.groundly", "gone")],
+)
+def test_to_a_folder_that_is_not_there_is_refused(exporter, monkeypatch, tmp_path, to, folder):
+    asked, export_info = [], exporter.export_info
+    monkeypatch.setattr(exporter, "export_info", lambda *a: asked.append(a) or export_info(*a))
+    r = CliRunner().invoke(app, ["export", "apd", "--to", to])
+    assert r.exit_code == 1 and f"no folder at {folder} — check the path" in r.output, r.output
+    assert asked == [] and exporter.calls == [] and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="a mode locks no folder here")
+def test_a_target_below_a_locked_folder_is_refused(exporter, tmp_path):
+    locked = tmp_path / "locked"
+    (locked / "in").mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        to = str(locked / "in" / "apd.groundly")
+        r = CliRunner().invoke(app, ["export", "apd", "--to", to])
+    finally:
+        locked.chmod(0o755)
+    assert r.exit_code == 1, r.output
+    assert f"no folder at {locked / 'in'} — check the path" in r.output, r.output
+    assert exporter.calls == []
+
+
+def test_a_broken_link_at_the_target_is_asked_about(exporter, tmp_path):
+    target = tmp_path / "apd.groundly"
+    target.symlink_to("gone")
+    r = CliRunner().invoke(app, ["export", "apd"], input="n\n")
+    assert r.exit_code == 1 and "Replace apd.groundly?" in r.output, r.output
+    assert exporter.calls == [] and target.is_symlink()
 
 
 @pytest.mark.parametrize("verb", ["cancel", "retry"])

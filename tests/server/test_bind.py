@@ -29,3 +29,17 @@ def test_a_free_port_binds():
     sock = _bind(port)
     assert sock is not None
     sock.close()
+
+
+def test_a_port_is_held_from_the_moment_it_is_bound():
+    probe = _listener(socket.AF_INET, "127.0.0.1")
+    port = probe.getsockname()[1]
+    probe.close()
+    sock = _bind(port)
+    assert sock is not None
+    try:
+        sock.dup().close()  # what uvicorn gets, and closes when it stops serving
+        socket.create_connection(("127.0.0.1", port), timeout=1).close()
+        assert _bind(port) is None
+    finally:
+        sock.close()

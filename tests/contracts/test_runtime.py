@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -101,3 +102,51 @@ def test_remove_leaves_a_file_another_process_wrote():
 
 def test_not_running_message_is_exact():
     assert runtime.NOT_RUNNING == "Groundly isn't running — run `groundly start`"
+
+
+def _core(port: int, pid: int = os.getpid()) -> runtime.StartInfo:
+    return runtime.StartInfo(pid, port, runtime.VERSION)
+
+
+def test_a_core_has_stopped_once_its_port_is_free(answering):
+    assert not runtime.stopped(_core(answering))
+    # A live pid and a free port: what a dead Core that nobody has collected looks like.
+    assert runtime.stopped(_core(_free_port()))
+
+
+def test_a_core_that_takes_no_connection_has_not_stopped():
+    with socket.socket() as full:
+        full.bind(("127.0.0.1", 0))
+        full.listen(1)
+        port = full.getsockname()[1]
+        waiting = [socket.socket() for _ in range(16)]
+        try:
+            for client in waiting:
+                client.setblocking(False)
+                client.connect_ex(("127.0.0.1", port))
+            with pytest.raises(TimeoutError):
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            assert not runtime.stopped(_core(port))
+        finally:
+            for client in waiting:
+                client.close()
+
+
+def test_a_later_cores_file_is_left_alone(answering):
+    runtime.write_start(answering)
+    before = runtime.start_path().read_bytes()
+    assert runtime.stopped(_core(answering, pid=1))
+    assert runtime.start_path().read_bytes() == before
+
+
+def test_on_windows_a_core_has_stopped_once_it_no_longer_answers(monkeypatch):
+    """The signal ends Core outright there, so its file is left for the one who stops it."""
+    monkeypatch.setattr(runtime, "_WINDOWS", True)
+    server = _status_server(runtime.VERSION)
+    port = server.server_address[1]
+    runtime.write_start(port)
+    assert not runtime.stopped(_core(port))
+    server.shutdown()
+    server.server_close()
+    assert runtime.stopped(_core(port))
+    assert not runtime.start_path().exists()
