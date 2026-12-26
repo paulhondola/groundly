@@ -76,6 +76,8 @@ async def open_page(problems):
 
         async def open_page(**context_options: Any):
             context_options.setdefault("viewport", {"width": 1440, "height": 900})
+            # Only the tests of the saved copy allow it: the others test the pages as they are served.
+            context_options.setdefault("service_workers", "block")
             context = await browser.new_context(**context_options)
             context.on("console", logged)
             context.on("weberror", threw)
