@@ -19,7 +19,7 @@ Medians of 16 green runs, 2026-12-25 and 26, in minutes: `browser` 19.0, `macos`
 | Docs only | 19 min | under 1 min |
 | Factory and agent files | 19 min | about 2 min |
 | Website | 19 min | 5 to 8 min |
-| App code | 19 min | 10 to 12 min |
+| App code | 19 min | 10 to 13 min, about 15 on a slow Mac |
 
 The trial below measured them: see Results.
 
@@ -93,7 +93,7 @@ Tests in `tests/architecture` fail when:
 
 Imports alone miss two more things. A package can be started by name as a process, as Core starts the services and the bridge starts the relay. These links are written in the table by hand. And `tests/conftest.py` loads the server and RAG for every folder. A folder counts as using them only if it imports from that file or `tests/worker.py`, or uses one of its fixtures by name. The automatic one doesn't count.
 
-The tests read the code without running it. They miss a file a test finds with a glob, builds with an f-string or takes from a loop over folders, and a doc in the main folder that a test outside `tests/architecture` doesn't open directly.
+The tests read the code without running it. They miss a file a test finds with a glob, builds with an f-string or takes from a loop over folders, a file directly in `tests/` that is named through a loop or an imported constant, and a doc in the main folder that a test outside `tests/architecture` doesn't open directly.
 
 The script gets tests of its own: docs only, one package, a shared file, an unknown path, a rename, a push to `main`, and a comparison that can't be made.
 
@@ -115,7 +115,7 @@ The script gets tests of its own: docs only, one package, a shared file, an unkn
 ## Trial before merging
 
 1. Run the full set five times on GitHub, on the PR's branch.
-2. Every run passes, and none takes more than 12 minutes. Note each job's time.
+2. Every run passes, and none takes more than 12 minutes. Note each job's time. After the first runs Paul accepted up to about 15 minutes when GitHub gives `macos` a slow machine, instead of a third macOS job.
 3. If a job fails at random, find the cause and fix the test if it wrongly assumes a quiet machine. Never loosen what it checks. If that isn't enough, only that job moves to approach B, and Paul hears about it first. The same goes for a job that is stable but takes more than 12 minutes.
 4. Check the skipping with four small throwaway PRs that target this branch: one doc, one file in `web/`, one in `factory/`, one in `services/bridge`. On the branch itself every commit runs everything, because the PR changes `ci.yml`. Compare the jobs that ran with the table, then close them.
 
