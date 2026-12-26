@@ -227,6 +227,7 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | Phase | Feature | Delivered behavior |
 | --- | --- | --- |
 | [9a](2026-12-21-v2-phase-9a-bundles-design.md) | Share subjects as bundles and keep managed copies | Added export and import of bundles of data files in parts, import as a job, and indexing of managed copies with `--copy`. No page change. |
+| [9d](2026-12-25-v2-activity-design.md) | See what agents did and where time went | Added a span for each MCP tool call, the agent's own name through the relay, the list of calls in Settings and a tree of times for a call or a job. Dropped `activity.db` and the OTLP export. While Groundly isn't running, the page says it once. |
 
 ### Order of the remaining work
 
@@ -244,11 +245,10 @@ Phase numbers name what has merged. Unbuilt work has card names instead: a card 
 | 8a, 8c | [`sandbox-leftovers`](https://github.com/paulhondola/groundly/issues/78) | Stop always ends a run and removes its files, and a run on Linux tries every address of its provider. |
 | 9b | [`bundle-fixes`](https://github.com/paulhondola/groundly/issues/119), [`replace-safety`](https://github.com/paulhondola/groundly/issues/120), [`bundles-on-page`](https://github.com/paulhondola/groundly/issues/121), [`backup-restore`](https://github.com/paulhondola/groundly/issues/122), [`backup-hourly-page`](https://github.com/paulhondola/groundly/issues/123) | Back up every subject with its test history to a folder, on a timer, and restore, on the bundle's reader and writer. Add `groundly config`, the Share dialog and the page controls for bundles and backups. |
 | 9c | [`remote-pairing`](https://github.com/paulhondola/groundly/issues/124) | Serve the page on the Tailscale socket to paired devices, pair and revoke them, limit request bodies there, and check the security of that socket. |
-| 9d | [`activity`](https://github.com/paulhondola/groundly/issues/125) | Log what hosts and jobs are doing, and show it with a minimal trace view. |
 | 10 | [`install-any-platform`](https://github.com/paulhondola/groundly/issues/126), [`release-2-0`](https://github.com/paulhondola/groundly/issues/127) | Close the parity matrix, review the security of the final routes and tools, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. Every item in a `later` issue is fixed or dropped by Paul. |
 | none | [`material-reader`](https://github.com/paulhondola/groundly/issues/130) (parked) | Read course files inside Groundly. |
 
-The cards of Indexes, Search, Extraction and Chunking start on **1 March 2027 at the latest**, and never wait for Agents, Backup and sharing, Remote devices or Activity. From that date `index-switch` takes the next free page slot before any other page card.
+The cards of Indexes, Search, Extraction and Chunking start on **1 March 2027 at the latest**, and never wait for Agents, Backup and sharing or Remote devices. From that date `index-switch` takes the next free page slot before any other page card.
 
 - **Why.** One index with standard Docling and its default settings is enough for the study loop. Finishing the page, the map, tests and agent runs first gives the thesis a complete system to show, and the experiments a system to run in. The date protects the experiments, which are the research result.
 - **Cost.** 5b2 will have to add several indexes to subjects that already hold maps and questions. Evidence records its representation from 6a, so that migration has what it needs.
