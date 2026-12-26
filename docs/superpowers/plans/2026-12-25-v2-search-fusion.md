@@ -97,7 +97,7 @@ Everything here describes the code before the card. No file under `apps/`, `pack
 **Interfaces:**
 - Produces: `GATES`, `fixed_rag(tmp_path)` and `gate_answers.json` in `tests/rag`; a top-level key `decisions` in both benchmarks' result files; `differences(base: dict, now: dict) -> list[str]` in `gate_decisions.py`; two result files in `bench/results/` that Task 9 compares with
 
-- [ ] **Step 1: Build the fixed index in `tests/rag/test_gate_settings.py`.** 80 files of one passage, ordered differently by each channel, without ties. These values were tried: each channel, the depth, the method and a pool of 30 change its answers.
+- [x] **Step 1: Build the fixed index in `tests/rag/test_gate_settings.py`.** 80 files of one passage, ordered differently by each channel, without ties. These values were tried: each channel, the depth, the method and a pool of 30 change its answers.
 
 ```python
 N = 80
@@ -120,9 +120,9 @@ def _encoded(i):
 
   File `i` is `f"{i:02}.md"` of source `lec` with sha256 `"a" * 64`, stored through `IndexStore.replace_file` with `ChunkData(_text(i), None, 1, 5)`, in the index file of subject `s` under `tmp_path`. `fixed_rag(tmp_path)` returns an `httpx.AsyncClient` on `create_app(token="t", home=tmp_path, embedder=..., reranker=OverlapReranker(), extractor_argv=STUB)`, as `tests/rag/test_app.py` does. Its embedder answers from `QUERIES`.
 
-- [ ] **Step 2: Record both gates' answers.** `GATES = {"topic": {"k": 12, "rerank": True}, "question": {"k": 20, "rerank": False}}`. For each, send `{"subject": "s", "queries": list(QUERIES), **GATES[gate]}` to `POST /search/batch`, and write `{gate: [[[handle, score], ...] per query]}` to `tests/rag/gate_answers.json` with a one-off command, not a function that stays. Never write this file again: it is the answer of the code before the card.
+- [x] **Step 2: Record both gates' answers.** `GATES = {"topic": {"k": 12, "rerank": True}, "question": {"k": 20, "rerank": False}}`. For each, send `{"subject": "s", "queries": list(QUERIES), **GATES[gate]}` to `POST /search/batch`, and write `{gate: [[[handle, score], ...] per query]}` to `tests/rag/gate_answers.json` with a one-off command, not a function that stays. Never write this file again: it is the answer of the code before the card.
 
-- [ ] **Step 3: Write two tests on it.** They pass at once, because they pin today's behavior.
+- [x] **Step 3: Write two tests on it.** They pass at once, because they pin today's behavior.
 
 ```python
 @pytest.mark.parametrize("gate", GATES)
@@ -137,18 +137,18 @@ async def test_a_gate_search_leaves_out_the_files_it_names(tmp_path, gate):
 
   `best` is the set of all files in the first query's recorded answer. Send it as `[{"source": "lec", "relative_path": path}]`.
 
-- [ ] **Step 4: Pin the CLI's output.** In `tests/cli/test_cli.py`, `test_search_without_explain_prints_what_it_always_did`: a fake client as in `test_search_explain_formats_absent_channels_and_optional_rerank` returns one hit with a heading, one without a heading that isn't available, `waiting=1` and `failed=0`. Assert the whole `r.output` as one string. `test_an_explained_search_prints_what_it_did` does the same with `--explain`, for the client that `test_search_explain_formats_absent_channels_and_optional_rerank` uses.
+- [x] **Step 4: Pin the CLI's output.** In `tests/cli/test_cli.py`, `test_search_without_explain_prints_what_it_always_did`: a fake client as in `test_search_explain_formats_absent_channels_and_optional_rerank` returns one hit with a heading, one without a heading that isn't available, `waiting=1` and `failed=0`. Assert the whole `r.output` as one string. `test_an_explained_search_prints_what_it_did` does the same with `--explain`, for the client that `test_search_explain_formats_absent_channels_and_optional_rerank` uses.
 
-- [ ] **Step 5: Save every decision in both benchmarks.** Each result gets a key `decisions` that holds no time and no score.
+- [x] **Step 5: Save every decision in both benchmarks.** Each result gets a key `decisions` that holds no time and no score.
   - `topic_gate.py`: for each course `"cold"` and `"warm"`, and for both foreign maps, `{"accepted": bool, "rejections": sorted([path, reason] ...)}`. Also `"searches"`: for the 50 queries of `DEFAULT_QUERIES` on `apd`, the handles in order for `client.search(..., k=8)`, once with `rerank=True` and once with `rerank=False`. Ask them after `_separate`, so that no timed step changes.
   - `question_gate.py`: for every call of `submit_questions`, in order and the repeated and timed ones included, `{"accepted": [index ...], "rejected": [[index, reason] ...]}`. After the pruned map is accepted, its passages from `Client.tree(subject)`: a list with one entry per topic, in the map's order and each topic before its subtopics, each holding `[relative_path, page, sha256(text)[:16]]` of its sources in order. No title is a key.
   - The printed output keeps its lines and gains none.
 
-- [ ] **Step 6: Compare two runs.** `bench/acceptance/gate_decisions.py` runs as `uv run --locked python -m bench.acceptance.gate_decisions BASE NOW` on two result files of one benchmark. `differences` returns one line for each part of `decisions` that differs, named by keys and indexes only, never by a title or a file name. `main` also refuses a file whose `failures` isn't empty or that has no `decisions`, prints how many decisions were equal, and exits 1 on any difference. In `tests/bench/test_gate_decisions.py`, write first and watch fail: equal files give `[]`; one changed rejection reason, one missing course, one swapped passage and one swapped search handle each give exactly one line, and that line holds none of the titles or names in the data.
+- [x] **Step 6: Compare two runs.** `bench/acceptance/gate_decisions.py` runs as `uv run --locked python -m bench.acceptance.gate_decisions BASE NOW` on two result files of one benchmark. `differences` returns one line for each part of `decisions` that differs, named by keys and indexes only, never by a title or a file name. `main` also refuses a file whose `failures` isn't empty or that has no `decisions`, prints how many decisions were equal, and exits 1 on any difference. In `tests/bench/test_gate_decisions.py`, write first and watch fail: equal files give `[]`; one changed rejection reason, one missing course, one swapped passage and one swapped search handle each give exactly one line, and that line holds none of the titles or names in the data.
 
-- [ ] **Step 7: Run the tests.** `uv run --locked pytest tests/rag/test_gate_settings.py tests/bench/test_gate_decisions.py tests/cli/test_cli.py -q`. Expected: all pass. Commit.
+- [x] **Step 7: Run the tests.** `uv run --locked pytest tests/rag/test_gate_settings.py tests/bench/test_gate_decisions.py tests/cli/test_cli.py -q`. Expected: all pass. Commit.
 
-- [ ] **Step 8: Run both benchmarks on this commit.** `apps/`, `packages/` and `services/` must equal the plan's commit.
+- [x] **Step 8: Run both benchmarks on this commit.** `apps/`, `packages/` and `services/` must equal the plan's commit.
   1. If `bench/reference` isn't there, copy the material, never link it: `cp -Rc "$(git rev-parse --path-format=absolute --git-common-dir)/../bench/reference" bench/reference`. `git status` must not show it.
   2. Nothing else may use the GPU: `pgrep -fl "bench\.|_probe\.py|groundly index"` must be empty. If it isn't, wait, and return `blocked` after an hour. Don't stop a process you didn't start.
   3. `uv run --locked python -m bench.topic_gate`, then `uv run --locked python -m bench.question_gate`. Both exit 0. If only a time bound fails, run that one once more.
