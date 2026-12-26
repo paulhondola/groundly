@@ -232,7 +232,7 @@ git commit -m "feat(ci): work out the jobs a change can affect"
 - Consumes: `PACKAGES`, `JOBS`, `EVERYTHING`, `NOTHING`, `PY`, `covers`, `jobs_for`
 - Produces: `used(files: list[str]) -> tuple[set[str], set[str]]`, the packages and the repository files those test files need. Task 5 uses it.
 
-- [ ] **Step 1: Write `used`**
+- [x] **Step 1: Write `used`**
 
 It walks from the given files, reading each with `ast`:
 
@@ -241,7 +241,7 @@ It walks from the given files, reading each with `ast`:
 - **Files it opens:** paths built from `Path(__file__)` with `.parents[N]`, `.parent` or `with_name`, including through a constant such as `TESTS / "rag" / "stub_worker.py"`. Python files found this way are walked too. A path that is only the repository or `tests/` itself is ignored.
 - **`tests/conftest.py`** counts only if a file imports it, or a test or fixture takes a parameter named after one of its fixtures that isn't `autouse`, and no fixture of that name is defined closer.
 
-- [ ] **Step 2: Test `used` on small inputs**
+- [x] **Step 2: Test `used` on small inputs**
 
 With files written to a temporary root (give `used` a `root: Path = ROOT` parameter):
 
@@ -249,7 +249,7 @@ With files written to a temporary root (give `used` a `root: Path = ROOT` parame
 - `test_a_file_opened_by_path_counts`: `Path(__file__).parents[1] / "rag" / "stub.py"` gives `tests/rag/stub.py`.
 - `test_the_shared_conftest_counts_only_when_used`: a test without parameters doesn't bring it, a test with the parameter `core` does.
 
-- [ ] **Step 3: Compare the table with the repository**
+- [x] **Step 3: Compare the table with the repository**
 
 A job's test files are:
 
@@ -266,14 +266,14 @@ A job's test files are:
 - `test_every_test_folder_has_a_job`: for each folder under `tests/` with a `test_*.py`, except `architecture`, `jobs_for([f"{folder}/test_new.py"])` is neither every job nor only `quick`.
 - `test_a_doc_that_a_test_reads_runs_something`: for every string in a test file that contains `/`, ends in `.md` and is a tracked file, `jobs_for([path])` isn't empty.
 
-- [ ] **Step 4: Prove that the comparison can fail**
+- [x] **Step 4: Prove that the comparison can fail**
 
 Run: `uv run --locked pytest tests/architecture/test_ci_table.py -q`
 Expected: all pass
 
 Then remove `mcp` from the packages of `py (bridge)` and `tests/fake_agent.py` from the paths of `py (mcp)`, run it again, and expect one failure for each that names what is missing. Undo both.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tests/architecture/test_ci_table.py
