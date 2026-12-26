@@ -136,8 +136,8 @@ test("only a command a person typed with this plan lets the script merge", (t) =
   const command = (name: string, args: string) =>
     `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${args}</command-args>`;
   const human = { kind: "human" };
-  const session = (id: string, content: unknown, origin: object | undefined = human, type = "user") =>
-    writeFileSync(join(projects, "one", `${id}.jsonl`), JSON.stringify({ type, cwd: thread, origin, message: { content } }) + "\n{\"cwd\":");
+  const session = (id: string, content: unknown, origin: object | undefined = human, type = "user", flags = {}) =>
+    writeFileSync(join(projects, "one", `${id}.jsonl`), JSON.stringify({ type, cwd: thread, origin, ...flags, message: { content } }) + "\n{\"cwd\":");
   session("typed", command("deliver", PLAN));
   session("wave", command("wave", `other.md ${PLAN}`));
   session("other-plan", command("deliver", "docs/superpowers/plans/other.md"));
@@ -147,8 +147,9 @@ test("only a command a person typed with this plan lets the script merge", (t) =
   session("agent", command("deliver", PLAN), { kind: "peer" });
   session("tool", [{ type: "tool_result", content: command("deliver", PLAN) }]);
   session("assistant", command("deliver", PLAN), human, "assistant");
+  session("automatic", command("deliver", PLAN), human, "user", { textNotTyped: true });
   for (const id of ["typed", "wave"]) assert.equal(typedDelivery(PLAN, id, projects), true, id);
-  for (const id of ["other-plan", "phase", "quoted", "words", "agent", "tool", "assistant", "unknown", ""]) {
+  for (const id of ["other-plan", "phase", "quoted", "words", "agent", "tool", "assistant", "automatic", "unknown", ""]) {
     assert.equal(typedDelivery(PLAN, id, projects), false, id);
   }
 

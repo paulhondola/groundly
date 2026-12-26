@@ -6,7 +6,8 @@ import { requireCondition } from "./git.ts";
 import { commonGitDir, workspaceRoots } from "./workspace.ts";
 
 const projectsHome = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
-type Entry = { type?: string; cwd?: unknown; origin?: { kind?: string }; message?: { content?: unknown } };
+type Entry = { type?: string; cwd?: unknown; origin?: { kind?: string }; message?: { content?: unknown };
+  textNotTyped?: boolean; hostSaysNotTyped?: boolean; mayNotBeTyped?: boolean };
 
 // What Claude Code recorded for a session, or nothing when it left no transcript.
 function transcriptEntries(session: string, projects: string): Entry[] {
@@ -31,7 +32,8 @@ function sessionFolders(session: string, projects: string): string[] {
 // Whether a person typed /deliver or /wave with this plan in the session. Only the start of a message
 // a person sent counts, so quoted text doesn't. Without proof the answer is no, and Paul merges.
 export function typedDelivery(plan: string, session = process.env.CLAUDE_CODE_SESSION_ID ?? "", projects = projectsHome()): boolean {
-  return transcriptEntries(session, projects).some(({ type, origin, message }) => {
+  return transcriptEntries(session, projects).some(({ type, origin, message, textNotTyped, hostSaysNotTyped, mayNotBeTyped }) => {
+    if (textNotTyped || hostSaysNotTyped || mayNotBeTyped) return false; // An automatic message can carry a person's origin.
     if (type !== "user" || origin?.kind !== "human" || typeof message?.content !== "string") return false;
     const typed = /^<command-message>(deliver|wave)<\/command-message>\s*<command-name>\/\1<\/command-name>\s*<command-args>([^<]*)<\/command-args>/.exec(message.content);
     return Boolean(typed?.[2]?.split(/\s+/).includes(plan));
