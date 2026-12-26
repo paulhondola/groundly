@@ -492,3 +492,4 @@ git commit -m "docs(ci): record the trial"
 ```
 
 Run the project review (`/review`) on the PR. Give Paul the times and the review's result. The merge is Paul's decision: it makes every open PR update and run CI again.
+<!-- trial -->
