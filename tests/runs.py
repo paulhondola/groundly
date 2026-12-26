@@ -166,7 +166,12 @@ async def run_core(
     url = f"http://127.0.0.1:{port}"
     # ASGITransport runs no lifespan. Core stops first, then the bridge, then the sandbox.
     async with box.router.lifespan_context(box), bridge_app.router.lifespan_context(bridge_app):
-        server = Server(Config(app, log_level="warning", timeout_graceful_shutdown=1))
+        # The client drops an idle connection after 5 s. A server that gives up at the same moment
+        # can close it under a request.
+        config = Config(
+            app, log_level="warning", timeout_graceful_shutdown=1, timeout_keep_alive=60
+        )
+        server = Server(config)
         task = asyncio.create_task(server.serve(sockets=[sock]))
         try:
             while not server.started:

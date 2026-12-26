@@ -60,7 +60,8 @@ async def _serving(home: Path, worker):
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
     app = build_app(Settings(home=home, port=port), worker, *no_agents())
-    server = Server(Config(app, log_level="warning"))
+    # Longer than the client keeps an idle connection, as in tests/runs.py.
+    server = Server(Config(app, log_level="warning", timeout_keep_alive=60))
     task = asyncio.create_task(server.serve(sockets=[sock]))
     while not server.started:
         assert not task.done(), "Core did not start"

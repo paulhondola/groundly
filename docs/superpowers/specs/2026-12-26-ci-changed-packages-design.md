@@ -121,7 +121,7 @@ The script gets tests of its own: docs only, one package, a shared file, an unkn
 
 Measured on 2026-12-26 on PR 158, after two tests that assumed a quiet machine were fixed.
 
-**Five full runs, all green.** They took 11.8, 10.0, 11.9, 10.5 and 11.9 minutes. The last three pushes to `main` before this took 19 to 23 minutes. A full run uses about 80 job-minutes.
+**Five full runs, all green.** They took 11.8, 10.0, 11.9, 10.5 and 11.9 minutes. A sixth run then failed in one `workspace` test: its server and its client both gave up an idle connection after 5 s, so the server could close it under a request. The server now waits longer. The last three pushes to `main` before this took 19 to 23 minutes. A full run uses about 80 job-minutes.
 
 | Slow job | Median | Longest |
 | --- | --- | --- |
