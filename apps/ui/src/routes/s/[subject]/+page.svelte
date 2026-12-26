@@ -4,7 +4,7 @@
   import { untrack } from "svelte";
   import { page } from "$app/state";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { UNREACHABLE } from "#lib/api/client.js";
+  import { unreached } from "#lib/api/client.js";
   import { candidates, failedFiles } from "#lib/course/failed.js";
   import MapTab from "#lib/course/MapTab.svelte";
   import MaterialTab from "#lib/course/MaterialTab.svelte";
@@ -14,6 +14,7 @@
   import { endedBadly, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
   import { progressQuery, attemptsQuery, treeQuery } from "#lib/practice/queries.js";
   import { stripOf } from "#lib/runs/visit.svelte.js";
+  import { down, type Failed, lost, said, statusSeen } from "#lib/status/queries.js";
   import { write } from "#lib/storage.js";
   import { outlineQuery, subjectsQuery } from "#lib/subjects/queries.js";
   import type { PageProps } from "./$types.js";
@@ -32,6 +33,7 @@
   const progress = createQuery(() => progressQuery(params.subject));
   const attempts = createQuery(() => attemptsQuery(params.subject));
   const subjects = createQuery(() => subjectsQuery());
+  const status = createQuery(() => statusSeen());
 
   const course = $derived(subjects.data?.subjects.find((s) => s.name === params.subject));
   const broken = $derived(subjects.data?.broken.find((s) => s.name === params.subject));
@@ -117,14 +119,14 @@
   // Mastery by topic id, for the map and the panel. What was read stays while Core is gone.
   const mastery = $derived(
     new Map(
-      (progress.isError && progress.error.message !== UNREACHABLE ? [] : (progress.data?.topics ?? []))
+      (progress.isError && !unreached(progress.error) ? [] : (progress.data?.topics ?? []))
         .flatMap((t) => [t, ...t.subtopics])
         .map((t) => [t.id, t]),
     ),
   );
 
   const attemptsNotFound = $derived(
-    attempts.data && "notFound" in attempts.data ? new Error(attempts.data.notFound) : null,
+    attempts.data && "notFound" in attempts.data ? attempts.data.notFound : null,
   );
   const pastAttempts = $derived(
     attempts.data && !("notFound" in attempts.data) ? attempts.data.attempts : undefined,
@@ -149,19 +151,20 @@
 
   // The open tab's failures. Reads that fail with the same text show it once.
   const alerts = $derived.by(() => {
-    const reads: Record<typeof tab, [Error | null, string?][]> = {
-      map: [[tree.error], [progress.error], [subjects.error]],
-      practice: [[attempts.error ?? attemptsNotFound], [progress.error]],
+    const of = (read: Failed) => said(read, status.data);
+    const reads: Record<typeof tab, [string | null, string?][]> = {
+      map: [[of(tree)], [of(progress)], [of(subjects)]],
+      practice: [[of(attempts) ?? attemptsNotFound], [of(progress)]],
       material: [
-        [jobs.error],
-        [subjects.error],
-        ...details.map((d): [Error | null] => [d.error]),
-        [outline.error, "Files: "],
+        [of(jobs)],
+        [of(subjects)],
+        ...details.map((d): [string | null] => [of(d)]),
+        [of(outline), "Files: "],
       ],
     };
     const shown = new Map<string, string>();
-    for (const [error, prefix = ""] of reads[tab]) {
-      if (error && !shown.has(error.message)) shown.set(error.message, prefix + error.message);
+    for (const [message, prefix = ""] of reads[tab]) {
+      if (message && !shown.has(message)) shown.set(message, prefix + message);
     }
     return [...shown.values()];
   });
@@ -238,17 +241,17 @@
           ready={jobs.data !== undefined && subjects.data !== undefined}
           {failed}
           outline={outline.data}
-          outlinePending={outline.isPending}
+          outlinePending={outline.isPending && !down(status.data)}
         />
       {:else}
         <MapTab
           subject={params.subject}
           {opened}
           {topics}
-          pending={tree.isPending}
-          mapFailed={tree.isError}
+          pending={tree.isPending && !down(status.data)}
+          mapFailed={lost(tree, status.data)}
           indexed={course?.indexed}
-          listFailed={subjects.isError}
+          listFailed={lost(subjects, status.data)}
           unindexed={course?.waiting ?? 0}
           {strips}
           {mastery}

@@ -2,6 +2,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { callTimesQuery, jobTimesQuery, LATE, type TimeStep } from "#lib/activity/queries.js";
   import { duration } from "#lib/activity/words.js";
+  import { type Failed, said, statusSeen } from "#lib/status/queries.js";
 
   /** `ended` is when the call or job ended, in milliseconds since 1970. */
   let { of, ended }: { of: { call: string } | { job: number }; ended: number | null } = $props();
@@ -23,13 +24,18 @@
     return !data || (!data.gone && ended !== null && dataUpdatedAt < ended + LATE);
   });
 
-  // A query that never read anything drops its error while it reads again; the message stays.
-  let failure = $state<string | null>(null);
+  // A query that never read anything drops its error while it reads again; the failure stays.
+  let failure = $state.raw<Failed | null>(null);
   $effect(() => {
-    const { isError, isSuccess, error } = times;
-    if (isError) failure = error?.message ?? null;
+    const { isError, isSuccess, error, errorUpdatedAt } = times;
+    if (isError) failure = { error, errorUpdatedAt };
     else if (isSuccess) failure = null;
   });
+  const status = createQuery(() => statusSeen());
+  // Opening was a press: until a tree or "no times" was read, the message stays also without Core.
+  const message = $derived(
+    failure && (root || !waiting ? said(failure, status.data) : failure.error?.message),
+  );
 </script>
 
 <!-- One row, and under it its steps. The service is named where it changes. Every level ends at
@@ -68,11 +74,11 @@
   </li>
 {/snippet}
 
-{#if failure}<p class="text-destructive [overflow-wrap:anywhere]" role="alert">{failure}</p>{/if}
+{#if message}<p class="text-destructive [overflow-wrap:anywhere]" role="alert">{message}</p>{/if}
 {#if root}
   <ul aria-label="Where the time went">
     {@render row(root, null, root.ms)}
   </ul>
-{:else if !failure}
+{:else if !message}
   <p class="text-muted-foreground">{waiting ? "Loading…" : "No times are kept for this one."}</p>
 {/if}

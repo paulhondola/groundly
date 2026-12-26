@@ -5,11 +5,11 @@
   import TimeTree from "#lib/activity/TimeTree.svelte";
   import { ago, type AgentCall, callWords, duration, when } from "#lib/activity/words.js";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { down, statusQuery } from "#lib/status/queries.js";
+  import { down, type Failed, said, statusSeen } from "#lib/status/queries.js";
 
   const NEWEST = 10;
 
-  const status = createQuery(() => statusQuery(false));
+  const status = createQuery(() => statusSeen());
   const activity = createQuery(() => activityQuery(down(status.data)));
   let all = $state(false);
   const calls = $derived(activity.data?.calls ?? []);
@@ -21,19 +21,20 @@
     return kept && !shown.some((call) => call.id === kept.id) ? [...shown, kept] : shown;
   });
 
-  // A query that never read anything drops its error while it reads again; the message stays.
-  let failure = $state<string | null>(null);
+  // A query that never read anything drops its error while it reads again; the failure stays.
+  let failure = $state.raw<Failed | null>(null);
   $effect(() => {
-    const { isError, isSuccess, error } = activity;
-    if (isError) failure = error?.message ?? null;
+    const { isError, isSuccess, error, errorUpdatedAt } = activity;
+    if (isError) failure = { error, errorUpdatedAt };
     else if (isSuccess) failure = null;
   });
+  const message = $derived(failure && said(failure, status.data));
 
   const named = (agent: string | null) => agent ?? "An agent without a name";
 </script>
 
 <section class="flex flex-col gap-3 text-sm" aria-label="Agents">
-  {#if failure}<p class="text-destructive [overflow-wrap:anywhere]" role="alert">{failure}</p>{/if}
+  {#if message}<p class="text-destructive [overflow-wrap:anywhere]" role="alert">{message}</p>{/if}
   {#if activity.data}
     {#if activity.data.agents.length === 0 && listed.length === 0}
       <p class="text-muted-foreground">

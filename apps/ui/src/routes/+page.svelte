@@ -5,11 +5,14 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import AddCourse from "#lib/courses/AddCourse.svelte";
   import Sidebar from "#lib/courses/Sidebar.svelte";
+  import { down, said, statusSeen } from "#lib/status/queries.js";
   import { read } from "#lib/storage.js";
   import { subjectsQuery } from "#lib/subjects/queries.js";
 
   const wide = new MediaQuery("min-width: 768px");
   const subjects = createQuery(() => subjectsQuery());
+  const status = createQuery(() => statusSeen());
+  const unlisted = $derived(said(subjects, status.data));
 
   // Beside the sidebar, `/` is only the way to a course: the one opened last if it can be opened,
   // or else the first that can. A list read before this visit may hold a removed one.
@@ -29,12 +32,12 @@
 {:else}
   <main class="mx-auto flex max-w-3xl flex-col gap-4 p-8">
     {#if !subjects.data}
-      {#if subjects.isError}
-        <p class="text-destructive [overflow-wrap:anywhere]" role="alert">{subjects.error.message}</p>
+      {#if unlisted}
+        <p class="text-destructive [overflow-wrap:anywhere]" role="alert">{unlisted}</p>
         <Button variant="outline" size="sm" class="self-start" onclick={() => subjects.refetch()}>
           Try again
         </Button>
-      {:else}
+      {:else if !subjects.isError && !down(status.data)}
         <p class="text-muted-foreground">Loading…</p>
       {/if}
     {:else if subjects.data.subjects.length === 0 && subjects.data.broken.length === 0}

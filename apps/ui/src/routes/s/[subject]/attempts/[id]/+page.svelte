@@ -5,6 +5,7 @@
   import { masteryLabel } from "#lib/practice/mastery.js";
   import { attemptQuery, progressQuery } from "#lib/practice/queries.js";
   import RunButton from "#lib/runs/RunButton.svelte";
+  import { down, said, statusSeen } from "#lib/status/queries.js";
   import type { PageProps } from "./$types.js";
 
   let { params }: PageProps = $props();
@@ -27,7 +28,8 @@
   }
 
   const data = $derived(result.data && !("notFound" in result.data) ? result.data : undefined);
-  const error = $derived(result.error?.message ??
+  const status = createQuery(() => statusSeen());
+  const error = $derived(said(result, status.data) ??
     (result.data && "notFound" in result.data ? result.data.notFound : undefined));
   const topics = $derived(data?.topics ?? []);
   const removed = $derived(
@@ -122,7 +124,7 @@
           <AnswerCard {subject} {answer} number={i + 1} />
         {/each}
       </section>
-    {:else if !error}
+    {:else if !error && !result.isError && !down(status.data)}
       <p class="text-muted-foreground">Loading the result…</p>
     {/if}
   {/if}

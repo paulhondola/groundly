@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { UNREACHABLE } from "#lib/api/client.js";
+  import { unreached } from "#lib/api/client.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { standingsQuery } from "#lib/courses/standings.js";
   import { questionCount } from "#lib/map/questions.js";
@@ -16,7 +16,7 @@
   const left = $derived(standings.isFetched ? unfinished(subject, bank) : null);
   // What was read stays while Core is gone; any other failure takes the card away.
   const next = $derived(
-    standings.isFetched && (!progress.isError || progress.error.message === UNREACHABLE)
+    standings.isFetched && (!progress.isError || unreached(progress.error))
       ? progress.data?.study_next
       : null,
   );

@@ -16,7 +16,7 @@ from groundly_server.modules.jobs.ports import JobStore
 from groundly_telemetry import setup_tracing, shutdown_tracing
 from playwright.async_api import Page, expect
 
-from tests.browser.course import LEDGER, MARKUP, UNREACHABLE, index
+from tests.browser.course import LEDGER, MARKUP, index
 from tests.browser.test_settings import add_job
 from tests.conftest import wait_job
 from tests.runs import run_core
@@ -180,9 +180,12 @@ async def test_core_gone_before_the_stream_first_opened_is_said(site, page, gate
 
     async with asyncio.timeout(20):
         await site.stop()
-    await first.abort()
-    await page.unroute(STREAM)  # the browser's own retries find nothing listening
-    await expect(panel(page).get_by_role("alert")).to_have_text(UNREACHABLE)
+    async with page.expect_event("requestfailed", lambda r: r.url.endswith("/api/jobs")):
+        await first.abort()
+        await page.unroute(STREAM)  # the browser's own retries find nothing listening
+    stopped = page.get_by_role("alert").filter(has_text="Groundly isn't running.")
+    await expect(stopped).to_be_visible()
+    await expect(panel(page).get_by_role("alert")).to_have_count(0)
 
     reads = job_reads(page)
     await page.wait_for_timeout(7000)  # longer than two of the stream's retries

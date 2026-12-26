@@ -7,6 +7,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { runWords } from "#lib/events/stream.js";
   import { countWords, FINISHED, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
+  import { said, statusSeen } from "#lib/status/queries.js";
 
   const CANCELLABLE = new Set(["queued", "running"]);
   const RETRYABLE = new Set(["failed", "interrupted", "cancelled"]);
@@ -29,6 +30,13 @@
   // No polling: the event stream says when to read again.
   const jobs = createQuery(() => jobsQuery());
   const job = createQuery(() => ({ ...jobQuery(expanded ?? 0), enabled: expanded !== null }));
+  const status = createQuery(() => statusSeen());
+  const listSaid = $derived(said(jobs, status.data));
+  // Opening was a press: a job never read says why also without Core.
+  const jobSaid = $derived.by(() => {
+    const shown = said(job, status.data);
+    return job.data ? shown : job.error?.message;
+  });
 
   /** When it started and how long it took. Core notes an interrupted job's end only at its next
    * start, so that one has no time to tell. */
@@ -54,7 +62,7 @@
 
 <section class="flex flex-col gap-2" aria-label="Jobs">
   <!-- A failed read stands above what was read last, which stays. -->
-  {#if jobs.isError}<p class="text-destructive" role="alert">{jobs.error.message}</p>{/if}
+  {#if listSaid}<p class="text-destructive" role="alert">{listSaid}</p>{/if}
   {#if jobs.data}
     <ul class="flex flex-col gap-2">
       {#each jobs.data.jobs as j (j.id)}
@@ -123,8 +131,8 @@
                 {/if}
               </div>
             {/if}
-            {#if job.isError}
-              <p class="text-xs text-destructive" role="alert">{job.error.message}</p>
+            {#if jobSaid}
+              <p class="text-xs text-destructive" role="alert">{jobSaid}</p>
             {/if}
             {#if job.data?.run}
               {@const step = FINISHED.has(job.data.state) ? undefined : job.data.run.steps.at(-1)}
