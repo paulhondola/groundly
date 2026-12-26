@@ -60,7 +60,9 @@
   }
 </script>
 
-<section class="flex flex-col gap-2" aria-label="Jobs">
+<!-- Names, paths and causes can be long without a space: they wrap anywhere, and a phone's page
+     doesn't scroll sideways. -->
+<section class="flex flex-col gap-2 [overflow-wrap:anywhere]" aria-label="Jobs">
   <!-- A failed read stands above what was read last, which stays. -->
   {#if listSaid}<p class="text-destructive" role="alert">{listSaid}</p>{/if}
   {#if jobs.data}

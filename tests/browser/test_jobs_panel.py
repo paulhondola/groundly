@@ -378,7 +378,7 @@ def listed_job(job_id: int, state: str, **fields) -> dict:
     } | fields
 
 
-async def serve_jobs(page: Page, jobs: list[dict]) -> None:
+async def serve_jobs(page: Page, jobs: list[dict], items: list[dict] | None = None) -> None:
     """Answers the list and each job's detail from `jobs`, which the test may change."""
 
     async def read(route):
@@ -387,7 +387,7 @@ async def serve_jobs(page: Page, jobs: list[dict]) -> None:
             await route.fulfill(json={"jobs": jobs})
         else:
             found = next(j for j in jobs if j["id"] == int(last))
-            await route.fulfill(json=found | {"items": []})
+            await route.fulfill(json=found | {"items": items or []})
 
     await page.route(re.compile(r"/api/jobs(/\d+)?$"), read)
 
@@ -590,3 +590,44 @@ async def test_a_refusal_stays_at_its_job(site, page):
     await announce(site, 3)
     await expect(three.get_by_role("alert")).to_have_count(0)
     await expect(panel(page).get_by_role("alert")).to_have_count(2)
+
+
+async def test_long_names_in_a_job_dont_widen_a_phone(site, page):
+    course = "Operating_Systems_and_Concurrent_Programming_2026"
+    file = "Lecture_03_Process_Synchronization_and_Deadlocks_2026.pdf"
+    nested = "Documents/University/SecondYear/OperatingSystems/Lectures/Week03/notes.pdf"
+    error = f"entry 'materials/{file}' is missing"
+    items = [
+        {"source": "corpus", "relative_path": path, "status": "indexed", "chunks": 3, "error": None}
+        for path in (file, nested)
+    ]
+    job = listed_job(7, "failed", subject=course, error=error)
+    await serve_jobs(page, [job], items)
+    await page.route(TIMES, lambda route: route.fulfill(json=kept("job")))
+    await page.set_viewport_size({"width": 375, "height": 800})
+    await page.goto(f"{site.url}/settings")
+    found = row(page, "#7")
+    await found.locator("button[aria-expanded]").click()
+    await found.get_by_role("button", name="Where time went").click()
+    await expect(tree_of(found)).to_be_visible()
+    await expect(row(page, nested).first).to_be_visible()
+    fits = "document.documentElement.scrollWidth <= window.innerWidth"
+    assert await page.evaluate(fits)
+
+    # A refusal and a failed read of the list, both quoting the course.
+    said = f"{course} is busy"
+
+    async def refuse(route):
+        await route.fulfill(status=409, json={"detail": said})
+
+    async def retry(route):
+        await page.route("**/api/jobs", refuse)
+        await refuse(route)
+
+    await page.route("**/api/jobs/7/retry", retry)
+    button = found.get_by_role("button", name="Retry")
+    box = await button.bounding_box()
+    assert box and box["x"] + box["width"] <= 375
+    await button.click()
+    await expect(panel(page).get_by_role("alert").filter(has_text=said)).to_have_count(2)
+    assert await page.evaluate(fits)
