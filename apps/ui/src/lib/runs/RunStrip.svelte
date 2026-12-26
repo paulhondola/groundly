@@ -13,6 +13,7 @@
     jobsQuery,
     storedNothing,
   } from "#lib/jobs/queries.js";
+  import { said, statusSeen } from "#lib/status/queries.js";
 
   interface Props {
     subject: string;
@@ -26,6 +27,8 @@
   const client = useQueryClient();
   const jobs = createQuery(() => jobsQuery());
   const detail = createQuery(() => jobQuery(run.id));
+  const status = createQuery(() => statusSeen());
+  const jobsSaid = $derived(said(jobs, status.data));
   const live = $derived(!FINISHED.has(run.state));
   const step = $derived(detail.data?.run?.steps.at(-1));
   const summary = $derived(detail.data?.run?.summary);
@@ -75,7 +78,7 @@
         <p class="text-muted-foreground">{runWords(step.tool, step.state)}</p>
       {/if}
       {#if counts}<p>{counts}</p>{/if}
-      {#if jobs.isError}<p class="text-destructive">{jobs.error.message}</p>{/if}
+      {#if jobsSaid}<p class="text-destructive">{jobsSaid}</p>{/if}
     {:else}
       <p class={["font-medium", (run.state === "failed" || empty) && "text-destructive"]}>
         {empty

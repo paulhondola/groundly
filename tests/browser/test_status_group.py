@@ -4,6 +4,7 @@ Chromium against the committed build."""
 import asyncio
 import os
 import re
+from urllib.parse import urlsplit
 
 import pytest
 from groundly_contracts.sandbox import SandboxSupport
@@ -83,6 +84,31 @@ def reads(page: Page, path: str = "/api/status") -> list[str]:
     urls: list[str] = []
     page.on("request", lambda r: urls.append(r.url) if r.url.split("?")[0].endswith(path) else None)
     return urls
+
+
+def refused(page: Page) -> list[str]:
+    """The path of every request that fails from now on."""
+    paths: list[str] = []
+    page.on("requestfailed", lambda r: paths.append(urlsplit(r.url).path))
+    return paths
+
+
+async def asked_in_vain(page: Page, lost: list[str], paths: list[str]) -> None:
+    async with asyncio.timeout(15):
+        while not set(paths) <= set(lost):
+            await page.wait_for_timeout(100)
+    await page.wait_for_timeout(500)  # for the page to draw what those reads told it
+
+
+async def lose(site, page: Page, *paths: str) -> None:
+    """Stop Core, and wait until the page knows it and each of `paths` was asked in vain."""
+    lost = refused(page)
+    await site.stop()
+    await focus(page)
+    # What the window's focus doesn't read again, a tab shown again does.
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))")
+    await expect(alert(page)).to_be_visible(timeout=15_000)
+    await asked_in_vain(page, lost, list(paths))
 
 
 async def settings(site, page) -> None:
@@ -331,10 +357,8 @@ async def test_what_was_read_stays_readable_without_core(site, page):
     await expect(done).to_have_count(1)
     await done.get_by_role("button", name=re.compile("^demo")).click()
     await expect(jobs).to_contain_text("corpus/a.md")
-    await site.stop()
-    await focus(page)
-    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    await expect(jobs.get_by_role("alert").first).to_have_text(UNREACHABLE)
+    await lose(site, page, "/api/jobs", "/api/activity")
+    await expect(jobs.get_by_role("alert")).to_have_count(0)
     await expect(done).to_have_count(1)
     await expect(jobs).to_contain_text("corpus/a.md")
     await site.start()
@@ -348,9 +372,8 @@ async def test_what_was_read_stays_readable_without_core(site, page):
     panel = await open_topic(page, topic["title"])
     await expect(panel).to_contain_text("1 answered")
     await expect(mastery).to_have_count(2)
-    await site.stop()
-    await focus(page)
-    await expect(main.get_by_role("alert").filter(has_text=UNREACHABLE)).to_have_count(1)
+    await lose(site, page, "/api/subjects/demo/tree", "/api/subjects/demo/progress")
+    await expect(main.get_by_role("alert")).to_have_count(0)
     await expect(study).to_be_visible()
     await expect(mastery).to_have_count(2)
     await site.start()
@@ -382,11 +405,10 @@ async def test_the_messages_of_failed_reads_go_when_core_returns(site, page):
     await map_course(site, "demo", draft(LEDGER))
     await page.goto(f"{site.url}/s/demo?tab=material")
     await page.wait_for_load_state("networkidle")
-    await site.stop()
-    await focus(page)
+    await lose(site, page, "/api/subjects/demo/outline")
     await page.get_by_role("textbox", name="Search in this course").fill("ledger")
     await page.get_by_role("button", name="Search").click()
-    await expect(page.get_by_text(UNREACHABLE).nth(1)).to_be_visible()
+    await expect(page.get_by_text(UNREACHABLE)).to_have_count(1)  # the search's own
     await site.start()
     await expect(page.get_by_text(UNREACHABLE)).to_have_count(0, timeout=15_000)
     await expect(page.get_by_role("listitem").filter(has_text="groundly://")).to_have_count(1)
@@ -411,7 +433,8 @@ async def test_a_test_that_could_not_be_drawn_is_drawn_when_core_returns(site, p
     await page.goto(f"{site.url}/s/demo/test?n=5")
     if down["now"]:
         await expect(alert(page)).to_be_visible()
-        await expect(page.get_by_role("button", name="Try again")).to_be_visible()
+        await expect(page.get_by_text("Drawing your test…")).to_have_count(0)
+        await expect(page.get_by_role("button", name="Try again")).to_have_count(0)
         down["now"] = False  # the stream's next retry, or the next read, finds Core again
     await expect(page.get_by_role("navigation", name="Questions")).to_be_visible(timeout=15_000)
     await expect(page.get_by_text(SENTENCE)).to_have_count(0)

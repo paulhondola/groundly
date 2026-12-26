@@ -58,7 +58,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `GET /api/restore` | api | groundly/web/app.py, groundly/web/backup.py | 9 | pending | `backup-hourly-page` | |
 | `POST /api/restore` | api | groundly/web/app.py, groundly/web/backup.py | 9 | pending | `backup-restore` | |
 | `POST /api/restore/inspect` | api | groundly/web/app.py, groundly/web/backup.py | 9 | pending | `backup-restore`, as `POST /api/restore/info` | |
-| `GET /api/activity` | api | groundly/web/app.py, groundly/core/activity.py | 9 | pending | `activity` | |
+| `GET /api/activity` | api | groundly/web/app.py, groundly/core/activity.py | 9 | redesigned | `activity` spec: the newest agent calls and when each agent last called, from `traces.db` | `tests/integration/test_activity_http.py::test_the_newest_calls_and_each_agent_are_listed` |
 | `GET /api/auth` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | `remote-pairing` | |
 | `POST /api/pair` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | `remote-pairing` | |
 | `GET /api/remote` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | `remote-pairing` | |
@@ -83,7 +83,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `extraction isolation per file` | background | groundly/ingestion/extract.py, groundly/ingestion/extract_worker.py | 1 | ported | | `tests/rag/test_extract_session.py::test_a_crash_fails_only_that_file_and_a_fresh_worker_takes_the_next` |
 | `schema upgrades` | background | groundly/core/store.py | 3 | redesigned | group 5 / phase 3 spec: rebuild from empty on a schema change | `tests/rag/test_index_store.py::test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_next_index`, `tests/rag/test_index_store.py::test_an_index_from_an_earlier_schema_is_outdated_and_rebuilt_on_write` |
 | `idle model unload` | background | groundly/llm/embeddings.py | 4 | redesigned | Phase 4: configurable model timers, an idle stop for the service, and a manual unload | `tests/rag/test_engine.py::test_lazy_model_drops_its_weights_after_the_idle_window_and_reloads_on_next_use`, `tests/rag/test_engine.py::test_lazy_model_counts_the_idle_window_from_the_end_of_a_use`, `tests/rag/test_engine.py::test_a_zero_window_never_unloads`, `tests/rag/test_reranker.py::test_bge_reranker_respects_idle_seconds_and_reports_loaded`, `tests/server/test_settings.py::test_rag_supervisor_passes_config_timers`, `tests/server/test_supervisor.py::test_idle_stops_only_after_the_last_use_and_names_the_time`, `tests/server/test_system.py::test_the_idle_timer_stops_rag_through_the_mediator`, `tests/cli/test_cli.py::test_models_unload_prints_what_happened_or_the_refusal` |
-| `activity logging` | background | groundly/core/activity.py, groundly/mcp/activity.py | 9 | pending | `activity`, which decides whether `activity.db` is still needed | |
+| `activity logging` | background | groundly/core/activity.py, groundly/mcp/activity.py | 9 | redesigned | `activity` spec: a span for each tool call in `traces.db`; no `activity.db`, and never "connected" | `tests/integration/test_agent_calls.py::test_each_tool_leaves_one_span_with_its_counts` |
 
 ## High-risk behavior tests
 

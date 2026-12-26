@@ -4,7 +4,13 @@ from collections.abc import AsyncGenerator
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from groundly_contracts.api import CacheClearResult, CacheListing, ModelList
+from groundly_contracts.api import (
+    Activity,
+    CacheClearResult,
+    CacheListing,
+    ModelList,
+    TimeStep,
+)
 from groundly_contracts.rag import WorkerHealth
 
 from groundly_server.modules.system.domain import WorkerState
@@ -89,3 +95,13 @@ class ProcessMemory(Protocol):
     def memory_mb(self, pid: int) -> int | None: ...
 
     def children_mb(self, pid: int) -> int | None: ...
+
+
+class CallRecord(Protocol):
+    """What was recorded of agent calls and of where time went. Every method blocks."""
+
+    def activity(self) -> Activity: ...
+
+    def call_times(self, call: str) -> TimeStep | None: ...
+
+    def job_times(self, job_id: int) -> TimeStep | None: ...

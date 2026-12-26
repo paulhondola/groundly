@@ -5,6 +5,7 @@ import hashlib
 import os
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -160,7 +161,12 @@ def slow_core(tmp_path, monkeypatch):
     course.mkdir()
     for n in range(FILES):
         (course / f"slowpages-{n}.txt").write_text(f"note {n}\n")
-    env = {**_env(home, monkeypatch), "GROUNDLY_RAG_EXTRACTOR": str(STUB_WORKER)}
+    env = {
+        **_env(home, monkeypatch),
+        "GROUNDLY_RAG_EXTRACTOR": str(STUB_WORKER),
+        # A test reads the RAG service's spans while its job still runs.
+        "OTEL_BSP_SCHEDULE_DELAY": "200",
+    }
     groundly = _cli(env)
     started = groundly("start")
     assert started.returncode == 0, started.stdout + started.stderr
@@ -261,12 +267,24 @@ def test_killing_rag_fails_one_search_and_the_next_one_works(slow_core):
     assert result.hits
 
 
+def _file_spans(db: Path) -> int:
+    if not db.exists():
+        return 0
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        try:
+            return conn.execute("select count(*) from spans where name = 'file'").fetchone()[0]
+        except sqlite3.OperationalError:  # the table isn't there yet
+            return 0
+
+
 def test_killing_rag_mid_index_fails_the_job_and_keeps_committed_files(slow_core):
     groundly, course = slow_core
     job_id = _index_until_one_file_is_committed(course)
 
     info = runtime.read_start()
     assert info is not None
+    traces = course.parent / "home" / "traces.db"
+    _until(lambda: _file_spans(traces), "a file's span to reach traces.db")
     rag = next(p for p in psutil.Process(info.pid).children() if "groundly_rag" in _cmdline(p))
     extractor = next(p for p in rag.children() if "stub_worker" in _cmdline(p))
     rag.kill()
@@ -284,6 +302,13 @@ def test_killing_rag_mid_index_fails_the_job_and_keeps_committed_files(slow_core
     committed = _indexed(failed)
     assert committed
     assert {m.name for m in _client().outline("demo").sources[0].children} >= committed
+
+    # The files read before the crash are in the job's tree, without the request they ran in.
+    tree = _until(
+        lambda: httpx.get(f"{info.url}/api/jobs/{job_id}/trace").json()["trace"],
+        f"the tree of job {job_id}",
+    )
+    assert any(s["name"] == "file" and s["count"] >= 1 for s in tree["steps"]), tree
 
     retried = groundly("jobs", "retry", str(job_id))
     assert retried.returncode == 0, retried.stdout + retried.stderr

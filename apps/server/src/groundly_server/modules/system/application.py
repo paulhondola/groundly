@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from groundly_contracts.api import (
+    Activity,
     CacheClearResult,
     CacheListing,
     CoreStatus,
@@ -17,6 +18,7 @@ from groundly_contracts.api import (
     RagStatus,
     ServiceStatus,
     Status,
+    TimeTree,
 )
 from groundly_contracts.rag import WorkerHealth
 from groundly_contracts.runtime import VERSION
@@ -32,11 +34,12 @@ from mediary.cqrs import (
 
 from groundly_server.infra.workers import WorkerBusy
 from groundly_server.modules.subjects import SubjectBusy, SubjectName, SubjectNotFound
-from groundly_server.modules.system.domain import InvalidCacheClearTarget
+from groundly_server.modules.system.domain import InvalidCacheClearTarget, UnknownCall
 from groundly_server.modules.system.ports import (
     BridgeControl,
     CacheAdmin,
     CacheSubjects,
+    CallRecord,
     EventFeed,
     JobActivity,
     ModelAdmin,
@@ -215,6 +218,53 @@ class StopIdleWorkerHandler:
 
     async def handle(self, cmd: StopIdleWorker) -> None:
         await self._services[cmd.service].stop_if_idle()
+
+
+@query
+@dataclass(frozen=True)
+class GetActivity(Query[Activity]):
+    pass
+
+
+class GetActivityHandler:
+    def __init__(self, record: CallRecord) -> None:
+        self._record = record
+
+    async def handle(self, _query: GetActivity) -> Activity:
+        return await asyncio.to_thread(self._record.activity)
+
+
+@query
+@dataclass(frozen=True)
+class GetCallTimes(Query[TimeTree]):
+    call: str
+
+
+class GetCallTimesHandler:
+    def __init__(self, record: CallRecord) -> None:
+        self._record = record
+
+    async def handle(self, query: GetCallTimes) -> TimeTree:
+        found = await asyncio.to_thread(self._record.call_times, query.call)
+        if found is None:
+            raise UnknownCall()
+        return TimeTree(trace=found)
+
+
+@query
+@dataclass(frozen=True)
+class GetJobTimes(Query[TimeTree]):
+    """The tree of a job; whether the job exists is for the jobs module to say."""
+
+    job_id: int
+
+
+class GetJobTimesHandler:
+    def __init__(self, record: CallRecord) -> None:
+        self._record = record
+
+    async def handle(self, query: GetJobTimes) -> TimeTree:
+        return TimeTree(trace=await asyncio.to_thread(self._record.job_times, query.job_id))
 
 
 @query

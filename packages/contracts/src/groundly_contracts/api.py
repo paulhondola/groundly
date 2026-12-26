@@ -874,3 +874,50 @@ class QuestionInput(BaseModel):
     options: list[OptionInput] = []
     reference_answer: str | None = None
     handles: list[str] = []
+
+
+class AgentSeen(_Strict):
+    """An agent by the name it gave itself; `name` None stands for every call without one."""
+
+    name: str | None
+    last_call: str
+
+
+class AgentCall(_Strict):
+    """One tool call. `tool` None is a tool Groundly doesn't have; `error` is the kind of a
+    failed call's error, never its message."""
+
+    id: str
+    started_at: str
+    ms: float
+    agent: str | None
+    tool: str | None
+    subject: str | None
+    count: int | None
+    rejected: int | None
+    error: str | None
+
+
+class Activity(_Strict):
+    """The agents and the newest calls, the latest first."""
+
+    agents: list[AgentSeen]
+    calls: list[AgentCall]
+
+
+class TimeStep(_Strict):
+    """Equal steps under one step, as one row. `ms` is how long at least one of them was
+    running."""
+
+    name: str
+    service: str
+    count: int
+    failed: int
+    ms: float
+    steps: list["TimeStep"]
+
+
+class TimeTree(_Strict):
+    """Where the time of a call or a job went; None when no times are kept."""
+
+    trace: TimeStep | None

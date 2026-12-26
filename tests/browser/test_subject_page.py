@@ -24,6 +24,7 @@ from tests.browser.course import (
     tab_of,
     tree,
 )
+from tests.browser.test_status_group import lose
 
 
 async def test_the_files_are_on_material_with_their_number(site, page):
@@ -109,15 +110,15 @@ async def test_a_stopped_core_leaves_one_alert(site, page, tab):
     await page.wait_for_load_state("networkidle")
     await expect(page.get_by_role("alert")).to_have_count(0)
 
-    await site.stop()
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    part = {"Map": "tree", "Material": "outline"}[tab]
+    await lose(site, page, f"/api/subjects/demo/{part}")
 
-    # The page says once that Groundly isn't running; the open tab keeps its own message.
+    # The page says once that Groundly isn't running, and the open tab adds nothing.
     stopped = page.get_by_role("alert").filter(has_text="Groundly isn't running.")
     await expect(stopped).to_have_count(1)
     await expect(stopped.get_by_role("textbox")).to_have_value("groundly start")
-    await expect(page.get_by_role("alert").filter(has_text=UNREACHABLE)).to_have_count(1)
-    await expect(page.get_by_role("alert")).to_have_count(2)
+    await expect(page.get_by_role("alert").filter(has_text=UNREACHABLE)).to_have_count(0)
+    await expect(page.get_by_role("alert")).to_have_count(1)
 
 
 async def test_course_text_is_shown_as_text(site, page):

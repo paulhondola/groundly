@@ -23,7 +23,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 
 ## Observability, enforcement, tests
 
-- OTel spans per Mediary operation, propagated to services, written to `traces.db` and pruned to 7 days; bounded attributes only, never course text, file names or paths.
+- OTel spans per Mediary operation and per MCP tool call, propagated to services, written to `traces.db` and pruned to 7 days; bounded attributes only, never course text, file names or paths. Of what an agent sends in a tool call, its span keeps only the agent's name, cleaned and cut, the tool's name when it exists, and the course when the call succeeded.
 - Enforcement: import-linter layer contracts, pyrefly, ruff, isolated per-package installs, OpenAPI drift checks, web import rules with cycle detection.
 - Risk-based tests: mandatory behavioral tests for verification, evidence, authorization, transactions, import/export and worker isolation. pytest with SQLite files and stub embedders; no service containers.
 - A security control is tested by its effect where it is received, never by the value we meant to send. A fake records what it is sent.

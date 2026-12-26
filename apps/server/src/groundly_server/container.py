@@ -10,6 +10,7 @@ from typing import cast
 from dishka import AnyOf, AsyncContainer, Provider, Scope, provide
 from groundly_contracts.acp import Flow, ToolState
 from groundly_contracts.api import JobEvent, RunEvent
+from groundly_telemetry import TraceReader
 from mediary import Mediator
 from mediary.ext.dishka import MediaryProvider
 
@@ -214,6 +215,9 @@ from groundly_server.modules.subjects.ports import (
 from groundly_server.modules.system import (
     ClearCache,
     FollowEvents,
+    GetActivity,
+    GetCallTimes,
+    GetJobTimes,
     GetStatus,
     InstallModels,
     ListCache,
@@ -224,6 +228,9 @@ from groundly_server.modules.system import (
 from groundly_server.modules.system.application import (
     ClearCacheHandler,
     FollowEventsHandler,
+    GetActivityHandler,
+    GetCallTimesHandler,
+    GetJobTimesHandler,
     GetStatusHandler,
     InstallModelsHandler,
     ListCacheHandler,
@@ -237,6 +244,7 @@ from groundly_server.modules.system.ports import (
     BridgeControl,
     CacheAdmin,
     CacheSubjects,
+    CallRecord,
     EventFeed,
     JobActivity,
     ModelAdmin,
@@ -621,6 +629,10 @@ class CoreProvider(Provider):
     def rag(self) -> HttpRag:
         return self._rag
 
+    @provide
+    def call_record(self) -> CallRecord:
+        return TraceReader(self._settings.home / "traces.db")
+
     process_memory = provide(SystemProcessMemory, provides=ProcessMemory)
     run_tokens = provide(RunTokens)
 
@@ -662,6 +674,9 @@ def _register(m: Mediator) -> None:
     m.register(GetAnswersToReview, GetAnswersToReviewHandler)
     m.register(ReviewAnswers, ReviewAnswersHandler)
     m.register(GetStatus, GetStatusHandler)
+    m.register(GetActivity, GetActivityHandler)
+    m.register(GetCallTimes, GetCallTimesHandler)
+    m.register(GetJobTimes, GetJobTimesHandler)
     m.register(FollowEvents, FollowEventsHandler)
     m.register(JobChanged, ForwardJob)
     m.register(RunStepped, ForwardStep)
