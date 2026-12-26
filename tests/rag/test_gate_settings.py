@@ -16,10 +16,35 @@ from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.index_store import IndexStore, passage_handle
 from groundly_rag.pins import EMBEDDING_DIM
 from groundly_rag.reranker import OverlapReranker
+from groundly_server.modules.grounding.domain import (
+    CHANNELS,
+    DEPTH,
+    FUSION,
+    POOL,
+    QUESTION_CHANNELS,
+    QUESTION_DEPTH,
+    QUESTION_FUSION,
+    QUESTION_POOL,
+)
 
 STUB = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
 ANSWERS = Path(__file__).parent / "gate_answers.json"
-GATES = {"topic": {"k": 12, "rerank": True}, "question": {"k": 20, "rerank": False}}
+GATES = {
+    "topic": {
+        "channels": list(CHANNELS),
+        "depth": DEPTH,
+        "fusion": FUSION,
+        "k": POOL,
+        "rerank": True,
+    },
+    "question": {
+        "channels": list(QUESTION_CHANNELS),
+        "depth": QUESTION_DEPTH,
+        "fusion": QUESTION_FUSION,
+        "k": QUESTION_POOL,
+        "rerank": False,
+    },
+}
 N = 80
 SHA = "a" * 64
 WORDS = (("quartz", 2), ("amber", 3), ("topaz", 7))
@@ -96,3 +121,29 @@ async def test_a_gate_search_leaves_out_the_files_it_names(tmp_path, gate):
     for hits in await _answers(rag, gate, leave_out=leave_out):
         assert len(hits) == GATES[gate]["k"]
         assert not best & {files[handle] for handle, _ in hits}
+
+
+@pytest.mark.parametrize(
+    "change", [{"channels": ["bm25"]}, {"depth": 5}], ids=["channels", "depth"]
+)
+@pytest.mark.parametrize("gate", GATES)
+async def test_each_setting_of_a_gate_request_counts(tmp_path, gate, change):
+    recorded = json.loads(ANSWERS.read_text())[gate]
+    assert await _answers(fixed_rag(tmp_path), gate, **change) != recorded
+
+
+@pytest.mark.parametrize("gate", GATES)
+async def test_the_order_of_the_channels_in_a_request_changes_nothing(tmp_path, gate):
+    recorded = json.loads(ANSWERS.read_text())[gate]
+    channels = GATES[gate]["channels"][::-1]
+    assert await _answers(fixed_rag(tmp_path), gate, channels=channels) == recorded
+
+
+@pytest.mark.parametrize(
+    "change", [{"channels": ["dense", "nope"]}, {"fusion": "nope"}], ids=["channel", "method"]
+)
+async def test_an_unknown_channel_or_method_is_refused(tmp_path, change):
+    body = {"subject": "s", "queries": list(QUERIES), **GATES["topic"], **change}
+    r = await fixed_rag(tmp_path).post("/search/batch", json=body)
+    # A string, unlike the list pydantic answers with for a field it refuses.
+    assert r.status_code == 422 and isinstance(r.json()["detail"], str), r.text

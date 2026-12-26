@@ -17,6 +17,7 @@ from groundly_server.modules.grounding.domain.evidence import (
 MAX_QUESTIONS, MAX_BANK, MAX_HANDLES = 50, 200, 5
 MAX_STEM, MAX_CODE, MAX_OPTION, MAX_ANSWER = 500, 2_000, 300, 1_000
 QUESTION_POOL, QUESTION_PROFILE = 20, "question-gate-1"
+QUESTION_CHANNELS, QUESTION_DEPTH, QUESTION_FUSION = ("dense", "sparse", "bm25"), 50, "rrf"
 
 QuestionReason = Literal[
     "unknown_topic_id",

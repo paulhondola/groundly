@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 
@@ -79,13 +79,20 @@ def _leave_out(conn: sqlite3.Connection, files: Sequence[RelativeFile]) -> bool:
 
 
 def _candidates(
-    store: IndexStore, eq: EncodedQuery, pool: int, filtered: bool, span=traced
+    store: IndexStore,
+    eq: EncodedQuery,
+    pool: int,
+    filtered: bool,
+    channels: Collection[str],
+    depth: int,
+    span=traced,
 ) -> tuple[dict[str, list[int]], list[_Candidate]]:
-    """Every channel's ranking and the fused passages, read inside the caller's snapshot."""
+    """The ranking of every channel in `channels`, in the index's order, and the fused passages,
+    read inside the caller's snapshot."""
     rankings: dict[str, list[int]] = {}
-    for ch in store.channels:
+    for ch in [ch for ch in store.channels if ch.name in channels]:
         with span(f"channel {ch.name}") as ch_span:
-            ids = ch.search(store.conn, eq, CHANNEL_K, filtered)
+            ids = ch.search(store.conn, eq, depth, filtered)
             if ch_span:
                 ch_span.set_attribute("groundly.count", len(ids))
             rankings[ch.name] = ids
@@ -164,7 +171,14 @@ def search(
     # must come from one WAL snapshot. Release it before running the cross-encoder.
     with store.conn:
         store.conn.execute("BEGIN")
-        rankings, candidates = _candidates(store, eq, pool, _leave_out(store.conn, leave_out))
+        rankings, candidates = _candidates(
+            store,
+            eq,
+            pool,
+            _leave_out(store.conn, leave_out),
+            [ch.name for ch in store.channels],
+            CHANNEL_K,
+        )
     if rerank:
         _rerank(reranker, [(query, candidates)])
 
@@ -202,22 +216,25 @@ def search_many(
     queries: list[str],
     k: int,
     *,
-    rerank: bool = True,
+    channels: Collection[str],
+    depth: int,
+    rerank: bool,
     encoded: list[EncodedQuery] | None = None,
     leave_out: Sequence[RelativeFile] = (),
 ) -> list[list[RagHit]]:
-    """`search` for many queries: one encode, one snapshot for all of them, reranked in groups."""
+    """Search many queries with the caller's settings, keeping `k` fused passages of each: one
+    encode, one snapshot for all of them, reranked in groups."""
     if k <= 0:
         return [[] for _ in queries]
     eqs = encoded if encoded is not None else encode_queries(embedder, queries)
-    pool = max(RERANK_POOL, k) if rerank else k
     with store.conn:
         store.conn.execute("BEGIN")
         filtered = _leave_out(store.conn, leave_out)
         with traced("channels", count=len(queries)):
             # No span per query: a batch holds up to 150 of them.
             found = [
-                _candidates(store, eq, pool, filtered, lambda _: nullcontext())[1] for eq in eqs
+                _candidates(store, eq, k, filtered, channels, depth, lambda _: nullcontext())[1]
+                for eq in eqs
             ]
     if rerank:
         _rerank(reranker, list(zip(queries, found, strict=True)))

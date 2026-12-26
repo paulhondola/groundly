@@ -122,7 +122,11 @@ class RagBatchSearchRequest(_Strict):
     representation: str = "default"
     queries: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=150)
     k: int = Field(ge=1, le=50)
-    rerank: bool = True
+    # The caller's search settings: none has a default, so RAG never chooses one for a gate.
+    channels: list[str] = Field(min_length=1)
+    depth: int = Field(ge=1)
+    fusion: str
+    rerank: bool
     leave_out: list[RelativeFile] = Field(default_factory=list)
 
 

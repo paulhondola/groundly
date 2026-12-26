@@ -719,6 +719,7 @@ def _three_topics(tmp_path):
 
 
 _QUERIES = ["process scheduling round", "virtual memory passage 3", "circular wait deadlock"]
+_NAMES = ("dense", "sparse", "bm25")
 
 
 @pytest.mark.parametrize("rerank", [True, False])
@@ -726,7 +727,10 @@ def test_a_batch_returns_what_separate_searches_return(tmp_path, rerank):
     store, emb = _three_topics(tmp_path)
     rer = OverlapReranker()
     separate = [search(store, emb, rer, q, 12, rerank=rerank) for q in _QUERIES]
-    assert search_many(store, emb, rer, _QUERIES, 12, rerank=rerank) == separate
+    assert (
+        search_many(store, emb, rer, _QUERIES, 12, channels=_NAMES, depth=CHANNEL_K, rerank=rerank)
+        == separate
+    )
 
 
 def test_a_batch_encodes_once_and_reranks_once(tmp_path):
@@ -740,7 +744,9 @@ def test_a_batch_encodes_once_and_reranks_once(tmp_path):
             return encode(texts)
 
     rer = _CountingReranker()
-    search_many(store, _Counting(), rer, _QUERIES, 12)
+    search_many(
+        store, _Counting(), rer, _QUERIES, 12, channels=_NAMES, depth=CHANNEL_K, rerank=True
+    )
     assert encoded == [_QUERIES] and rer.calls == 1
 
 
@@ -754,7 +760,7 @@ def test_a_batch_is_reranked_eight_queries_at_a_time(tmp_path):
         return [float(len(text) % 7) for _, text in pairs]
 
     rer = _CountingReranker(score)
-    batch = search_many(store, emb, rer, queries, 12)
+    batch = search_many(store, emb, rer, queries, 12, channels=_NAMES, depth=CHANNEL_K, rerank=True)
     assert [{q for q, _ in pairs} for pairs in calls] == [
         set(queries[:8]),
         set(queries[8:16]),
@@ -764,10 +770,19 @@ def test_a_batch_is_reranked_eight_queries_at_a_time(tmp_path):
     assert batch == [search(store, emb, rer, q, 12) for q in queries]
 
 
+def test_a_batch_reranks_no_more_passages_than_it_keeps(tmp_path):
+    store, emb = _three_topics(tmp_path)
+    rer = _CountingReranker()
+    search_many(store, emb, rer, _QUERIES, 3, channels=_NAMES, depth=CHANNEL_K, rerank=True)
+    assert [query for query, _ in rer.pairs] == [query for query in _QUERIES for _ in range(3)]
+
+
 def test_an_empty_store_answers_every_query_without_reranking(tmp_path):
     store = IndexStore(tmp_path / "index.db")
     rer = _CountingReranker(fail=True)
-    assert search_many(store, HashEmbedder(), rer, _QUERIES, 12) == [[], [], []]
+    assert search_many(
+        store, HashEmbedder(), rer, _QUERIES, 12, channels=_NAMES, depth=CHANNEL_K, rerank=True
+    ) == [[], [], []]
 
 
 def test_a_batch_reads_one_snapshot(tmp_path, monkeypatch):
@@ -792,7 +807,16 @@ def test_a_batch_reads_one_snapshot(tmp_path, monkeypatch):
 
     monkeypatch.setattr(DenseChannel, "search", replace_after_first_dense)
     try:
-        answers = search_many(reader, emb, _CountingReranker(scores=score), ["apple", "orange"], 1)
+        answers = search_many(
+            reader,
+            emb,
+            _CountingReranker(scores=score),
+            ["apple", "orange"],
+            1,
+            channels=_NAMES,
+            depth=CHANNEL_K,
+            rerank=True,
+        )
         assert [(h.text, h.sha256) for hits in answers for h in hits] == [("apple", A)] * 2
         assert reader.page_chunks("s", "a.md", 1)[0].text == "orange"
     finally:
@@ -880,6 +904,8 @@ def test_a_batch_leaves_the_same_files_out(tmp_path):
         OverlapReranker(),
         ["zephyr", "zephyr pad"],
         10,
+        channels=_NAMES,
+        depth=CHANNEL_K,
         rerank=False,
         encoded=[_ranked_query(), _ranked_query()],
         leave_out=BEST,

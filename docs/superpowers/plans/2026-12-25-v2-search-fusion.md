@@ -169,7 +169,7 @@ The first supporting change. RAG still has one method, and there is no table of 
 - Produces: in `domain/topics.py` `CHANNELS, DEPTH, FUSION = ("dense", "sparse", "bm25"), 50, "rrf"`; in `domain/questions.py` `QUESTION_CHANNELS`, `QUESTION_DEPTH`, `QUESTION_FUSION` with the same values, written out again; all six exported by `domain/__init__.py`
 - Produces: `search_many(store, embedder, reranker, queries, k, *, channels: Collection[str], depth: int, rerank: bool, encoded=None, leave_out=())`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```python
 # tests/contracts/test_dtos.py
@@ -194,14 +194,14 @@ async def test_an_unknown_channel_or_method_is_refused(tmp_path, change): ...
     # {"channels": ["dense", "nope"]} and {"fusion": "nope"}: 422, and the detail is a string
 ```
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_gate_settings.py tests/server/test_submit_tree.py tests/server/test_submit_questions.py tests/contracts/test_dtos.py -q`. Expected: the new fields are refused as extra ones, or missing.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_gate_settings.py tests/server/test_submit_tree.py tests/server/test_submit_questions.py tests/contracts/test_dtos.py -q`. Expected: the new fields are refused as extra ones, or missing.
 
-- [ ] **Step 3: Change the contract, the gates and RAG.**
+- [x] **Step 3: Change the contract, the gates and RAG.**
   - `_candidates` takes the wanted channel names and the depth. It runs `[ch for ch in store.channels if ch.name in channels]`, so the index's order counts, never the request's.
   - `search_many` keeps exactly `k` fused passages, with and without reranking. `search` passes every channel of its store and `CHANNEL_K`, and keeps `max(RERANK_POOL, k)`.
   - `_search_batch` refuses before `_searching`, so before any model loads: `HTTPException(422, "unknown channel")` for a name that isn't in `CHANNELS` of `R/channels.py`, `HTTPException(422, "unknown fusion method")` unless it is `rrf`. Core needs no change for it: `HttpRag._fail` already turns it into `RagFailed`.
 
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_gate_settings.py tests/rag/test_retrieval.py tests/rag/test_app.py tests/server/test_submit_tree.py tests/server/test_submit_questions.py tests/contracts/test_dtos.py tests/contracts/test_http_rag.py tests/integration/test_topic_map.py tests/integration/test_questions.py -q`. Expected: all pass, `gate_answers.json` unchanged.
+- [x] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_gate_settings.py tests/rag/test_retrieval.py tests/rag/test_app.py tests/server/test_submit_tree.py tests/server/test_submit_questions.py tests/contracts/test_dtos.py tests/contracts/test_http_rag.py tests/integration/test_topic_map.py tests/integration/test_questions.py -q`. Expected: all pass, `gate_answers.json` unchanged.
 
 ---
 

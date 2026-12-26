@@ -54,6 +54,7 @@ from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_telemetry.service import BearerToken
 
 from groundly_rag import retrieval
+from groundly_rag.channels import CHANNELS
 from groundly_rag.chunking import Chunker
 from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
@@ -359,6 +360,11 @@ def create_app(
             )
 
     def _search_batch(req: RagBatchSearchRequest) -> RagBatchSearchResponse:
+        # Before any model loads: a gate is never searched with a setting it didn't name.
+        if not set(req.channels) <= {channel.name for channel in CHANNELS}:
+            raise HTTPException(422, "unknown channel")
+        if req.fusion != "rrf":
+            raise HTTPException(422, "unknown fusion method")
         with _searching(req, lambda: retrieval.encode_queries(emb, req.queries)) as (
             store,
             encoded,
@@ -370,6 +376,8 @@ def create_app(
                     rer,
                     req.queries,
                     req.k,
+                    channels=req.channels,
+                    depth=req.depth,
                     rerank=req.rerank,
                     encoded=encoded,
                     leave_out=req.leave_out,

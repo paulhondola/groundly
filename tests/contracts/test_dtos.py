@@ -1,6 +1,11 @@
 import pytest
 from groundly_contracts.api import HitExplain, JobInfo, SearchHit, SearchResult
-from groundly_contracts.rag import RagHit, RagHitExplain, RagSearchRequest
+from groundly_contracts.rag import (
+    RagBatchSearchRequest,
+    RagHit,
+    RagHitExplain,
+    RagSearchRequest,
+)
 from pydantic import ValidationError
 
 
@@ -19,6 +24,24 @@ def test_rag_dtos_refuse_unknown_fields_and_out_of_range_k():
         )
     with pytest.raises(ValidationError):
         RagSearchRequest(subject="s", query="q", k=0)
+
+
+@pytest.mark.parametrize("missing", ["channels", "depth", "fusion", "rerank"])
+def test_a_gate_request_names_every_setting(missing):
+    body = {
+        "subject": "s",
+        "queries": ["q"],
+        "k": 1,
+        "channels": ["dense"],
+        "depth": 1,
+        "fusion": "rrf",
+        "rerank": False,
+    }
+    RagBatchSearchRequest.model_validate(body)
+    del body[missing]
+    with pytest.raises(ValidationError) as refused:
+        RagBatchSearchRequest.model_validate(body)
+    assert [(e["type"], e["loc"]) for e in refused.value.errors()] == [("missing", (missing,))]
 
 
 @pytest.mark.parametrize(

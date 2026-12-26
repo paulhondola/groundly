@@ -35,6 +35,20 @@ def _rag(client: httpx.AsyncClient) -> HttpRag:
     return HttpRag(FixedWorker(client))
 
 
+def _batch(queries, k, leave_out=()) -> RagBatchSearchRequest:
+    """A batch search, with the settings every batch request has to name."""
+    return RagBatchSearchRequest(
+        subject="s",
+        queries=queries,
+        k=k,
+        channels=["dense", "sparse", "bm25"],
+        depth=50,
+        fusion="rrf",
+        rerank=True,
+        leave_out=list(leave_out),
+    )
+
+
 async def test_a_reply_that_breaks_the_contract_is_refused():
     def handler(request):
         return httpx.Response(200, json={"hits": [{"relative_path": "a", "page": "x"}]})
@@ -55,7 +69,7 @@ async def test_the_files_to_leave_out_reach_the_service():
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     files = [RelativeFile(source="src", relative_path="a.md")]
     await rag.search(RagSearchRequest(subject="s", query="q", leave_out=files))
-    await rag.search_batch(RagBatchSearchRequest(subject="s", queries=["q"], k=1, leave_out=files))
+    await rag.search_batch(_batch(["q"], 1, files))
     assert received == [[{"source": "src", "relative_path": "a.md"}]] * 2
 
 
@@ -703,7 +717,7 @@ async def test_batch_search_rejects_bad_evidence_without_echoing_text(results, e
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     with pytest.raises(RagFailed, match=error) as exc:
-        await rag.search_batch(RagBatchSearchRequest(subject="s", queries=["q", "r"], k=1))
+        await rag.search_batch(_batch(["q", "r"], 1))
     assert "private course passage" not in str(exc.value)
 
 
@@ -713,7 +727,7 @@ async def test_batch_search_of_an_unindexed_subject_is_named():
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     with pytest.raises(IndexNotBuilt, match="no usable index yet"):
-        await rag.search_batch(RagBatchSearchRequest(subject="s", queries=["q"], k=1))
+        await rag.search_batch(_batch(["q"], 1))
 
 
 async def test_batch_search_round_trips_against_the_rag_app(tmp_path, cached_models):
@@ -741,7 +755,7 @@ async def test_batch_search_round_trips_against_the_rag_app(tmp_path, cached_mod
     )
     [event async for event in rag.index(request)]
     queries = ["circular wait", "deadlock"]
-    batch = await rag.search_batch(RagBatchSearchRequest(subject="s", queries=queries, k=3))
+    batch = await rag.search_batch(_batch(queries, 3))
     single = [await rag.search(RagSearchRequest(subject="s", query=q, k=3)) for q in queries]
     assert batch.results == [r.hits for r in single] and batch.results[0]
 

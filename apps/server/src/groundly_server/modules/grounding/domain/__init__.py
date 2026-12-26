@@ -20,6 +20,9 @@ from groundly_server.modules.grounding.domain.questions import (
     MAX_OPTION,
     MAX_QUESTIONS,
     MAX_STEM,
+    QUESTION_CHANNELS,
+    QUESTION_DEPTH,
+    QUESTION_FUSION,
     QUESTION_POOL,
     QUESTION_PROFILE,
     Checked,
@@ -39,7 +42,10 @@ from groundly_server.modules.grounding.domain.questions import (
     structural_fault,
 )
 from groundly_server.modules.grounding.domain.topics import (
+    CHANNELS,
     CUTOFF,
+    DEPTH,
+    FUSION,
     INDEX_INCOMPLETE,
     MAP_ALREADY_EXISTS,
     MAX_SOURCES,
@@ -65,7 +71,10 @@ from groundly_server.modules.grounding.domain.topics import (
 )
 
 __all__ = [
+    "CHANNELS",
     "CUTOFF",
+    "DEPTH",
+    "FUSION",
     "INDEX_INCOMPLETE",
     "MAP_ALREADY_EXISTS",
     "MAX_ANSWER",
@@ -81,6 +90,9 @@ __all__ = [
     "MAX_TOPICS",
     "POOL",
     "PROFILE",
+    "QUESTION_CHANNELS",
+    "QUESTION_DEPTH",
+    "QUESTION_FUSION",
     "QUESTION_POOL",
     "QUESTION_PROFILE",
     "REPRESENTATION",
