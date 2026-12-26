@@ -43,6 +43,7 @@ from groundly_server.modules.indexing.domain import (
     UnknownSource,
     parse_rules,
     plan_source,
+    under,
 )
 from groundly_server.modules.indexing.ports import (
     EvidenceRevalidator,
@@ -69,9 +70,15 @@ class Walk:
     files: dict[str, DiskFile]
     symlinks: list[str]
     outside: list[str]
-    unlisted: list[str]
+    # By path, each folder that cannot be listed and each file that cannot be looked at, with
+    # its cause.
+    unlisted: dict[str, str]
+    # What the root and each folder that was entered were before they were listed.
+    folders: dict[Path, os.stat_result | None]
 
 
+_BLOCK_DEVICES = Path("/sys/dev/block")
+_UNLISTABLE = "cannot list folder — check its permissions, or whether its drive is plugged in"
 _JUNCTION = 0xA0000003  # st_reparse_tag of a Windows junction
 _RULES_FLAGS = (
     os.O_RDONLY
@@ -91,6 +98,37 @@ def _reachable(root: Path) -> bool:
     except OSError:
         return False
     return os.access(root, os.X_OK)
+
+
+def _folder(root: Path) -> os.stat_result | None:
+    try:
+        return os.stat(root)
+    except OSError:
+        return None
+
+
+def _plugged(st: os.stat_result) -> bool:
+    """Whether the device of `st` still exists. Only a Linux block device can be asked about: a
+    major number of 0 is a network folder or Btrfs."""
+    if not os.path.isdir(_BLOCK_DEVICES) or os.major(st.st_dev) == 0:
+        return True
+    return os.path.lexists(_BLOCK_DEVICES / f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}")
+
+
+def _same_drive(folder: Path, before: os.stat_result | None) -> bool:
+    """Whether `folder` is on the drive `before` describes, and that drive still exists. The
+    inode number says nothing: FAT, exFAT and sshfs give a healthy folder a new one."""
+    now = _folder(folder)
+    if now is None or before is None:
+        return False
+    return now.st_dev == before.st_dev and _plugged(now)
+
+
+def _stayed(root: Path, before: os.stat_result | None) -> bool:
+    """Whether `root` can still be reached and is on the drive `before` describes. A pulled drive
+    drops names from a listing, fails reads, or leaves an empty folder behind. The drive is asked
+    about last: Linux can answer a listing just before it notices the pull."""
+    return _reachable(root) and _same_drive(root, before)
 
 
 def _is_link(st: os.stat_result) -> bool:
@@ -141,17 +179,23 @@ def read_rules(root: Path) -> tuple[IgnoreRules | None, list[str]]:
     return rules, [f"{path}, {f}" if f.startswith("line ") else f"{path} {f}" for f in faults]
 
 
-def check_rules(folders: Mapping[str, Path]) -> dict[str, IgnoreRules | None]:
-    """By source, the rules of each folder that can be reached: one that can't is left out.
+def check_rules(
+    folders: Mapping[str, Path], before: Mapping[str, os.stat_result | None] | None = None
+) -> dict[str, IgnoreRules | None]:
+    """By source, the rules of each folder that can be reached and stayed what `before`, or else
+    a look at the start, says it was: any other is left out.
     Raises IgnoreRulesFaulty with the faults of all of them."""
+    if before is None:
+        before = {name: _folder(root) for name, root in folders.items()}
     checked: dict[str, IgnoreRules | None] = {}
     faults: list[str] = []
     for name, root in folders.items():
         if not _reachable(root):
             continue
         rules, wrong = read_rules(root)
-        # A folder unplugged during the read would look like one without a file.
-        if not _reachable(root):
+        # What was read of a folder that did not stay says nothing: an empty one left behind
+        # would look like a folder without rules, and a failing drive like a faulty file.
+        if not _stayed(root, before[name]):
             continue
         checked[name] = rules
         faults += wrong
@@ -160,11 +204,16 @@ def check_rules(folders: Mapping[str, Path]) -> dict[str, IgnoreRules | None]:
     return checked
 
 
-def walk_source(root: Path, rules: IgnoreRules | None = None) -> Walk | None:
+def walk_source(
+    root: Path, rules: IgnoreRules | None = None, before: os.stat_result | None = None
+) -> Walk | None:
     """The regular, non-hidden files below a source folder, keyed by relative POSIX path. Hidden
     and IGNORED_DIRS folders are not entered and links are listed, never followed. What
-    `rules` ignore is left out unmentioned, a folder without being entered. None when `root` is
-    not a directory, resolves elsewhere or cannot be listed."""
+    `rules` ignore is left out unmentioned, a folder without being entered. A folder that cannot
+    be listed or did not stay on its drive is named and nothing in it is read, and a file that
+    cannot be looked at is named too. `before` is what `root` was when the run began, else it is
+    looked at now. None when `root` is not a directory, resolves elsewhere, cannot be listed or
+    is not on that drive."""
     # ponytail: the root is resolved once and must be itself; a swap between this check and
     # os.walk is still followed. os.fwalk from an O_NOFOLLOW dir fd closes it if that matters.
     if not _reachable(root):
@@ -172,16 +221,18 @@ def walk_source(root: Path, rules: IgnoreRules | None = None) -> Walk | None:
     files: dict[str, DiskFile] = {}
     symlinks: list[str] = []
     outside: list[str] = []
-    unlisted: list[str] = []
+    unlisted: dict[str, str] = {}
+    folders = {root: _folder(root) if before is None else before}
 
     def on_error(exc: OSError) -> None:
         # A folder that cannot be listed says nothing about the files under it.
-        unlisted.append(Path(str(exc.filename)).relative_to(root).as_posix())
+        unlisted[Path(str(exc.filename)).relative_to(root).as_posix()] = _UNLISTABLE
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=on_error, followlinks=False):
         here = Path(dirpath)
-        if not os.access(here, os.X_OK):
-            unlisted.append(here.relative_to(root).as_posix())
+        # Asked after the listing: what a drive that went has listed says nothing.
+        if not os.access(here, os.X_OK) or not _same_drive(here, folders[here]):
+            unlisted[here.relative_to(root).as_posix()] = _UNLISTABLE
             dirnames[:] = []
             continue
         kept = []
@@ -196,28 +247,34 @@ def walk_source(root: Path, rules: IgnoreRules | None = None) -> Walk | None:
                 symlinks.append(rel)
             else:
                 kept.append(d)
+                folders[here / d] = _folder(here / d)
         dirnames[:] = kept
         for name in sorted(filenames):
             path = here / name
             rel = path.relative_to(root).as_posix()
             if name.startswith(".") or (rules is not None and rules.ignores(rel, folder=False)):
                 continue
-            if path.is_symlink():
-                symlinks.append(rel)
-                continue
-            if not path.is_file():
-                continue
-            if not path.resolve().is_relative_to(root):
-                outside.append(rel)
-                continue
             try:
-                st = path.stat()
-            except FileNotFoundError:  # gone since `is_file`
+                st = os.lstat(path)
+            except OSError as exc:
+                # Gone from a folder that stayed means deleted. Anything else tells nothing.
+                if not (isinstance(exc, FileNotFoundError) and _stayed(here, folders[here])):
+                    cause = exc.strerror or type(exc).__name__
+                    unlisted[rel] = f"cannot look at the file: {cause}"
                 continue
-            files[rel] = DiskFile(rel, path, st.st_size, st.st_mtime_ns)
-    if "." in unlisted:  # the root itself cannot be listed: the source is unreachable
+            if _is_link(st):
+                symlinks.append(rel)
+            elif not stat.S_ISREG(st.st_mode):
+                continue
+            elif not path.resolve().is_relative_to(root):
+                outside.append(rel)
+            else:
+                files[rel] = DiskFile(rel, path, st.st_size, st.st_mtime_ns)
+    if "." in unlisted:  # nothing is known of the root: the source is unreachable
         return None
-    return Walk(dict(sorted(files.items())), symlinks, outside, sorted(unlisted))
+    return Walk(
+        dict(sorted(files.items())), symlinks, outside, dict(sorted(unlisted.items())), folders
+    )
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -266,20 +323,20 @@ def _outcome(
     )
 
 
-def _folder(root: Path) -> os.stat_result | None:
-    try:
-        return os.stat(root)
-    except OSError:
-        return None
+def _digesting(walk: Walk) -> Callable[[DiskFile], str]:
+    """`digest` for the files of `walk`. One that cannot be read while its folder did not stay
+    goes into `walk.unlisted`: nothing is then known of it."""
 
+    def read(f: DiskFile) -> str:
+        try:
+            return digest(f)
+        except OSError as exc:
+            if not _stayed(f.path.parent, walk.folders.get(f.path.parent)):
+                cause = exc.strerror or type(exc).__name__
+                walk.unlisted[f.relative_path] = f"cannot read: {cause}"
+            raise
 
-def _stayed(root: Path, before: os.stat_result | None) -> bool:
-    """Whether `root` can still be reached and is the folder `before` describes. A drive unplugged
-    during a scan drops names from the walk, fails reads, or leaves an empty folder behind."""
-    after = _folder(root)
-    if before is None or after is None:
-        return False
-    return os.path.samestat(before, after) and _reachable(root)
+    return read
 
 
 def _scan(
@@ -287,9 +344,11 @@ def _scan(
     recorded: dict[str, dict[str, Recorded]],
     indexed: dict[str, dict[str, str]],
     checked: Mapping[str, IgnoreRules | None],
+    folders: Mapping[str, os.stat_result | None],
 ) -> tuple[list[SourcePlan], list[FileOutcome]]:
-    """A plan per source, and the paths the walk itself refused: symlinks, files resolving
-    outside the source and folders that could not be listed."""
+    """A plan per source, and the paths it says nothing about or leaves out: symlinks, files
+    resolving outside the source, and what could not be listed, looked at or read on a drive
+    that went. `folders` is what each source's folder was when the run began."""
     plans: list[SourcePlan] = []
     refused: list[FileOutcome] = []
     for source in sources:
@@ -297,7 +356,7 @@ def _scan(
         # A source is the folder that was linked: if the path now resolves elsewhere (the
         # folder, or one above it, was replaced by a symlink) it is unreachable, never followed.
         real = source.path.resolve()
-        if real != source.path and source.path.is_dir():
+        if real != source.path and os.path.isdir(source.path):
             plans.append(plan_source(source.name, None, known, digest))
             refused.append(
                 _outcome(
@@ -310,8 +369,8 @@ def _scan(
             continue
         # A source `checked` lacks was unreachable then: its rules were not read, so it waits.
         rules = checked.get(source.name)
-        before = _folder(source.path)
-        walk = walk_source(source.path, rules) if source.name in checked else None
+        before = folders[source.name]
+        walk = walk_source(source.path, rules, before) if source.name in checked else None
         if walk is None:
             plans.append(plan_source(source.name, None, known, digest))
             continue
@@ -319,7 +378,7 @@ def _scan(
             source.name,
             walk.files,
             known,
-            digest,
+            _digesting(walk),
             unlisted=walk.unlisted,
             indexed=indexed.get(source.name, {}),
             ignored=rules.covers if rules is not None else lambda _: False,
@@ -338,10 +397,7 @@ def _scan(
             _outcome(name, p, "failed", error="outside the source folder — not indexed")
             for p in walk.outside
         ]
-        refused += [
-            _outcome(name, p, "failed", error="cannot list folder — check its permissions")
-            for p in walk.unlisted
-        ]
+        refused += [_outcome(name, p, "failed", error=c) for p, c in walk.unlisted.items()]
     return plans, refused
 
 
@@ -400,8 +456,9 @@ def _reconciliation_targets(
         for (source, rel), row in rows.items():
             if source != plan.source or row.available:
                 continue
-            unlisted = any(rel.startswith(u + "/") for u in plan.unlisted)
-            if (found and not unlisted) or (rules is not None and rules.covers(rel)):
+            if (found and not under(rel, plan.unlisted)) or (
+                rules is not None and rules.covers(rel)
+            ):
                 removed.append(RelativeFile(source=source, relative_path=rel))
     return current, removed
 
@@ -518,10 +575,11 @@ class SourceIndexer:
             for s in chosen
             if s.mode == "copied" and mirror is not None and s.name in mirror
         }
+        read = {s.name: mirrored.get(s.name, s.path) for s in chosen}
+        # Noted before anything of them is read, to be compared once it has been.
+        folders = await asyncio.to_thread(lambda: {n: _folder(p) for n, p in read.items()})
         # The rules of the whole run, read before anything changes: a fault stops it here.
-        checked = await asyncio.to_thread(
-            check_rules, {s.name: mirrored.get(s.name, s.path) for s in chosen}
-        )
+        checked = await asyncio.to_thread(check_rules, read, folders)
         for source in chosen:
             folder = mirrored.get(source.name)
             if folder is None:
@@ -541,8 +599,10 @@ class SourceIndexer:
                     subject=subject, linked=None, files=[], unavailable_sources=[]
                 )
                 return IndexRun(nothing, stopped_on_cancel=True)
+            # From here on the copy is compared with itself, not with where it came from.
+            folders[source.name] = await asyncio.to_thread(_folder, source.path)
         # Walking and hashing a course folder can take minutes: never on the event loop.
-        plans, early = await asyncio.to_thread(_scan, chosen, recorded, indexed, checked)
+        plans, early = await asyncio.to_thread(_scan, chosen, recorded, indexed, checked, folders)
         planned = [f for plan in plans for f in plan.files]
         now = datetime.now(UTC).isoformat()
         scanned = _scanned(plans, rows, set(by_name), now)
@@ -650,7 +710,7 @@ class SourceIndexer:
             if walk is None:
                 raise _unreachable(folder)
             if walk.unlisted:
-                unlisted = folder / walk.unlisted[0]
+                unlisted = folder / next(iter(walk.unlisted))
                 raise CopyFailed(f"cannot list {unlisted} — check its permissions; {kept}")
             empty = not walk.files
             if empty and rules is not None:

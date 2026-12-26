@@ -148,7 +148,7 @@ def test_the_walk_reports_a_folder_it_cannot_list(tmp_path: Path):
     finally:
         locked.chmod(0o700)
     assert walk is not None
-    assert walk.unlisted == ["locked"] and list(walk.files) == ["ok/a.pdf"]
+    assert list(walk.unlisted) == ["locked"] and list(walk.files) == ["ok/a.pdf"]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can list any folder")
@@ -195,7 +195,7 @@ def test_an_ignored_folder_is_not_entered(tmp_path: Path):
     assert list(walk.files) == ["a.md", "other/d.md"]
     # `kept/` names folders only, and a link to one is not a folder.
     assert walk.symlinks == ["kept"]
-    assert walk.unlisted == []
+    assert walk.unlisted == {}
 
 
 def test_no_rule_brings_back_a_fixed_exclusion(tmp_path: Path):
@@ -209,6 +209,12 @@ def test_a_known_file_under_an_unlisted_folder_is_missing_once_a_rule_covers_it(
     ignored = _rules("*.pdf\n").covers
     plan = plan_source("s", {}, recorded, _no_read, unlisted=["sub"], ignored=ignored)
     assert [(f.relative_path, f.cls) for f in plan.files] == [("sub/a.pdf", FileClass.MISSING)]
+
+
+def test_a_file_that_cannot_be_looked_at_shields_no_other_name():
+    recorded = {"a.md": _rec("1"), "a.md.txt": _rec("2"), "b/c.md": _rec("3")}
+    plan = plan_source("s", {}, recorded, _no_read, unlisted=["a.md", "b"])
+    assert [(f.relative_path, f.cls) for f in plan.files] == [("a.md.txt", FileClass.MISSING)]
 
 
 class Copied:

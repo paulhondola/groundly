@@ -1,6 +1,7 @@
 """The `.groundly/ignore` file of a source: which paths its rules leave out, and which files are
 refused. Runs on Windows too."""
 
+import errno
 import os
 import sqlite3
 import time
@@ -342,7 +343,17 @@ async def test_a_source_unplugged_during_a_scan_loses_nothing(core, tmp_path, mo
                 folder.mkdir()
 
     with monkeypatch.context() as patched:
-        if when == "stat":  # between the walk's `is_file` and its `stat`
+        if when == "walk, empty folder left":  # only the device tells the two folders apart
+            look = application._folder
+
+            def on_another_device(root):
+                st = look(root)
+                if st is None or not away.exists() or root != folder.resolve():
+                    return st
+                return os.stat_result((*st[:2], st.st_dev + 1, *st[3:10]))
+
+            patched.setattr(application, "_folder", on_another_device)
+        if when == "stat":  # after the walk looked at the file
             resolve = Path.resolve
 
             def resolving(path, strict=False):
@@ -375,6 +386,26 @@ async def test_a_source_unplugged_during_a_scan_loses_nothing(core, tmp_path, mo
     assert job["unavailable_sources"] == []
     assert [i["status"] for i in job["items"]] == ["unchanged"] * 3
     assert (await _kept(client, tmp_path))[1] == ["current"]
+
+
+async def test_a_file_that_cannot_be_looked_at_keeps_its_evidence(core, tmp_path, monkeypatch):
+    app, client = core
+    folder = await _mapped(app, client, tmp_path)
+    before = await _kept(client, tmp_path)
+    assert before[1] == ["current"]
+    cited, lstat = str(folder.resolve() / "b.txt"), os.lstat
+
+    def failing(path, *args, **kwargs):
+        if os.fspath(path) == cited:
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return lstat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "lstat", failing)
+        job = await indexed(client, "demo")
+    statuses = {i["relative_path"]: i["status"] for i in job["items"]}
+    assert statuses == {"a.txt": "unchanged", "b.txt": "failed", "c.txt": "unchanged"}
+    assert await _kept(client, tmp_path) == before
 
 
 @pytest.mark.parametrize("copy", [False, True])

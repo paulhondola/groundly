@@ -761,7 +761,7 @@ async def test_symlinks_unreadable_files_and_unlisted_folders_are_reported(tmp_p
     )
     assert (by_path["locked"].status, by_path["locked"].error) == (
         "failed",
-        "cannot list folder — check its permissions",
+        "cannot list folder — check its permissions, or whether its drive is plugged in",
     )
     assert by_path["secret.md"].status == "failed"
     assert by_path["secret.md"].error.startswith("cannot read:")
@@ -1685,8 +1685,8 @@ async def test_a_source_back_after_the_check_waits_for_the_next_run(tmp_path, mo
     corpus.rename(tmp_path / "unplugged")
     check = application.check_rules
 
-    def then_back(folders):
-        checked = check(folders)
+    def then_back(folders, before):
+        checked = check(folders, before)
         (tmp_path / "unplugged").rename(corpus)
         return checked
 

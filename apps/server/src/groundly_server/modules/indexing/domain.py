@@ -4,7 +4,7 @@ mtime as the fast path and sha256 only when they differ. Pure: the caller suppli
 import codecs
 import re
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -74,7 +74,13 @@ class SourcePlan:
     source: str
     available: bool
     files: list[PlannedFile]
-    unlisted: tuple[str, ...] = ()
+    unlisted: frozenset[str] = frozenset()
+
+
+def under(relative_path: str, unlisted: Collection[str]) -> bool:
+    """Whether the path is one of `unlisted` or lies below one."""
+    parts = relative_path.split("/")
+    return any("/".join(parts[:n]) in unlisted for n in range(1, len(parts) + 1))
 
 
 def _planned(
@@ -88,13 +94,15 @@ def plan_source(
     disk: Mapping[str, DiskFile] | None,
     recorded: Mapping[str, Recorded],
     digest: Callable[[DiskFile], str],
-    unlisted: Sequence[str] = (),
+    unlisted: Collection[str] = frozenset(),
     indexed: Mapping[str, str] | None = None,
     ignored: Callable[[str], bool] = lambda _: False,
 ) -> SourcePlan:
     """`disk` is None when the source folder is unreachable: nothing is then marked missing.
-    Recorded files under an `unlisted` folder (one that could not be listed) are left out too,
-    unless `ignored` says a rule leaves them out: that is known from the path alone.
+    Recorded files at or under an `unlisted` path (a folder that could not be listed, a file that
+    could not be looked at) are left out too, unless `ignored` says a rule leaves them out: that
+    is known from the path alone. `digest` may add the file it raises for to `unlisted`: nothing
+    is then known of it, and it is planned as nothing.
     `indexed` is the revision the representation holds for each file; a file recorded indexed
     whose revision it does not hold (its index was lost or rebuilt) is indexed again."""
     if disk is None:
@@ -109,6 +117,8 @@ def plan_source(
             try:
                 sha = digest(f)
             except OSError as exc:
+                if rel in unlisted:
+                    continue
                 # The error's own text holds the path, and this cause reaches agents and the page.
                 cause = f"cannot read: {exc.strerror or type(exc).__name__}"
                 planned.append(_planned(source, f, FileClass.UNREADABLE, None, cause))
@@ -126,8 +136,7 @@ def plan_source(
         else:
             planned.append(_planned(source, f, FileClass.UNCHANGED, sha))
     for rel, r in recorded.items():
-        under_unlisted = any(rel.startswith(u + "/") for u in unlisted)
-        if rel not in disk and r.available and (not under_unlisted or ignored(rel)):
+        if rel not in disk and r.available and (not under(rel, unlisted) or ignored(rel)):
             planned.append(
                 PlannedFile(source, rel, FileClass.MISSING, None, r.sha256, r.size, r.mtime_ns)
             )
@@ -135,7 +144,7 @@ def plan_source(
         source,
         available=True,
         files=sorted(planned, key=lambda p: p.relative_path),
-        unlisted=tuple(unlisted),
+        unlisted=frozenset(unlisted),
     )
 
 
