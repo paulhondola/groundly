@@ -1,10 +1,12 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import TimeTree from "#lib/activity/TimeTree.svelte";
+  import { duration, when } from "#lib/activity/words.js";
   import { api, UNREACHABLE } from "#lib/api/client.js";
   import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { runWords } from "#lib/events/stream.js";
-  import { countWords, FINISHED, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
+  import { countWords, FINISHED, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
 
   const CANCELLABLE = new Set(["queued", "running"]);
   const RETRYABLE = new Set(["failed", "interrupted", "cancelled"]);
@@ -19,53 +21,57 @@
   const client = useQueryClient();
   // ponytail: one job expanded at a time, so one detail query; per-row queries if several are wanted.
   let expanded = $state<number | null>(null);
-  let refused = $state<{ id: number; action: "cancel" | "retry"; text: string } | null>(null);
+  // Whether the open job shows where its time went: nothing of it is read before.
+  let timed = $state(false);
+  // What was refused, at the job it was asked of.
+  let refused = $state<Record<number, { action: "cancel" | "retry"; text: string }>>({});
 
   // No polling: the event stream says when to read again.
   const jobs = createQuery(() => jobsQuery());
   const job = createQuery(() => ({ ...jobQuery(expanded ?? 0), enabled: expanded !== null }));
 
-  // A refused Stop or Cancel goes once its job has finished. A retry is of a finished job.
-  const actionError = $derived(
-    refused &&
-      !(
-        refused.action === "cancel" &&
-        jobs.data?.jobs.some((j) => j.id === refused?.id && FINISHED.has(j.state))
-      )
-      ? refused.text
-      : null,
-  );
+  /** When it started and how long it took. Core notes an interrupted job's end only at its next
+   * start, so that one has no time to tell. */
+  function times({ state, started_at, finished_at }: JobInfo): string {
+    if (!started_at) return "";
+    const started = ` · ${when(started_at)}`;
+    if (!finished_at || state === "interrupted") return started;
+    return `${started} · ${duration(Date.parse(finished_at) - Date.parse(started_at))}`;
+  }
 
   async function act(id: number, action: "cancel" | "retry") {
-    refused = null;
+    delete refused[id];
     const path = action === "cancel" ? "/api/jobs/{job_id}/cancel" : "/api/jobs/{job_id}/retry";
     try {
       const { error } = await api.POST(path, { params: { path: { job_id: id } }, body: {} });
-      if (error) refused = { id, action, text: message(error, `could not ${action} job ${id}`) };
+      if (error) refused[id] = { action, text: message(error, `could not ${action} job ${id}`) };
     } catch {
-      refused = { id, action, text: UNREACHABLE };
+      refused[id] = { action, text: UNREACHABLE };
     }
     await client.invalidateQueries({ queryKey: ["jobs"] });
   }
 </script>
 
 <section class="flex flex-col gap-2" aria-label="Jobs">
-  {#if actionError}<p class="text-sm text-destructive" role="alert">{actionError}</p>{/if}
   <!-- A failed read stands above what was read last, which stays. -->
   {#if jobs.isError}<p class="text-destructive" role="alert">{jobs.error.message}</p>{/if}
   {#if jobs.data}
     <ul class="flex flex-col gap-2">
       {#each jobs.data.jobs as j (j.id)}
+        {@const refusal = refused[j.id]}
         <li class="rounded-md border bg-card p-3 text-sm">
           <div class="flex flex-wrap items-center gap-2">
             <button
               type="button"
               class="flex-1 text-left"
               aria-expanded={expanded === j.id}
-              onclick={() => (expanded = expanded === j.id ? null : j.id)}
+              onclick={() => {
+                expanded = expanded === j.id ? null : j.id;
+                timed = false;
+              }}
             >
               <span class="font-medium">{j.subject}</span>
-              <span class="text-muted-foreground"> · #{j.id} · {j.state}</span>
+              <span class="text-muted-foreground"> · #{j.id} · {j.state}{times(j)}</span>
               {#if j.kind === "import"}<span class="text-xs text-muted-foreground"> · Import</span>{/if}
               {#if j.run}
                 <span class="text-xs text-muted-foreground">
@@ -82,6 +88,10 @@
               <Button size="sm" variant="outline" onclick={() => act(j.id, "retry")}>Retry</Button>
             {/if}
           </div>
+          <!-- A refused Stop or Cancel goes once its job has finished. A retry is of a finished job. -->
+          {#if refusal && !(refusal.action === "cancel" && FINISHED.has(j.state))}
+            <p class="text-xs text-destructive" role="alert">{refusal.text}</p>
+          {/if}
           {#if j.reason}<p class="text-xs text-muted-foreground">{j.reason}</p>{/if}
           {#if j.error}<p class="text-xs text-destructive">{j.error}</p>{/if}
           {#if j.run}
@@ -92,6 +102,27 @@
             {/if}
           {/if}
           {#if expanded === j.id}
+            <Button
+              class="mt-2"
+              size="sm"
+              variant="outline"
+              aria-expanded={timed}
+              onclick={() => (timed = !timed)}
+            >
+              Where time went
+            </Button>
+            {#if timed}
+              <div class="mt-2 flex flex-col gap-2 text-xs">
+                {#if FINISHED.has(j.state)}
+                  <TimeTree
+                    of={{ job: j.id }}
+                    ended={j.started_at && j.finished_at ? Date.parse(j.finished_at) : null}
+                  />
+                {:else}
+                  <p class="text-muted-foreground">Shown once the job has ended.</p>
+                {/if}
+              </div>
+            {/if}
             {#if job.isError}
               <p class="text-xs text-destructive" role="alert">{job.error.message}</p>
             {/if}
