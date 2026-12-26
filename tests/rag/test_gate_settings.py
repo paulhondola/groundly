@@ -13,6 +13,7 @@ import httpx
 import pytest
 from groundly_rag.app import create_app
 from groundly_rag.extraction.extract import ChunkData
+from groundly_rag.fusion import METHODS
 from groundly_rag.index_store import IndexStore, passage_handle
 from groundly_rag.pins import EMBEDDING_DIM
 from groundly_rag.reranker import OverlapReranker
@@ -147,3 +148,13 @@ async def test_an_unknown_channel_or_method_is_refused(tmp_path, change):
     r = await fixed_rag(tmp_path).post("/search/batch", json=body)
     # A string, unlike the list pydantic answers with for a field it refuses.
     assert r.status_code == 422 and isinstance(r.json()["detail"], str), r.text
+
+
+async def test_a_method_in_the_table_is_accepted_and_used(tmp_path, monkeypatch):
+    def turned(rankings):
+        fused = METHODS["rrf"](rankings)[::-1]
+        return [(cid, 1 / place) for place, (cid, _) in enumerate(fused, 1)]
+
+    monkeypatch.setitem(METHODS, "turned", turned)
+    recorded = json.loads(ANSWERS.read_text())["question"]
+    assert await _answers(fixed_rag(tmp_path), "question", fusion="turned") != recorded

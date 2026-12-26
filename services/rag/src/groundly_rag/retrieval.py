@@ -1,4 +1,4 @@
-"""Search orchestration: run channels, fuse with RRF, optional cross-encoder rerank."""
+"""Search orchestration: run channels, fuse their rankings, optional cross-encoder rerank."""
 
 import json
 import sqlite3
@@ -11,29 +11,16 @@ from groundly_telemetry import traced
 
 from groundly_rag.channels import EncodedQuery
 from groundly_rag.embedder import Embedder
+from groundly_rag.fusion import METHODS
+from groundly_rag.fusion.base import Ranking
 from groundly_rag.index_store import IndexStore
 from groundly_rag.reranker import Reranker, validate_scores
 
 CHANNEL_K = 50  # candidates pulled per channel before fusion
-RRF_K = 60  # standard reciprocal-rank-fusion constant
 RERANK_POOL = 12  # minimum fused candidates passed to the cross-encoder
 # Queries scored per reranker call. The scoring lock is free between groups, so other searches
 # take their turn instead of waiting for a whole batch.
 RERANK_GROUP = 8
-
-
-def rrf(rankings: list[list[int]], k: int = RRF_K) -> list[tuple[int, float]]:
-    """Reciprocal rank fusion over best-first id lists. Pure function, no I/O.
-
-    Ties break by how many rankings contributed, then by id: otherwise a stable sort would
-    hand equal scores to whichever list was passed first."""
-    scores: dict[int, float] = {}
-    votes: dict[int, int] = {}
-    for ranking in rankings:
-        for rank, doc_id in enumerate(ranking):
-            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank + 1)
-            votes[doc_id] = votes.get(doc_id, 0) + 1
-    return sorted(scores.items(), key=lambda kv: (kv[1], votes[kv[0]], -kv[0]), reverse=True)
 
 
 def encode_query(embedder: Embedder, query: str) -> EncodedQuery:
@@ -85,19 +72,20 @@ def _candidates(
     filtered: bool,
     channels: Collection[str],
     depth: int,
+    fusion: str,
     span=traced,
-) -> tuple[dict[str, list[int]], list[_Candidate]]:
+) -> tuple[dict[str, Ranking], list[_Candidate]]:
     """The ranking of every channel in `channels`, in the index's order, and the fused passages,
     read inside the caller's snapshot."""
-    rankings: dict[str, list[int]] = {}
+    rankings: dict[str, Ranking] = {}
     for ch in [ch for ch in store.channels if ch.name in channels]:
         with span(f"channel {ch.name}") as ch_span:
-            ids = ch.search(store.conn, eq, depth, filtered)
+            ranking = ch.search(store.conn, eq, depth, filtered)
             if ch_span:
-                ch_span.set_attribute("groundly.count", len(ids))
-            rankings[ch.name] = ids
+                ch_span.set_attribute("groundly.count", len(ranking))
+            rankings[ch.name] = ranking
     with span("fuse") as fuse_span:
-        fused = rrf(list(rankings.values()))[:pool]
+        fused = METHODS[fusion](list(rankings.values()))[:pool]
         if fuse_span:
             fuse_span.set_attribute("groundly.count", len(fused))
     resolved = store.chunks([cid for cid, _ in fused])
@@ -178,12 +166,16 @@ def search(
             _leave_out(store.conn, leave_out),
             [ch.name for ch in store.channels],
             CHANNEL_K,
+            "rrf",
         )
     if rerank:
         _rerank(reranker, [(query, candidates)])
 
     channel_ranks = (
-        {name: {cid: rank for rank, cid in enumerate(ids, 1)} for name, ids in rankings.items()}
+        {
+            name: {cid: place for place, (cid, _) in enumerate(ranking, 1)}
+            for name, ranking in rankings.items()
+        }
         if explain
         else {}
     )
@@ -218,6 +210,7 @@ def search_many(
     *,
     channels: Collection[str],
     depth: int,
+    fusion: str,
     rerank: bool,
     encoded: list[EncodedQuery] | None = None,
     leave_out: Sequence[RelativeFile] = (),
@@ -233,7 +226,9 @@ def search_many(
         with traced("channels", count=len(queries)):
             # No span per query: a batch holds up to 150 of them.
             found = [
-                _candidates(store, eq, k, filtered, channels, depth, lambda _: nullcontext())[1]
+                _candidates(
+                    store, eq, k, filtered, channels, depth, fusion, lambda _: nullcontext()
+                )[1]
                 for eq in eqs
             ]
     if rerank:

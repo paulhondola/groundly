@@ -220,7 +220,7 @@ The second supporting change. Every search answers as before.
 - Produces: `RRF_K = 60` and `rrf(rankings: Sequence[Ranking]) -> Ranking` in `rrf.py`; `METHODS: dict[str, FusionMethod] = {"rrf": rrf}` in `fusion/__init__.py`
 - Produces: `Channel.search(...) -> Ranking`; `search_many` gains the keyword `fusion: str`, without a default
 
-- [ ] **Step 1: Write the failing tests.** Move the `rrf` tests of `test_retrieval.py` to `test_fusion.py`. They pass rankings with scores through a helper that gives falling scores to a list of IDs, and expect the same results as today. Add `test_rrf_reads_places_only`: other scores in the same order change nothing. In `test_retrieval.py`:
+- [x] **Step 1: Write the failing tests.** Move the `rrf` tests of `test_retrieval.py` to `test_fusion.py`. They pass rankings with scores through a helper that gives falling scores to a list of IDs, and expect the same results as today. Add `test_rrf_reads_places_only`: other scores in the same order change nothing. In `test_retrieval.py`:
 
 ```python
 def test_each_channel_hands_over_its_scores(tmp_path): ...
@@ -233,11 +233,11 @@ def test_a_passage_without_a_finite_score_is_left_out_of_its_channel(tmp_path, b
 
   The second one stores the broken passage first, so that it has ID 1, and nine sound ones after it. `zeros` is a vector of `0.0`, `tiny` is a vector of `1e-23`, `overflow` is the sparse weights `{1: 1.7e308, 2: 1.7e308}` with a query that weighs both tokens 1.0. It first reads the raw first row with the channel's own SQL and asserts that it is passage 1 with a distance of `None`, a distance of `-inf` or a sum of `inf`, so that the test can't pass on a harmless case. Then the channel returns the nine others, and a search through `search` and `search_many` returns hits. A last case gives every passage a vector of zeros: the dense channel returns `[]`, and the search still answers from the other two.
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_fusion.py tests/rag/test_retrieval.py -q`. Expected: no module `groundly_rag.fusion`, and channels that return plain IDs.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_fusion.py tests/rag/test_retrieval.py -q`. Expected: no module `groundly_rag.fusion`, and channels that return plain IDs.
 
-- [ ] **Step 3: Implement.** Each channel selects its score beside the ID and keeps its `ORDER BY` and limit. One helper in `channels.py` drops the rows whose score is `None` or not finite. `retrieval.py` fuses with `METHODS[fusion]`, `search` with `"rrf"`. `_search_batch` now refuses a method that isn't in `METHODS`. The places in an explanation still count from 1 within what each channel returned.
+- [x] **Step 3: Implement.** Each channel selects its score beside the ID and keeps its `ORDER BY` and limit. One helper in `channels.py` drops the rows whose score is `None` or not finite. `retrieval.py` fuses with `METHODS[fusion]`, `search` with `"rrf"`. `_search_batch` now refuses a method that isn't in `METHODS`. The places in an explanation still count from 1 within what each channel returned.
 
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_fusion.py tests/rag/test_retrieval.py tests/rag/test_gate_settings.py tests/rag/test_app.py tests/rag/test_index_store.py tests/rag/test_transfer.py tests/integration/test_current_files.py -q`. Expected: all pass, `gate_answers.json` unchanged. Existing tests that compare a channel's IDs compare the IDs of its pairs, and stub channels return pairs.
+- [x] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_fusion.py tests/rag/test_retrieval.py tests/rag/test_gate_settings.py tests/rag/test_app.py tests/rag/test_index_store.py tests/rag/test_transfer.py tests/integration/test_current_files.py -q`. Expected: all pass, `gate_answers.json` unchanged. Existing tests that compare a channel's IDs compare the IDs of its pairs, and stub channels return pairs.
 
 ---
 

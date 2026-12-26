@@ -65,6 +65,7 @@ from groundly_rag.extraction_cache import (
     ExtractionCache,
     ExtractionCacheError,
 )
+from groundly_rag.fusion import METHODS
 from groundly_rag.index_store import (
     IndexMissing,
     IndexOutdated,
@@ -363,7 +364,7 @@ def create_app(
         # Before any model loads: a gate is never searched with a setting it didn't name.
         if not set(req.channels) <= {channel.name for channel in CHANNELS}:
             raise HTTPException(422, "unknown channel")
-        if req.fusion != "rrf":
+        if req.fusion not in METHODS:
             raise HTTPException(422, "unknown fusion method")
         with _searching(req, lambda: retrieval.encode_queries(emb, req.queries)) as (
             store,
@@ -378,6 +379,7 @@ def create_app(
                     req.k,
                     channels=req.channels,
                     depth=req.depth,
+                    fusion=req.fusion,
                     rerank=req.rerank,
                     encoded=encoded,
                     leave_out=req.leave_out,
