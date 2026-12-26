@@ -206,7 +206,8 @@ class SearchSettings(_Strict):
     depth: int
     fusion: str
     rerank_pool: int | None = Field(
-        description="Fused passages the reranker read at least; null without reranking."
+        description="How many fused passages go to the reranker, fewer when the search finds "
+        "fewer; null without reranking."
     )
 
 

@@ -2133,6 +2133,7 @@ async def test_every_profile_answers_a_query_of_only_signs(rag, tmp_path):
         r = await rag.post("/search", json=body)
         assert r.status_code == 200, r.text
         assert r.json()["settings"]["profile"] == name
+        assert r.json()["hits"]
         assert all(hit["explain"]["channels"]["bm25"] is None for hit in r.json()["hits"])
 
 

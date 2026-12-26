@@ -1427,7 +1427,7 @@ export interface components {
       profile: string;
       /**
        * Rerank Pool
-       * @description Fused passages the reranker read at least; null without reranking.
+       * @description How many fused passages go to the reranker, fewer when the search finds fewer; null without reranking.
        */
       rerank_pool: number | null;
     };
