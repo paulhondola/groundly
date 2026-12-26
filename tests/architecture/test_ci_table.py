@@ -48,8 +48,8 @@ def imported(tree: ast.Module) -> set[str]:
     return names
 
 
-def opened(tree: ast.AST, file: Path) -> set[Path]:
-    """The paths the code builds from `Path(__file__)`, also through a constant.
+def opened(tree: ast.Module, file: Path, within: ast.AST | None = None) -> set[Path]:
+    """The paths the code `within` a module builds from `Path(__file__)`, also through a constant.
 
     A path only compared with `is_relative_to` isn't opened.
     """
@@ -90,7 +90,7 @@ def opened(tree: ast.AST, file: Path) -> set[Path]:
                     constants[name] = path
 
     found = set()
-    todo: list[ast.AST] = [tree]
+    todo: list[ast.AST] = [within or tree]
     while todo:
         node = todo.pop()
         match node:
@@ -132,6 +132,23 @@ def asked_of_the_shared_conftest(tree: ast.Module, file: str, root: Path) -> set
     return asked & offered - closer
 
 
+def opened_by_fixtures(asked: set[str], shared: Path) -> set[Path]:
+    """What the asked fixtures open, and the fixtures they ask for in turn."""
+    tree = parsed(shared)
+    offered = {f.name: f for f in functions(tree) if f.name in fixtures(tree)}
+    found: set[Path] = set()
+    seen: set[str] = set()
+    todo = list(asked)
+    while todo:
+        name = todo.pop()
+        if name in seen or name not in offered:
+            continue
+        seen.add(name)
+        todo += [argument.arg for argument in offered[name].args.args]
+        found |= opened(tree, shared, within=offered[name])
+    return found
+
+
 def with_dependencies(packages: set[str], root: Path) -> set[str]:
     found: set[str] = set()
     todo = list(packages)
@@ -170,9 +187,7 @@ def used(files: list[str], root: Path = ROOT) -> tuple[set[str], set[str]]:
         paths: set[Path] = set()
         if asked := asked_of_the_shared_conftest(tree, file, root):
             todo.append(SHARED)
-            for function in functions(parsed(root / SHARED)):
-                if function.name in asked:
-                    paths |= opened(function, root / SHARED)
+            paths = opened_by_fixtures(asked, root / SHARED)
         if file == SHARED:
             # What a fixture opens counts for the files that ask for it, not for every importer.
             own = fixtures(tree)
@@ -226,6 +241,30 @@ def test_the_shared_conftest_counts_only_when_used(tmp_path: Path) -> None:
     )
     assert SHARED not in used(["tests/a/test_without.py"], tmp_path)[1]
     assert SHARED in used(["tests/a/test_with.py"], tmp_path)[1]
+
+
+def test_what_a_shared_fixture_opens_counts_for_those_who_ask(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        {
+            SHARED: (
+                "from pathlib import Path\n"
+                "import pytest\n"
+                "TESTS = Path(__file__).parent\n\n\n"
+                "@pytest.fixture\n"
+                "def inner():\n"
+                '    return TESTS / "rag" / "data.txt"\n\n\n'
+                "@pytest.fixture\n"
+                "def outer(inner):\n"
+                "    return inner\n"
+            ),
+            "tests/rag/data.txt": "",
+            "tests/a/test_without.py": "def test_a():\n    pass\n",
+            "tests/a/test_with.py": "def test_a(outer):\n    pass\n",
+        },
+    )
+    assert "tests/rag/data.txt" not in used(["tests/a/test_without.py"], tmp_path)[1]
+    assert "tests/rag/data.txt" in used(["tests/a/test_with.py"], tmp_path)[1]
 
 
 def python_files(*folders: str) -> list[str]:
