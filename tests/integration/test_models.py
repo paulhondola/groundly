@@ -188,8 +188,9 @@ def test_a_failed_install_names_the_model_and_exits_1(models_core):
 async def test_no_request_fetches_an_optional_model(tmp_path, monkeypatch):
     """The requests Core sends for an index job on each preset, and for `models install`."""
     root = tmp_path / "models"
-    required = catalog(mlx=mlx_available())  # the folders the stub fetcher makes
-    specs = {**required, "throwaway": THROWAWAY_MODEL}
+    pinned = catalog(mlx=mlx_available())  # the folders the stub fetcher makes
+    required = ["bge-m3", "bge-reranker-v2-m3", "docling"]
+    specs = {**pinned, "throwaway": THROWAWAY_MODEL}
     store = ModelStore(root, specs, [sys.executable, str(STUB_FETCHER)])
     rag = create_rag(
         models=store,

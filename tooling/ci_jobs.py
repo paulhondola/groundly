@@ -81,6 +81,7 @@ JOBS = {
         (
             "tests/bridge tests/cli tests/e2e tests/integration tests/sandbox tests/fixtures"
             " tests/linux_bridge.py tests/rag/test_engine.py tests/rag/test_retrieval.py"
+            " tests/rag/test_granite.py"
             f" tests/presets.py {RUNS} {STUBS}"
         ),
     ),

@@ -67,7 +67,8 @@ def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_p
                     assert r.status_code == 200 and r.json()["chunks"][0]["uri"] == uri
         asyncio.run(main())
         print(sorted(m for m in ("torch", "docling", "FlagEmbedding", "transformers", "mlx",
-                                 "groundly_rag") if m in sys.modules))
+                                 "mlx_vlm", "mineru_vl_utils", "groundly_rag")
+                     if m in sys.modules))
     """)
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip().splitlines()[-1] == "[]"
