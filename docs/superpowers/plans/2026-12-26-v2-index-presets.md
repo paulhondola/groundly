@@ -634,21 +634,21 @@ def test_a_window_takes_the_heading_of_its_first_text(case): ...
 **Interfaces:**
 - Consumes: `--preset` of the three benchmarks (Task 12)
 
-- [ ] **Step 1: Check that `main` is in.** `git fetch origin main`. If `git log --oneline HEAD..origin/main` lists a commit, change nothing and return `blocked`: the delivery takes `main` in, and this task starts again. An implementer never merges.
+- [x] **Step 1: Check that `main` is in.** `git fetch origin main`. If `git log --oneline HEAD..origin/main` lists a commit, change nothing and return `blocked`: the delivery takes `main` in, and this task starts again. An implementer never merges.
 
-- [ ] **Step 2: Prepare** `bench/reference` and the GPU as in Task 1, step 1.
+- [x] **Step 2: Prepare** `bench/reference` and the GPU as in Task 1, step 1.
 
-- [ ] **Step 3: Run both gates on both presets.** One at a time, with the GPU checked as in Task 1: `bench.topic_gate --preset default`, `bench.question_gate --preset default`, then both with `--preset fixed`. All four exit 0: topics of `apd` at least 79 of 80 and of `passc` 47 of 47, real questions at least 78 of 80, new ones at least 19 of 20, wrong citations at most 18 of 350, the longest wait at most 5.0 s. If only a time bound fails, run that one once more. `gate_decisions` on `default` still equals Task 1. **If a limit fails on `fixed`, change no limit: leave `offered=False`, write the figures down, and return `blocked` so that the delivery stops and tells Paul.**
+- [x] **Step 3: Run both gates on both presets.** One at a time, with the GPU checked as in Task 1: `bench.topic_gate --preset default`, `bench.question_gate --preset default`, then both with `--preset fixed`. All four exit 0: topics of `apd` at least 79 of 80 and of `passc` 47 of 47, real questions at least 78 of 80, new ones at least 19 of 20, wrong citations at most 18 of 350, the longest wait at most 5.0 s. If only a time bound fails, run that one once more. `gate_decisions` on `default` still equals Task 1. **If a limit fails on `fixed`, change no limit: leave `offered=False`, write the figures down, and return `blocked` so that the delivery stops and tells Paul.**
 
-- [ ] **Step 4: Run the 50 queries on both presets**, each in its own home: `uv run --locked python -m bench.retrieval.run --label index-presets-default --preset default`, then the same for `fixed`. Both start with an empty extraction cache, so their build times can be compared.
+- [x] **Step 4: Run the 50 queries on both presets**, each in its own home: `uv run --locked python -m bench.retrieval.run --label index-presets-default --preset default`, then the same for `fixed`. Both start with an empty extraction cache, so their build times can be compared.
 
-- [ ] **Step 5: Keep the raw results.** Copy the new files of `bench/results/` from steps 3 and 4 to `bench/results/` of the main checkout with `cp -n`. They are never committed. Don't change anything else there.
+- [x] **Step 5: Keep the raw results.** Copy the new files of `bench/results/` from steps 3 and 4 to `bench/results/` of the main checkout with `cp -n`. They are never committed. Don't change anything else there.
 
-- [ ] **Step 6: Offer it.** One commit: `offered=True` for `fixed`, and the test of the list. `/presets` gives both. Tests that needed `all_presets=True` only for `fixed` drop it. Run `uv run --locked pytest tests/rag/test_presets.py tests/integration/test_index_presets.py -q`.
+- [x] **Step 6: Offer it.** One commit: `offered=True` for `fixed`, and the test of the list. `/presets` gives both. Tests that needed `all_presets=True` only for `fixed` drop it. Run `uv run --locked pytest tests/rag/test_presets.py tests/integration/test_index_presets.py -q`.
 
-- [ ] **Step 7: Say what it can't do.** `test_the_help_states_both_limits` reads `groundly index --help`. The help of `--index` becomes: "Which index to build or update; without it, the course's own. `fixed` splits text into equal windows: it keeps few of the headings of notes, so a map made from them is coarser, and an edit to a file without pages marks most of its citations changed." Commit.
+- [x] **Step 7: Say what it can't do.** `test_the_help_states_both_limits` reads `groundly index --help`. The help of `--index` becomes: "Which index to build or update; without it, the course's own. `fixed` splits text into equal windows: it keeps few of the headings of notes, so a map made from them is coarser, and an edit to a file without pages marks most of its citations changed." Commit.
 
-- [ ] **Step 8: Write `docs/v2/baseline.md`.** A new last section "v2: two presets (`index-presets`)" with, for each preset and course, topics, questions and wrong citations counted and the longest wait; for the 50 queries the scores, build time, size of `index.db`, settings from the index's own manifest, models and hardware; and the cost of the extension: added and removed lines of the commit that registered `fixed` and of the one that offered it, from `git show --numstat`, next to the chunker's lines in 5a's commit `22348579`, with tests and benchmarks counted apart. Counts and scores only. Commit.
+- [x] **Step 8: Write `docs/v2/baseline.md`.** A new last section "v2: two presets (`index-presets`)" with, for each preset and course, topics, questions and wrong citations counted and the longest wait; for the 50 queries the scores, build time, size of `index.db`, settings from the index's own manifest, models and hardware; and the cost of the extension: added and removed lines of the commit that registered `fixed` and of the one that offered it, from `git show --numstat`, next to the chunker's lines in 5a's commit `22348579`, with tests and benchmarks counted apart. Counts and scores only. Commit.
 
 The Global Constraints say when these figures are old. A repeat sets `offered=False` in a commit, then does steps 2 to 6 and the figures of step 8. If a limit then fails on `fixed`, it stays benchmark-only and step 3's rule applies.
 
