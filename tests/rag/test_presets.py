@@ -23,6 +23,7 @@ from tests.presets import BY_LINE, StubDefault
 STUB = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
 NOTES = "round robin gives a time quantum\na deadlock needs circular wait"
 DEFAULT = BuiltWith("structural", 1, {"size": 512, "overlap": 64})
+FIXED = BuiltWith("fixed", 1, {"size": 512, "overlap": 64})
 
 
 def _app(home, **kwargs):
@@ -124,16 +125,15 @@ def test_both_presets_are_pinned():
         "a changed preset needs `citations-by-text` first: without it a rebuild turns saved "
         "citations to changed"
     )
-    [default] = PRESETS
-    assert (default.name, default.title, default.built_with, default.offered) == (
-        "default",
-        "Standard",
-        DEFAULT,
-        True,
-    ), pinned
-    chunker = default.build(OfflineTokenizer(), HashEmbedder())
-    assert isinstance(chunker, StructuralChunker)
-    assert (chunker._size, chunker._overlap) == (512, 64), pinned
+    default, fixed = PRESETS
+    for preset, expected, chunker_type in (
+        (default, ("default", "Standard", DEFAULT, True), StructuralChunker),
+        (fixed, ("fixed", "Fixed-size", FIXED, False), FixedChunker),
+    ):
+        assert (preset.name, preset.title, preset.built_with, preset.offered) == expected, pinned
+        chunker = preset.build(OfflineTokenizer(), HashEmbedder())
+        assert type(chunker) is chunker_type, pinned
+        assert (chunker._size, chunker._overlap) == (512, 64), pinned
 
 
 async def test_a_slides_title_is_its_heading(tmp_path):
@@ -172,7 +172,11 @@ async def test_the_list_holds_only_offered_presets(tmp_path):
     assert listed == {"items": [{"name": "default", "title": "Standard"}]}
     async with _client(tmp_path, extra_presets=[hidden], all_presets=True) as c:
         listed = (await c.get("/presets")).json()
-    assert listed["items"][-1] == {"name": "by-line", "title": "By line"}
+    assert listed["items"] == [
+        {"name": "default", "title": "Standard"},
+        {"name": "fixed", "title": "Fixed-size"},
+        {"name": "by-line", "title": "By line"},
+    ]
 
 
 @pytest.mark.parametrize("route", ["/indexed", "/index", "/transfer/build"])

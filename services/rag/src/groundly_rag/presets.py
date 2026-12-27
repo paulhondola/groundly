@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from groundly_rag.chunking import Chunker, StructuralChunker, Tokenizer
+from groundly_rag.chunking import Chunker, FixedChunker, StructuralChunker, Tokenizer
 from groundly_rag.embedder import Embedder
 
 
@@ -36,6 +36,13 @@ PRESETS: tuple[Preset, ...] = (
         "Standard",
         BuiltWith("structural", 1, {"size": 512, "overlap": 64}),
         lambda tokenizer, _embedder: StructuralChunker(tokenizer, size=512, overlap=64),
+    ),
+    Preset(
+        "fixed",
+        "Fixed-size",
+        BuiltWith("fixed", 1, {"size": 512, "overlap": 64}),
+        lambda tokenizer, _embedder: FixedChunker(tokenizer, size=512, overlap=64),
+        offered=False,
     ),
 )
 
