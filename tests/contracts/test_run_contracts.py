@@ -4,7 +4,7 @@ import sys
 
 import pytest
 from groundly_contracts import sandbox
-from groundly_contracts.acp import BridgeEvent, BridgeRunRequest
+from groundly_contracts.acp import AgentOptions, BridgeEvent, BridgeRunRequest
 from groundly_contracts.api import RunRequest
 from groundly_contracts.sandbox import LaunchRequest, platform_support
 from groundly_contracts.skills import SKILL_NAMES, skill_text
@@ -128,6 +128,27 @@ def test_a_run_request_needs_a_known_flow():
     for body in ({"flow": "remap"}, {"flow": "write", "topic_id": 0}):
         with pytest.raises(ValidationError):
             RunRequest.model_validate(body)
+
+
+def test_an_agents_options_are_bounded():
+    def option(text="x" * 100):
+        return {"id": text, "label": text}
+
+    def model(efforts=20):
+        return {**option(), "efforts": [option()] * efforts}
+
+    def options(efforts=20, models=50, **bad):
+        return {"efforts": [option()] * efforts, "models": [{**model(), **bad}] * models}
+
+    AgentOptions.model_validate(options())
+    for body in (
+        options(efforts=21),
+        options(models=51),
+        {**options(), "models": [model(efforts=21)]},
+        *(options(**{field: text}) for field in ("id", "label") for text in ("", "x" * 101)),
+    ):
+        with pytest.raises(ValidationError):
+            AgentOptions.model_validate(body)
 
 
 @pytest.mark.parametrize("name", SKILL_NAMES)

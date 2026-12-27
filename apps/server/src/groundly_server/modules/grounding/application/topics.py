@@ -26,6 +26,7 @@ from groundly_server.modules.grounding.application.evidence import (
     files_waiting,
     known_subject,
     leave_out,
+    outcome_times,
     topic_source,
 )
 from groundly_server.modules.grounding.domain import (
@@ -146,6 +147,7 @@ class SubmitTreeHandler:
             return _rejected(subject, rejections)
         course = await self._files.course(subject)
         before = course.materials
+        times = outcome_times(before)
         response = await self._rag.search_batch(
             RagBatchSearchRequest(
                 subject=subject,
@@ -170,6 +172,7 @@ class SubmitTreeHandler:
                     h.heading_path,
                     h.text,
                     h.score,
+                    times.get((h.source, h.relative_path)),
                 )
                 for h in hits
             ]

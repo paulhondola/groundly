@@ -25,7 +25,7 @@ Write questions from a course's own material and store them in Groundly's questi
     - A passage whose `uri` ends in `#page=N` is a page. Open it with `get_page`, passing the `uri` exactly as given (never URL-encoded), and read the whole page, once. When the page stops mid-idea, change `N` to read the next one.
     - A passage whose `uri` has no `#page` comes from a whole file (plain text, a notebook, most Markdown and Word files). Never open it with `get_page`, which returns the entire file. Work from the passage text `topic` gave you, and `search` its `heading_path` for the passages around it.
     - A passage whose `uri` is null can't be opened. Its `state` says why. `changed` or `removed`: its file changed or was deleted since the topic was mapped, so work from its text only if the topic's other passages support it. `current`: the course still says this, but the file's last indexing failed, was skipped or hasn't finished, so tell the student to run `groundly index <subject>`.
-    - A passage whose `handle` is null can't be cited. `search` for its text and cite the hit with the same text, if there is one.
+    - When a passage has a `uri` but its `handle` is null, no single passage of the index holds its text: `search` for it and cite the hit that holds the part you use.
 8. **Fill the gaps.** `search` the topic's title and the key terms of its summary for material the passages miss. Keep only what is about this topic. When a `search` returns `waiting` or `failed` above 0, pass the counts on to the student: those files were not searched.
 9. **A topic with no passages** (its material was removed) is written from `search` on its title and summary alone.
 
@@ -64,7 +64,7 @@ Write questions from a course's own material and store them in Groundly's questi
     - `duplicate_question`: the stem already exists in this topic or earlier in this call. Write a different question.
     - `bank_full`: the topic holds the most it can. Stop writing for it.
     - `unknown_passage`: a handle isn't in the course's index, often a typo or a changed letter case. `search` for the passage's text and copy the handle of the hit.
-    - `sources_outdated`: a cited passage can't be used as its file is now, and `detail` names the file and says why. Rewording will not help. Do what `detail` says: tell the student to run `groundly index <subject>` only when it asks for that, wait for it to finish, then call `topic` again. Otherwise `search` or call `topic` again for a passage to cite.
+    - `sources_outdated`: a cited passage can't be used as its file is now, and `detail` gives the file's name in quotes, then says why. Rewording will not help. Do what it says after the name: tell the student to run `groundly index <subject>` only when it asks for that, wait for it to finish, then call `topic` again. Otherwise `search` or call `topic` again for a passage to cite.
     - `index_incomplete`: files of the course are waiting to be indexed, and the passage may be in them. Index the waiting files first: tell the student to connect any unplugged source, run `groundly index <subject>` and let it finish, then call `topic` again for new handles.
     - `not_answerable_from_sources`: the question's own text doesn't find any passage it cites. Cite the passages it is drawn from, or rewrite it from them. Drop a question the course does not support.
 23. **If the call itself fails:**

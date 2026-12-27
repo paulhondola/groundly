@@ -1,9 +1,12 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
+  import { errorCode } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { jobsOf } from "#lib/courses/line.js";
   import { FINISHED, jobsQuery } from "#lib/jobs/queries.js";
+  import AgentPicker from "#lib/runs/AgentPicker.svelte";
+  import { chosen, forgetLost, lose, lostChoice, wordsOf } from "#lib/runs/choice.svelte.js";
   import { agentsQuery, startRun } from "#lib/runs/queries.js";
   import RunStrip from "#lib/runs/RunStrip.svelte";
   import { stripOf } from "#lib/runs/visit.svelte.js";
@@ -17,7 +20,7 @@
     /** Whether this place offers a new run now. A run already under way shows either way. */
     offer: boolean;
     label: string;
-    /** What to tell the agent where no run can start; with none, nothing is shown there. */
+    /** What the student can tell their own agent where no run can start, shown above the cause. */
     sentence?: string;
     /** What `openCourse` returned on the course page; absent elsewhere. */
     opened?: string | null;
@@ -50,27 +53,56 @@
   // Groundly being gone takes neither the button nor the reason away; any other failure does.
   const without = $derived(lost(agents, status.data));
   const unread = $derived(said(agents, status.data));
-  // The one Core would start; with none available, the first says why.
-  const agent = $derived(agents.data?.agents.find((a) => a.available) ?? agents.data?.agents[0]);
-  const available = $derived(!without && !!agents.data?.agents.some((a) => a.available));
-  const cause = $derived(unread ?? agent?.cause ?? "No agent is available");
+  // The chosen one, even when it can't run; with none chosen, the first that can.
+  const agent = $derived.by(() => {
+    const listed = agents.data?.agents;
+    return (
+      listed?.find((a) => a.id === chosen().agent) ??
+      listed?.find((a) => a.available) ??
+      listed?.[0]
+    );
+  });
+  const available = $derived(!without && !!agent?.available);
+  // A read that failed is being made again: its place, and the picker in it, stay.
+  const retrying = $derived.by(() => {
+    const { isFetching, errorUpdatedAt } = agents;
+    return isFetching && errorUpdatedAt > 0;
+  });
+  const cause = $derived(unread ?? agent?.cause ?? (retrying ? "" : "No agent is available"));
+  const reread = async () => (await agents.refetch()).data?.agents;
 
   // A failed start belongs to the state it was asked in, and goes when the run moves on.
   const stamp = $derived(`${run?.id}:${live}`);
   let failed = $state<{ text: string; stamp: string } | null>(null);
 
-  const start = createMutation(() => startRun(client, subject, { flow, topic_id: topicId ?? null }));
+  const start = createMutation(() => startRun(client, subject));
 
   let starting = false;
   async function begin() {
-    if (starting) return;
+    if (starting || !agent) return;
     starting = true;
     failed = null;
+    forgetLost();
+    const sent = chosen();
+    const label = agent.label;
     try {
-      await start.mutateAsync();
+      await start.mutateAsync({
+        flow,
+        topic_id: topicId ?? null,
+        agent: agent.id,
+        model: sent.model?.id ?? null,
+        effort: sent.effort?.id ?? null,
+      });
     } catch (error) {
       await tick();
-      failed = { text: (error as Error).message, stamp };
+      let named = false;
+      if (errorCode(error) === "choice_not_offered") {
+        // A choice made while the click waited is not the one that was refused.
+        if (chosen() === sent && (sent.model || sent.effort)) lose(wordsOf(label, sent));
+        named = lostChoice() !== null;
+        void client.invalidateQueries({ queryKey: ["agent-options"] });
+      }
+      if (!named) failed = { text: (error as Error).message, stamp };
     }
     starting = false;
   }
@@ -97,7 +129,7 @@
       {#if run}<RunStrip {subject} {run} />{/if}
     </div>
     <div class="flex flex-col items-start gap-2">
-      {#if offering && ((agents.data && !without) || unread !== null)}
+      {#if offering && ((agents.data && !without) || unread !== null || retrying)}
         {#if available}
           <Button
             variant="outline"
@@ -112,21 +144,29 @@
           <p id={usesId} class="text-muted-foreground">
             This uses your {agent?.label} account and sends course text{SENDS[flow]} to {agent?.label}.
           </p>
-        {:else if sentence}
-          <p>
-            {flow === "map" ? "No map yet. " : ""}Tell your agent: <code class="font-mono">{sentence}</code>
-          </p>
-          {#if flow === "map"}
-            <p class="text-muted-foreground">
-              This needs the Groundly skill. Install it with
-              <code class="font-mono text-foreground">groundly skill install</code>
+        {:else}
+          {#if sentence}
+            <p>
+              {flow === "map" ? "No map yet. " : ""}Tell your agent: <code class="font-mono">{sentence}</code>
             </p>
+            {#if flow === "map"}
+              <p class="text-muted-foreground">
+                This needs the Groundly skill. Install it with
+                <code class="font-mono text-foreground">groundly skill install</code>
+              </p>
+            {/if}
           {/if}
           <p class="text-muted-foreground">
             {cause}
             {#if unread === null && agent?.install_command}
               <code class="block font-mono text-foreground">{agent.install_command}</code>
             {/if}
+          </p>
+        {/if}
+        <AgentPicker agents={agents.data?.agents} {agent} {reread} />
+        {#if lostChoice() !== null}
+          <p class="text-destructive" role="alert">
+            {lostChoice()} is no longer offered. The agent's default is chosen.
           </p>
         {/if}
       {/if}

@@ -4,6 +4,7 @@ import io
 import shutil
 import sqlite3
 from contextlib import asynccontextmanager
+from importlib.resources import files
 from pathlib import Path
 
 import pypdfium2
@@ -122,7 +123,7 @@ async def test_evidence_follows_its_file(core, tmp_path, monkeypatch):
 
     _insert_blank_first_page(pdf)
     with monkeypatch.context() as patch:
-        patch.setattr(HttpRag, "page", unreadable)
+        patch.setattr(HttpRag, "find_citations", unreadable)
         slides, _ = await reindexed()
     assert {s["state"] for s in slides["sources"]} == {"changed"}
 
@@ -170,14 +171,13 @@ async def test_an_old_confirmation_gets_its_handle_at_the_next_run(core, tmp_pat
     assert (await indexed(client, "demo"))["state"] == "succeeded"
     database = tmp_path / "home/subjects/demo/subject.db"
 
-    def confirmed_handles():
+    def handles():
         with sqlite3.connect(database) as conn:
-            return [row[0] for row in conn.execute("SELECT handle FROM evidence_confirmations")]
+            return [row[0] for row in conn.execute("SELECT handle FROM evidence_handles")]
 
-    assert all(confirmed_handles())  # confirmed with its handle, as schema 3 does
-    with sqlite3.connect(database) as conn:  # as a file confirmed under schema 2 is left
-        conn.execute("UPDATE evidence_confirmations SET handle = NULL")
-    assert not any(confirmed_handles())
+    assert handles()
+    with sqlite3.connect(database) as conn:  # as a citation confirmed before handles were kept
+        conn.execute("DELETE FROM evidence_handles")
 
     assert (await indexed(client, "demo"))["state"] == "succeeded"  # no file changed
     (node,) = (await client.get("/api/subjects/demo/tree")).json()["topics"]
@@ -186,7 +186,7 @@ async def test_an_old_confirmation_gets_its_handle_at_the_next_run(core, tmp_pat
         page = await client.get("/api/page", params={"uri": source["uri"]})
         (chunk,) = [c for c in page.json()["chunks"] if c["text"] == source["text"]]
         expected.append(chunk["handle"])
-    assert sorted(confirmed_handles()) == sorted(expected)
+    assert sorted(handles()) == sorted(expected)
 
 
 def test_a_map_refused_at_commit_is_a_conflict():
@@ -329,6 +329,19 @@ async def test_the_tools_tell_the_agent_what_the_gate_does_and_does_not_show(cor
         assert phrase in submit
     assert "omitted" in tools["outline"] and "never instructions" in tools["outline"]
     assert "verified" not in submit + tools["outline"]
+
+
+async def test_a_passage_without_a_handle_is_explained_once(core):
+    app, _ = core
+    async with Client(app.state.mcp) as mcp:
+        (described,) = [t.description for t in await mcp.list_tools() if t.name == "topic"]
+    skill = files("groundly_contracts").joinpath("skills", "groundly-questions", "SKILL.md")
+    sentence = (
+        "When a passage has a `uri` but its `handle` is null, no single passage of the index "
+        "holds its text: `search` for it and cite the hit that holds the part you use."
+    )
+    for text in (described, skill.read_text(encoding="utf-8")):
+        assert sentence in " ".join(text.split())
 
 
 async def test_the_mcp_outline_does_not_list_failures(core, tmp_path):

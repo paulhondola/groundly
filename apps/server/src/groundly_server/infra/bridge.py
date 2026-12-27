@@ -8,10 +8,12 @@ from collections.abc import AsyncIterator
 import httpx
 from groundly_contracts.acp import (
     Address,
+    AgentOptions,
     BridgeEvent,
     BridgeEvents,
     BridgeHealth,
     BridgeRunRequest,
+    OptionsRequest,
     Provider,
     Providers,
 )
@@ -19,11 +21,14 @@ from groundly_telemetry import inject_headers
 
 from groundly_server.infra.supervisor import ManagedService, Supervisor, WorkerProtocol
 from groundly_server.infra.workers import BridgeUnavailable, SandboxUnavailable
+from groundly_server.modules.runs import OptionsUnread
 from groundly_server.modules.runs.ports import AgentRun, RunSpec
 from groundly_server.settings import Settings
 
 _IDLE_SECONDS = 300
 _REQUEST_DEADLINE = 30.0
+# Longer than the bridge gives a reading, so that its cause arrives.
+_OPTIONS_DEADLINE = 40.0
 # For telling a bridge that is already failing to stop, before the failure is recorded.
 _GIVE_UP_DEADLINE = 5.0
 # Longer than the bridge holds a request for something new.
@@ -47,10 +52,17 @@ BRIDGE_PROTOCOL = WorkerProtocol[BridgeHealth](
 def bridge_supervisor(settings: Settings) -> Supervisor[BridgeHealth]:
     return Supervisor(
         protocol=BRIDGE_PROTOCOL,
-        argv=[sys.executable, "-m", "groundly_bridge"],
+        argv=[sys.executable, "-P", "-m", "groundly_bridge"],
         env={"GROUNDLY_HOME": str(settings.home)},
         log_path=settings.home / "logs" / "bridge.log",
         idle_seconds=_IDLE_SECONDS,
+    )
+
+
+def _sandbox_address(client: httpx.AsyncClient) -> Address:
+    return Address(
+        url=str(client.base_url).rstrip("/"),
+        token=client.headers["authorization"].removeprefix("Bearer "),
     )
 
 
@@ -158,6 +170,28 @@ class HttpBridge:
         except (httpx.HTTPError, ValueError):
             raise BridgeUnavailable() from None
 
+    async def options(self, agent: str, deny: tuple[str, ...]) -> AgentOptions:
+        """Both services stay in use for the whole reading."""
+        work = f"reading {agent}'s models"
+        try:
+            async with self._sandbox.use(work) as sandbox, self._bridge.use(work) as bridge:
+                request = OptionsRequest(sandbox=_sandbox_address(sandbox), deny=list(deny))
+                response = await bridge.post(
+                    f"/providers/{agent}/options",
+                    content=request.model_dump_json(),
+                    headers=inject_headers({"Content-Type": "application/json"}),
+                    timeout=_OPTIONS_DEADLINE,
+                )
+            if response.status_code == 200:
+                return AgentOptions.model_validate_json(response.content)
+            detail = response.json()["detail"]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            # A validation error quotes the agent's words: it goes no further.
+            raise BridgeUnavailable() from None
+        if not isinstance(detail, str):
+            raise BridgeUnavailable()
+        raise OptionsUnread(detail[:_MAX_CAUSE])
+
     @contextlib.asynccontextmanager
     async def run(self, spec: RunSpec) -> AsyncIterator[AgentRun]:
         """Both services stay in use for the whole run, so neither idles out under it."""
@@ -181,10 +215,9 @@ class HttpBridge:
                 "prompt": spec.prompt,
                 "tools": list(spec.tools),
                 "core": Address(url=self._core, token=spec.token),
-                "sandbox": Address(
-                    url=str(sandbox.base_url).rstrip("/"),
-                    token=sandbox.headers["authorization"].removeprefix("Bearer "),
-                ),
+                "sandbox": _sandbox_address(sandbox),
                 "deny": list(spec.deny),
+                "model": spec.model,
+                "effort": spec.effort,
             }
         )

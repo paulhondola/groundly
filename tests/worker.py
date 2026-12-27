@@ -1,5 +1,6 @@
 """Test worker wrapping a pre-built httpx.AsyncClient in the Supervisor interface."""
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -74,6 +75,7 @@ class FixedService:
         self.used: list[str] = []  # the work of every use, which would start the real service
         self.broken: RuntimeError | None = None  # set it, and every use fails with it
         self.on_idle: Callable[[], Awaitable[None]] | None = None
+        self.hold: asyncio.Event | None = None  # set it, and every use waits for it
 
     @property
     def state(self) -> WorkerState:
@@ -82,6 +84,8 @@ class FixedService:
     @asynccontextmanager
     async def use(self, work: str) -> AsyncIterator[httpx.AsyncClient]:
         self.used.append(work)
+        if self.hold is not None:
+            await self.hold.wait()
         if self.broken is not None:
             raise self.broken
         try:

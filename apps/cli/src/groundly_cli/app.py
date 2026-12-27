@@ -68,7 +68,7 @@ def start() -> None:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "ab") as log:
         proc = subprocess.Popen(
-            [sys.executable, "-m", "groundly_server"],
+            [sys.executable, "-P", "-m", "groundly_server"],
             stdout=log,
             stderr=log,
             stdin=subprocess.DEVNULL,
@@ -283,8 +283,8 @@ def index(
             "--index",
             help="Which index to build or update; without it, the course's own. `fixed` splits "
             "text into equal windows: it keeps few of the headings of notes, so a map made from "
-            "them is coarser, and an edit to a file without pages marks most of its citations "
-            "changed.",
+            "them is coarser, and an edit to a file marks a citation changed only when its own "
+            "window was edited.",
         ),
     ] = None,
 ) -> None:
@@ -577,7 +577,7 @@ def import_bundle(
 @app.command()
 def mcp() -> None:
     """Serve Groundly's MCP tools on stdio, relayed to the running server."""
-    os.execv(sys.executable, [sys.executable, "-m", "groundly_mcp"])
+    os.execv(sys.executable, [sys.executable, "-P", "-m", "groundly_mcp"])
 
 
 models_app = typer.Typer(help="Inspect and manage local models.")

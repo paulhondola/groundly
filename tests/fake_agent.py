@@ -18,9 +18,20 @@ one. Either takes an "id" to speak of one call again. `set_mode` reports the con
 that mode, or with none when null. "announce_mode" reports the starting mode before the mode is
 set. "mode_error" and "prompt_error", each `{"code": -32000, "data": {...}}`, refuse that request.
 
+"models" is a list of `{"id", "name", "efforts": [[id, name], ...], "error": {...}, "becomes",
+"exits", "asks"}`.
+With it the session offers a `select` "model" (category `model`) and, for a model with efforts, a
+`select` "effort" (category `thought_level`); both start at their first entry, and a change of
+model starts its efforts again. `error` refuses that model, `becomes` answers with another one, `exits` stops the agent when
+that model is set, `asks` asks for a permission while it is set, and an id that isn't offered
+changes nothing. "efforts_error" refuses every effort. "grouped"
+puts the models in one group. Without "models" only the mode is offered.
+
 `read`, `listdir` and `connect` try that action and record "ok" or the name of the OSError;
 `env` records the names of the agent's environment variables. FAKE_AGENT_RESULTS, when set,
-receives one JSON line per tool call and per such step, and FAKE_AGENT_SEEN what the session, its `_meta` included, and its prompts held."""
+receives one JSON line per tool call and per such step, and FAKE_AGENT_SEEN what the session, its
+`_meta` included, and its prompts held, every `[config_id, value]` it was sent and the outcome of
+every permission it asked for."""
 
 import asyncio
 import json
@@ -86,7 +97,11 @@ class FakeAgent:
         self.mode = "auto"
         self.server = ""
         self.mcp: Client | None = None
-        self.seen: dict = {"prompts": []}
+        self.seen: dict = {"prompts": [], "config": []}
+        self.models = {m["id"]: m for m in script.get("models", [])}
+        self.model = self.effort = ""
+        if self.models:
+            self._use(next(iter(self.models)))
         self.turn: asyncio.Task | None = None
         self.calls = 0
 
@@ -113,6 +128,37 @@ class FakeAgent:
                 for value in ("auto", "default")
             ],
         )
+
+    def _use(self, model: str) -> None:
+        self.model = model
+        efforts = self.models[model].get("efforts")
+        self.effort = efforts[0][0] if efforts else ""
+
+    def _select(self, config_id: str, category: str, current: str, options: list):
+        return schema.SelectSessionConfigOption(
+            type="select",
+            config_id=config_id,
+            name=config_id,
+            category=category,
+            current_value=current,
+            options=options,
+        )
+
+    def _config(self) -> list[schema.SelectSessionConfigOption]:
+        """Every option the session has now."""
+        if not self.models:
+            return [self._mode_option()]
+        offered = [
+            schema.SessionConfigSelectOption(value=m["id"], name=m["name"])
+            for m in self.models.values()
+        ]
+        if self.script.get("grouped"):
+            offered = [schema.SessionConfigSelectGroup(group_id="all", name="All", options=offered)]
+        config = [self._select("model", "model", self.model, offered)]
+        if efforts := self.models[self.model].get("efforts"):
+            offered = [schema.SessionConfigSelectOption(value=v, name=n) for v, n in efforts]
+            config.append(self._select("effort", "thought_level", self.effort, offered))
+        return [*config, self._mode_option()]
 
     async def initialize(self, protocol_version, info, capabilities=None, **kwargs):
         return schema.InitializeResponse(
@@ -147,22 +193,36 @@ class FakeAgent:
                 StdioTransport(stdio.command, stdio.args or [], env=env, keep_alive=False)
             )
             await self.mcp.__aenter__()
-        return schema.NewSessionResponse(session_id=SESSION, config_options=[self._mode_option()])
+        return schema.NewSessionResponse(session_id=SESSION, config_options=self._config())
 
-    def _refuse(self, key: str) -> None:
-        if error := self.script.get(key):
+    def _refuse(self, error: dict | None) -> None:
+        if error:
             raise RequestError(error["code"], "SECRET-AGENT-TEXT", error.get("data"))
 
     async def set_config_option(self, config_id, session_id, value, **kwargs):
-        self._refuse("mode_error")
-        if self.script.get("announce_mode"):
-            await self._options([self._mode_option()])
-        if config_id == "mode" and self.script.get("mode_takes", True):
-            self.mode = value
-        return schema.SetSessionConfigOptionResponse(config_options=[self._mode_option()])
+        self.seen["config"].append([config_id, value])
+        self._record()
+        if config_id == "mode":
+            self._refuse(self.script.get("mode_error"))
+            if self.script.get("announce_mode"):
+                await self._options(self._config())
+            if self.script.get("mode_takes", True):
+                self.mode = value
+        elif config_id == "model" and value in self.models:
+            if self.models[value].get("exits"):
+                os._exit(3)
+            if self.models[value].get("asks"):
+                await self._ask(self._next_id(), "Bash")
+            self._refuse(self.models[value].get("error"))
+            self._use(self.models[value].get("becomes", value))
+        elif config_id == "effort":
+            self._refuse(self.script.get("efforts_error"))
+            if value in [e[0] for e in self.models[self.model].get("efforts", [])]:
+                self.effort = value
+        return schema.SetSessionConfigOptionResponse(config_options=self._config())
 
     async def prompt(self, session_id, prompt, **kwargs):
-        self._refuse("prompt_error")
+        self._refuse(self.script.get("prompt_error"))
         self.seen["prompts"].append("".join(block.text for block in prompt))
         self._record()
         self.turn = asyncio.create_task(self._run_script())
@@ -203,7 +263,7 @@ class FakeAgent:
             await self._update(call_id, step.get("status", "pending"), name=step["tool_update"])
         elif "set_mode" in step:
             self.mode = step["set_mode"] or self.mode
-            await self._options([self._mode_option()] if step["set_mode"] else [])
+            await self._options(self._config() if step["set_mode"] else [])
         elif "say" in step:
             await self._say("said", step["say"])
         elif "sleep" in step:
@@ -254,6 +314,8 @@ class FakeAgent:
                 tool_call=schema.ToolCallUpdate(tool_call_id=call_id, **named),
             ),
         )
+        self.seen.setdefault("permissions", []).append(response.outcome.outcome)
+        self._record()
         return getattr(response.outcome, "option_id", None) == "allow"
 
     async def _update(self, call_id: str, status: str, **named: Any) -> None:

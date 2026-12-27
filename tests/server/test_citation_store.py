@@ -1,0 +1,294 @@
+"""Which citations a lookup is asked about, and what it may store: confirmations and handles."""
+
+import sqlite3
+
+import pytest
+from groundly_server.infra.subject_db import (
+    SubjectDatabase,
+    index_outcomes_table,
+    indexes_table,
+)
+from groundly_server.modules.grounding.adapters import (
+    SqlCitationStore,
+    SqlMapStore,
+    SqlQuestionStore,
+)
+from groundly_server.modules.grounding.domain import (
+    Checked,
+    Found,
+    LookupFile,
+    Option,
+    Passage,
+    PlannedTopic,
+    QuestionDraft,
+    shape,
+)
+from groundly_server.modules.subjects import Manifest, Material
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from sqlalchemy import delete
+
+from tests.server.material_rows import change_material, insert_material
+
+
+@pytest.fixture
+def database(tmp_path):
+    FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
+    database = SubjectDatabase(tmp_path)
+    _file(database, "a.pdf")
+    return database
+
+
+@pytest.fixture
+def maps(database):
+    return SqlMapStore(database)
+
+
+@pytest.fixture
+def store(database):
+    return SqlCitationStore(database)
+
+
+def _file(database, path, **row):
+    with database.engine("os").begin() as conn:
+        insert_material(conn, path, **row)
+
+
+def _change(database, path, **values):
+    with database.engine("os").begin() as conn:
+        change_material(conn, path, **values)
+
+
+def _passage(handle, path="a.pdf", sha="s1", page=1, source="course", indexed_at="t"):
+    return Passage(
+        handle, source, path, sha, page, "Intro", f"text of {handle}", indexed_at=indexed_at
+    )
+
+
+def _topic(title, *sources):
+    return PlannedTopic(None, title, f"about {title}", sources, ())
+
+
+async def _map(maps, *topics):
+    await maps.replace("os", "default", list(topics), shape(await maps.read("os")))
+
+
+def _rows(database, table):
+    with sqlite3.connect(database._path("os")) as conn:
+        return conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall()
+
+
+async def _wanted(store, index="default"):
+    """Every file with what is asked about it."""
+    found = {}
+    for file in await store.files("os", index):
+        found[file] = await store.wanted("os", index, file, 0, 500)
+    return found
+
+
+async def _keys(store):
+    return sorted(w.key for wanted in (await _wanted(store)).values() for w in wanted)
+
+
+async def _one(store):
+    ((file, wanted),) = (await _wanted(store)).items()
+    return file, wanted
+
+
+async def _shown(maps):
+    """(state, page, handle) of each citation of the map, in order."""
+    return [(s.state, s.page, s.handle) for t in await maps.read("os") for s in t.sources]
+
+
+async def test_only_citations_without_a_counting_handle_are_wanted(database, maps, store):
+    paths = ["waiting.pdf", "failed.pdf", "missing.pdf", "ignored.pdf", "changed.pdf", "asked.pdf"]
+    for path in paths:
+        _file(database, path)
+    await _map(maps, *(_topic(p, _passage(p, p, indexed_at=None)) for p in paths[:-1]))
+    (topic, *_) = await maps.read("os")
+    question = QuestionDraft(
+        "single", "Why?", None, (Option("y", True), Option("n", False)), None, ("h",)
+    )
+    by_question = _passage("asked.pdf", "asked.pdf", indexed_at=None)
+    await SqlQuestionStore(database).add(
+        "os", "default", topic.id, [Checked(0, question, (by_question,), None, True)]
+    )
+    with database.engine("os").begin() as conn:  # a new revision, with no outcome of it yet
+        conn.exec_driver_sql(
+            "UPDATE materials SET sha256 = 's2' WHERE relative_path = 'waiting.pdf'"
+        )
+    _change(database, "failed.pdf", status="failed")
+    _change(database, "missing.pdf", available=False)
+    _change(database, "ignored.pdf", available=False)
+    _change(database, "changed.pdf", sha256="s2")
+    # current without a handle, and changed: cited by a question and by a topic
+    assert await _keys(store) == ["asked.pdf", "changed.pdf"]
+    wanted = {w.key: w for ws in (await _wanted(store)).values() for w in ws}
+    assert (wanted["asked.pdf"].current, wanted["changed.pdf"].current) == (True, False)
+
+
+async def test_a_citation_with_a_counting_handle_is_not_wanted(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1")))
+    assert await store.files("os", "default") == []
+    _change(database, "a.pdf", indexed_at="u")  # indexed again: the handle no longer counts
+    file, (wanted,) = await _one(store)
+    assert file == LookupFile("course", "a.pdf", "s1", "u")
+    assert (wanted.key, wanted.page, wanted.text, wanted.current) == ("h1", 1, "text of h1", True)
+
+
+async def test_a_moved_citation_is_wanted_where_it_stands_now(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1")))
+    _change(database, "a.pdf", sha256="s2")
+    file, (wanted,) = await _one(store)
+    assert (wanted.page, wanted.current) == (1, False)
+    await store.store("os", "default", file, [Found("h1", True, 4, "n4")])
+    _change(database, "a.pdf", indexed_at="u")
+    file, (wanted,) = await _one(store)
+    assert (wanted.page, wanted.current) == (4, True)
+    _change(database, "a.pdf", sha256="s1")  # back as it was first read
+    file, (wanted,) = await _one(store)
+    assert (wanted.page, wanted.current) == (1, True)
+
+
+async def test_two_sources_with_one_path_stay_apart(database, maps, store):
+    _file(database, "a.pdf", source="other")
+    await _map(
+        maps,
+        _topic("One", _passage("h1", indexed_at=None)),
+        _topic("Two", _passage("h2", source="other", indexed_at=None)),
+    )
+    asked = await _wanted(store)
+    assert {(f.source, tuple(w.key for w in ws)) for f, ws in asked.items()} == {
+        ("course", ("h1",)),
+        ("other", ("h2",)),
+    }
+    course = next(f for f in asked if f.source == "course")
+    await store.store(
+        "os", "default", course, [Found("h1", True, 1, "n1"), Found("h2", True, 1, "n2")]
+    )
+    assert [s[2] for s in await _shown(maps)] == ["n1", None]
+
+
+async def test_wanted_pages_through_a_file(database, maps, store):
+    passages = [_passage(f"h{n}", indexed_at=None) for n in range(5)]
+    await _map(maps, _topic("One", *passages))
+    (file,) = await store.files("os", "default")
+    seen, after = [], 0
+    while page := await store.wanted("os", "default", file, after, 2):
+        seen.append([w.key for w in page])
+        after = page[-1].id
+    assert seen == [["h0", "h1"], ["h2", "h3"], ["h4"]]
+
+
+async def test_storing_confirms_only_another_revision(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1", indexed_at=None)))
+    file, _ = await _one(store)
+    await store.store("os", "default", file, [Found("h1", True, 1, "n1")])
+    assert _rows(database, "evidence_confirmations") == []
+    assert await _shown(maps) == [("current", 1, "n1")]
+
+    _change(database, "a.pdf", sha256="s2")
+    file, _ = await _one(store)
+    await store.store("os", "default", file, [Found("h1", True, 3, "n3")])
+    assert [row[1:] for row in _rows(database, "evidence_confirmations")] == [("s2", 3)]
+    assert await _shown(maps) == [("current", 3, "n3")]
+    assert await store.files("os", "default") == []
+
+
+async def test_a_text_no_passage_holds_loses_its_handle(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1")))
+    _change(database, "a.pdf", indexed_at="u")
+    file, _ = await _one(store)
+    await store.store("os", "default", file, [Found("h1", True, 1, None)])
+    assert await _shown(maps) == [("current", 1, None)]
+    assert _rows(database, "evidence_handles") == []
+    assert await _keys(store) == ["h1"]  # looked for again at the next run
+
+
+async def test_a_text_not_found_loses_its_handle_and_confirms_nothing(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1")))
+    _change(database, "a.pdf", sha256="s2")
+    file, _ = await _one(store)
+    await store.store("os", "default", file, [Found("h1", False, None, None)])
+    assert _rows(database, "evidence_handles") == []
+    assert _rows(database, "evidence_confirmations") == []
+    assert await _shown(maps) == [("changed", 1, None)]
+
+
+def _reindexed(database):
+    _change(database, "a.pdf", indexed_at="u")
+
+
+def _edited(database):
+    """A scan that finds an edit keeps the outcome of the revision before it."""
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql("UPDATE materials SET sha256 = 's2'")
+
+
+def _removed(database):
+    _change(database, "a.pdf", available=False)
+
+
+def _replaced_index(database):
+    with database.engine("os").begin() as conn:
+        conn.execute(delete(index_outcomes_table))
+        conn.execute(delete(indexes_table))
+
+
+@pytest.mark.parametrize("meanwhile", [_reindexed, _edited, _removed, _replaced_index])
+async def test_a_late_answer_stores_nothing(database, maps, store, meanwhile):
+    await _map(maps, _topic("One", _passage("h1", indexed_at=None)))
+    file, _ = await _one(store)
+    meanwhile(database)
+    await store.store("os", "default", file, [Found("h1", True, 1, "n1")])
+    assert _rows(database, "evidence_handles") == []
+    assert _rows(database, "evidence_confirmations") == []
+
+
+async def test_a_citation_confirmed_meanwhile_keeps_its_page(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1")))
+    _change(database, "a.pdf", sha256="s2")
+    file, _ = await _one(store)
+    await store.store("os", "default", file, [Found("h1", True, 3, "n3")])
+    await store.store("os", "default", file, [Found("h1", True, 5, "n5")])
+    assert await _shown(maps) == [("current", 3, "n3")]
+
+
+async def test_an_answer_never_lands_on_the_snapshot_that_took_a_row_id(database, maps, store):
+    _file(database, "b.pdf")
+    kept = _passage("h0", "b.pdf")
+    await _map(maps, _topic("One", kept, _passage("h1", indexed_at=None)))
+    dropped = max(row[0] for row in _rows(database, "evidence"))
+    file, _ = await _one(store)
+    # replaced twice meanwhile: the snapshot goes, and a newer one takes its row id
+    await _map(maps, _topic("Two", kept))
+    await _map(maps, _topic("Three", kept, _passage("h2", indexed_at=None)))
+    assert max((row[0], row[1]) for row in _rows(database, "evidence")) == (dropped, "h2")
+    await store.store("os", "default", file, [Found("h1", True, 9, "n9")])
+    assert [row[2] for row in _rows(database, "evidence_handles")] == ["h0"]
+
+
+async def test_handles_go_with_their_citation_and_their_index(database, maps, store):
+    _file(database, "b.pdf")
+    await _map(maps, _topic("One", _passage("h1"), _passage("h2", "b.pdf")))
+    assert len(_rows(database, "evidence_handles")) == 2
+    await _map(maps, _topic("Two", _passage("h2", "b.pdf")))
+    assert [row[2] for row in _rows(database, "evidence_handles")] == ["h2"]
+    with database.engine("os").begin() as conn:
+        conn.execute(delete(indexes_table))
+    assert _rows(database, "evidence_handles") == []
+
+
+async def test_a_scan_deletes_no_handle(database, maps):
+    await _map(maps, _topic("One", _passage("h1")))
+    before = _rows(database, "evidence_handles")
+    files = SqlSubjectStore(database)
+    changed = Material("course", "a.pdf", "s2", 1, 1, None, True, None, 0, None, None)
+    await files.record_scan("os", "default", "Standard", [changed], [])
+    assert _rows(database, "evidence_handles") == before and before
+
+
+async def test_a_subject_without_subject_db_has_nothing_to_look_up(tmp_path):
+    FileRegistry(tmp_path).write_manifest(Manifest("new", None, "t"))
+    store = SqlCitationStore(SubjectDatabase(tmp_path))
+    assert await store.files("new", "default") == []
+    assert not (tmp_path / "subjects" / "new" / "subject.db").exists()

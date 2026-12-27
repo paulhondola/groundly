@@ -120,6 +120,7 @@ class SubprocessExtractor:
         self._engine_model = engine_model
         self.argv = argv or [
             sys.executable,
+            "-P",
             "-m",
             "groundly_rag.extraction.extract_worker",
             "--serve",

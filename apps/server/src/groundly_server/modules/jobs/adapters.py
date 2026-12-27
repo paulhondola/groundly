@@ -31,7 +31,8 @@ from groundly_server.modules.subjects import StoreTooNew
 # 4: jobs.params, or a run's jobs.flow, topic_id, agent, gate_writes and isolation: two builds
 #    used this number for different columns.
 # 5: whichever of those a version 4 file lacks, added in place.
-SCHEMA_VERSION = 5
+# 6: jobs.model, model_label and effort, a run's choice, added in place.
+SCHEMA_VERSION = 6
 
 metadata = MetaData()
 jobs_table = Table(
@@ -53,6 +54,9 @@ jobs_table = Table(
     Column("flow", Text),
     Column("topic_id", Integer),
     Column("agent", Text),
+    Column("model", Text),
+    Column("model_label", Text),
+    Column("effort", Text),
     Column("gate_writes", JSON(none_as_null=True)),
     Column("isolation", Text),
     Column("params", JSON(none_as_null=True)),
@@ -112,7 +116,7 @@ class SqlJobStore:
                             conn.execute(
                                 text("ALTER TABLE job_items ADD COLUMN cache_warnings JSON")
                             )
-                if version < 5:
+                if version < 6:
                     present = _columns(conn, "jobs")
                     for column, kind in (
                         ("params", "JSON"),
@@ -121,6 +125,9 @@ class SqlJobStore:
                         ("agent", "TEXT"),
                         ("gate_writes", "JSON"),
                         ("isolation", "TEXT"),
+                        ("model", "TEXT"),
+                        ("model_label", "TEXT"),
+                        ("effort", "TEXT"),
                     ):
                         if column not in present:
                             conn.execute(text(f"ALTER TABLE jobs ADD COLUMN {column} {kind}"))

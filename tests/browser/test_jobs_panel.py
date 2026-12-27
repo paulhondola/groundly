@@ -633,3 +633,48 @@ async def test_long_names_in_a_job_dont_widen_a_phone(site, page):
     await button.click()
     await expect(panel(page).get_by_role("alert").filter(has_text=said)).to_have_count(2)
     assert await page.evaluate(fits)
+
+
+def run_of(model: str | None, label: str | None, effort: str | None, agent: str = "claude") -> dict:
+    return {
+        "flow": "map",
+        "topic_id": None,
+        "agent": agent,
+        "model": model,
+        "model_label": label,
+        "effort": effort,
+        "gate_writes": None,
+        "isolation": None,
+    }
+
+
+async def test_a_runs_row_names_its_choice(site, page):
+    long = (MARKUP + "x" * 100)[:100]
+    runs = {
+        1: (run_of("opus", "Opus", "high"), "Claude · Opus · high effort"),
+        2: (run_of("sonnet", "Sonnet", None), "Claude · Sonnet"),
+        3: (run_of(None, None, "high"), "Claude · high effort"),
+        4: (run_of(None, None, None), "Claude"),
+        5: (run_of("gpt", None, None, agent="codex"), "codex · gpt"),
+        6: (run_of("m", long, None), f"Claude · {long}"),
+    }
+    jobs = [listed_job(n, "succeeded", kind="run", run=run) for n, (run, _) in runs.items()]
+    await serve_jobs(page, jobs)
+    await page.set_viewport_size({"width": 375, "height": 800})
+    await page.goto(f"{site.url}/settings")
+    for n, (_, words) in runs.items():
+        head = row(page, f"#{n} ").locator("button[aria-expanded]")
+        await expect(head).to_have_text(re.compile(rf"· Topic map · {re.escape(words)}\s*$"))
+    await expect(panel(page).locator("img")).to_have_count(0)
+    assert await page.evaluate("window.hacked") is None
+    assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+async def test_a_run_keeps_its_choice_after_a_restart(tmp_path, cached_models, page):
+    models = [{"id": "opus", "name": "Opus", "efforts": [["high", "High"]]}]
+    async with run_core(tmp_path, cached_models, script={"models": models}) as rc:
+        await rc.course()
+        await rc.finished(await rc.start("map", model="opus", effort="high"))
+    async with run_core(tmp_path, cached_models) as rc:
+        await page.goto(f"{rc.url}/settings")
+        await expect(row(page, "Topic map")).to_contain_text("Claude · Opus · high effort")

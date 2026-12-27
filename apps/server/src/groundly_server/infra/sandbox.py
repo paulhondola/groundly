@@ -29,7 +29,7 @@ SANDBOX_PROTOCOL = WorkerProtocol[SandboxHealth](
 def sandbox_supervisor(settings: Settings) -> Supervisor[SandboxHealth]:
     return Supervisor(
         protocol=SANDBOX_PROTOCOL,
-        argv=[sys.executable, "-m", "groundly_sandbox"],
+        argv=[sys.executable, "-P", "-m", "groundly_sandbox"],
         env={"GROUNDLY_HOME": str(settings.home)},
         log_path=settings.home / "logs" / "sandbox.log",
         idle_seconds=_IDLE_SECONDS,

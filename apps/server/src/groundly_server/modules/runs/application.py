@@ -8,11 +8,11 @@ import logging
 import secrets
 import threading
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from groundly_contracts.acp import Flow, Provider, ToolState
+from groundly_contracts.acp import AgentOptions, Flow, Option, Provider, ToolState
 from groundly_contracts.api import GateWrites, QuestionResult, ReviewsRecorded, TreeResult
 from mediary import Next, behavior
 from mediary.cqrs import Command, Query, command, query
@@ -33,6 +33,7 @@ from groundly_server.modules.runs.domain import (
     AGENT,
     SKILLS,
     TOOLS,
+    ChoiceNotOffered,
     InvalidRunRequest,
     NoAgent,
     NotEligible,
@@ -317,16 +318,11 @@ async def _check_sandbox(sandbox: SandboxSupport) -> None:
         raise NoAgent(cause or "agent runs need a sandbox, and there is none here", command)
 
 
-async def _check(
-    facts: SubjectFacts,
-    agents: Agents,
-    sandbox: SandboxSupport,
-    subject: str,
-    flow: Flow,
-    topic_id: int | None,
+async def _check_course(
+    facts: SubjectFacts, subject: str, flow: Flow, topic_id: int | None
 ) -> bool:
-    """Raise unless the chore can run now; True for a topic with subtopics. `subject` is a
-    parsed name."""
+    """Raise unless the course has the chore to do; True for a topic with subtopics. `subject`
+    is a parsed name."""
     if not await asyncio.to_thread(facts.exists, subject):
         raise SubjectNotFound(subject)
     if flow == "write" and topic_id is None:
@@ -347,13 +343,89 @@ async def _check(
             raise NotEligible("this subject already has a map")
     elif not await facts.awaiting_review(subject):
         raise NotEligible("no answers await review")
-    await _check_sandbox(sandbox)
-    provider = next((p for p in await agents.providers() if p.id == AGENT), None)
-    if provider is None:
-        raise NoAgent("Claude is not available to Groundly")
-    if not provider.available:
-        raise NoAgent(provider.cause or "Claude is not available", provider.install_command)
     return big
+
+
+async def _check_agent(agents: Agents, sandbox: SandboxSupport, agent: str) -> Provider:
+    """Raise unless the agent can run here."""
+    await _check_sandbox(sandbox)
+    provider = next((p for p in await agents.providers() if p.id == agent), None)
+    if provider is None:
+        raise ChoiceNotOffered(f"Groundly offers no agent named {agent}")
+    if not provider.available:
+        cause = provider.cause or f"{provider.label} is not available"
+        raise NoAgent(cause, provider.install_command)
+    return provider
+
+
+class OptionLists:
+    """Each agent's models as last read, one instance per Core. One reading of an agent runs at
+    a time, and every caller meanwhile gets its result."""
+
+    def __init__(self) -> None:
+        self._held: dict[str, tuple[str | None, AgentOptions]] = {}  # with the adapter read
+        self._reading: dict[str, asyncio.Task[AgentOptions]] = {}
+
+    async def get(
+        self,
+        provider: Provider,
+        read: Callable[[], Awaitable[AgentOptions]],
+        refresh: bool = False,
+    ) -> AgentOptions:
+        agent = provider.id
+        task = self._reading.get(agent)
+        if task is None:
+            held = self._held.get(agent)
+            if held and not refresh and held[0] == provider.install:
+                return held[1]
+            self._held.pop(agent, None)
+            task = asyncio.create_task(self._read(agent, provider.install, read))
+            # Retrieved even if everyone left: asyncio would log it with the agent's words.
+            task.add_done_callback(lambda done: done.cancelled() or done.exception())
+            self._reading[agent] = task
+        # Not awaited itself: a caller who leaves must not cancel the others' reading.
+        await asyncio.wait([task])
+        return task.result()
+
+    async def _read(
+        self, agent: str, install: str | None, read: Callable[[], Awaitable[AgentOptions]]
+    ) -> AgentOptions:
+        try:
+            found = await read()
+            self._held[agent] = install, found
+            return found
+        finally:
+            del self._reading[agent]
+
+    def drop(self, agent: str) -> None:
+        self._held.pop(agent, None)
+
+
+async def _options(
+    lists: OptionLists,
+    agents: Agents,
+    facts: SubjectFacts,
+    provider: Provider,
+    refresh: bool = False,
+) -> AgentOptions:
+    async def read() -> AgentOptions:
+        deny = tuple(await asyncio.to_thread(facts.closed_paths))
+        return await agents.options(provider.id, deny)
+
+    return await lists.get(provider, read, refresh)
+
+
+def _chosen(options: AgentOptions, label: str, model: str | None, effort: str | None) -> str | None:
+    """Raise unless the list has the choice; the chosen model's label."""
+    efforts, name = options.efforts, None
+    if model is not None:
+        found = next((m for m in options.models if m.id == model), None)
+        if found is None:
+            raise ChoiceNotOffered(f"{label} does not offer the model {model}")
+        efforts, name = found.efforts, found.label
+    if effort is not None and all(e.id != effort for e in efforts):
+        raise ChoiceNotOffered(f"{label} does not offer the effort {effort} for this model")
+    return name
 
 
 @command
@@ -362,22 +434,54 @@ class RequestRun(Command[Job]):
     subject: str
     flow: Flow
     topic_id: int | None
+    agent: str = AGENT
+    model: str | None = None  # None leaves the agent's default, as for the effort
+    effort: str | None = None
 
 
 class RequestRunHandler:
     def __init__(
-        self, jobs: RunJobs, facts: SubjectFacts, agents: Agents, sandbox: SandboxSupport
+        self,
+        jobs: RunJobs,
+        facts: SubjectFacts,
+        agents: Agents,
+        sandbox: SandboxSupport,
+        lists: OptionLists,
     ) -> None:
         self._jobs = jobs
         self._facts = facts
         self._agents = agents
         self._sandbox = sandbox
+        self._lists = lists
 
     async def handle(self, cmd: RequestRun) -> Job:
+        """The subject's admission is held only to read the course: the agent service may be
+        slow to start, and nothing of the subject waits for it. A course replaced meanwhile
+        is refused: its topic ids name other topics."""
         subject = SubjectName.parse(cmd.subject)
         async with self._jobs.admission(subject):
-            await _check(self._facts, self._agents, self._sandbox, subject, cmd.flow, cmd.topic_id)
-            return await self._jobs.enqueue_run(subject, cmd.flow, cmd.topic_id, AGENT)
+            await _check_course(self._facts, subject, cmd.flow, cmd.topic_id)
+            created = await asyncio.to_thread(self._facts.created, subject)
+        provider = await _check_agent(self._agents, self._sandbox, cmd.agent)
+        label = None
+        if cmd.model is not None or cmd.effort is not None:
+            options = await _options(self._lists, self._agents, self._facts, provider)
+            label = _chosen(options, provider.label, cmd.model, cmd.effort)
+        async with self._jobs.admission(subject):
+            await _check_course(self._facts, subject, cmd.flow, cmd.topic_id)
+            if await asyncio.to_thread(self._facts.created, subject) != created:
+                raise NotEligible(
+                    "the course was replaced or changed while the agent started; try again"
+                )
+            return await self._jobs.enqueue_run(
+                subject,
+                cmd.flow,
+                cmd.topic_id,
+                cmd.agent,
+                model=cmd.model,
+                model_label=label,
+                effort=cmd.effort,
+            )
 
 
 @command
@@ -389,6 +493,9 @@ class StartRun(Command[RunOutcome]):
     subject: str
     flow: Flow
     topic_id: int | None
+    agent: str
+    model: Option | None
+    effort: str | None
     cancel: asyncio.Event
 
 
@@ -399,6 +506,7 @@ class _End:
     outcome: str | None = None
     cause: str | None = None
     broke: bool = False  # the agent service raised
+    started: bool = False  # the agent confirmed its choice and was given the prompt
 
 
 class StartRunHandler:
@@ -410,6 +518,7 @@ class StartRunHandler:
         tokens: RunTokens,
         feed: RunFeed,
         log: RunLog,
+        lists: OptionLists,
     ) -> None:
         self._facts = facts
         self._agents = agents
@@ -417,26 +526,24 @@ class StartRunHandler:
         self._tokens = tokens
         self._feed = feed
         self._log = log
+        self._lists = lists
 
     async def handle(self, cmd: StartRun) -> RunOutcome:
         try:
             try:
                 subject = SubjectName.parse(cmd.subject)
-                big = await _check(
-                    self._facts,
-                    self._agents,
-                    self._sandbox,
-                    subject,
-                    cmd.flow,
-                    cmd.topic_id,
-                )
+                big = await _check_course(self._facts, subject, cmd.flow, cmd.topic_id)
+                await _check_agent(self._agents, self._sandbox, cmd.agent)
             except (
                 SubjectNotFound,
                 InvalidRunRequest,
                 UnknownRunTopic,
                 NotEligible,
                 NoAgent,
+                ChoiceNotOffered,
             ) as exc:
+                if cmd.model or cmd.effort:
+                    self._lists.drop(cmd.agent)
                 return RunOutcome("failed", str(exc), GateWrites().model_dump(), "held")
             deny = tuple(await asyncio.to_thread(self._facts.closed_paths))
             scope = RunScope(cmd.job_id, subject, cmd.flow)
@@ -444,12 +551,14 @@ class StartRunHandler:
             try:
                 spec = RunSpec(
                     scope,
-                    AGENT,
+                    cmd.agent,
                     SKILLS[cmd.flow],
                     prompt(cmd.flow, subject, cmd.topic_id, big),
                     TOOLS[cmd.flow],
                     token,
                     deny,
+                    cmd.model,
+                    cmd.effort,
                 )
                 return await self._run(spec, cmd.cancel)
             finally:
@@ -487,6 +596,8 @@ class StartRunHandler:
             error = "the agent service failed before the run finished"
         else:
             error = "the agent run ended without a result"
+        if state == "failed" and not end.started and (spec.model or spec.effort):
+            self._lists.drop(spec.agent)  # it may hold a choice the agent has withdrawn
         return RunOutcome(state, error, self._tokens.writes(token), isolation)
 
     async def _follow(self, spec: RunSpec, cancel: asyncio.Event, end: _End) -> None:
@@ -514,7 +625,9 @@ class StartRunHandler:
     async def _forward(self, spec: RunSpec, agent: AgentRun, end: _End) -> None:
         job_id = spec.scope.job_id
         async for event in agent.events():
-            if event.type == "tool" and event.tool and event.state:
+            if event.type == "started":
+                end.started = True
+            elif event.type == "tool" and event.tool and event.state:
                 await self._feed.step(job_id, event.tool, event.state)
             elif event.type == "violation":
                 self._tokens.violate(spec.token, event.code or "foreign_tool")
@@ -591,3 +704,26 @@ class GetRunLogHandler:
 
     async def handle(self, q: GetRunLog) -> tuple[list[tuple[str, str]], str | None] | None:
         return self._log.get(q.job_id)
+
+
+@query
+@dataclass(frozen=True)
+class GetAgentOptions(Query[AgentOptions]):
+    """The models and efforts an agent offers: the held list, unless `refresh`."""
+
+    agent: str
+    refresh: bool
+
+
+class GetAgentOptionsHandler:
+    def __init__(
+        self, agents: Agents, sandbox: SandboxSupport, facts: SubjectFacts, lists: OptionLists
+    ) -> None:
+        self._agents = agents
+        self._sandbox = sandbox
+        self._facts = facts
+        self._lists = lists
+
+    async def handle(self, q: GetAgentOptions) -> AgentOptions:
+        provider = await _check_agent(self._agents, self._sandbox, q.agent)
+        return await _options(self._lists, self._agents, self._facts, provider, q.refresh)

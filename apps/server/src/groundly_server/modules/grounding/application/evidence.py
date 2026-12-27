@@ -1,19 +1,11 @@
-"""What both gates share: keeping stored passages current as their files are indexed again."""
+"""What both gates and the reads of their passages share."""
 
-import logging
 from typing import Any
 
-from groundly_contracts.rag import RagPageRequest, RelativeFile
+from groundly_contracts.rag import RelativeFile
 
-from groundly_server.infra.workers import RagFailed
-from groundly_server.modules.grounding.domain import (
-    Confirmation,
-    Evidence,
-    Files,
-    Unconfirmed,
-    file_state,
-)
-from groundly_server.modules.grounding.ports import CourseFiles, MapStore, PassagePages
+from groundly_server.modules.grounding.domain import Evidence, Files, file_state
+from groundly_server.modules.grounding.ports import CourseFiles
 from groundly_server.modules.retrieval import citation_uri
 from groundly_server.modules.subjects import (
     Material,
@@ -23,51 +15,12 @@ from groundly_server.modules.subjects import (
     unread_cause,
 )
 
-log = logging.getLogger(__name__)
-
 
 def known_subject(files: CourseFiles, raw: str) -> str:
     subject = SubjectName.parse(raw)
     if not files.exists(subject):
         raise SubjectNotFound(subject)
     return subject
-
-
-class Revalidator:
-    """Confirms stored passages whose exact text survives in their file's new revision."""
-
-    def __init__(self, store: MapStore, pages: PassagePages) -> None:
-        self._store = store
-        self._pages = pages
-
-    async def revalidate(self, subject: str) -> None:
-        by_file: dict[tuple[str, str], list[Unconfirmed]] = {}
-        index, unconfirmed = await self._store.unconfirmed(subject)
-        for waiting in unconfirmed:
-            by_file.setdefault((waiting.source, waiting.relative_path), []).append(waiting)
-        for (source, relative_path), snapshots in by_file.items():
-            try:
-                response = await self._pages.page(
-                    RagPageRequest(
-                        subject=subject,
-                        representation=index,
-                        source=source,
-                        relative_path=relative_path,
-                    )
-                )
-            except RagFailed as exc:
-                # The type only: the message can name the file.
-                log.warning("could not recheck evidence in %s: %s", subject, type(exc).__name__)
-                continue
-            confirmations = []
-            for s in snapshots:
-                found = [c for c in response.chunks if (c.sha256, c.text) == (s.sha256, s.text)]
-                if found:
-                    chosen = next((c for c in found if c.page == s.page), found[0])
-                    confirmations.append(
-                        Confirmation(s.handle, s.sha256, chosen.page, chosen.handle)
-                    )
-            await self._store.confirm(subject, confirmations)
 
 
 def file_states(subject: str, materials: list[Material]) -> Files:
@@ -83,6 +36,16 @@ def file_states(subject: str, materials: list[Material]) -> Files:
             unread_cause=unread_cause,
         )
         for m in materials
+    }
+
+
+def outcome_times(materials: list[Material]) -> dict[tuple[str, str], str]:
+    """When each searchable file's outcome was written, by (source, relative path). Read before
+    RAG is asked, so a file indexed again meanwhile is told apart."""
+    return {
+        (m.source, m.relative_path): m.indexed_at
+        for m in materials
+        if m.searchable and m.indexed_at is not None
     }
 
 

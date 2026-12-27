@@ -30,7 +30,7 @@ from groundly_server.modules.subjects.adapters import FileRegistry
 from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 
-from tests.server.material_rows import change_material, insert_material
+from tests.server.material_rows import change_material, confirm, insert_material
 
 
 @pytest.fixture
@@ -58,8 +58,9 @@ def _change(database, path, **values):
         change_material(conn, path, **values)
 
 
-def _passage(handle, path="a.pdf", sha="s1", page=1, text=None):
-    return Passage(handle, "course", path, sha, page, "Intro", text or f"text of {handle}")
+def _passage(handle, path="a.pdf", sha="s1", page=1, text=None, indexed_at="t"):
+    text = text or f"text of {handle}"
+    return Passage(handle, "course", path, sha, page, "Intro", text, indexed_at=indexed_at)
 
 
 def _topic(title, *sources, id=None, subtopics=()):
@@ -147,6 +148,50 @@ async def test_evidence_is_shared_between_the_gates(database, maps, store):
     assert _rows(database, "SELECT profile FROM evidence WHERE handle = 'h9'") == [
         ("question-gate-1",)
     ]
+
+
+def _handles(database):
+    return _rows(
+        database,
+        "SELECT e.handle, h.handle, h.indexed_at FROM evidence_handles h "
+        "JOIN evidence e ON e.id = h.evidence_id ORDER BY 1",
+    )
+
+
+async def test_a_gate_stores_the_handle_it_was_given(database, maps, store):
+    topic = await _leaf(maps)
+    await store.add("os", "default", topic, [_checked(0, "Why?", _passage("h1"))])
+    assert ("h1", "h1", "t") in _handles(database)
+
+
+@pytest.mark.parametrize("indexed_at", ["before", None])
+async def test_a_gate_stores_no_handle_for_a_file_indexed_again(database, maps, store, indexed_at):
+    topic = await _leaf(maps)
+    passage = _passage("h1", indexed_at=indexed_at)
+    accepted, _ = await store.add("os", "default", topic, [_checked(0, "Why?", passage)])
+    assert accepted and "h1" not in [row[0] for row in _handles(database)]
+    (read,) = await maps.read("os")
+    assert not read.questions[0].source_changed
+
+
+async def test_a_reused_snapshot_gets_the_handle_of_the_new_outcome(database, maps, store):
+    topic = await _leaf(maps)
+    await store.add("os", "default", topic, [_checked(0, "Why?", _passage("h1"))])
+    _change(database, "a.pdf", indexed_at="u")
+    again = _passage("h1", indexed_at="u")
+    await store.add("os", "default", topic, [_checked(0, "And?", again)])
+    assert ("h1", "h1", "u") in _handles(database)
+
+
+async def test_two_citations_in_one_passage_show_its_handle(database, maps, store):
+    topic = await _leaf(maps)
+    cited = _checked(0, "Why?", _passage("h1"), _passage("h2"))
+    await store.add("os", "default", topic, [cited])
+    _change(database, "a.pdf", indexed_at="u")
+    await confirm(database, {"h1": (1, "both"), "h2": (1, "both")})
+    with database.engine("os").connect() as conn:
+        found = evidence_by_owner(conn, question_evidence_table, "question_id", "default")
+    assert [[s.handle for s in sources] for sources in found.values()] == [["both", "both"]]
 
 
 CHANGES = [
@@ -238,6 +283,7 @@ async def test_a_file_changed_meanwhile_rejects_only_the_questions_citing_it(dat
     )
     assert [i for i, _ in accepted] == [1]
     assert [(i, f.reason) for i, f in rejected] == [(0, "sources_outdated")]
+    assert rejected[0][1].detail.startswith("'b.pdf' ")
     assert [r[0] for r in _rows(database, "SELECT stem FROM questions")] == ["From a"]
     assert [r[0] for r in _rows(database, "SELECT handle FROM evidence WHERE handle = 'h2'")] == []
 

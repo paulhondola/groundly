@@ -321,6 +321,7 @@ def default_store(home: Path) -> ModelStore:
         if stub
         else [
             sys.executable,
+            "-P",
             "-m",
             "groundly_rag.models.fetch",
             "--engine",

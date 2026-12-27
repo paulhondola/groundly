@@ -6,7 +6,10 @@ from groundly_server.modules.grounding.application.bank import (
     BankReader,
     BankTopic,
 )
-from groundly_server.modules.grounding.application.evidence import Revalidator
+from groundly_server.modules.grounding.application.citations import (
+    CitationLookup,
+    CitationNotFound,
+)
 from groundly_server.modules.grounding.application.questions import (
     RemoveQuestions,
     RemoveQuestionsHandler,
@@ -25,7 +28,6 @@ from groundly_server.modules.grounding.application.topics import (
 )
 from groundly_server.modules.grounding.application.transfer import (
     BankTransfer,
-    Citation,
     InvalidMapData,
     MapCounts,
     UnexportableEvidence,
@@ -39,7 +41,8 @@ __all__ = [
     "BankReader",
     "BankTopic",
     "BankTransfer",
-    "Citation",
+    "CitationLookup",
+    "CitationNotFound",
     "GetTopic",
     "GetTopicHandler",
     "GetTopics",
@@ -50,7 +53,6 @@ __all__ = [
     "MapCounts",
     "RemoveQuestions",
     "RemoveQuestionsHandler",
-    "Revalidator",
     "SubmitQuestions",
     "SubmitQuestionsHandler",
     "SubmitTree",

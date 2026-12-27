@@ -1,6 +1,7 @@
 """What is specific to one agent: the binaries it must be, the session options, the environment
 and what the sandbox opens for it."""
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -99,12 +100,13 @@ class Unavailable(RuntimeError):
 
 
 def provider(profile: Profile, path_env: str) -> Provider:
-    cause, command = None, None
+    cause, command, install = None, None, None
     if not profile.enforces_isolation:
         cause = NOT_ISOLATED
     else:
         try:
-            profile.resolve(path_env)
+            found = "\0".join(installed(profile.resolve(path_env)))
+            install = hashlib.sha256(found.encode("utf-8", "surrogateescape")).hexdigest()[:16]
         except Unavailable as exc:
             cause, command = exc.cause[:200], exc.install_command
     return Provider(
@@ -113,6 +115,7 @@ def provider(profile: Profile, path_env: str) -> Provider:
         available=cause is None,
         cause=cause,
         install_command=command,
+        install=install,
     )
 
 

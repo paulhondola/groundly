@@ -111,6 +111,7 @@ async def _answers_everywhere(client, home, index="default") -> None:
         "/page": _named(index, **at),
         "/headings": _named(index, source="lec"),
         "/passages": _named(index, handles=[search.json()["hits"][0]["handle"]]),
+        "/citations": _named(index, file={**at, "sha256": note["sha256"]}, citations=[]),
         "/transfer/export": _named(
             index, folder=str(folder), files=[{**at, "sha256": note["sha256"]}]
         ),
@@ -121,10 +122,7 @@ async def _answers_everywhere(client, home, index="default") -> None:
 
 
 def test_both_presets_are_pinned():
-    pinned = (
-        "a changed preset needs `citations-by-text` first: without it a rebuild turns saved "
-        "citations to changed"
-    )
+    pinned = "a changed preset needs bundles that say which settings built their index first"
     default, fixed, granite = PRESETS
     for preset, expected, chunker_type in (
         (default, ("default", "Standard", DEFAULT, True), StructuralChunker),
@@ -395,7 +393,11 @@ REQUESTS_ABOUT_ONE_INDEX = {
         "files": [],
         **_PIN,
     },
-    contracts.RagStagedPassagesRequest: {"home": "h", "subject": "s", "handles": []},
+    contracts.RagCitationsRequest: {
+        "subject": "s",
+        "file": {**_AT, "sha256": "a" * 64},
+        "citations": [],
+    },
 }
 
 

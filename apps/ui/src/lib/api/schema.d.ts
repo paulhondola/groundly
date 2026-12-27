@@ -348,6 +348,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/runs/agents/{agent}/options": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Agent Options
+     * @description An agent's models and efforts, read if Core holds none; `refresh` reads them again.
+     */
+    get: operations["agent_options_api_runs_agents__agent__options_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/status": {
     parameters: {
       query?: never;
@@ -714,6 +734,16 @@ export interface components {
     AgentList: {
       /** Agents */
       agents: components["schemas"]["AgentInfo"][];
+    };
+    /**
+     * AgentOptions
+     * @description `efforts` are those of the agent's default model.
+     */
+    AgentOptions: {
+      /** Efforts */
+      efforts: components["schemas"]["Option"][];
+      /** Models */
+      models: components["schemas"]["ModelOption"][];
     };
     /**
      * AgentSeen
@@ -1351,6 +1381,22 @@ export interface components {
       /** Models */
       models: components["schemas"]["ModelInfo"][];
     };
+    /** ModelOption */
+    ModelOption: {
+      /** Efforts */
+      efforts: components["schemas"]["Option"][];
+      /** Id */
+      id: string;
+      /** Label */
+      label: string;
+    };
+    /** Option */
+    Option: {
+      /** Id */
+      id: string;
+      /** Label */
+      label: string;
+    };
     /** OutlineNode */
     OutlineNode: {
       /** Available */
@@ -1433,6 +1479,8 @@ export interface components {
     RunDetail: {
       /** Agent */
       agent: string;
+      /** Effort */
+      effort?: string | null;
       /**
        * Flow
        * @enum {string}
@@ -1441,6 +1489,10 @@ export interface components {
       gate_writes: components["schemas"]["GateWrites"] | null;
       /** Isolation */
       isolation: ("held" | "foreign_tool" | "outside_scope") | null;
+      /** Model */
+      model?: string | null;
+      /** Model Label */
+      model_label?: string | null;
       /** Steps */
       steps: components["schemas"]["RunStep"][];
       /** Summary */
@@ -1468,6 +1520,8 @@ export interface components {
     RunInfo: {
       /** Agent */
       agent: string;
+      /** Effort */
+      effort?: string | null;
       /**
        * Flow
        * @enum {string}
@@ -1476,16 +1530,29 @@ export interface components {
       gate_writes: components["schemas"]["GateWrites"] | null;
       /** Isolation */
       isolation: ("held" | "foreign_tool" | "outside_scope") | null;
+      /** Model */
+      model?: string | null;
+      /** Model Label */
+      model_label?: string | null;
       /** Topic Id */
       topic_id: number | null;
     };
     /** RunRequest */
     RunRequest: {
       /**
+       * Agent
+       * @default claude
+       */
+      agent: string;
+      /** Effort */
+      effort?: string | null;
+      /**
        * Flow
        * @enum {string}
        */
       flow: "map" | "write" | "grade";
+      /** Model */
+      model?: string | null;
       /** Topic Id */
       topic_id?: number | null;
     };
@@ -2397,6 +2464,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AgentList"];
+        };
+      };
+    };
+  };
+  agent_options_api_runs_agents__agent__options_get: {
+    parameters: {
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+      path: {
+        agent: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentOptions"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

@@ -27,6 +27,9 @@ from groundly_contracts.rag import (
     RagCachePruneRequest,
     RagCachePruneResponse,
     RagCancelResponse,
+    RagCitationPlace,
+    RagCitationsRequest,
+    RagCitationsResponse,
     RagDropResponse,
     RagFileOutcome,
     RagHeadingsRequest,
@@ -46,7 +49,6 @@ from groundly_contracts.rag import (
     RagPresetList,
     RagSearchRequest,
     RagSearchResponse,
-    RagStagedPassagesRequest,
     RagTransferBuild,
     RagTransferBuildRequest,
     RagTransferExport,
@@ -96,7 +98,7 @@ def rag_supervisor(settings: Settings) -> Supervisor[WorkerHealth]:
     """Supervisor configured to run the RAG child process for `settings`."""
     return Supervisor(
         protocol=RAG_PROTOCOL,
-        argv=[sys.executable, "-m", "groundly_rag"],
+        argv=[sys.executable, "-P", "-m", "groundly_rag"],
         env={
             "GROUNDLY_HOME": str(settings.home),
             "GROUNDLY_RAG_EMBEDDER_IDLE": str(settings.embedder_idle_seconds),
@@ -363,6 +365,37 @@ class HttpRag:
             raise self._fail(response)
         return self._asked_passages(response, request.handles)
 
+    async def find_citations(self, request: RagCitationsRequest) -> list[RagCitationPlace | None]:
+        response = await self._post("finding citations", "/citations", request, timeout=60)
+        if response.status_code == 404:
+            # Core has already found the subject: only its index can be missing or outdated.
+            raise IndexNotBuilt(request.subject)
+        if response.status_code != 200:
+            raise self._fail(response)
+        places = _reply(RagCitationsResponse, response).places
+        if len(places) != len(request.citations):
+            raise RagFailed("the RAG service did not return one answer per citation")
+        file = request.file
+        for citation, place in zip(request.citations, places, strict=True):
+            if place is None:
+                continue
+            if citation.current and place.page != citation.page:
+                raise RagFailed("the RAG service moved a current citation")
+            passage = place.passage
+            if passage is None:
+                continue
+            if (passage.source, passage.relative_path, passage.sha256) != (
+                file.source,
+                file.relative_path,
+                file.sha256,
+            ):
+                raise RagFailed("the RAG service returned a passage of another file or revision")
+            if passage.page != place.page:
+                raise RagFailed("the RAG service returned a passage of another page")
+            if citation.text not in passage.text:
+                raise RagFailed("the RAG service returned a passage without the cited text")
+        return places
+
     async def export_passages(self, request: RagTransferExportRequest) -> RagTransferExport:
         response = await self._post(
             f"exporting {request.subject}", "/transfer/export", request, timeout=None
@@ -394,12 +427,6 @@ class HttpRag:
         if not result.cancelled and built != [(f.source, f.relative_path) for f in request.files]:
             raise RagFailed("the RAG service did not report one result per file")
         return result
-
-    async def staged_passages(self, request: RagStagedPassagesRequest) -> RagPassagesResponse:
-        response = await self._post("reading passages", "/transfer/passages", request, timeout=60)
-        if response.status_code != 200:
-            raise self._fail(response)
-        return self._asked_passages(response, request.handles)
 
     async def presets(self) -> list[RagPreset]:
         response = await self._request("listing the presets", "GET", "/presets", None, timeout=60)

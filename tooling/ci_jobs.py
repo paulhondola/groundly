@@ -60,10 +60,10 @@ JOBS = {
         ANY,
         (
             f"bench tests/bench tests/integration tests/e2e tests/security tests/fixtures {RUNS}"
-            f" {STUBS} tests/linux_bridge.py tests/bridge/test_profiles.py tests/sandbox/linux.py"
-            " tests/server/__init__.py tests/server/bundles.py tests/server/fakes.py"
-            " tests/server/stub_service.py tests/server/test_handlers.py tests/server/test_scan.py"
-            " tests/presets.py"
+            f" {STUBS} tests/linux_bridge.py tests/bridge/harness.py tests/bridge/test_profiles.py"
+            " tests/sandbox/linux.py tests/server/__init__.py tests/server/bundles.py"
+            " tests/server/fakes.py tests/server/stub_service.py tests/server/test_handlers.py"
+            " tests/server/test_scan.py tests/presets.py"
         ),
     ),
     "browser": (

@@ -1,21 +1,19 @@
 """What `sharing` needs from other modules and from the zip. Each owner reads and writes its own
 rows."""
 
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Protocol
 
 from groundly_contracts.rag import (
-    RagPassagesResponse,
-    RagStagedPassagesRequest,
     RagTransferBuild,
     RagTransferBuildRequest,
     RagTransferExport,
     RagTransferExportRequest,
 )
 
-from groundly_server.modules.grounding import Citation, MapCounts
+from groundly_server.modules.grounding import MapCounts
 from groundly_server.modules.jobs import Job
 from groundly_server.modules.sharing.domain import BundleManifest
 from groundly_server.modules.subjects import CourseFiles, Manifest, Material, Source
@@ -63,13 +61,8 @@ class MapData(Protocol):
         subject: str,
         folder: Path,
         parts: Sequence[str],
-        files: Mapping[tuple[str, str], str],
         index: str | None,
     ) -> MapCounts: ...
-
-    def citations(
-        self, staged_home: Path, subject: str, files: Mapping[tuple[str, str], str]
-    ) -> AsyncIterator[list[Citation]]: ...
 
     async def question_count(self, subject: str) -> int: ...
 
@@ -79,9 +72,17 @@ class Passages(Protocol):
 
     async def build_index(self, request: RagTransferBuildRequest) -> RagTransferBuild: ...
 
-    async def staged_passages(self, request: RagStagedPassagesRequest) -> RagPassagesResponse: ...
-
     async def cancel(self, operation: str) -> None: ...
+
+
+class CitationCheck(Protocol):
+    async def check_import(
+        self, staged_home: Path, subject: str, index: str, check: Callable[[], None]
+    ) -> None:
+        """Raises CitationNotFound when a current citation's text isn't on the page it names in
+        the staged index, and stores the handles of those found. `check` is called before each
+        request."""
+        ...
 
 
 class Admissions(Protocol):

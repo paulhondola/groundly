@@ -17,7 +17,6 @@ from uuid import uuid4
 from groundly_contracts.api import FileOutcome
 from groundly_contracts.rag import (
     RagIndexedFile,
-    RagStagedPassagesRequest,
     RagTransferBuild,
     RagTransferBuildRequest,
     RagTransferExport,
@@ -29,7 +28,7 @@ from opentelemetry import trace
 
 from groundly_server.infra.threads import run_to_end
 from groundly_server.infra.workers import RagFailed, RagUnavailable
-from groundly_server.modules.grounding import UnexportableEvidence
+from groundly_server.modules.grounding import CitationNotFound, UnexportableEvidence
 from groundly_server.modules.jobs import Job, JobFailed
 from groundly_server.modules.sharing.domain import (
     DATA_ENTRIES,
@@ -48,6 +47,7 @@ from groundly_server.modules.sharing.domain import (
     expected_entries,
     manifest_bytes,
     parse_parts,
+    quoted,
     read_manifest,
     refuse_unimportable,
     sentence,
@@ -55,6 +55,7 @@ from groundly_server.modules.sharing.domain import (
 from groundly_server.modules.sharing.ports import (
     Admissions,
     Bundles,
+    CitationCheck,
     MapData,
     Passages,
     SubjectFiles,
@@ -440,12 +441,14 @@ class RunImportJobHandler:
         passages: Passages,
         admissions: Admissions,
         bundles: Bundles,
+        citations: CitationCheck,
     ) -> None:
         self._subjects = subjects
         self._map = map_data
         self._passages = passages
         self._admissions = admissions
         self._bundles = bundles
+        self._citations = citations
 
     async def handle(self, cmd: RunImportJob) -> bool:
         """Everything is built under a staging folder and placed last. A cancel or a failure
@@ -487,12 +490,11 @@ class RunImportJobHandler:
             Manifest(subject, manifest.title, now, imported=note),
             sorted({f.source for f in manifest.files}),
         )
-        files = {(f.source, f.relative_path): f.sha256 for f in manifest.files}
         topics = questions = 0
         if "map" in manifest.parts:
             _check(cmd.cancel)
             counts = await self._map.load(
-                home, subject, data, manifest.parts, files, manifest.representation
+                home, subject, data, manifest.parts, manifest.representation
             )
             topics, questions = counts.topics, counts.questions
         _same(topics, manifest.topics, "topics")
@@ -513,7 +515,7 @@ class RunImportJobHandler:
         )
         if "map" in manifest.parts:
             _check(cmd.cancel)
-            await self._check_citations(cmd, home, manifest.representation, files)
+            await self._check_citations(cmd, home, manifest.representation)
 
     async def _extract(
         self, cmd: RunImportJob, manifest: BundleManifest, data: Path, materials: Path
@@ -610,27 +612,13 @@ class RunImportJobHandler:
                 )
             )
 
-    async def _check_citations(
-        self, cmd: RunImportJob, home: Path, index: str, files: dict[tuple[str, str], str]
-    ) -> None:
-        """Every current citation names a passage of the built index, with its text and page."""
-        async for batch in self._map.citations(home, cmd.subject, files):
-            _check(cmd.cancel)
-            reply = await self._passages.staged_passages(
-                RagStagedPassagesRequest(
-                    home=str(home),
-                    subject=cmd.subject,
-                    representation=index,
-                    handles=list(dict.fromkeys(c.handle for c in batch)),
-                )
-            )
-            held = {
-                p.handle: (p.source, p.relative_path, p.sha256, p.text, p.page)
-                for p in reply.passages
-            }
-            for c in batch:
-                if held.get(c.handle) != (c.source, c.relative_path, c.sha256, c.text, c.page):
-                    raise InvalidBundle(
-                        f"a citation of {c.source}/{c.relative_path} names a passage the "
-                        "bundle's index does not hold with that text on that page"
-                    )
+    async def _check_citations(self, cmd: RunImportJob, home: Path, index: str) -> None:
+        """Every current citation's text is on the page it names in the built index."""
+        try:
+            await self._citations.check_import(home, cmd.subject, index, lambda: _check(cmd.cancel))
+        except CitationNotFound as e:
+            path = quoted(f"{e.source}/{e.relative_path}")
+            raise InvalidBundle(
+                f"a citation of {path} holds a text the bundle's index doesn't have on the page "
+                "it names"
+            ) from None

@@ -33,6 +33,7 @@ class Passage:
     heading_path: str | None
     text: str
     score: float = 0.0  # 0 for a passage that was looked up, not ranked
+    indexed_at: str | None = None  # when its file's outcome was written, read before RAG was asked
 
 
 @dataclass(frozen=True)
@@ -85,27 +86,35 @@ class Evidence:
 
 
 @dataclass(frozen=True)
-class Unconfirmed:
-    """A stored passage whose file has a revision it has not been looked for in, or whose
-    confirmation lacks the handle."""
+class LookupFile:
+    """A file to look citations up in, with the outcome its answers are stored under."""
 
-    handle: str
     source: str
     relative_path: str
-    sha256: str  # the file's present revision
-    page: int | None  # the snapshot's
-    text: str
+    sha256: str
+    indexed_at: str
 
 
 @dataclass(frozen=True)
-class Confirmation:
-    """The passage's exact text was found in revision `sha256`, on `page`, as `new_handle`.
-    `handle` still names the snapshot."""
+class Wanted:
+    """A citation without a handle that counts. `key` names it and is never shown or sent."""
 
-    handle: str
-    sha256: str
+    id: int  # only pages through the rows
+    key: str
+    page: int | None  # where it stands now if current, else the snapshot's
+    text: str
+    current: bool
+
+
+@dataclass(frozen=True)
+class Found:
+    """What a lookup learned about one citation. `handle` is None when no single passage holds
+    the text."""
+
+    key: str
+    found: bool
     page: int | None
-    new_handle: str
+    handle: str | None
 
 
 def usable(passage: Passage, files: Files) -> bool:
@@ -115,9 +124,24 @@ def usable(passage: Passage, files: Files) -> bool:
     return file is not None and file.present and file.indexed and file.sha256 == passage.sha256
 
 
-def evidence_state(sha256: str, confirmed: str | None, file: FileState | None) -> EvidenceState:
+def evidence_state(sha256: str, confirmed: str | None, present: str | None) -> EvidenceState:
     """`sha256` is the revision a passage was taken from, `confirmed` a later one in which its
-    exact text was found again."""
-    if file is None or not file.present:
+    exact text was found again, and `present` the file's revision, None for a file the last scan
+    didn't find."""
+    if present is None:
         return "removed"
-    return "current" if file.sha256 in (sha256, confirmed) else "changed"
+    return "current" if present in (sha256, confirmed) else "changed"
+
+
+def standing(
+    sha256: str,
+    page: int | None,
+    confirmed: str | None,
+    confirmed_page: int | None,
+    present: str | None,
+) -> tuple[EvidenceState, int | None]:
+    """A stored passage's state and the page it is on today: the confirmed one only while the
+    file is at the revision that was confirmed."""
+    state = evidence_state(sha256, confirmed, present)
+    moved = state == "current" and confirmed == present
+    return state, confirmed_page if moved else page
