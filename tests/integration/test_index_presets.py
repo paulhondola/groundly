@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sqlite3
+import zipfile
 
 import httpx
 import pytest
@@ -355,18 +356,18 @@ async def test_indexing_after_an_import_without_materials_keeps_answering(preset
     await _mapped_course(app, client, tmp_path)
     path = await _export(client, tmp_path, parts="index,map")
     assert (await _imported(client, path, name="copy"))["state"] == "succeeded"
-    before = await _hits(client, "copy")
-
-    job = await indexed(client, "copy")
-
-    assert job["state"] == "succeeded", job
-    assert await _hits(client, "copy") == before != []
     manifest = tmp_path / "home/subjects/copy/representations/by-line/manifest.json"
     assert json.loads(manifest.read_text())["built_with"] == {
         "chunker": "lines",
         "version": 1,
         "settings": {},
     }
+    before = await _hits(client, "copy")
+
+    job = await indexed(client, "copy")
+
+    assert job["state"] == "succeeded", job
+    assert await _hits(client, "copy") == before != []
 
 
 @pytest.mark.parametrize("order", ["queued", "cancelled", "failed"])
@@ -386,6 +387,8 @@ async def test_imports_between_requests_leave_one_index(presets_core, tmp_path, 
     assert asked.status_code == 202, asked.text
     job_id = asked.json()["id"]
     if order == "cancelled":
+        refused = await _post(client, bundle, name="target", replace=True)
+        assert refused.status_code == 409, refused.text  # the job is queued
         assert (await client.post(f"/api/jobs/{job_id}/cancel", json={})).status_code < 300
     else:
         await asyncio.wait_for(entered.wait(), 60)
@@ -426,6 +429,26 @@ async def test_a_bundle_without_the_index_part_can_be_built_with_a_name(presets_
 
     assert job["state"] == "succeeded", job
     assert _indexes(tmp_path, "copy") == [("by-line", 1)]
+
+
+async def test_an_index_whose_preset_is_no_longer_offered_still_exports(
+    presets_core, tmp_path, cached_models
+):
+    _app, client, _embedder, _gate, _entered = presets_core
+    await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
+    without = create_rag(
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
+    app_transport[-1]._inner = httpx.ASGITransport(without)
+
+    path = await _export(client, tmp_path)
+
+    with zipfile.ZipFile(path) as bundle:
+        assert json.loads(bundle.read("bundle.json"))["representation"] == "by-line"
 
 
 @pytest.mark.parametrize("replaced", [False, True])
