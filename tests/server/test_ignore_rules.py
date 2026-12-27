@@ -421,3 +421,19 @@ async def test_a_source_that_stays_is_scanned_as_it_is(core, tmp_path, copy):
     assert job["unavailable_sources"] == []
     statuses = {i["relative_path"]: i["status"] for i in job["items"]}
     assert statuses == {"a.txt": "missing", "b.txt": "unchanged", "c.txt": "indexed"}
+
+
+async def test_a_newly_ignored_file_reads_ignored(core, tmp_path):
+    _app, client = core
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    for name, words in _WORDS.items():
+        (folder / name).write_text(f"# {name[0]}\n\n{words}\n")
+    await indexed(client, "demo", path=str(folder))
+    _write(folder, b"a.txt\n")
+    (folder / "b.txt").unlink()
+    job = await indexed(client, "demo")
+    statuses = {i["relative_path"]: i["status"] for i in job["items"]}
+    assert statuses == {"a.txt": "ignored", "b.txt": "missing", "c.txt": "unchanged"}
+    job = await indexed(client, "demo")
+    assert [i["relative_path"] for i in job["items"]] == ["c.txt"]

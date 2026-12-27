@@ -84,7 +84,7 @@ async def test_subject_catalog_delegates_sources_and_materials(tmp_path: Path) -
     ] == [("course", "notes.md", True)]
 
     gone = replace(_material("course", "notes.md"), available=False)
-    await catalog.record_scan("demo", "default", [gone], [])
+    await catalog.record_scan("demo", "default", "Standard", [gone], [])
     assert [
         (m.source, m.relative_path, m.available) for m in await catalog.materials("demo", "default")
     ] == [("course", "notes.md", False)]

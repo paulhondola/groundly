@@ -1086,7 +1086,8 @@
               "skipped",
               "unchanged",
               "missing",
-              "returned"
+              "returned",
+              "ignored"
             ],
             "title": "Status",
             "type": "string"

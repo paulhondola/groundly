@@ -42,7 +42,7 @@ async def test_a_subject_without_a_db_has_no_materials_and_none_is_created(tmp_p
 async def test_a_scan_that_misses_a_file_keeps_its_outcome(store):
     await store.save("os", "default", [_m("a", "x.pdf")])
     gone = replace(_m("a", "x.pdf", status=None), available=False)
-    await store.record_scan("os", "default", [gone], [("a", "x.pdf", "s")])
+    await store.record_scan("os", "default", "Standard", [gone], [("a", "x.pdf", "s")])
     m = await _one(store)
     assert not m.available and m.status == "indexed"
 
@@ -55,7 +55,7 @@ async def test_a_scan_clears_only_indexed_outcomes_the_index_lost(store):
     )
     await store.save("os", "default", [_m("a", "changed", sha256="2", status=None)])
     held = [("a", "held", "1"), ("a", "moved", "2")]
-    await store.record_scan("os", "default", [], held)
+    await store.record_scan("os", "default", "Standard", [], held)
     rows = {m.relative_path: m for m in await store.materials("os", "default")}
     assert {p: m.status for p, m in rows.items()} == {
         "held": "indexed",
@@ -78,7 +78,7 @@ async def test_a_scan_is_recorded_whole_or_not_at_all(tmp_path):
             "BEGIN SELECT RAISE(ABORT, 'no'); END"
         )
     with pytest.raises(Exception, match="no"):
-        await store.record_scan("os", "default", [_m("a", "y.pdf", status=None)], [])
+        await store.record_scan("os", "default", "Standard", [_m("a", "y.pdf", status=None)], [])
     assert [(m.relative_path, m.status) for m in await store.materials("os", "default")] == [
         ("x.pdf", "indexed")
     ]
@@ -169,3 +169,76 @@ async def test_a_course_reads_its_index_and_its_files_together(tmp_path):
     await store.save("os", "by-line", [_m("a", "x.pdf")])
     course = await store.course("os")
     assert (course.index, [m.status for m in course.materials]) == ("by-line", ["indexed"])
+
+
+@pytest.fixture
+def sql(tmp_path):
+    return SqlSubjectStore(SubjectDatabase(tmp_path))
+
+
+def _indexes(tmp_path):
+    with sqlite3.connect(tmp_path / "subjects" / "os" / "subject.db") as c:
+        return c.execute("SELECT name, title, active FROM indexes ORDER BY name").fetchall()
+
+
+def _outcomes(tmp_path):
+    with sqlite3.connect(tmp_path / "subjects" / "os" / "subject.db") as c:
+        return c.execute(
+            "SELECT m.relative_path, o.representation, o.status FROM index_outcomes o "
+            "JOIN materials m ON m.id = o.material_id ORDER BY 1, 2"
+        ).fetchall()
+
+
+async def _scan(store, index, *materials):
+    title = {"default": "Standard", "by-line": "By line"}[index]
+    held = [(m.source, m.relative_path, m.sha256) for m in materials]
+    await store.record_scan("os", index, title, list(materials), held)
+
+
+async def test_a_scan_records_its_index(sql, tmp_path):
+    await _scan(sql, "by-line", _m("a", "x", status=None))
+    assert _indexes(tmp_path) == [("by-line", "By line", 0)]
+
+
+async def test_a_recorded_index_is_replaced_with_its_outcomes(sql, tmp_path):
+    await _scan(sql, "default", _m("a", "x", status="failed"))
+    await sql.save("os", "default", [_m("a", "x", status="failed")])
+    await _scan(sql, "by-line", _m("a", "x", status=None))
+    assert _indexes(tmp_path) == [("by-line", "By line", 0)]
+    assert _outcomes(tmp_path) == []
+
+
+async def test_scans_without_a_read_keep_the_last_index(sql, tmp_path):
+    for index in ("default", "by-line", "default"):
+        await _scan(sql, index, _m("a", "x", status=None))
+    assert _indexes(tmp_path) == [("default", "Standard", 0)]
+
+
+async def test_a_scan_leaves_an_active_index_and_its_outcomes(sql, tmp_path):
+    await _scan(sql, "default", _m("a", "x", status=None))
+    await sql.save("os", "default", [_m("a", "x")])
+    await _scan(sql, "by-line", _m("a", "x", status=None))
+    assert _indexes(tmp_path) == [("by-line", "By line", 0), ("default", "Standard", 1)]
+    assert _outcomes(tmp_path) == [("x", "default", "indexed")]
+
+
+async def test_a_run_that_finds_nothing_records_no_index(sql, tmp_path):
+    gone = replace(_m("a", "x", status=None), available=False)
+    await _scan(sql, "default", gone)
+    assert _indexes(tmp_path) == []
+    await _scan(sql, "default", _m("a", "y", status=None))
+    await _scan(sql, "by-line", gone)
+    assert _indexes(tmp_path) == [("default", "Standard", 0)]
+
+
+async def test_saving_before_the_scan_records_no_index(sql, tmp_path):
+    await sql.save("os", "default", [_m("a", "x", status=None)])
+    await sql.save("os", "default", [_m("a", "x")])
+    assert _indexes(tmp_path) == []
+
+
+@pytest.mark.parametrize(("status", "active"), [("indexed", 1), ("failed", 0)])
+async def test_the_first_indexed_file_activates_through_the_store(sql, tmp_path, status, active):
+    await _scan(sql, "by-line", _m("a", "x", status=None))
+    await sql.save("os", "by-line", [_m("a", "x", status=status)])
+    assert _indexes(tmp_path) == [("by-line", "By line", active)]

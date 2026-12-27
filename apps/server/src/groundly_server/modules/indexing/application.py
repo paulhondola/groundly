@@ -19,7 +19,6 @@ from uuid import uuid4
 from groundly_contracts.api import CacheWarning, FileOutcome, IndexResult
 from groundly_contracts.paths import without_path
 from groundly_contracts.rag import (
-    DEFAULT_INDEX,
     RagFile,
     RagFileOutcome,
     RagIndexDone,
@@ -345,7 +344,7 @@ def digest(f: DiskFile) -> str:
 
 _UNSHOWN_WORKER_CAUSE = "the file couldn't be read — index the subject again"
 
-Status = Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned"]
+Status = Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned", "ignored"]
 
 
 def _outcome(
@@ -575,12 +574,14 @@ class SourceIndexer:
     async def run(
         self,
         subject: str,
+        index: str,
         sources: list[str] | None,
         on_outcome: OnOutcome | None = None,
         cancel: asyncio.Event | None = None,
         mirror: Mapping[str, str] | None = None,
     ) -> IndexRun:
-        """`mirror` names, by source, the folders to copy into copied sources before the scan.
+        """Builds or updates `index` of the course, and touches no other index's outcomes.
+        `mirror` names, by source, the folders to copy into copied sources before the scan.
 
         The whole scan is recorded before anything is sent, so a run that stops leaves the files it
         did not reach waiting. Every outcome is recorded in subject.db before it is reported to
@@ -594,7 +595,7 @@ class SourceIndexer:
         for name in sources or []:
             if name not in by_name:
                 raise UnknownSource(subject, name, list(by_name))
-        rows = await self._rows(subject)
+        rows = await self._rows(subject, index)
         recorded: dict[str, dict[str, Recorded]] = {}
         for m in rows.values():
             recorded.setdefault(m.source, {})[m.relative_path] = Recorded(
@@ -603,7 +604,9 @@ class SourceIndexer:
         # What the representation holds decides as much as subject.db: a file whose chunks were
         # lost with the index is indexed again.
         indexed: dict[str, dict[str, str]] = {}
-        held = (await self._rag.indexed(subject, DEFAULT_INDEX)).files
+        # Refused here for a preset that isn't offered, before anything changes.
+        inspected = await self._rag.indexed(subject, index)
+        held = inspected.files
         for f in held:
             indexed.setdefault(f.source, {})[f.relative_path] = f.sha256
         # A rebuilt index lost every source, not only the chosen ones: a source whose indexed
@@ -637,7 +640,7 @@ class SourceIndexer:
             # A mirrored file can keep its size and time and hold other content. The times are
             # forgotten before the swap, so this run's scan or a later one reads every file.
             stale = [replace(m, mtime_ns=-1) for m in rows.values() if m.source == source.name]
-            await self._catalog.save(subject, DEFAULT_INDEX, stale)
+            await self._catalog.save(subject, index, stale)
             for m in stale:
                 rows[m.source, m.relative_path] = m
                 known = recorded[m.source]
@@ -658,8 +661,8 @@ class SourceIndexer:
         scanned = _scanned(plans, rows, set(by_name), now)
         if rows or scanned:  # a subject with neither gets no subject.db
             found = [(f.source, f.relative_path, f.sha256) for f in held]
-            await self._catalog.record_scan(subject, DEFAULT_INDEX, scanned, found)
-        rows = await self._rows(subject)
+            await self._catalog.record_scan(subject, index, inspected.title, scanned, found)
+        rows = await self._rows(subject, index)
         # What the scan found is sent for what its row now says, not for its class: an edit that
         # was undone is searchable again through the outcome it kept.
         sent: dict[tuple[str, str], PlannedFile] = {}
@@ -683,8 +686,10 @@ class SourceIndexer:
                 early.append(_outcome(*key, "failed", error=f.error))
             elif key not in sent:
                 row = rows[key]
+                rules = checked.get(f.source)
+                left_out = rules is not None and rules.covers(f.relative_path)
                 status: Status = (
-                    "missing"
+                    ("ignored" if left_out else "missing")
                     if f.cls is FileClass.MISSING
                     else "returned"
                     if f.cls is FileClass.RETURNED
@@ -697,7 +702,7 @@ class SourceIndexer:
         async def commit(f: PlannedFile, o: RagFileOutcome) -> None:
             # A stored cause holds no absolute path, whatever the worker answered.
             o = o.model_copy(update={"error": without_path(o.error, _UNSHOWN_WORKER_CAUSE)})
-            await self._catalog.save(subject, DEFAULT_INDEX, [_material(f, o, now)])
+            await self._catalog.save(subject, index, [_material(f, o, now)])
             await report(FileOutcome(**o.model_dump(exclude={"sha256"})))
 
         stopped = False
@@ -706,13 +711,13 @@ class SourceIndexer:
             if not stopped:
                 stopped = await self._prepare(cancel)
             if not stopped:
-                stopped = await self._index(subject, sent, commit, cancel)
+                stopped = await self._index(subject, index, sent, commit, cancel)
 
         cache_warnings: list[CacheWarning] = []
         # A run that no cancel stopped is complete, so it cleans up, however late the cancel came.
         if not stopped:
             current, removed = await asyncio.to_thread(
-                _reconciliation_targets, plans, await self._rows(subject), checked
+                _reconciliation_targets, plans, await self._rows(subject, index), checked
             )
             try:
                 for warning in await self._rag.prune_cache(subject, current, removed):
@@ -735,10 +740,9 @@ class SourceIndexer:
         )
         return IndexRun(result, stopped, cache_warnings)
 
-    async def _rows(self, subject: str) -> dict[tuple[str, str], Material]:
+    async def _rows(self, subject: str, index: str) -> dict[tuple[str, str], Material]:
         return {
-            (m.source, m.relative_path): m
-            for m in await self._catalog.materials(subject, DEFAULT_INDEX)
+            (m.source, m.relative_path): m for m in await self._catalog.materials(subject, index)
         }
 
     async def _mirror(
@@ -828,6 +832,7 @@ class SourceIndexer:
     async def _index(
         self,
         subject: str,
+        index: str,
         sent: dict[tuple[str, str], PlannedFile],
         commit: Callable[[PlannedFile, RagFileOutcome], Awaitable[None]],
         cancel: asyncio.Event | None,
@@ -836,7 +841,7 @@ class SourceIndexer:
         operation = uuid4().hex
         request = RagIndexRequest(
             subject=subject,
-            representation=DEFAULT_INDEX,
+            representation=index,
             operation=operation,
             files=[
                 RagFile(
@@ -918,6 +923,7 @@ class RunIndexJob(Command[IndexRun]):
     """Internal command dispatched by the job runner so indexing executes inside Mediary."""
 
     subject: str
+    index: str
     sources: tuple[str, ...] | None
     on_outcome: OnOutcome | None = None
     cancel: asyncio.Event | None = None
@@ -930,4 +936,6 @@ class RunIndexJobHandler:
 
     async def handle(self, cmd: RunIndexJob) -> IndexRun:
         sources = None if cmd.sources is None else list(cmd.sources)
-        return await self._indexer.run(cmd.subject, sources, cmd.on_outcome, cmd.cancel, cmd.mirror)
+        return await self._indexer.run(
+            cmd.subject, cmd.index, sources, cmd.on_outcome, cmd.cancel, cmd.mirror
+        )

@@ -267,6 +267,7 @@ class DispatchingExecutor:
     async def run(
         self,
         subject: str,
+        index: str,
         sources: list[str] | None,
         on_outcome: OnOutcome | None = None,
         cancel: asyncio.Event | None = None,
@@ -277,6 +278,7 @@ class DispatchingExecutor:
             return await mediator.send(
                 RunIndexJob(
                     subject,
+                    index,
                     None if sources is None else tuple(sources),
                     on_outcome,
                     cancel,

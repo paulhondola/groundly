@@ -64,7 +64,9 @@ class ScriptedExecutor:
         self.calls: list[Call] = []
         self.entered = asyncio.Queue()
 
-    async def run(self, subject, sources, on_outcome=None, cancel=None, mirror=None) -> IndexRun:
+    async def run(
+        self, subject, index, sources, on_outcome=None, cancel=None, mirror=None
+    ) -> IndexRun:
         call = Call(subject, sources, on_outcome, cancel, asyncio.Event(), mirror)
         self.calls.append(call)
         self.entered.put_nowait(call)

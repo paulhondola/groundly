@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from groundly_contracts.api import FileOutcome
+from groundly_contracts.rag import DEFAULT_INDEX
 from groundly_telemetry import traced
 from mediary.cqrs import Command, Query, command, event, query
 from opentelemetry import trace
@@ -659,6 +660,7 @@ class JobRunner:
                     else:
                         run = await self._executor.run(
                             job.subject,
+                            DEFAULT_INDEX,
                             job.sources,
                             record,
                             self._cancel,

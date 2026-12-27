@@ -36,18 +36,22 @@ class SubjectStore(Protocol):
 
     async def save(self, subject: str, index: str, materials: list[Material]) -> None:
         """Create the db on first use; upsert on (source, relative_path), and each status as an
-        outcome of `index`, in one unit of work."""
+        outcome of `index`, in one unit of work. The first file `index` read makes it active, if
+        it is recorded."""
         ...
 
     async def record_scan(
         self,
         subject: str,
         index: str,
+        title: str,
         materials: list[Material],
         held: Collection[tuple[str, str, str]],
     ) -> None:
-        """One transaction: `save`, then delete every `indexed` outcome of `index`, of any
-        source, whose (source, relative path, the outcome's own sha256) isn't in `held`."""
+        """One transaction: upsert as `save` does, delete every `indexed` outcome of `index`, of
+        any source, whose (source, relative path, the outcome's own sha256) isn't in `held`, and,
+        when one of `materials` is available, record `index` under `title`. While no index is
+        active, that removes every other index with its outcomes."""
         ...
 
     def at(self, home: Path) -> "SubjectStore":

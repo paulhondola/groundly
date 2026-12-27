@@ -1012,7 +1012,7 @@ export interface components {
        * Status
        * @enum {string}
        */
-      status: "indexed" | "failed" | "skipped" | "unchanged" | "missing" | "returned";
+      status: "indexed" | "failed" | "skipped" | "unchanged" | "missing" | "returned" | "ignored";
     };
     /**
      * FusedPlace

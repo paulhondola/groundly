@@ -45,6 +45,7 @@ class InMemorySubjectStore:
         self,
         subject: str,
         index: str,
+        title: str,
         materials: list[Material],
         held: Collection[tuple[str, str, str]],
     ) -> None:

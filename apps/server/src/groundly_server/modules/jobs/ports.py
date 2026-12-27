@@ -52,12 +52,13 @@ class IndexExecutor(Protocol):
     async def run(
         self,
         subject: str,
+        index: str,
         sources: list[str] | None,
         on_outcome: Callable[[FileOutcome], Awaitable[None]] | None = None,
         cancel: asyncio.Event | None = None,
         mirror: Mapping[str, str] | None = None,
     ) -> IndexRun:
-        """Index the subject's sources (all when None), reporting each outcome as it is
+        """Index the subject's sources (all when None) into `index`, reporting each outcome as it is
         recorded; setting `cancel` stops it after the current file. `mirror` names the folder
         to copy into each of those copied sources first."""
         ...

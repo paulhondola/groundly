@@ -2,6 +2,7 @@
 `index_outcomes`. A material reads with its outcome only while that is at its present revision."""
 
 from collections.abc import Collection
+from datetime import UTC, datetime
 from pathlib import Path
 
 from groundly_contracts.rag import DEFAULT_INDEX
@@ -11,8 +12,10 @@ from sqlalchemy.dialects.sqlite import insert
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
+    activate,
     index_name,
     index_outcomes_table,
+    indexes_table,
     materials_table,
     outcome_of,
 )
@@ -74,34 +77,39 @@ class SqlSubjectStore:
 
     async def save(self, subject: str, index: str, materials: list[Material]) -> None:
         """A material without a status keeps whatever outcome is stored for it."""
-        await self._write(subject, index, materials, None)
-
-    async def record_scan(
-        self,
-        subject: str,
-        index: str,
-        materials: list[Material],
-        held: Collection[tuple[str, str, str]],
-    ) -> None:
-        """One transaction: `save`, then delete every indexed outcome of `index`, of any source,
-        whose file it does not hold at the outcome's own revision."""
-        await self._write(subject, index, materials, set(held))
-
-    async def _write(
-        self,
-        subject: str,
-        index: str,
-        materials: list[Material],
-        held: set[tuple[str, str, str]] | None,
-    ) -> None:
         engine = self._database.engine(subject)
 
         def work(check) -> None:
             with engine.begin() as conn:
                 for m in materials:
                     _upsert(conn, index, m)
-                if held is not None:
-                    _drop_lost(conn, index, held)
+                activate(conn, index)
+                check()
+
+        await run_unit_of_work(work)
+
+    async def record_scan(
+        self,
+        subject: str,
+        index: str,
+        title: str,
+        materials: list[Material],
+        held: Collection[tuple[str, str, str]],
+    ) -> None:
+        """One transaction: write the materials, delete every indexed outcome of `index`, of any
+        source, whose file it does not hold at the outcome's own revision, and record `index` if
+        the scan found a file."""
+        engine = self._database.engine(subject)
+        kept = set(held)
+        found = any(m.available for m in materials)
+
+        def work(check) -> None:
+            with engine.begin() as conn:
+                for m in materials:
+                    _upsert(conn, index, m)
+                _drop_lost(conn, index, kept)
+                if found:
+                    _record(conn, index, title)
                 check()
 
         await run_unit_of_work(work)
@@ -122,6 +130,20 @@ def _read(conn: Connection, index: str) -> list[Material]:
         .order_by(_materials.source, _materials.relative_path)
     )
     return [_material(row) for row in conn.execute(query)]
+
+
+def _record(conn: Connection, index: str, title: str) -> None:
+    """While no index is active, `index` takes the place of any other, with its outcomes."""
+    columns = indexes_table.c
+    if conn.scalar(select(columns.name).where(columns.active)) is None:
+        others = list(conn.scalars(select(columns.name).where(columns.name != index)))
+        conn.execute(delete(index_outcomes_table).where(_outcomes.representation.in_(others)))
+        conn.execute(delete(indexes_table).where(columns.name.in_(others)))
+    conn.execute(
+        insert(indexes_table)
+        .values(name=index, title=title, created_at=datetime.now(UTC).isoformat(), active=False)
+        .on_conflict_do_nothing(index_elements=["name"])
+    )
 
 
 def _upsert(conn: Connection, index: str, m: Material) -> None:

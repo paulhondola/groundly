@@ -347,7 +347,7 @@ async def test_revalidation_reads_the_courses_index(...): ...      # the page re
 - Produces: `EvidenceRevalidator.revalidate(subject)` unchanged. It checks the course's index, which until `index-switch` is always the job's
 - Produces: `FileOutcome.status` also takes `"ignored"`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```python
 # tests/server/test_subjects_store.py, on SqlSubjectStore
@@ -378,9 +378,9 @@ async def test_a_newly_ignored_file_reads_ignored(...): ...
 async def test_the_title_comes_from_rag(...): ...              # after a run the index row's title is RAG's
 ```
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_subjects_store.py tests/server/test_handlers.py tests/server/test_ignore_rules.py -q`. Expected: `record_scan` takes no title, and an ignored file reads `missing`.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_subjects_store.py tests/server/test_handlers.py tests/server/test_ignore_rules.py -q`. Expected: `record_scan` takes no title, and an ignored file reads `missing`.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - `run` reads its rows for its own index and calls `rag.indexed(subject, index)` before the mirror and the scan, as today. That call refuses an unoffered preset, gives no file for changed settings, and brings the title.
   - `record_scan`, in its one transaction: write the rows, drop this index's outcomes that RAG doesn't hold, and, if one of the materials is available, record the index. Recording adds the row unless it is there, and while no index is active removes every other index row with its outcomes. Outcomes of other indexes are touched nowhere else.
   - `save` calls `activate(conn, index)` after its writes, in the same transaction. No other caller in the subjects module does, apart from Task 9's import.
@@ -388,7 +388,7 @@ async def test_the_title_comes_from_rag(...): ...              # after a run the
   - The job runner passes `DEFAULT_INDEX` until Task 7.
   - Export the API and its types. No component of `apps/ui/src` reads a file's status, so the build doesn't change.
 
-- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_job_runner.py tests/server/test_drives.py tests/server/test_scan.py tests/server/test_jobs_store.py tests/integration/test_jobs_http.py tests/integration/test_current_files.py tests/security/test_linked_folders.py tests/architecture/test_openapi_drift.py -q`. Expected: all pass. `git diff --stat` names nothing under `S/static`.
+- [x] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_job_runner.py tests/server/test_drives.py tests/server/test_scan.py tests/server/test_jobs_store.py tests/integration/test_jobs_http.py tests/integration/test_current_files.py tests/security/test_linked_folders.py tests/architecture/test_openapi_drift.py -q`. Expected: all pass. `git diff --stat` names nothing under `S/static`.
 
 ---
 

@@ -268,10 +268,11 @@ class SubjectCatalog:
         self,
         subject: str,
         index: str,
+        title: str,
         materials: list[Material],
         held: Collection[tuple[str, str, str]],
     ) -> None:
-        await self._store.record_scan(subject, index, materials, held)
+        await self._store.record_scan(subject, index, title, materials, held)
 
     async def source_availability(self, subject: str) -> dict[str, bool]:
         return await source_availability(self._registry, subject)

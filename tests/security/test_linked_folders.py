@@ -137,10 +137,10 @@ async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
     indexer = SourceIndexer(
         SubjectCatalog(registry, InMemorySubjectStore()), rag, RecordingRevalidator()
     )
-    await indexer.run("os", None)
+    await indexer.run("os", "default", None)
     corpus.rename(tmp_path / "moved")
     corpus.symlink_to(private)
-    run = await indexer.run("os", None)
+    run = await indexer.run("os", "default", None)
     sent = [f.relative_path for r in rag.requests for f in r.files]
     assert sent == ["notes.md"]  # private.md never reached the RAG service
     [refused] = run.result.files

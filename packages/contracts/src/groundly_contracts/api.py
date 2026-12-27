@@ -49,7 +49,7 @@ class CacheStats(_Strict):
 class FileOutcome(_Strict):
     source: str
     relative_path: str
-    status: Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned"]
+    status: Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned", "ignored"]
     pages: int | None
     chunks: int
     error: str | None

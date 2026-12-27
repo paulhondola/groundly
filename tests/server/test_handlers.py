@@ -41,6 +41,7 @@ from groundly_server.modules.retrieval.application import (
     SearchHandler,
 )
 from groundly_server.modules.subjects import (
+    Coverage,
     FolderNotFound,
     FolderOverlapsHome,
     InvalidSubjectName,
@@ -49,6 +50,7 @@ from groundly_server.modules.subjects import (
     NotAFolder,
     SourceNested,
     SubjectNotFound,
+    coverage,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
@@ -80,6 +82,7 @@ class FakeRag:
         self.fail = set(fail)
         self.events = events
         self.held = {}  # (source, relative_path) -> the revision the index holds
+        self.asked = []  # the index each `indexed` call named
         self.search_requests = []
         self.page_requests = []
 
@@ -119,6 +122,7 @@ class FakeRag:
         return True
 
     async def indexed(self, subject, index):
+        self.asked.append(index)
         files = [
             RagIndexedFile(source=src, relative_path=rel, sha256=sha)
             for (src, rel), sha in self.held.items()
@@ -174,9 +178,10 @@ class World:
     async def link(self, subject, folder, name=None) -> LinkResult:
         return await asyncio.to_thread(link_source, self.registry, subject, folder, name)
 
-    async def index(self, subject, sources=None):
+    async def index(self, subject, sources=None, index="default"):
         indexer = SourceIndexer(self.catalog, self.rag, self.evidence)
-        return (await indexer.run(subject, None if sources is None else list(sources))).result
+        chosen = None if sources is None else list(sources)
+        return (await indexer.run(subject, index, chosen)).result
 
     async def link_and_index(self, subject, folder, name=None):
         link = await self.link(subject, folder, name)
@@ -364,7 +369,9 @@ async def _rows(w, subject="os"):
 
 
 async def _run(w, subject, on_outcome=None, cancel=None):
-    return await SourceIndexer(w.catalog, w.rag, w.evidence).run(subject, None, on_outcome, cancel)
+    return await SourceIndexer(w.catalog, w.rag, w.evidence).run(
+        subject, "default", None, on_outcome, cancel
+    )
 
 
 async def test_each_outcome_is_saved_before_it_is_reported(tmp_path):
@@ -1302,7 +1309,7 @@ async def test_prune_cache_skips_a_stopped_run_and_preserves_offline_and_unselec
         cancel.set()
 
     run = await SourceIndexer(w.catalog, rag, w.evidence).run(
-        "os", ["s1"], on_outcome=cancel_after_scan, cancel=cancel
+        "os", "default", ["s1"], on_outcome=cancel_after_scan, cancel=cancel
     )
     assert not run.stopped_on_cancel
     assert len(rag.prune_calls) == 1
@@ -1312,7 +1319,7 @@ async def test_prune_cache_skips_a_stopped_run_and_preserves_offline_and_unselec
     (s1 / "a.md").write_text("a2")
     cancel = asyncio.Event()
     cancel.set()
-    await SourceIndexer(w.catalog, rag, w.evidence).run("os", ["s1"], cancel=cancel)
+    await SourceIndexer(w.catalog, rag, w.evidence).run("os", "default", ["s1"], cancel=cancel)
     assert rag.prune_calls == []
 
     # Offline s1 + unselected s2: neither appears in current or removed.
@@ -1668,12 +1675,12 @@ async def test_a_faulty_original_leaves_the_copy_and_the_index_as_they_were(tmp_
     folder = _two_files(tmp_path).resolve()
     await asyncio.to_thread(link_source, w.registry, "os", folder, None, True)
     indexer = SourceIndexer(w.catalog, w.rag, w.evidence)
-    await indexer.run("os", ["corpus"], mirror={"corpus": str(folder)})
+    await indexer.run("os", "default", ["corpus"], mirror={"corpus": str(folder)})
     before = await _state(w, tmp_path)
     (folder / "a.md").write_text("a, edited")
     _rules_file(folder, "a//b\n")
     with pytest.raises(IgnoreRulesFaulty, match="line 1"):
-        await indexer.run("os", ["corpus"], mirror={"corpus": str(folder)})
+        await indexer.run("os", "default", ["corpus"], mirror={"corpus": str(folder)})
     assert await _state(w, tmp_path) == before
 
 
@@ -1682,12 +1689,12 @@ async def test_a_faulty_file_in_the_copy_does_not_stop_the_copy_that_replaces_it
     folder = _two_files(tmp_path).resolve()
     await asyncio.to_thread(link_source, w.registry, "os", folder, None, True)
     indexer = SourceIndexer(w.catalog, w.rag, w.evidence)
-    await indexer.run("os", ["corpus"], mirror={"corpus": str(folder)})
+    await indexer.run("os", "default", ["corpus"], mirror={"corpus": str(folder)})
     copy = w.registry.copy_path("os", "corpus")
     _rules_file(copy, "a//b\n")
     with pytest.raises(IgnoreRulesFaulty):
-        await indexer.run("os", ["corpus"])
-    await indexer.run("os", ["corpus"], mirror={"corpus": str(folder)})
+        await indexer.run("os", "default", ["corpus"])
+    await indexer.run("os", "default", ["corpus"], mirror={"corpus": str(folder)})
     assert not (copy / ".groundly").exists()
 
 
@@ -1734,7 +1741,7 @@ async def test_a_source_back_after_the_check_waits_for_the_next_run(tmp_path, mo
     assert result.unavailable_sources == ["corpus"] and result.files == []
     assert all(m.available for m in (await _rows(w)).values())
     monkeypatch.setattr(application, "check_rules", check)
-    assert _statuses(await w.index("os")) == {"a.md": "missing", "b.md": "unchanged"}
+    assert _statuses(await w.index("os")) == {"a.md": "ignored", "b.md": "unchanged"}
 
 
 async def test_a_rule_added_later_takes_a_file_out_and_its_removal_brings_it_back(tmp_path):
@@ -1742,7 +1749,7 @@ async def test_a_rule_added_later_takes_a_file_out_and_its_removal_brings_it_bac
     corpus = _two_files(tmp_path)
     await w.link_and_index("os", corpus)
     _rules_file(corpus, "a.md\n")
-    assert _statuses(await w.index("os")) == {"a.md": "missing", "b.md": "unchanged"}
+    assert _statuses(await w.index("os")) == {"a.md": "ignored", "b.md": "unchanged"}
     assert ("corpus", "a.md") not in w.rag.held
     (corpus / ".groundly" / "ignore").unlink()
     assert _statuses(await w.index("os")) == {"a.md": "indexed", "b.md": "unchanged"}
@@ -1812,3 +1819,74 @@ async def test_every_reader_uses_the_courses_index(tmp_path, read):
     if result is not None:
         assert [h.relative_path for h in result.hits] == [LECTURE]
         assert (result.waiting, result.failed) == (0, 1)
+
+
+def _recorded(tmp_path):
+    with sqlite3.connect(tmp_path / "home" / "subjects" / "os" / "subject.db") as c:
+        indexes = c.execute("SELECT name, active FROM indexes").fetchall()
+        outcomes = c.execute(
+            "SELECT representation, material_id, status, indexed_at FROM index_outcomes "
+            "ORDER BY 1, 2"
+        ).fetchall()
+    return indexes, outcomes
+
+
+async def test_a_job_touches_only_its_index(tmp_path):
+    w = _sql_world(tmp_path)
+    await w.link_and_index("os", _two_files(tmp_path))
+    _, before = _recorded(tmp_path)
+    w.rag.asked.clear()
+    w.rag.held.clear()
+    await w.index("os", index="by-line")
+    assert w.rag.asked == ["by-line"]
+    assert w.rag.requests[-1].representation == "by-line"
+    indexes, outcomes = _recorded(tmp_path)
+    assert [o for o in outcomes if o[0] == "default"] == before
+    assert [o[0] for o in outcomes] == ["by-line", "by-line", "default", "default"]
+    assert sorted(indexes) == [("by-line", 0), ("default", 1)]
+
+
+async def test_a_preset_no_longer_offered_answers_but_is_not_run(tmp_path):
+    class Withdrawn(FakeRag):
+        withdrawn = False
+
+        async def indexed(self, subject, index):
+            if self.withdrawn:
+                raise RagFailed("`by-line` isn't offered")
+            return await super().indexed(subject, index)
+
+    w = _sql_world(tmp_path, Withdrawn())
+    corpus = _two_files(tmp_path)
+    link = await asyncio.to_thread(link_source, w.registry, "os", corpus, None, True)
+    indexer = SourceIndexer(w.catalog, w.rag, w.evidence)
+    mirror = {link.source: str(corpus)}
+    await indexer.run("os", "by-line", None, mirror=mirror)
+    before = (await _rows(w), _recorded(tmp_path))
+    rows = await w.store.materials("os", "by-line")
+    (corpus / "a.md").write_text("a, edited")
+    w.rag.withdrawn = True
+    with pytest.raises(RagFailed, match="`by-line` isn't offered"):
+        await indexer.run("os", "by-line", None, mirror=mirror)
+    assert (await _rows(w), _recorded(tmp_path)) == before
+    assert await w.store.materials("os", "by-line") == rows
+    copy = w.registry.copy_path("os", link.source)
+    assert (copy / "a.md").read_text() == "a.md"
+
+
+async def test_every_file_failing_reads_as_failed(tmp_path):
+    w = _sql_world(tmp_path, FakeRag(fail={"a.md", "b.md"}))
+    await w.link_and_index("os", _two_files(tmp_path))
+    course = await w.store.course("os")
+    assert coverage(course.materials) == Coverage(waiting=0, failed=2)
+    assert _recorded(tmp_path)[0] == [("default", 0)]
+
+
+async def test_a_plain_run_continues_a_recorded_index(tmp_path):
+    w = _sql_world(tmp_path, Dies())
+    w.rag.stopping = True
+    await w.link("os", _two_files(tmp_path))
+    with pytest.raises(RagUnavailable):
+        await w.index("os", index="by-line")
+    course = await w.store.course("os")
+    assert course.index == "by-line"
+    assert coverage(course.materials) == Coverage(waiting=2, failed=0)

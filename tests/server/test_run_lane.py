@@ -73,7 +73,9 @@ class FakeIndex:
         self.release: dict[str, asyncio.Event] = {}
         self.cancels: dict[str, asyncio.Event] = {}
 
-    async def run(self, subject, sources, on_outcome=None, cancel=None, mirror=None) -> IndexRun:
+    async def run(
+        self, subject, index, sources, on_outcome=None, cancel=None, mirror=None
+    ) -> IndexRun:
         from tests.server.test_job_runner import outcome, result
 
         self.cancels[subject] = cancel
