@@ -598,7 +598,7 @@ test("another phase can commit a plan while a delivery waits for CI", async (t) 
   const result = await ci(root, {
     write: (operation) => withClaim(root, a.token, operation),
     wait: async () => {
-      const other = ensureWorkspace(root, "parallel", join(base, "workspaces"));
+      const other = ensureWorkspace(root, "feat/parallel", join(base, "workspaces"));
       const b = acquireClaim(other.root, "phase", "b");
       const plan = join(other.root, PLAN_PATH);
       withClaim(other.root, b.token, () => {
@@ -1867,9 +1867,11 @@ test("ready names an open phase that changed the same database", async (t) => {
   };
   other("v2-phase-9a", { [DB]: schema(5) });
   other("v2-phase-9b", { "other.txt": "x\n" });
+  other("feat/model-choice", { [DB]: schema(5) });
   other("idea", { [DB]: schema(4) });
   f.git("branch", "v2-phase-8", "main"); // Already in main.
-  assert.deepEqual((await ready(f.root, noWait)).schemaClashes, [{ branch: "v2-phase-9a", path: DB }]);
+  assert.deepEqual((await ready(f.root, noWait)).schemaClashes,
+    [{ branch: "feat/model-choice", path: DB }, { branch: "v2-phase-9a", path: DB }]);
 });
 
 test("a database version main also changed goes to a resolver, though Git merges it cleanly", async (t) => {

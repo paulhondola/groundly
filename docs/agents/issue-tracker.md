@@ -38,7 +38,7 @@ Run `gh issue view <number> --comments`.
 Unbuilt v2 work is on the [board](https://github.com/users/paulhondola/projects/6). The repository is public, so leave security and privacy holes, private paths, course text and student data out of every issue.
 
 - **Component:** an issue labelled `component`. Its key is its title in lower case with hyphens, such as `backup-and-sharing`. Its **Spec:** line links its spec once that is on `main`.
-- **Card:** an issue titled `<key>: ...` under a component, with the label `page` if it changes the page. Its key is its ID everywhere: `/phase <key>`, the worktree, the branch and `**Lands after:**`.
+- **Card:** an issue titled `<key>: ...` under a component, with the label `page` if it changes the page. Its key is its ID everywhere: `/phase <key>`, the worktree, the branch after its kind (`feat/<key>`) and `**Lands after:**`.
 - **Not a card:** an issue whose body starts with `**Parked`, and one titled `<key>: later` or `Later: ...`. Don't go by the label `later`, because the card `sandbox-leftovers` has it.
 
 | Status | Meaning | Set by |

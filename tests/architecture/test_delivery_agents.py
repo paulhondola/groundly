@@ -62,7 +62,7 @@ def test_phase_is_started_by_paul_and_ends_where_deliver_begins():
     _, meta, body = (ROOT / ".claude/skills/phase/SKILL.md").read_text().split("---", 2)
     assert "only when Paul typed /phase or asked in their own words" in meta
     assert PAULS_WORDS in body
-    assert "workspace <phase-id> --here" in body
+    assert "workspace <kind>/<phase-id> --here" in body
     assert "node factory/src/cli.ts plan <plan>" in body
     assert "`/deliver <plan>`" in body
     assert "two `plan-checker` agents" in body
@@ -372,7 +372,7 @@ def test_a_component_spec_lands_from_its_own_session():
         "`git fetch origin`",
         "no open blocker",
         "If it has the label `page`",
-        "cli.ts workspace <phase-id>`",
+        "cli.ts workspace <kind>/<phase-id>`",
         "cli.ts claim acquire phase",
         "set the card to `In progress`",
     ]
