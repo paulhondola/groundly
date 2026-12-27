@@ -4,6 +4,7 @@ models. Run as `uv run --locked python -m bench.question_gate`; exits 1 unless e
 The maps, questions and course materials stay on the student's machine (git ignores
 bench/reference)."""
 
+import argparse
 import asyncio
 import hashlib
 import json
@@ -28,11 +29,14 @@ from bench.retrieval.run import (
     RESULTS_DIR,
     _groundly_executable,
     _hardware_info,
+    _index_facts,
+    _prepare_models,
     _start_and_prepare,
     _stop_server,
     _temporary_groundly_home,
+    add_preset_argument,
 )
-from bench.topic_gate import COURSES, REFERENCE, _paths, _prepare_models
+from bench.topic_gate import COURSES, REFERENCE, _paths
 
 QUESTIONS = REFERENCE / "questions"
 REAL_MINIMUM, NEW_MINIMUM, WRONG_MAXIMUM = 78, 19, 18
@@ -300,7 +304,7 @@ async def _course(url: str, subject: str, folder: Path, out: dict[str, Any]) -> 
         del pruned
 
 
-def _measure(groundly_bin: str, out: dict[str, Any]) -> None:
+def _measure(groundly_bin: str, out: dict[str, Any], preset: str) -> None:
     for name in COURSES:
         if not (REFERENCE / f"{name}-materials").is_dir():
             raise SystemExit(f"missing bench/reference/{name}-materials")
@@ -310,13 +314,13 @@ def _measure(groundly_bin: str, out: dict[str, Any]) -> None:
         try:
             info = read_start()
             assert info is not None
+            out["preset"], out["index_bytes"] = preset, {}
             for name in COURSES:
-                folder = REFERENCE / f"{name}-materials"
-                indexed = subprocess.run(
-                    [groundly_bin, "index", name, str(folder)], check=False, env=env
-                )
+                command = [groundly_bin, "index", name, str(REFERENCE / f"{name}-materials")]
+                indexed = subprocess.run([*command, "--index", preset], check=False, env=env)
                 if indexed.returncode != 0:
                     raise SystemExit(f"groundly index {name} failed")
+                out["built_with"], out["index_bytes"][name] = _index_facts(home, name, preset)
             out["decisions"] = {}
             for name in COURSES:
                 out[name] = {}
@@ -327,10 +331,10 @@ def _measure(groundly_bin: str, out: dict[str, Any]) -> None:
             _stop_server(groundly_bin, env)
 
 
-def run() -> tuple[dict[str, Any], bool]:
+def run(preset: str) -> tuple[dict[str, Any], bool]:
     out: dict[str, Any] = {}
     try:
-        _measure(_groundly_executable(), out)
+        _measure(_groundly_executable(), out, preset)
     except OSError:
         # The temporary home can still be written to while the stopped server finishes; the
         # measurements are complete once `out` says so.
@@ -369,8 +373,11 @@ def _judge(out: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     return out, not failures
 
 
-def main() -> None:
-    result, ok = run()
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="python -m bench.question_gate")
+    add_preset_argument(ap)
+    preset = ap.parse_args(argv).preset
+    result, ok = run(preset)
     apd, real = result["apd"], result["real_total"]
     print(f"real questions     {real['accepted']}/{real['submitted']}  rejected {real['rejected']}")
     print(f"new questions      {apd['new']['accepted']}/{apd['new']['submitted']}")
@@ -385,7 +392,7 @@ def main() -> None:
     )
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    path = RESULTS_DIR / f"{stamp}-question-gate.json"
+    path = RESULTS_DIR / f"{stamp}-{preset}-question-gate.json"
     path.write_text(json.dumps(result, indent=2, default=str) + "\n")
     print(f"results written: {path}")
     for failure in result["failures"]:

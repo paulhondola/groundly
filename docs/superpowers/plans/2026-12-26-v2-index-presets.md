@@ -620,8 +620,8 @@ def test_a_window_takes_the_heading_of_its_first_text(case): ...
 **Interfaces:**
 - Produces: `--preset NAME` (default `default`) for `python -m bench.topic_gate`, `python -m bench.question_gate` and `python -m bench.retrieval.run`. Each result holds `"preset"`, `"built_with"` read from the measured index's own `manifest.json`, and `"index_bytes"`
 
-- [ ] **Step 1: Write the failing tests.** The parsed argument reaches `run`; the command becomes `groundly index <name> <folder> --index <preset>`; `GROUNDLY_RAG_ALL_PRESETS=1` is in the environment of the started Groundly; a result whose manifest records other settings than the preset's is refused.
-- [ ] **Step 2: Watch them fail, implement, commit.** File names gain the preset. `run_bench` first copies the test models as `_prepare_models` does, so that it downloads nothing; move that function where both can import it. Limits don't change. Run `uv run --locked pytest tests/bench -q`.
+- [x] **Step 1: Write the failing tests.** The parsed argument reaches `run`; the command becomes `groundly index <name> <folder> --index <preset>`; `GROUNDLY_RAG_ALL_PRESETS=1` is in the environment of the started Groundly; a result whose manifest records other settings than the preset's is refused.
+- [x] **Step 2: Watch them fail, implement, commit.** File names gain the preset. `run_bench` first copies the test models as `_prepare_models` does, so that it downloads nothing; move that function where both can import it. Limits don't change. Run `uv run --locked pytest tests/bench -q`.
 
 ---
 

@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -37,6 +37,7 @@ from groundly_rag.pins import (
     RERANKER_HF_REVISION,
     RERANKER_MODEL,
 )
+from groundly_rag.presets import PRESETS
 
 from bench.retrieval.comparison import (
     compare_dicts,
@@ -51,6 +52,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_QUERIES = ROOT / "bench" / "retrieval" / "queries" / "apd.json"
 DEFAULT_CORPUS = ROOT / "bench" / "reference" / "apd-materials"
 RESULTS_DIR = ROOT / "bench" / "results"
+MODEL_CACHE = Path.home() / ".cache" / "groundly-tests" / "models"
 EXPECTED_APD_DIGEST = "3c11d58782adce682cc97bcc0924317801e058d6d12a70596763ad10ed51aaa5"
 
 SUBJECT = "bench"
@@ -408,6 +410,35 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def _prepare_models(home: Path) -> None:
+    if MODEL_CACHE.is_dir():
+        shutil.copytree(MODEL_CACHE, home / "models", dirs_exist_ok=True)
+
+
+def add_preset_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--preset", default="default", choices=[p.name for p in PRESETS])
+
+
+def _index_facts(home: Path, subject: str, preset: str) -> tuple[dict[str, object], int]:
+    """What the measured index records and its size, refused unless it was built as the preset
+    says. An index that records nothing is refused too."""
+    folder = home / "subjects" / subject / "representations" / preset
+    wanted = asdict(next(p for p in PRESETS if p.name == preset).built_with)
+    try:
+        built_with = json.loads((folder / "manifest.json").read_text()).get("built_with")
+    except (OSError, ValueError) as exc:
+        # Not an OSError: the gates forgive one that comes after their measurements.
+        raise SystemExit(f"{subject}: cannot read the {preset} index's manifest") from exc
+    if built_with != wanted:
+        raise SystemExit(f"{subject}: the {preset} index records {built_with}, not {wanted}")
+    # Pages rather than the file's size, which can miss what is still in the WAL.
+    uri = f"{(folder / 'index.db').absolute().as_uri()}?mode=ro"
+    with contextlib.closing(sqlite3.connect(uri, uri=True)) as connection:
+        pages = connection.execute("PRAGMA page_count").fetchone()[0]
+        page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+    return built_with, pages * page_size
+
+
 @contextlib.contextmanager
 def _temporary_groundly_home() -> Iterator[tuple[Path, dict[str, str], int]]:
     prev_home = os.environ.get("GROUNDLY_HOME")
@@ -415,7 +446,12 @@ def _temporary_groundly_home() -> Iterator[tuple[Path, dict[str, str], int]]:
     port = _free_port()
     with tempfile.TemporaryDirectory(prefix="groundly-bench-") as tmp:
         home = Path(tmp)
-        env = {**os.environ, "GROUNDLY_HOME": str(home), "GROUNDLY_PORT": str(port)}
+        env = {
+            **os.environ,
+            "GROUNDLY_HOME": str(home),
+            "GROUNDLY_PORT": str(port),
+            "GROUNDLY_RAG_ALL_PRESETS": "1",
+        }
         env.pop("GROUNDLY_RAG_EMBEDDER", None)
         os.environ["GROUNDLY_HOME"] = str(home)
         os.environ["GROUNDLY_PORT"] = str(port)
@@ -1248,6 +1284,7 @@ def run_bench(
     queries_path: Path,
     corpus: Path,
     no_rerank: bool = False,
+    preset: str = "default",
 ) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9._-]+", label):
         raise SystemExit(f"invalid --label {label!r}: use letters, digits, '.', '_' or '-'")
@@ -1262,6 +1299,7 @@ def run_bench(
     with _temporary_groundly_home() as (home, env, port):
         started_by_us = False
         stopped = False
+        _prepare_models(home)
         started = subprocess.run([groundly_bin, "start"], env=env, check=False)
         if started.returncode != 0:
             _dump_logs(home)
@@ -1285,18 +1323,17 @@ def run_bench(
             sampler = MemorySampler(start_info.pid)
             t_index = time.perf_counter()
             sampler.start()
+            command = [groundly_bin, "index", SUBJECT, str(corpus.resolve())]
+            command += ["--name", SOURCE_NAME, "--index", preset]
             try:
-                indexed = subprocess.run(
-                    [groundly_bin, "index", SUBJECT, str(corpus.resolve()), "--name", SOURCE_NAME],
-                    env=env,
-                    check=False,
-                )
+                indexed = subprocess.run(command, env=env, check=False)
             finally:
                 peak_rss_mb, peak_footprint_mb = sampler.stop()
             index_s = time.perf_counter() - t_index
             if indexed.returncode != 0:
                 _dump_logs(home)
                 raise SystemExit(f"groundly index failed with exit code {indexed.returncode}")
+            built_with, index_bytes = _index_facts(home, SUBJECT, preset)
 
             client = Client()
             rerank = not no_rerank
@@ -1330,9 +1367,13 @@ def run_bench(
     p95_ms = _percentile(latencies_ms, 0.95)
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = RESULTS_DIR / f"{ts}-{label}.json"
+    # The label stays last: `_default_control_path` finds a control report by its ending.
+    out_path = RESULTS_DIR / f"{ts}-{preset}-{label}.json"
     payload = {
         "label": label,
+        "preset": preset,
+        "built_with": built_with,
+        "index_bytes": index_bytes,
         "timestamp": ts,
         "corpus": str(corpus),
         "corpus_digest": digest,
@@ -1381,7 +1422,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--phase-5a", action="store_true", help="Run the full Phase 5a trial suite")
     ap.add_argument("--trials", type=int, default=3, help="Number of trials for --phase-5a")
     ap.add_argument("--control", type=Path, default=None, help="Phase 4 control report JSON")
+    add_preset_argument(ap)
     args = ap.parse_args(argv)
+    if args.phase_5a and args.preset != "default":
+        ap.error("--phase-5a measures the default index only")
     if args.phase_5a:
         out_path = run_phase_5a(
             label=args.label,
@@ -1400,6 +1444,7 @@ def main(argv: list[str] | None = None) -> None:
         queries_path=args.queries,
         corpus=args.corpus,
         no_rerank=args.no_rerank,
+        preset=args.preset,
     )
 
 
