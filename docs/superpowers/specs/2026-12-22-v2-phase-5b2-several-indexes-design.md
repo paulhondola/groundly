@@ -224,7 +224,7 @@ It is matched exactly, character for character.
 
 **MCP.** No tool is added and none takes an index. Agents always work on the active one, and `list_subjects` tells them nothing about indexes.
 
-*`citations-by-text`:* the `topic` description and the `groundly-questions` skill say the same about a passage that has a `uri` but no handle: no single passage holds its text, so search for it and cite the hit that holds the part you use. One without a `uri` can't be cited: its file changed, was removed, or isn't indexed now.
+*`citations-by-text`:* the `topic` description and the `groundly-questions` skill say the same about a passage that has a `uri` but no handle: no single passage holds its text, so search for it and cite the hit that holds the part you use.
 
 *`index-switch`:*
 
