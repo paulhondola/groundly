@@ -74,9 +74,9 @@ def _transfer(database):
 
 
 async def _move_materials(database, staged):
-    materials = await SqlSubjectStore(database).materials("os")
+    materials = await SqlSubjectStore(database).materials("os", "default")
     copies = [dataclasses.replace(m, id=None) for m in materials]
-    await SqlSubjectStore(SubjectDatabase(staged._home)).save("os", copies)
+    await SqlSubjectStore(SubjectDatabase(staged._home)).save("os", "default", copies)
 
 
 def _passage(n, path="a.pdf", page=1):
@@ -101,6 +101,7 @@ async def _fill(database):
     shared = _passage(1)
     await maps.replace(
         "os",
+        "default",
         [
             _topic(
                 "A",
@@ -114,12 +115,16 @@ async def _fill(database):
     a, b = await maps.read("os")
     a1, a2 = a.subtopics
     three = (Option("x", True), Option("y", True), Option("z", False))
-    await bank.add("os", a1.id, [_checked("One?", shared, _passage(6), code="  x = 1")])
+    await bank.add("os", "default", a1.id, [_checked("One?", shared, _passage(6), code="  x = 1")])
     await bank.add(
-        "os", a2.id, [_checked("Two?", _passage(7, "b.pdf"), kind="multiple", options=three)]
+        "os",
+        "default",
+        a2.id,
+        [_checked("Two?", _passage(7, "b.pdf"), kind="multiple", options=three)],
     )
     await bank.add(
         "os",
+        "default",
         b.id,
         [_checked("Three?", _passage(5), kind="open", options=(), reference_answer="So.")],
     )
@@ -169,6 +174,7 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
     await bank.remove("os", [last_question])
     await maps.replace(
         "os",
+        "default",
         [
             _topic(
                 "A",
@@ -191,6 +197,7 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
     kept = await SqlMapStore(staged).read("os")
     await SqlMapStore(staged).replace(
         "os",
+        "default",
         [
             _topic(
                 "A",
@@ -204,7 +211,9 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
     )
     new = (await SqlMapStore(staged).read("os"))[1]
     assert new.id > last_topic
-    accepted, _ = await SqlQuestionStore(staged).add("os", new.id, [_checked("N?", _passage(1))])
+    accepted, _ = await SqlQuestionStore(staged).add(
+        "os", "default", new.id, [_checked("N?", _passage(1))]
+    )
     assert accepted[0][1] > last_question
 
 

@@ -138,7 +138,8 @@ class _Export:
             subject = own_spelling(subject, manifest.name)
             if (active := self._admissions.active(subject)) is not None:
                 raise SubjectBusy(*active)
-            rows = await self._subjects.materials(subject)
+            course = await self._subjects.course(subject)
+            rows = course.materials
             materials = sorted(
                 (m for m in rows if m.searchable), key=lambda m: (m.source, m.relative_path)
             )
@@ -148,7 +149,7 @@ class _Export:
             )
             folder = self._subjects.transfer("export")
             try:
-                reply = await self._export_passages(subject, folder, files, parts)
+                reply = await self._export_passages(subject, course.index, folder, files, parts)
                 counts = None
                 if "map" in parts:
                     try:
@@ -183,14 +184,19 @@ class _Export:
         return folder, bundle, roots, coverage(rows)
 
     async def _export_passages(
-        self, subject: str, folder: Path, files: Sequence[BundleFile], parts: Sequence[str]
+        self,
+        subject: str,
+        index: str,
+        folder: Path,
+        files: Sequence[BundleFile],
+        parts: Sequence[str],
     ) -> RagTransferExport | None:
         if "index" not in parts:
             return None
         reply = await self._passages.export_passages(
             RagTransferExportRequest(
                 subject=subject,
-                representation=REPRESENTATION,
+                representation=index,
                 folder=str(folder),
                 files=[
                     RagIndexedFile(source=f.source, relative_path=f.relative_path, sha256=f.sha256)

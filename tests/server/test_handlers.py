@@ -12,6 +12,7 @@ from groundly_contracts.api import FusedPlace, HitExplain, SearchSettings
 from groundly_contracts.rag import (
     RagChunk,
     RagFileOutcome,
+    RagHeadingsResponse,
     RagHit,
     RagHitExplain,
     RagIndexDone,
@@ -26,6 +27,7 @@ from groundly_server.modules.indexing import IgnoreRulesFaulty, UnknownSource, a
 from groundly_server.modules.indexing.application import SourceIndexer
 from groundly_server.modules.jobs.ports import JobStore
 from groundly_server.modules.retrieval import (
+    GetHeadings,
     GetPage,
     InvalidCitation,
     NotSearchable,
@@ -33,7 +35,11 @@ from groundly_server.modules.retrieval import (
     UnknownMaterial,
     citation_uri,
 )
-from groundly_server.modules.retrieval.application import GetPageHandler, SearchHandler
+from groundly_server.modules.retrieval.application import (
+    GetHeadingsHandler,
+    GetPageHandler,
+    SearchHandler,
+)
 from groundly_server.modules.subjects import (
     FolderNotFound,
     FolderOverlapsHome,
@@ -346,15 +352,15 @@ class FailingOnceStore(InMemorySubjectStore):
         super().__init__()
         self.armed = True
 
-    async def save(self, subject, materials):
+    async def save(self, subject, index, materials):
         if self.armed and any(m.status == "indexed" for m in materials):
             self.armed = False
             raise OSError("disk full")
-        await super().save(subject, materials)
+        await super().save(subject, index, materials)
 
 
 async def _rows(w, subject="os"):
-    return {(m.source, m.relative_path): m for m in await w.store.materials(subject)}
+    return {(m.source, m.relative_path): m for m in await w.store.materials(subject, "default")}
 
 
 async def _run(w, subject, on_outcome=None, cancel=None):
@@ -534,7 +540,9 @@ async def test_evidence_is_rechecked_once_after_the_outcomes_are_saved(tmp_path)
 
     class Evidence:
         async def revalidate(self, subject):
-            saved.append(sorted(m.relative_path for m in await w.store.materials(subject)))
+            saved.append(
+                sorted(m.relative_path for m in await w.store.materials(subject, "default"))
+            )
 
     w.evidence = Evidence()
     await w.link_and_index("os", _two_files(tmp_path))
@@ -618,7 +626,7 @@ async def test_a_deleted_file_is_missing_and_kept_then_returns(tmp_path, sql):
     w = World(tmp_path, store=SqlSubjectStore(SubjectDatabase(tmp_path / "home")) if sql else None)
 
     async def b_available():
-        rows = {m.relative_path: m for m in await w.store.materials("os")}
+        rows = {m.relative_path: m for m in await w.store.materials("os", "default")}
         return rows["b.md"].available
 
     await w.link_and_index("os", corpus)
@@ -930,9 +938,11 @@ THEN_INDEX = " — connect its source if it is unplugged, then run `groundly ind
 
 async def _set(w, path=LECTURE, **values):
     """Change what `subject.db` says of one file of the demo course, adding it if unknown."""
-    row = next(iter(await w.store.materials("demo")))
-    known = {m.relative_path: m for m in await w.store.materials("demo")}
-    await w.store.save("demo", [replace(known.get(path, row), relative_path=path, **values)])
+    row = next(iter(await w.store.materials("demo", "default")))
+    known = {m.relative_path: m for m in await w.store.materials("demo", "default")}
+    await w.store.save(
+        "demo", "default", [replace(known.get(path, row), relative_path=path, **values)]
+    )
 
 
 def _page_uri(path=LECTURE):
@@ -1765,3 +1775,40 @@ async def test_an_ignored_file_is_removed_even_when_the_scan_found_nothing(tmp_p
     await w.index("os")
     # `b.md` could be an unplugged drive; a rule says what `a.md` is.
     assert set(w.rag.held) == {("corpus", "b.md")}
+
+
+@pytest.mark.parametrize("read", ["search", "page", "headings"])
+async def test_every_reader_uses_the_courses_index(tmp_path, read):
+    w, _ = await _indexed_demo(tmp_path)
+    rag = w.rag
+
+    async def call():
+        if read == "search":
+            result = await SearchHandler(w.catalog, rag).handle(Search("demo", "deadlock"))
+            return rag.search_requests[-1].representation, result
+        if read == "page":
+            await GetPageHandler(w.catalog, rag).handle(GetPage(_page_uri()))
+            return rag.page_requests[-1].representation, None
+        asked = []
+
+        async def headings(request):
+            asked.append(request.representation)
+            return RagHeadingsResponse(files=[])
+
+        rag.headings = headings
+        await GetHeadingsHandler(w.catalog, rag).handle(GetHeadings("demo", "corpus"))
+        return asked[-1], None
+
+    assert (await call())[0] == "default"  # no index is recorded
+
+    (row,) = await w.store.materials("demo", "default")
+    w.store.indexes["demo"] = "by-line"
+    await w.store.save("demo", "by-line", [row])
+    await w.store.save("demo", "by-line", [replace(row, relative_path="b.md", status="failed")])
+    await w.store.save("demo", "default", [replace(row, status="failed", error="not by-line's")])
+
+    representation, result = await call()
+    assert representation == "by-line"
+    if result is not None:
+        assert [h.relative_path for h in result.hits] == [LECTURE]
+        assert (result.waiting, result.failed) == (0, 1)

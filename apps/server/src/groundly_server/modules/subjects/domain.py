@@ -109,6 +109,14 @@ class Material:
 
 
 @dataclass(frozen=True)
+class CourseFiles:
+    """The course's index and each file as that index last did it, read together."""
+
+    index: str
+    materials: list[Material]
+
+
+@dataclass(frozen=True)
 class Coverage:
     waiting: int
     failed: int

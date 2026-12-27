@@ -637,7 +637,7 @@ class SourceIndexer:
             # A mirrored file can keep its size and time and hold other content. The times are
             # forgotten before the swap, so this run's scan or a later one reads every file.
             stale = [replace(m, mtime_ns=-1) for m in rows.values() if m.source == source.name]
-            await self._catalog.save(subject, stale)
+            await self._catalog.save(subject, DEFAULT_INDEX, stale)
             for m in stale:
                 rows[m.source, m.relative_path] = m
                 known = recorded[m.source]
@@ -657,9 +657,8 @@ class SourceIndexer:
         now = datetime.now(UTC).isoformat()
         scanned = _scanned(plans, rows, set(by_name), now)
         if rows or scanned:  # a subject with neither gets no subject.db
-            await self._catalog.record_scan(
-                subject, scanned, [(f.source, f.relative_path, f.sha256) for f in held]
-            )
+            found = [(f.source, f.relative_path, f.sha256) for f in held]
+            await self._catalog.record_scan(subject, DEFAULT_INDEX, scanned, found)
         rows = await self._rows(subject)
         # What the scan found is sent for what its row now says, not for its class: an edit that
         # was undone is searchable again through the outcome it kept.
@@ -698,7 +697,7 @@ class SourceIndexer:
         async def commit(f: PlannedFile, o: RagFileOutcome) -> None:
             # A stored cause holds no absolute path, whatever the worker answered.
             o = o.model_copy(update={"error": without_path(o.error, _UNSHOWN_WORKER_CAUSE)})
-            await self._catalog.save(subject, [_material(f, o, now)])
+            await self._catalog.save(subject, DEFAULT_INDEX, [_material(f, o, now)])
             await report(FileOutcome(**o.model_dump(exclude={"sha256"})))
 
         stopped = False
@@ -737,7 +736,10 @@ class SourceIndexer:
         return IndexRun(result, stopped, cache_warnings)
 
     async def _rows(self, subject: str) -> dict[tuple[str, str], Material]:
-        return {(m.source, m.relative_path): m for m in await self._catalog.materials(subject)}
+        return {
+            (m.source, m.relative_path): m
+            for m in await self._catalog.materials(subject, DEFAULT_INDEX)
+        }
 
     async def _mirror(
         self,

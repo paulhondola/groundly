@@ -18,10 +18,12 @@ from groundly_contracts.api import (
     SubjectList,
     SubjectOutline,
 )
+from groundly_contracts.rag import DEFAULT_INDEX
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.infra.threads import run_to_end
 from groundly_server.modules.subjects.domain import (
+    CourseFiles,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
@@ -89,7 +91,7 @@ async def _info(
     registry: SubjectRegistry, store: SubjectStore, maps: MapPresence, manifest: Manifest
 ) -> SubjectInfo:
     presence = await _source_presence(registry.sources(manifest.name))
-    materials = await store.materials(manifest.name)
+    materials = (await store.course(manifest.name)).materials
     unread = coverage(materials)
     return SubjectInfo(
         name=manifest.name,
@@ -247,22 +249,29 @@ class SubjectCatalog:
         self, staged_home: Path, subject: str, materials: Sequence[Material]
     ) -> None:
         if materials:  # saving nothing would still create subject.db
-            await self._store.at(staged_home).save(subject, list(materials))
+            await self._store.at(staged_home).save(subject, DEFAULT_INDEX, list(materials))
 
     async def place(self, staged_home: Path, subject: str, replace: bool) -> None:
         """Once begun it runs to its end. The caller holds the subject's admission."""
         await run_to_end(self._registry.place, staged_home, subject, replace)
 
-    async def materials(self, subject: str) -> list[Material]:
-        return await self._store.materials(subject)
+    async def course(self, subject: str) -> CourseFiles:
+        return await self._store.course(subject)
 
-    async def save(self, subject: str, materials: list[Material]) -> None:
-        await self._store.save(subject, materials)
+    async def materials(self, subject: str, index: str) -> list[Material]:
+        return await self._store.materials(subject, index)
+
+    async def save(self, subject: str, index: str, materials: list[Material]) -> None:
+        await self._store.save(subject, index, materials)
 
     async def record_scan(
-        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
+        self,
+        subject: str,
+        index: str,
+        materials: list[Material],
+        held: Collection[tuple[str, str, str]],
     ) -> None:
-        await self._store.record_scan(subject, materials, held)
+        await self._store.record_scan(subject, index, materials, held)
 
     async def source_availability(self, subject: str) -> dict[str, bool]:
         return await source_availability(self._registry, subject)
@@ -387,7 +396,7 @@ class OutlineHandler:
     async def handle(self, q: Outline) -> SubjectOutline:
         manifest = _manifest(self._registry, q.subject)
         availability = await source_availability(self._registry, manifest.name)
-        materials = await self._store.materials(manifest.name)
+        materials = (await self._store.course(manifest.name)).materials
         tree = build_outline(list(availability.items()), materials)
         return SubjectOutline(
             subject=manifest.name,
@@ -436,7 +445,7 @@ class OpenMaterialHandler:
             raise MaterialUnreadable("unknown material") from exc
         try:
             root = await asyncio.to_thread(self._resolve_source, subject, source)
-            materials = await self._store.materials(subject)
+            materials = (await self._store.course(subject)).materials
         except (SubjectNotFound, SourcesFileInvalid, StoreTooNew, OSError) as exc:
             raise MaterialUnreadable("unknown material") from exc
         if not any(

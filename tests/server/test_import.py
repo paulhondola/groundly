@@ -578,7 +578,7 @@ async def test_the_material_rows_are_the_file_list(tmp_path, materials):
     parts = ("materials", "index") if materials else ("index",)
     rig.counts = MapCounts(0, 0)
     await _run(rig, sound_bundle(tmp_path, parts=parts))
-    (row,) = await rig.store.materials("apd")
+    (row,) = await rig.store.materials("apd", "default")
     assert (row.source, row.relative_path, row.sha256, row.size) == (SOURCE, PATH, SHA, len(FILE))
     assert (row.status, row.available, row.pages, row.chunks) == ("indexed", True, 3, 3)
     assert row.indexed_at > "2026"
@@ -592,7 +592,7 @@ async def test_the_material_rows_are_the_file_list(tmp_path, materials):
 async def test_a_bundle_without_index_places_no_material_rows(tmp_path):
     rig = _Rig(tmp_path)
     await _run(rig, sound_bundle(tmp_path, parts=("materials",)))
-    assert await rig.store.materials("apd") == []
+    assert await rig.store.materials("apd", "default") == []
     assert (rig.home / "subjects/apd/materials" / SOURCE / PATH).read_bytes() == FILE
 
 

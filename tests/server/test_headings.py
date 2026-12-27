@@ -53,6 +53,7 @@ async def _demo(tmp_path, *paths, statuses=None, **unavailable):
     await w.link("demo", tmp_path / "corpus")
     await w.store.save(
         "demo",
+        "default",
         [
             Material(
                 "corpus",
@@ -209,8 +210,10 @@ async def test_headings_of_a_file_that_changed_meanwhile_are_not_returned(tmp_pa
     answer = w.rag.headings
 
     async def scanned_meanwhile(request):
-        row = next(m for m in await w.store.materials("demo") if m.relative_path == "a.md")
-        await w.store.save("demo", [replace(row, **change)])
+        row = next(
+            m for m in await w.store.materials("demo", "default") if m.relative_path == "a.md"
+        )
+        await w.store.save("demo", "default", [replace(row, **change)])
         return await answer(request)
 
     w.rag.headings = scanned_meanwhile

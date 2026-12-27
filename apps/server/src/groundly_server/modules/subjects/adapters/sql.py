@@ -11,11 +11,12 @@ from sqlalchemy.dialects.sqlite import insert
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
+    index_name,
     index_outcomes_table,
     materials_table,
     outcome_of,
 )
-from groundly_server.modules.subjects.domain import Material
+from groundly_server.modules.subjects.domain import CourseFiles, Material
 
 _materials = materials_table.c
 _outcomes = index_outcomes_table.c
@@ -47,58 +48,83 @@ class SqlSubjectStore:
     def at(self, home: Path) -> "SqlSubjectStore":
         return SqlSubjectStore(SubjectDatabase(home))
 
-    async def materials(self, subject: str) -> list[Material]:
+    async def course(self, subject: str) -> CourseFiles:
         if not self._database.exists(subject):
-            return []
+            return CourseFiles(DEFAULT_INDEX, [])
         engine = self._database.engine(subject)
-        query = (
-            select(
-                materials_table,
-                _outcomes.sha256.label("outcome_sha256"),
-                _outcomes.status,
-                _outcomes.pages,
-                _outcomes.chunks,
-                _outcomes.error,
-                _outcomes.indexed_at,
-            )
-            .select_from(materials_table.outerjoin(index_outcomes_table, outcome_of(DEFAULT_INDEX)))
-            .order_by(_materials.source, _materials.relative_path)
-        )
 
-        def work(_check) -> list[Material]:
-            with engine.connect() as conn:
-                return [_material(row) for row in conn.execute(query)]
+        def work(_check) -> CourseFiles:
+            with engine.begin() as conn:
+                conn.exec_driver_sql("BEGIN")  # the name and the files come from one snapshot
+                index = index_name(conn)
+                return CourseFiles(index, _read(conn, index))
 
         return await run_unit_of_work(work)
 
-    async def save(self, subject: str, materials: list[Material]) -> None:
+    async def materials(self, subject: str, index: str) -> list[Material]:
+        if not self._database.exists(subject):
+            return []
+        engine = self._database.engine(subject)
+
+        def work(_check) -> list[Material]:
+            with engine.connect() as conn:
+                return _read(conn, index)
+
+        return await run_unit_of_work(work)
+
+    async def save(self, subject: str, index: str, materials: list[Material]) -> None:
         """A material without a status keeps whatever outcome is stored for it."""
-        await self._write(subject, materials, None)
+        await self._write(subject, index, materials, None)
 
     async def record_scan(
-        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
+        self,
+        subject: str,
+        index: str,
+        materials: list[Material],
+        held: Collection[tuple[str, str, str]],
     ) -> None:
-        """One transaction: `save`, then delete every indexed outcome, of any source, whose
-        file the index does not hold at the outcome's own revision."""
-        await self._write(subject, materials, set(held))
+        """One transaction: `save`, then delete every indexed outcome of `index`, of any source,
+        whose file it does not hold at the outcome's own revision."""
+        await self._write(subject, index, materials, set(held))
 
     async def _write(
-        self, subject: str, materials: list[Material], held: set[tuple[str, str, str]] | None
+        self,
+        subject: str,
+        index: str,
+        materials: list[Material],
+        held: set[tuple[str, str, str]] | None,
     ) -> None:
         engine = self._database.engine(subject)
 
         def work(check) -> None:
             with engine.begin() as conn:
                 for m in materials:
-                    _upsert(conn, m)
+                    _upsert(conn, index, m)
                 if held is not None:
-                    _drop_lost(conn, held)
+                    _drop_lost(conn, index, held)
                 check()
 
         await run_unit_of_work(work)
 
 
-def _upsert(conn: Connection, m: Material) -> None:
+def _read(conn: Connection, index: str) -> list[Material]:
+    query = (
+        select(
+            materials_table,
+            _outcomes.sha256.label("outcome_sha256"),
+            _outcomes.status,
+            _outcomes.pages,
+            _outcomes.chunks,
+            _outcomes.error,
+            _outcomes.indexed_at,
+        )
+        .select_from(materials_table.outerjoin(index_outcomes_table, outcome_of(index)))
+        .order_by(_materials.source, _materials.relative_path)
+    )
+    return [_material(row) for row in conn.execute(query)]
+
+
+def _upsert(conn: Connection, index: str, m: Material) -> None:
     file = {
         "sha256": m.sha256,
         "size": m.size,
@@ -123,15 +149,15 @@ def _upsert(conn: Connection, m: Material) -> None:
     }
     conn.execute(
         insert(index_outcomes_table)
-        .values(material_id=material_id, representation=DEFAULT_INDEX, **outcome)
+        .values(material_id=material_id, representation=index, **outcome)
         .on_conflict_do_update(index_elements=["material_id", "representation"], set_=outcome)
     )
 
 
-def _drop_lost(conn: Connection, held: set[tuple[str, str, str]]) -> None:
+def _drop_lost(conn: Connection, index: str, held: set[tuple[str, str, str]]) -> None:
     query = (
         select(_materials.id, _materials.source, _materials.relative_path, _outcomes.sha256)
-        .select_from(materials_table.join(index_outcomes_table, outcome_of(DEFAULT_INDEX)))
+        .select_from(materials_table.join(index_outcomes_table, outcome_of(index)))
         .where(_outcomes.status == "indexed")
     )
     lost = [
@@ -142,6 +168,6 @@ def _drop_lost(conn: Connection, held: set[tuple[str, str, str]]) -> None:
     for material_id in lost:
         conn.execute(
             delete(index_outcomes_table).where(
-                _outcomes.material_id == material_id, _outcomes.representation == DEFAULT_INDEX
+                _outcomes.material_id == material_id, _outcomes.representation == index
             )
         )

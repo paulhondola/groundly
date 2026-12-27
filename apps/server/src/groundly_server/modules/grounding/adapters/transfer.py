@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
 
+from groundly_contracts.rag import DEFAULT_INDEX
 from sqlalchemy import Connection, select, text
 from sqlalchemy.dialects.sqlite import insert
 
@@ -18,7 +19,6 @@ from groundly_server.infra.subject_db import (
     topics_table,
 )
 from groundly_server.infra.threads import run_to_end
-from groundly_server.modules.grounding.domain import REPRESENTATION
 from groundly_server.modules.grounding.ports import (
     Numbered,
     Row,
@@ -144,7 +144,7 @@ class _Writer:
     def evidence(self, row: Row) -> int:
         values = {name: row[name] for name in _EVIDENCE_FIELDS}
         stored = self._conn.execute(
-            insert(evidence_table).values(representation=REPRESENTATION, **values)
+            insert(evidence_table).values(representation=DEFAULT_INDEX, **values)
         ).lastrowid
         if confirmation := row["confirmation"]:
             self._conn.execute(

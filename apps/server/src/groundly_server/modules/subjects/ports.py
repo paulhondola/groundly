@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import BinaryIO, Protocol
 
 from groundly_server.modules.subjects.domain import (
+    CourseFiles,
     Manifest,
     Material,
     Source,
@@ -23,18 +24,29 @@ class MaterialFiles(Protocol):
 
 
 class SubjectStore(Protocol):
-    async def materials(self, subject: str) -> list[Material]:
-        """Every recorded material; empty for a subject with no subject.db."""
+    async def course(self, subject: str) -> CourseFiles:
+        """The course's index and `materials` of it, in one transaction. A subject with no
+        subject.db has the default index and no file, and none is created."""
         ...
 
-    async def save(self, subject: str, materials: list[Material]) -> None:
-        """Create the db on first use; upsert on (source, relative_path), in one unit of work."""
+    async def materials(self, subject: str, index: str) -> list[Material]:
+        """Every recorded material, with what `index` did with it; empty for a subject with no
+        subject.db."""
+        ...
+
+    async def save(self, subject: str, index: str, materials: list[Material]) -> None:
+        """Create the db on first use; upsert on (source, relative_path), and each status as an
+        outcome of `index`, in one unit of work."""
         ...
 
     async def record_scan(
-        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
+        self,
+        subject: str,
+        index: str,
+        materials: list[Material],
+        held: Collection[tuple[str, str, str]],
     ) -> None:
-        """One transaction: `save`, then delete every `indexed` outcome of the subject, of any
+        """One transaction: `save`, then delete every `indexed` outcome of `index`, of any
         source, whose (source, relative path, the outcome's own sha256) isn't in `held`."""
         ...
 

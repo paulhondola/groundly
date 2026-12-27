@@ -18,7 +18,7 @@ from groundly_contracts.rag import (
 from groundly_server.modules.grounding import Citation, MapCounts
 from groundly_server.modules.jobs import Job
 from groundly_server.modules.sharing.domain import BundleManifest
-from groundly_server.modules.subjects import Manifest, Material, Source
+from groundly_server.modules.subjects import CourseFiles, Manifest, Material, Source
 
 
 class SubjectFiles(Protocol):
@@ -30,7 +30,9 @@ class SubjectFiles(Protocol):
 
     def sources(self, subject: str) -> list[Source]: ...
 
-    async def materials(self, subject: str) -> list[Material]: ...
+    async def course(self, subject: str) -> CourseFiles:
+        """The course's index and its files, read together."""
+        ...
 
     def transfer(self, prefix: str) -> Path:
         """A new private staging folder."""

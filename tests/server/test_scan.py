@@ -312,7 +312,7 @@ async def test_a_mirror_reads_a_file_that_kept_its_size_and_time(tmp_path: Path)
     _rewrite_in_place(c.folder / "a.md", "bbbb")
     assert [f.status for f in (await c.mirror()).result.files] == ["indexed"]
     assert [f.status for f in (await c.mirror()).result.files] == ["unchanged"]
-    (row,) = await c.world.catalog.materials("os")
+    (row,) = await c.world.catalog.materials("os", "default")
     assert row.mtime_ns == (c.folder / "a.md").stat().st_mtime_ns
 
 

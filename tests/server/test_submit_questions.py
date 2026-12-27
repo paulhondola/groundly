@@ -52,6 +52,7 @@ from groundly_server.modules.subjects.application import (
 )
 
 from tests.server.fakes import InMemoryJobStore
+from tests.server.material_rows import record_index, replace_by_line, use_by_line
 
 SHA, NEW = "a" * 64, "b" * 64
 PATHS = {"p1": "a.pdf", "p2": "a.pdf", "p3": "b.pdf", "ghost": "ghost.pdf"}
@@ -157,11 +158,11 @@ class Demo:
 
     async def file(self, path, sha=SHA, available=True, status="indexed", error=None):
         material = Material("course", path, sha, 1, 1, status, available, 1, 1, error, "now")
-        await self.files.save("os", [material])
+        await self.files.save("os", "default", [material])
 
     async def leaf(self, title="Leaf", *subtopics):
         planned = PlannedTopic(None, title, "about it", (_passage("p1"),), subtopics)
-        await self.maps.replace("os", [planned], shape(await self.maps.read("os")))
+        await self.maps.replace("os", "default", [planned], shape(await self.maps.read("os")))
         (topic,) = [t for t in await self.maps.read("os") if t.title == title]
         return topic.id
 
@@ -213,7 +214,7 @@ async def test_whole_call_faults_come_back_alone_and_never_reach_rag(demo):
     small = PlannedTopic(None, "Small", "s", (_passage("p1"),), ())
     big = PlannedTopic(None, "Big", "s", (), (small,))
     other = PlannedTopic(None, "Other", "s", (_passage("p1"),), ())
-    await demo.maps.replace("os", [big, other], ())
+    await demo.maps.replace("os", "default", [big, other], ())
     big, leaf = [t.id for t in await demo.maps.read("os")]
     for topic, reason in (
         (999, "unknown_topic_id"),
@@ -394,7 +395,7 @@ async def test_a_topic_removed_or_split_during_the_search_is_named(demo):
     other = PlannedTopic(None, "Other", "s", (_passage("p1"),), ())
 
     async def delete():
-        await demo.maps.replace("os", [other], shape(await demo.maps.read("os")))
+        await demo.maps.replace("os", "default", [other], shape(await demo.maps.read("os")))
 
     demo.rag.during = delete
     with pytest.raises(TopicChanged, match=f"topic {topic} was removed"):
@@ -405,7 +406,7 @@ async def test_a_topic_removed_or_split_during_the_search_is_named(demo):
     split = PlannedTopic(topic, "Third", "s", (), (child,))
 
     async def give_subtopic():
-        await demo.maps.replace("os", [split], shape(await demo.maps.read("os")))
+        await demo.maps.replace("os", "default", [split], shape(await demo.maps.read("os")))
 
     demo.rag.during = give_subtopic
     with pytest.raises(TopicChanged):
@@ -631,3 +632,56 @@ async def test_a_removal_waits_for_a_commit(demo, gate):
     assert events == ["written", "dropped"]
     assert not (demo.home / "subjects" / "os").exists()
     await runner.shutdown()
+
+
+def _sql(demo, work):
+    with SubjectDatabase(demo.home).engine("os").begin() as conn:
+        work(conn)
+
+
+def _stored(demo, query):
+    with sqlite3.connect(demo.home / "subjects" / "os" / "subject.db") as conn:
+        return conn.execute(query).fetchall()
+
+
+async def test_a_gate_keeps_the_index_it_started_with(demo):
+    topic = await demo.leaf()
+    _sql(demo, use_by_line)
+
+    async def another_index_appears():
+        _sql(demo, lambda conn: record_index(conn, "by-line", active=True))
+
+    demo.rag.during = another_index_appears
+    assert (await demo.submit(topic, _q("one", H2))).accepted
+    (lookup,), (search,) = demo.rag.lookups, demo.rag.searches
+    assert (lookup.representation, search.representation) == ("by-line", "by-line")
+    assert search.leave_out == []
+    stored = f"SELECT representation FROM evidence WHERE handle = '{H2}'"
+    assert _stored(demo, stored) == [("by-line",)]
+
+
+async def test_an_index_replaced_during_the_check_stores_nothing(demo):
+    topic = await demo.leaf()
+    _sql(demo, use_by_line)
+
+    async def replaced():
+        _sql(demo, replace_by_line)
+
+    demo.rag.during = replaced
+    result = await demo.submit(topic, _q("one", H2))
+    assert result.accepted == [] and len(result.rejected) == 1
+    assert await demo.bank() == []
+    assert _stored(demo, f"SELECT * FROM evidence WHERE handle = '{H2}'") == []
+
+
+async def test_a_waiting_file_that_fails_meanwhile_counts(demo):
+    topic = await demo.leaf()
+    await demo.file("c.pdf", status=None)
+
+    async def fails(request):
+        await demo.file("c.pdf", status="failed")
+        return RagPassagesResponse(passages=[])
+
+    demo.rag.passages = fails
+    (rejected,) = (await demo.submit(topic, _q("one", MISSING))).rejected
+    assert rejected.reason == "index_incomplete"

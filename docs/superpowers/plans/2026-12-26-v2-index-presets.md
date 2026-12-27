@@ -291,7 +291,7 @@ def test_the_first_indexed_file_activates(tmp_path): ...
 - Produces: `SubjectStore.save(subject, index: str, materials)`; `record_scan` keeps its shape until Task 6 with `index: str` added after `subject`
 - Produces, in grounding: `MapStore.replace(subject, index: str, topics, expected, first_map=False)`, `MapStore.unconfirmed(subject) -> tuple[str, list[Unconfirmed]]`, `QuestionStore.add(subject, index: str, topic_id, checked)`, `read_files(conn, subject, index)`, `check_files(conn, subject, index, passages)`, `store_evidence(conn, passages, profile, index)`, `evidence_by_owner(conn, link, owner, index, only=None)` with `index` required, and in `domain/evidence.py` `file_state(subject: str, *, sha256: str, available: bool, status: str | None, outcome_sha256: str | None, error: str | None) -> FileState`
 
-- [ ] **Step 1: Write the failing tests.** A course whose recorded or active index is `by-line`, with rows of `default` beside it that must never be read.
+- [x] **Step 1: Write the failing tests.** A course whose recorded or active index is `by-line`, with rows of `default` beside it that must never be read.
 
 ```python
 # tests/server/test_handlers.py
@@ -320,9 +320,9 @@ async def test_revalidation_reads_the_courses_index(...): ...      # the page re
     # grounding may select from `indexes`; an insert, update or delete of it outside subjects is caught
 ```
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_handlers.py tests/server/test_submit_tree.py tests/server/test_submit_questions.py tests/server/test_map_store.py tests/server/test_revalidation.py tests/architecture/test_storage_ownership.py -q`. Expected: requests name `default`.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_handlers.py tests/server/test_submit_tree.py tests/server/test_submit_questions.py tests/server/test_map_store.py tests/server/test_revalidation.py tests/architecture/test_storage_ownership.py -q`. Expected: requests name `default`.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - A handler that reads twice calls `course(subject)` first and `materials(subject, before.index)` afterwards. It never asks again which index is the course's. The gates pass that name into `replace` and `add`, whose checks under the write lock use it.
   - A read that shows stored evidence (`read_map`, `read_questions`, and the reads of `adapters/bank.py` behind a test's citations) takes `index_name(conn)` inside its own transaction and joins with `current_outcome_of`.
   - `read_files` and `file_states` both call `file_state`. `REPRESENTATION` leaves grounding: the evidence row records the index it was given.
@@ -330,7 +330,7 @@ async def test_revalidation_reads_the_courses_index(...): ...      # the page re
   - Export reads `course(subject)` under its admission and asks RAG for that index. The manifest follows in Task 9.
   - In `.claude/rules/architecture.md`, "Modules": grounding's storage adapter reads (never writes) `materials`, `index_outcomes` and, from `index-presets`, the table of indexes.
 
-- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_subjects_store.py tests/server/test_topic_gate.py tests/server/test_question_gate.py tests/server/test_question_store.py tests/server/test_export.py tests/server/test_subject_catalog.py tests/server/test_bank_reader.py tests/server/test_headings.py tests/server/test_scan.py tests/server/test_drives.py tests/server/test_subject_commands.py tests/server/test_run_handlers.py tests/server/test_practice_results.py tests/server/test_practice_reviews.py tests/server/test_practice_tests.py tests/security/test_material_route.py tests/integration/test_core_paths.py tests/integration/test_core_process.py tests/integration/test_current_files.py tests/integration/test_topic_map.py tests/integration/test_questions.py -q`. Expected: all pass.
+- [x] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_subjects_store.py tests/server/test_topic_gate.py tests/server/test_question_gate.py tests/server/test_question_store.py tests/server/test_export.py tests/server/test_subject_catalog.py tests/server/test_bank_reader.py tests/server/test_headings.py tests/server/test_scan.py tests/server/test_drives.py tests/server/test_subject_commands.py tests/server/test_run_handlers.py tests/server/test_practice_results.py tests/server/test_practice_reviews.py tests/server/test_practice_tests.py tests/security/test_material_route.py tests/integration/test_core_paths.py tests/integration/test_core_process.py tests/integration/test_current_files.py tests/integration/test_topic_map.py tests/integration/test_questions.py -q`. Expected: all pass.
 
 ---
 

@@ -212,6 +212,7 @@ async def test_a_map_run_needs_a_searchable_file(tmp_path, files):
     catalog = InMemorySubjectStore()
     await catalog.save(
         "os",
+        "default",
         [
             Material("course", f"{n}.pdf", "a", 1, 1, status, available, 1, 1, None, "now")
             for n, (available, status) in enumerate(files)

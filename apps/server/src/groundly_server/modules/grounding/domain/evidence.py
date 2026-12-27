@@ -1,11 +1,9 @@
 """What both gates share: a passage as the index returns it, the state of its file, and the
 snapshot a gate stores. Whether a stored passage still matches its file is decided here."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
-
-REPRESENTATION = "default"
 
 EvidenceState = Literal["current", "changed", "removed"]
 
@@ -48,6 +46,27 @@ class FileState:
 
 
 Files = Mapping[tuple[str, str], FileState]  # keyed by (source, relative_path)
+
+
+def file_state(
+    subject: str,
+    *,
+    sha256: str,
+    available: bool,
+    status: str | None,
+    outcome_sha256: str | None,
+    error: str | None,
+    unread_cause: Callable[[str, str | None, bool, str | None], str],
+) -> FileState:
+    """`status` and `error` are the outcome of the course's index at `outcome_sha256`, which
+    counts only at the file's present revision. `unread_cause` words why a file has no text; it
+    is handed in because the domain may not import the module that has it."""
+    current = status if outcome_sha256 == sha256 else None
+    changed = outcome_sha256 is not None and outcome_sha256 != sha256
+    cause = None
+    if available and current != "indexed":
+        cause = unread_cause(subject, current, changed, error)
+    return FileState(sha256, available, current == "indexed", cause)
 
 
 @dataclass(frozen=True)

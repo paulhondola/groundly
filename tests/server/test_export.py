@@ -32,6 +32,7 @@ from groundly_server.modules.sharing.application import (
     GetExportInfoHandler,
 )
 from groundly_server.modules.subjects import (
+    CourseFiles,
     Manifest,
     Material,
     Source,
@@ -97,8 +98,8 @@ class _Course:
     def sources(self, subject: str) -> list[Source]:
         return [Source("course", self.folder)]
 
-    async def materials(self, subject: str) -> list[Material]:
-        return list(self.rows)
+    async def course(self, subject: str) -> CourseFiles:
+        return CourseFiles("default", list(self.rows))
 
     def transfer(self, prefix: str) -> Path:
         self._made += 1
@@ -175,9 +176,9 @@ async def test_a_damaged_manifest_name_reaches_no_path_of_the_export(tmp_path, d
         def manifest(self, subject: str) -> Manifest | None:
             return Manifest(damaged, "Algorithms", "t")
 
-        async def materials(self, subject: str) -> list[Material]:
+        async def course(self, subject: str) -> CourseFiles:
             assert subject == "apd"
-            return list(self.rows)
+            return await super().course(subject)
 
     exported = await _export(Damaged(tmp_path))
     assert exported.file_name == "apd.groundly"
@@ -509,3 +510,19 @@ async def test_the_bundle_is_gathered_under_the_admission(tmp_path):
         course.job = ("apd", 3, "queued")  # queued by whoever holds the admission
     with pytest.raises(SubjectBusy):
         await export
+
+
+async def test_an_export_asks_for_the_courses_index(tmp_path):
+    asked = []
+
+    class ByLine(_Course):
+        async def course(self, subject: str) -> CourseFiles:
+            return CourseFiles("by-line", list(self.rows))
+
+        async def export_passages(self, request) -> RagTransferExport:
+            asked.append(request.representation)
+            return await super().export_passages(request)
+
+    with pytest.raises(NotExportable):  # a bundle can't name another index yet
+        await _export(ByLine(tmp_path))
+    assert asked == ["by-line"]

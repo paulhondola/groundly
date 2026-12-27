@@ -177,6 +177,7 @@ async def test_a_result_opens_after_its_topics_left_the_map(bank):
     kept = PlannedTopic(one, "One", "One", (passage("t-One"),), ())
     await bank.maps.replace(
         "os",
+        "default",
         [PlannedTopic(bank.big, "Big", "Big", (), (kept,))],
         shape(await bank.maps.read("os")),
     )
@@ -193,6 +194,7 @@ async def test_an_attempt_keeps_a_scope_a_re_map_removed(bank):
     kept = PlannedTopic(one, "One", "One", (passage("t-One"),), ())
     await bank.maps.replace(
         "os",
+        "default",
         [PlannedTopic(bank.big, "Big", "Big", (), (kept,))],
         shape(await bank.maps.read("os")),
     )
@@ -263,6 +265,7 @@ async def test_a_standing_holds_the_marker_a_drawn_test_has(bank, tmp_path):
     await bank.remove(*(q for ids in bank.ids.values() for q in ids))  # or a re-map is refused
     await bank.maps.replace(
         "os",
+        "default",
         [PlannedTopic(None, "Other", "Other", (passage("t-other"),), ())],
         shape(await bank.maps.read("os")),
     )

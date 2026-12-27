@@ -187,6 +187,7 @@ async def test_outline_keeps_the_folder_tree(core, tmp_path):
     FileRegistry(tmp_path / "home").write_sources("demo", [Source("corpus", folder)])
     await SqlSubjectStore(SubjectDatabase(tmp_path / "home")).save(
         "demo",
+        "default",
         [
             _material("corpus", "Lectures/02-memory.pdf", 2),
             _material("corpus", "Labs/scan-clock.png", 1),

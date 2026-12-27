@@ -21,14 +21,18 @@ class SourceCatalog(Protocol):
 
     def sources(self, subject: str) -> list[Source]: ...
 
-    async def materials(self, subject: str) -> list[Material]: ...
+    async def materials(self, subject: str, index: str) -> list[Material]: ...
 
-    async def save(self, subject: str, materials: list[Material]) -> None: ...
+    async def save(self, subject: str, index: str, materials: list[Material]) -> None: ...
 
     async def record_scan(
-        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
+        self,
+        subject: str,
+        index: str,
+        materials: list[Material],
+        held: Collection[tuple[str, str, str]],
     ) -> None:
-        """One transaction: `save`, then delete every `indexed` outcome of the subject, of any
+        """One transaction: `save`, then delete every `indexed` outcome of `index`, of any
         source, whose (source, relative path, the outcome's own sha256) isn't in `held`."""
         ...
 

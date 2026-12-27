@@ -35,7 +35,6 @@ from groundly_server.modules.grounding.domain import (
     INDEX_INCOMPLETE,
     MAP_ALREADY_EXISTS,
     POOL,
-    REPRESENTATION,
     MapChanged,
     MapExists,
     Passage,
@@ -145,11 +144,12 @@ class SubmitTreeHandler:
             return _map_exists(subject)
         if rejections := structural_rejections(tree, stored):
             return _rejected(subject, rejections)
-        before = await self._files.materials(subject)
+        course = await self._files.course(subject)
+        before = course.materials
         response = await self._rag.search_batch(
             RagBatchSearchRequest(
                 subject=subject,
-                representation=REPRESENTATION,
+                representation=course.index,
                 queries=queries(tree),
                 k=POOL,
                 channels=list(CHANNELS),
@@ -175,7 +175,7 @@ class SubmitTreeHandler:
             ]
             for hits in response.results
         ]
-        after = await self._files.materials(subject)
+        after = await self._files.materials(subject, course.index)
         # Another subject's files must not be what these results are judged against.
         self._check_same(subject, created)
         topics, rejections = plan(tree, results, file_states(subject, after))
@@ -194,7 +194,9 @@ class SubmitTreeHandler:
             # change from here on.
             self._check_same(subject, created)
             try:
-                await self._maps.replace(subject, topics, shape(stored), cmd.first_map)
+                await self._maps.replace(
+                    subject, course.index, topics, shape(stored), cmd.first_map
+                )
             except MapExists:
                 return _map_exists(subject)
             stored = await self._maps.read(subject)

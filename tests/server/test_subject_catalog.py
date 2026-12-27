@@ -78,16 +78,16 @@ async def test_subject_catalog_delegates_sources_and_materials(tmp_path: Path) -
     assert (second.source, second.created) == ("course", False)
     assert catalog.sources("demo") == [Source("course", course.resolve())]
 
-    await catalog.save("demo", [_material("course", "notes.md")])
-    assert [(m.source, m.relative_path, m.available) for m in await catalog.materials("demo")] == [
-        ("course", "notes.md", True)
-    ]
+    await catalog.save("demo", "default", [_material("course", "notes.md")])
+    assert [
+        (m.source, m.relative_path, m.available) for m in await catalog.materials("demo", "default")
+    ] == [("course", "notes.md", True)]
 
     gone = replace(_material("course", "notes.md"), available=False)
-    await catalog.record_scan("demo", [gone], [])
-    assert [(m.source, m.relative_path, m.available) for m in await catalog.materials("demo")] == [
-        ("course", "notes.md", False)
-    ]
+    await catalog.record_scan("demo", "default", [gone], [])
+    assert [
+        (m.source, m.relative_path, m.available) for m in await catalog.materials("demo", "default")
+    ] == [("course", "notes.md", False)]
 
 
 async def test_container_provides_same_app_scoped_catalog_for_all_three_ports(
@@ -229,7 +229,7 @@ async def test_a_staged_subject_reads_back_through_the_ordinary_catalog_once_pla
         ("lab", "copied", registry.copy_path("demo", "lab")),
         ("curs", "copied", registry.copy_path("demo", "curs")),
     ]
-    rows = await catalog.materials("demo")
+    rows = await catalog.materials("demo", "default")
     assert [replace(m, id=None) for m in rows] == [_material("curs", "a.pdf")]
 
 
