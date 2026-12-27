@@ -332,10 +332,10 @@ async def test_a_passage_of_a_changed_file_is_outdated_and_names_it(demo):
     result = await demo.submit(topic, _q("changed", H1), _q("deleted", H3), _q("unknown", GHOST))
     assert [r.reason for r in result.rejected] == ["sources_outdated"] * 3
     changed, deleted, unknown = (r.detail for r in result.rejected)
-    assert changed.startswith("a.pdf changed since it was indexed — ")
+    assert changed.startswith("'a.pdf' changed since it was indexed — ")
     assert "`groundly index os`" in changed
-    assert deleted.startswith("b.pdf is no longer in the course's folders")
-    assert unknown.startswith("ghost.pdf is no longer in the course's folders")
+    assert deleted.startswith("'b.pdf' is no longer in the course's folders")
+    assert unknown.startswith("'ghost.pdf' is no longer in the course's folders")
     assert demo.rag.searches == []
 
 
@@ -346,7 +346,7 @@ async def test_a_passage_of_a_file_the_scan_could_not_read_is_outdated(demo):
     result = await demo.submit(topic, _q("on a", H1))
     (rejected,) = result.rejected
     assert rejected.reason == "sources_outdated"
-    assert rejected.detail == "a.pdf couldn't be read: it is locked"
+    assert rejected.detail == "'a.pdf' couldn't be read: it is locked"
     assert demo.rag.searches == []
 
 
@@ -367,9 +367,9 @@ async def test_the_search_leaves_out_the_files_of_the_second_read(demo):
 @pytest.mark.parametrize(
     "status, why",
     [
-        (None, "a.pdf changed since it was indexed"),
-        ("indexed", "a.pdf changed during this check — search again"),
-        ("failed", "a.pdf couldn't be read: it is locked"),
+        (None, "'a.pdf' changed since it was indexed"),
+        ("indexed", "'a.pdf' changed during this check — search again"),
+        ("failed", "'a.pdf' couldn't be read: it is locked"),
     ],
     ids=["waiting", "indexed again", "unread"],
 )

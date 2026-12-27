@@ -238,6 +238,7 @@ async def test_a_file_changed_meanwhile_rejects_only_the_questions_citing_it(dat
     )
     assert [i for i, _ in accepted] == [1]
     assert [(i, f.reason) for i, f in rejected] == [(0, "sources_outdated")]
+    assert rejected[0][1].detail.startswith("'b.pdf' ")
     assert [r[0] for r in _rows(database, "SELECT stem FROM questions")] == ["From a"]
     assert [r[0] for r in _rows(database, "SELECT handle FROM evidence WHERE handle = 'h2'")] == []
 

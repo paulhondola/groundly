@@ -115,9 +115,10 @@ def usable(passage: Passage, files: Files) -> bool:
     return file is not None and file.present and file.indexed and file.sha256 == passage.sha256
 
 
-def evidence_state(sha256: str, confirmed: str | None, file: FileState | None) -> EvidenceState:
+def evidence_state(sha256: str, confirmed: str | None, present: str | None) -> EvidenceState:
     """`sha256` is the revision a passage was taken from, `confirmed` a later one in which its
-    exact text was found again."""
-    if file is None or not file.present:
+    exact text was found again, and `present` the file's revision, None for a file the last scan
+    didn't find."""
+    if present is None:
         return "removed"
-    return "current" if file.sha256 in (sha256, confirmed) else "changed"
+    return "current" if present in (sha256, confirmed) else "changed"

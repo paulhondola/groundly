@@ -283,12 +283,12 @@ No behavior changes, except the punctuation in step 3.
   - `evidence_state(sha256: str, confirmed: str | None, present: str | None) -> EvidenceState`, where `present` is the file's revision and None for one the last scan didn't find.
   - `lost_questions(stored: Sequence[Topic], tree: Sequence[TopicDraft | PlannedTopic]) -> list[tuple[Topic, Literal["removed", "split"]]]` in `domain/topics.py`: each stored topic with questions that the tree leaves out, or gives subtopics.
 
-- [ ] **Step 1: Change the tests.** `test_evidence_state` calls the new signature with the same cases and results. Add `test_lost_questions_names_what_goes_and_what_is_split` to `test_topic_gate.py`: a kept leaf, a removed one, a split one, a removed subtopic, and a topic without questions. In `test_question_gate.py`, `test_submit_questions.py` and `test_question_store.py`, a `sources_outdated` detail starts with the file's path in quotes.
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Implement.** `structural_rejections` and `_replace` both use `lost_questions`, and `_loses_questions` goes. The two `topic_has_questions` rejections keep their order, path and text. `evidence_by_owner` and `read_questions` pass `row.file_sha256 if row.available else None`. In `outdated`, the detail becomes `f"{p.relative_path!r} {why}"`. In the skill's `sources_outdated` line, "`detail` names the file and says why" becomes "`detail` gives the file's name in quotes, then says why", and "Do what `detail` says" becomes "Do what it says after the name".
-- [ ] **Step 4: Check that each exists once:** `grep -rn "0-9a-f\]{16}" apps packages/contracts/src services` shows one line, and `grep -rn "FileState(" apps/server/src` only the one in `file_state`.
-- [ ] **Step 5: Run** the test files above and `tests/cli/test_skill.py`, `tests/server/test_bank_transfer.py`, `tests/server/test_bank_reader.py`. All pass.
-- [ ] **Step 6: Commit** `refactor(grounding): state the leaf rule, the handle pattern and the evidence state once`.
+- [x] **Step 1: Change the tests.** `test_evidence_state` calls the new signature with the same cases and results. Add `test_lost_questions_names_what_goes_and_what_is_split` to `test_topic_gate.py`: a kept leaf, a removed one, a split one, a removed subtopic, and a topic without questions. In `test_question_gate.py`, `test_submit_questions.py` and `test_question_store.py`, a `sources_outdated` detail starts with the file's path in quotes.
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Implement.** `structural_rejections` and `_replace` both use `lost_questions`, and `_loses_questions` goes. The two `topic_has_questions` rejections keep their order, path and text. `evidence_by_owner` and `read_questions` pass `row.file_sha256 if row.available else None`. In `outdated`, the detail becomes `f"{p.relative_path!r} {why}"`. In the skill's `sources_outdated` line, "`detail` names the file and says why" becomes "`detail` gives the file's name in quotes, then says why", and "Do what `detail` says" becomes "Do what it says after the name".
+- [x] **Step 4: Check that each exists once:** `grep -rn "0-9a-f\]{16}" apps packages/contracts/src services` shows one line, and `grep -rn "FileState(" apps/server/src` only the one in `file_state`.
+- [x] **Step 5: Run** the test files above and `tests/cli/test_skill.py`, `tests/server/test_bank_transfer.py`, `tests/server/test_bank_reader.py`. All pass.
+- [x] **Step 6: Commit** `refactor(grounding): state the leaf rule, the handle pattern and the evidence state once`.
 
 ---
 

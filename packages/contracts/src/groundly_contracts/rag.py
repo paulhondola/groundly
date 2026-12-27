@@ -9,7 +9,8 @@ from groundly_contracts.api import CacheStats, CacheWarning, FusedPlace, SearchS
 # A content revision: the sha256 of the file's bytes, lowercase hex.
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # Names one indexed passage of one revision; public as the id a question cites.
-Handle = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
+HANDLE_PATTERN: str = r"^[0-9a-f]{16}$"
+Handle = Annotated[str, Field(pattern=HANDLE_PATTERN)]
 
 
 def _relative(value: str) -> str:

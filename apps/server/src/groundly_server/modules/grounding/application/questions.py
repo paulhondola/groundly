@@ -10,7 +10,7 @@ from groundly_contracts.api import (
     QuestionResult,
     QuestionsRemoved,
 )
-from groundly_contracts.rag import RagBatchSearchRequest, RagPassagesRequest
+from groundly_contracts.rag import HANDLE_PATTERN, RagBatchSearchRequest, RagPassagesRequest
 from mediary.cqrs import Command, command
 
 from groundly_server.modules.grounding.application.evidence import (
@@ -48,7 +48,7 @@ from groundly_server.modules.grounding.ports import (
 from groundly_server.modules.subjects import CourseFiles as Course
 from groundly_server.modules.subjects import SubjectNotFound
 
-_HANDLE = re.compile(r"[0-9a-f]{16}")
+_HANDLE = re.compile(HANDLE_PATTERN)
 _NOT_INDEXED = (
     "not in this course's index: {handles} — search for the passage's text and copy the handle "
     "of the result"

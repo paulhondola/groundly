@@ -29,7 +29,6 @@ from groundly_server.modules.grounding.domain import (
     QUESTION_PROFILE,
     Checked,
     Fault,
-    FileState,
     Question,
     TopicChanged,
     UnknownQuestions,
@@ -101,12 +100,8 @@ def read_questions(conn: Connection) -> dict[int, tuple[Question, ...]]:
         )
     )
     for row in rows:
-        file = (  # its state needs only the revision and whether the scan found the file
-            None
-            if row.file_sha256 is None
-            else FileState(row.file_sha256, row.available, False, None)
-        )
-        current = evidence_state(row.sha256, row.confirmed_sha256, file) == "current"
+        present = row.file_sha256 if row.available else None
+        current = evidence_state(row.sha256, row.confirmed_sha256, present) == "current"
         states.setdefault(row.question_id, []).append(current)
 
     by_topic: dict[int, list[Question]] = {}

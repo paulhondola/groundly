@@ -35,6 +35,7 @@ from groundly_server.modules.grounding.domain import (
     PlannedTopic,
     Topic,
     Unconfirmed,
+    lost_questions,
     shape,
 )
 
@@ -175,19 +176,6 @@ def read_map(conn: Connection) -> list[Topic]:
     return list(build(None))
 
 
-def _loses_questions(stored: list[Topic], topics: list[PlannedTopic]) -> bool:
-    """True when a topic that has questions would go, or would get subtopics."""
-    kept = {t.id: t for big in topics for t in (big, *big.subtopics) if t.id is not None}
-
-    def lost(found: list[Topic]) -> bool:
-        return any(
-            (t.questions and (t.id not in kept or kept[t.id].subtopics)) or lost(list(t.subtopics))
-            for t in found
-        )
-
-    return lost(stored)
-
-
 def _replace(
     conn: Connection,
     subject: str,
@@ -199,7 +187,7 @@ def _replace(
     stored = read_map(conn)
     if first_map and stored:
         raise MapExists()
-    if shape(stored) != expected or _loses_questions(stored, topics):
+    if shape(stored) != expected or lost_questions(stored, topics):
         raise MapChanged()
     passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}
     check_stored(conn, list(passages.values()))

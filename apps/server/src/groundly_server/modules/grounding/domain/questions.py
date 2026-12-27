@@ -252,7 +252,7 @@ def outdated(passages: Sequence[Passage], files: Files) -> Fault | None:
             why = file.cause or (
                 "changed during this check — search again and cite a passage from the new results"
             )
-        return Fault("sources_outdated", f"{p.relative_path} {why}")
+        return Fault("sources_outdated", f"{p.relative_path!r} {why}")
     return None
 
 

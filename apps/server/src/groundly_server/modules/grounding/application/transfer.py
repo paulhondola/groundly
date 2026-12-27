@@ -14,6 +14,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from groundly_contracts.rag import HANDLE_PATTERN
+
 from groundly_server.modules.grounding.domain import (
     MAX_SOURCES,
     MAX_TOPICS,
@@ -39,7 +41,7 @@ _BATCH = 500
 _MAX_LINE = 4 * 2**20
 _MAX_ID = 2**31 - 1
 _MAX_TEXT, _MAX_SHORT = 100_000, 100
-_HANDLE = re.compile(r"[0-9a-f]{16}")
+_HANDLE = re.compile(HANDLE_PATTERN)
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
