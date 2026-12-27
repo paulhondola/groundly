@@ -3,9 +3,12 @@
 import asyncio
 import json
 import sqlite3
+import sys
 import zipfile
+from pathlib import Path
 
 import httpx
+import pypdfium2
 import pytest
 from fastmcp import Client
 from groundly_rag.app import create_app as create_rag
@@ -19,7 +22,7 @@ from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
 from tests.integration.test_import_http import _export, _hits, _imported, _post, _transfers, _tree
-from tests.presets import BY_LINE
+from tests.presets import BY_LINE, THROWAWAY, THROWAWAY_PRESET
 from tests.server.bundles import sound_bundle
 from tests.worker import FixedWorker, no_agents
 
@@ -135,6 +138,51 @@ async def test_a_third_chunker_is_built_and_searched_through_core(presets_core, 
     hit = found.json()["hits"][0]
     assert hit["text"] == LINES[1]
     assert ["Notes", *LINES] in embedder.encoded  # the call made while splitting
+
+
+async def test_a_third_engine_is_built_and_searched_through_core(tmp_path, cached_models):
+    repository = Path(__file__).parents[2]
+    rag_app = create_rag(
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=[sys.executable, str(repository / "tests/rag/engine_worker.py")],
+        extra_presets=[THROWAWAY_PRESET],
+        extra_engines=[THROWAWAY],
+    )
+    rag_client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(rag_app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
+    folder = tmp_path / "slides"
+    folder.mkdir()
+    document = pypdfium2.PdfDocument.new()
+    document.new_page(100, 100)
+    document.save(folder / "ok.pdf")
+    document.close()
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        job = await indexed(client, "demo", path=str(folder), index="throwaway")
+        assert job["state"] == "succeeded", job
+        found = await client.get("/api/subjects/demo/search", params={"q": "throwaway"})
+        [hit] = found.json()["hits"]
+        assert (hit["text"], hit["uri"].endswith("ok.pdf#page=1")) == ("throwaway alpha", True)
+
+    # Adding an engine changes nothing outside RAG.
+    for part in ("apps", "packages", "services/bridge", "services/sandbox"):
+        for path in (repository / part).rglob("*.py"):
+            text = path.read_text(encoding="utf-8").casefold()
+            assert "throwaway" not in text and "granite" not in text, path
 
 
 @pytest.mark.parametrize("asked", ["nope", "../x", "fixed size", ""])

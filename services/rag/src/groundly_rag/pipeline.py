@@ -182,7 +182,9 @@ class IndexPipeline:
     def _make_extractor(self) -> SubprocessExtractor:
         if self._extractor_factory is not None:
             return self._extractor_factory()
-        return SubprocessExtractor(argv=self._extractor_argv, docling=self._docling)
+        return SubprocessExtractor(
+            argv=self._extractor_argv, docling=self._docling, engine=self._engine
+        )
 
     def _outcome(
         self,
@@ -464,16 +466,16 @@ class IndexPipeline:
             except (ModelUnavailable, ModelMissing) as exc:
                 # The environment, not the file: its earlier chunks, with their own revision, stay
                 # until a retry succeeds.
+                unloaded = "the extraction model couldn't be loaded — run `groundly models install`"
+                if self._engine is not None and suffix in PAGED_SUFFIXES:
+                    unloaded = f"{self._engine.title}'s model couldn't be loaded"
                 return RagFileOutcome(
                     source=file.source,
                     relative_path=file.relative_path,
                     status="failed",
                     pages=None,
                     chunks=0,
-                    error=without_path(
-                        str(exc),
-                        "the extraction model couldn't be loaded — run `groundly models install`",
-                    ),
+                    error=without_path(str(exc), unloaded),
                 )
             except ExtractionFailure as exc:
                 return outcome("failed", error=str(exc))

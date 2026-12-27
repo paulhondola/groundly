@@ -30,25 +30,7 @@ from groundly_rag.reranker import OverlapReranker
 from tests.presets import THROWAWAY, THROWAWAY_PRESET
 
 CORPUS = Path(__file__).parents[1] / "fixtures/corpus"
-# Stands in for the extraction child: the real line protocol, and one more reader.
-CHILD = """
-from docling_core.types.doc import (
-    BoundingBox, DocItemLabel, DoclingDocument, ProvenanceItem, Size,
-)
-from groundly_rag.extraction.extract_worker import serve_stdio
-
-
-def read_pages(path, pages, ocr_lang):
-    doc = DoclingDocument(name="page")
-    doc.add_page(page_no=1, size=Size(width=100, height=100))
-    box = BoundingBox(l=0, t=0, r=10, b=10)
-    where = ProvenanceItem(page_no=1, bbox=box, charspan=(0, 9))
-    doc.add_text(label=DocItemLabel.TEXT, text="throwaway", prov=where)
-    yield 1, doc
-
-
-serve_stdio(readers={"throwaway": read_pages})
-"""
+WORKER = Path(__file__).with_name("engine_worker.py")
 
 
 @pytest.mark.parametrize(
@@ -90,14 +72,12 @@ def course(tmp_path, monkeypatch, docling_models) -> list[dict]:
 
 
 def _client(tmp_path: Path, engine: Engine = THROWAWAY) -> httpx.AsyncClient:
-    child = tmp_path / "child.py"
-    child.write_text(CHILD)
     app = create_app(
         token="t",
         home=tmp_path / "home",
         embedder=HashEmbedder(),
         reranker=OverlapReranker(),
-        extractor_argv=[sys.executable, str(child)],
+        extractor_argv=[sys.executable, str(WORKER)],
         extra_presets=[THROWAWAY_PRESET],
         extra_engines=[engine],
     )

@@ -75,9 +75,11 @@ def shared_docling(request, shared_extractors):
         yield
         return
 
-    def extractor(*, argv=None, docling=None):
-        if argv is not None or docling is None:
-            return SubprocessExtractor(argv=argv, docling=docling)
+    def extractor(*, argv=None, docling=None, engine=None, engine_model=None):
+        if argv is not None or docling is None or engine is not None:
+            return SubprocessExtractor(
+                argv=argv, docling=docling, engine=engine, engine_model=engine_model
+            )
         if docling not in shared_extractors:
             shared_extractors[docling] = SharedExtractor(docling=docling)
         return shared_extractors[docling]

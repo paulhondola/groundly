@@ -283,13 +283,17 @@ def create_app(
             operations[req.operation] = stop
             in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
 
-        def _prepare() -> tuple[Path | None, Chunker, IndexStore]:
+        def _prepare() -> tuple[Path | None, Path | None, Chunker, IndexStore]:
             docling_path = model_store.path("docling") if own_extractor else None
+            engine_model = None
+            if own_extractor and engine is not None and engine.model is not None:
+                engine_model = model_store.path(engine.model)
             tokenizer = load_tokenizer(docling_path) if docling_path else OfflineTokenizer()
-            return docling_path, preset.build(tokenizer, emb), _open(path, preset=preset)
+            chunker = preset.build(tokenizer, emb)
+            return docling_path, engine_model, chunker, _open(path, preset=preset)
 
         try:
-            docling, active_chunker, store = await run_in_threadpool(_prepare)
+            docling, engine_model, active_chunker, store = await run_in_threadpool(_prepare)
         except ModelMissing as exc:
             _release(req)
             raise HTTPException(502, str(exc)) from exc
@@ -304,7 +308,9 @@ def create_app(
             chunker=active_chunker,
             extractor_argv=extractor_argv,
             docling=docling,
-            extractor_factory=lambda: SubprocessExtractor(argv=extractor_argv, docling=docling),
+            extractor_factory=lambda: SubprocessExtractor(
+                argv=extractor_argv, docling=docling, engine=engine, engine_model=engine_model
+            ),
             cache=cache if cache.available else None,
             models=model_store,
             engine=engine,

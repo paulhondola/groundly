@@ -21,7 +21,10 @@ PACKAGES = {
 }
 ANY = " ".join(PACKAGES)
 RUNS = "tests/runs.py tests/fake_agent.py"
-STUBS = "tests/rag/conftest.py tests/rag/stub_fetcher.py tests/rag/stub_worker.py"
+STUBS = (
+    "tests/rag/conftest.py tests/rag/engine_worker.py"
+    " tests/rag/stub_fetcher.py tests/rag/stub_worker.py"
+)
 
 # A job to the packages and the other paths it depends on.
 JOBS = {
