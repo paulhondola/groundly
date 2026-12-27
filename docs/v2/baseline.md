@@ -63,7 +63,7 @@ The ratio is 1.010, within the bound of 1.10. Against `main` before the phase (`
 
 ## v2: two presets (`index-presets`)
 
-Measured on 27 December 2026 on the same machine, macOS 27.3, on AC power, on commit `c5ea2a63`, before `fixed` was offered. Not comparable with the v1 rows above.
+Measured on 27 December 2026 on the same machine, macOS 27.3, on AC power, on commit `b3b9f1a3`, with the offer of `fixed` withdrawn. They repeat a first measurement on `c5ea2a63`, made before fixes to the RAG service and indexing: both presets decide every part of both gates, and rank the 50 queries, the same as then. Not comparable with the v1 rows above.
 
 | Preset | Settings in the index's own `manifest.json` |
 |---|---|
@@ -97,10 +97,10 @@ The other course's topics, proposed for a course, were rejected as a tree on bot
 | `hit_exact@8` | 0.960 | 0.940 |
 | `hit_within1@8` | 1.000 | 0.980 |
 | `mrr_within1@8` | 0.840 | 0.852 |
-| Build time, 200 files (s) | 234.2 | 227.9 |
+| Build time, 200 files (s) | 232.6 | 226.4 |
 | Size of `index.db` (bytes) | 19,763,200 | 14,721,024 |
-| `search` p50 / p95 (ms) | 540 / 795 | 603 / 810 |
-| Peak RSS (MB) | 4,074 | 4,192 |
+| `search` p50 / p95 (ms) | 538 / 796 | 601 / 811 |
+| Peak RSS (MB) | 4,554 | 4,143 |
 
 `index.db` of passc: 6,209,536 bytes on `default` and 6,139,904 on `fixed`.
 
