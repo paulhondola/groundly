@@ -8,6 +8,7 @@ from typing import Annotated
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
+from groundly_contracts.acp import AgentOptions
 from groundly_contracts.api import (
     Activity,
     AgentInfo,
@@ -113,11 +114,14 @@ from groundly_server.modules.retrieval import (
     UnknownMaterial,
 )
 from groundly_server.modules.runs import (
+    ChoiceNotOffered,
+    GetAgentOptions,
     GetRunLog,
     InvalidRunRequest,
     ListAgents,
     NoAgent,
     NotEligible,
+    OptionsUnread,
     RequestRun,
     UnknownRunTopic,
 )
@@ -286,14 +290,23 @@ async def attempt(subject: str, attempt_id: int, mediator: FromDishka[Mediator])
 @router.post("/subjects/{subject}/runs", status_code=202, dependencies=[Depends(_needs_origin)])
 async def start_run(subject: str, body: RunRequest, mediator: FromDishka[Mediator]) -> JobInfo:
     """Queue an agent run; it starts when the subject is free."""
-    return _job_info(await mediator.send(RequestRun(subject, body.flow, body.topic_id)))
+    run = RequestRun(subject, body.flow, body.topic_id, body.agent, body.model, body.effort)
+    return _job_info(await mediator.send(run))
 
 
 @router.get("/runs/agents")
 async def agents(mediator: FromDishka[Mediator]) -> AgentList:
     """Which agents can run now. Starts the bridge and the sandbox when needed."""
     found = await mediator.send(ListAgents())
-    return AgentList(agents=[AgentInfo(**p.model_dump()) for p in found])
+    return AgentList(agents=[AgentInfo(**p.model_dump(exclude={"install"})) for p in found])
+
+
+@router.get("/runs/agents/{agent}/options")
+async def agent_options(
+    agent: str, mediator: FromDishka[Mediator], refresh: bool = False
+) -> AgentOptions:
+    """An agent's models and efforts, read if Core holds none; `refresh` reads them again."""
+    return await mediator.send(GetAgentOptions(agent, refresh))
 
 
 @router.get("/events", response_class=_EventStream, responses={200: {"model": JobEvent | RunEvent}})
@@ -312,7 +325,16 @@ async def events(mediator: FromDishka[Mediator]) -> _EventStream:
     return _EventStream(body(), ping=PING_SECONDS, send_timeout=SEND_SECONDS)
 
 
-_RUN_FIELDS = ("flow", "topic_id", "agent", "gate_writes", "isolation")
+_RUN_FIELDS = (
+    "flow",
+    "topic_id",
+    "agent",
+    "model",
+    "model_label",
+    "effort",
+    "gate_writes",
+    "isolation",
+)
 
 
 def _job_data(job: Job, **detail: object) -> dict[str, object]:
@@ -555,6 +577,8 @@ _STATUS: dict[type[Exception], int] = {
     UnknownProfile: 422,
     UnknownRunTopic: 404,
     NoAgent: 503,
+    ChoiceNotOffered: 409,
+    OptionsUnread: 503,
     BridgeUnavailable: 503,
     SandboxUnavailable: 503,
     StaleCopyRetry: 409,
@@ -594,7 +618,7 @@ def add_error_handlers(app: FastAPI) -> None:
     async def handler(_request: Request, exc: Exception) -> JSONResponse:
         status = next(code for t, code in _STATUS.items() if isinstance(exc, t))
         body = {"detail": str(exc)}
-        if isinstance(exc, BankReplaced | NothingLeft):
+        if isinstance(exc, BankReplaced | NothingLeft | ChoiceNotOffered):
             body["code"] = exc.code
         if isinstance(exc, NoAgent) and exc.install_command:
             body["install_command"] = exc.install_command

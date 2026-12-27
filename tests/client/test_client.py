@@ -113,6 +113,7 @@ def test_job_calls_use_their_routes():
 
 def test_a_run_job_round_trips():
     run = {"flow": "write", "topic_id": 3, "agent": "claude", "isolation": "held"}
+    run |= {"model": "opus", "model_label": "Opus", "effort": "high"}
     run["gate_writes"] = {"maps": 0, "questions": 8, "rejected": 2, "reviews": 0}
     listed = {**JOB, "kind": "run", "run": run}
     detail = {**listed, "items": []}

@@ -27,7 +27,7 @@ On an M1 Pro on 26 and 27 December. No check sent a prompt to a real account. "S
 
 | Doubt | Result | Consequence |
 | --- | --- | --- |
-| Can models and efforts be read without a session or tokens? | Yes, with `session/options`, in 0.7 to 3 s. Claude's efforts were the same for all five models. Codex offers efforts only for some models. Both adapters refuse an unknown model. | The list comes from the agent, with efforts for each model. |
+| Can models and efforts be read without a session or tokens? | Without tokens, yes. `session/options` answers in 0.7 to 3 s, but gives the efforts of the current model only. For those of each model, a session without a Groundly tool or a prompt sets one model after the other, 0.02 s each. Claude's efforts were the same for all five models. Codex offers efforts only for some models. Both adapters refuse an unknown model. | The list comes from the agent, with efforts for each model, read in a session that never gets a prompt. |
 | Can Claude's limit be read over ACP v2 without tokens? | Yes, with `quota/status`, about 0.3 s after `session/new`. Adapter 0.115.1 doesn't have it, 0.120.1 does. It also works inside Groundly's macOS sandbox profile. | `usage-limit` keeps Claude. An older adapter shows no limit. |
 | Does it work with the switches that Linux runs set? | No. With `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` the answer is an empty list, without an error. With `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING` and `DISABLE_AUTOUPDATER` instead, the limit is there, and only `api.anthropic.com` was contacted. Tested on macOS through a proxy, not on Linux. | `usage-limit` replaces that one switch. |
 | What does a limit look like? | Claude: a plan pool with a 5-hour and a weekly meter, a weekly pool for one model, and extra usage. Codex on a free account: one 30-day meter, and credits. | Pools and meters, never two fixed windows. |
@@ -65,19 +65,19 @@ On an M1 Pro on 26 and 27 December. No check sent a prompt to a real account. "S
 - "Agent's default" is always the first choice for the model and the effort. It sets nothing in the session. An adapter's own entry named `default` is the same choice and isn't shown twice.
 - The efforts are those of the chosen model. A model without any shows no effort.
 - While the list is read, the panel says so and the default can be started. If it can't be read, the panel gives the cause, and the default still works.
-- The browser remembers the last choice, one for all courses and chores. It isn't study data and doesn't go to `progress.db`. If the choice is no longer offered, the picker names it, says so and falls back to the default before anything starts.
+- The browser remembers the last choice, one for all courses and chores. It isn't study data and doesn't go to `progress.db`. If the choice is no longer offered, the picker names it, says so and falls back to the default before anything starts. A choice made while a click was waiting stays, and the refused click says why.
 - Refresh reads the agents and the models again, so a newly installed adapter shows up.
 - Where no agent can run, the picker still shows, with each cause. Today a place without a sentence for the student's own agent shows nothing.
 
-**A reading.** The bridge launches the agent in the sandbox as for a run, but without a token, a Groundly tool or a prompt, asks, and deletes the sandbox. One reading per agent runs at a time, and others wait for its result. It ends after 30 seconds. Core keeps the list in memory until Refresh, a changed adapter or its own stop. Nothing reads at start-up or on a timer.
+**A reading.** The bridge launches the agent in the sandbox as for a run, but without a token, a Groundly tool or a prompt, opens a session, sets each model in turn to read its efforts, and deletes the sandbox. A model the agent lists but refuses is left out. An error with a known cause, a refusal of every model, or an agent that stops, fails the reading. One reading per agent runs at a time, and others wait for its result. It ends after 30 seconds. Core keeps the list in memory until Refresh, a changed adapter or its own stop. Nothing reads at start-up or on a timer.
 
 **The request.** `RequestRun` takes `agent`, `model` and `effort`. Core accepts only a model and an effort from its list, and reads the list first if it has none. If that fails, a choice other than the default is refused with the cause. The job stores the choice in new columns of `jobs.db`, whose version is the next one after `main`'s.
 
 **Holding the course.** The course's admission is held only for reading its state. Core checks the course, lets go, checks the sandbox, the agent and the choice, then takes admission again, repeats the check of the course and queues the run. An index request in between isn't blocked.
 
-**The start.** The bridge sets the model, then the effort, before the prompt. If the adapter refuses one, or doesn't confirm it, the run fails with "Claude no longer offers <model> — choose another", and no prompt is sent.
+**The start.** The bridge sets the model, then the effort, before the prompt. If the adapter refuses one, or doesn't confirm it, the run fails with "Claude no longer offers <model> — choose another", and no prompt is sent. For the effort it says "Claude no longer offers the effort <effort> — choose another". An error with a known cause, such as a missing sign-in or a limit, keeps that cause. When a run with a choice fails before its prompt, Core drops the agent's list, so the next one is read again.
 
-**The strip and Activity** show the agent, the model and the effort. A run from before this card shows its agent only.
+**The strip and Activity** show the agent, the model and the effort. A run with the defaults, or from before this card, shows its agent only.
 
 Names and labels from an agent are its writing: cut to 100 characters, inserted as text, and never in a log or a trace.
 
@@ -159,8 +159,8 @@ If the allowance runs out, the card's PR stays open until it resets, 30 days at 
 
 | Where | Change | Card |
 | --- | --- | --- |
-| Bridge `GET /providers/{id}/options` | The models, each with its efforts. | `agent-choice` |
-| Bridge `GET /providers/{id}/usage` | The pools and meters. | `usage-limit` |
+| Bridge `POST /providers/{id}/options` | The models, each with its efforts. The body holds the sandbox's address and token and the closed folders, which a URL must not hold. | `agent-choice` |
+| Bridge `POST /providers/{id}/usage` | The pools and meters. The same body. | `usage-limit` |
 | Bridge `POST /runs` | `model` and `effort`, or null for the default. | `agent-choice` |
 | Bridge `POST /runs` | `text`: whether to send live text. | `run-progress` |
 | Bridge events | `text`, with the message so far. Only the newest is kept. | `run-progress` |

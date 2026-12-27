@@ -76,9 +76,16 @@ RunFlow = Literal["map", "write", "grade"]
 Isolation = Literal["held", "foreign_tool", "outside_scope"]
 
 
+# A model's or an effort's id, as the agent's list has it.
+_ChoiceId = Annotated[str, Field(min_length=1, max_length=100)]
+
+
 class RunRequest(_Strict):
     flow: RunFlow
     topic_id: Annotated[int, Field(ge=1)] | None = None
+    agent: Annotated[str, Field(pattern=r"^[a-z0-9-]{1,40}$")] = "claude"
+    model: _ChoiceId | None = None  # None leaves the agent's default, as for the effort
+    effort: _ChoiceId | None = None
 
 
 class GateWrites(_Strict):
@@ -101,6 +108,9 @@ class RunInfo(_Strict):
     flow: RunFlow
     topic_id: int | None
     agent: str
+    model: str | None = None  # None is the agent's default, as for the effort
+    model_label: str | None = None
+    effort: str | None = None
     gate_writes: GateWrites | None
     isolation: Isolation | None
 

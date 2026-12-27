@@ -373,3 +373,12 @@ async def test_a_refused_sign_in_after_a_check(tmp_path, script, with_check):
     async with bridge(fake) as b:
         ended = end(await b.run())
     assert (ended.outcome, ended.cause) == ("failed", REFUSED if with_check else SIGNED_OUT)
+
+
+async def test_a_reading_checks_the_sign_in_first(tmp_path):
+    claude = StandIn(tmp_path / "claude", answer=json.dumps({"loggedIn": False}))
+    async with bridge(checked(Fake(tmp_path / "fake"), claude)) as b:
+        r = await b.options()
+        assert b.launched == []
+    assert (r.status_code, r.json()) == (503, {"detail": SIGNED_OUT})
+    assert len(claude.entries()) == 1

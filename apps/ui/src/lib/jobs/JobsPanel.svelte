@@ -6,7 +6,7 @@
   import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { runWords } from "#lib/events/stream.js";
-  import { countWords, FINISHED, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
+  import { agentWords, countWords, FINISHED, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
   import { said, statusSeen } from "#lib/status/queries.js";
 
   const CANCELLABLE = new Set(["queued", "running"]);
@@ -85,7 +85,7 @@
               {#if j.kind === "import"}<span class="text-xs text-muted-foreground"> · Import</span>{/if}
               {#if j.run}
                 <span class="text-xs text-muted-foreground">
-                  · {FLOWS[j.run.flow]}{j.run.topic_id === null ? "" : ` · topic ${j.run.topic_id}`}
+                  · {FLOWS[j.run.flow]}{j.run.topic_id === null ? "" : ` · topic ${j.run.topic_id}`} · {agentWords(j.run)}
                 </span>
               {/if}
               {#if j.sources}<span class="text-xs text-muted-foreground"> · {j.sources.join(", ")}</span>{/if}

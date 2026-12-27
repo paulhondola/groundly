@@ -20,7 +20,7 @@ import httpx
 from fastapi import FastAPI
 from groundly_bridge.app import create_app as create_bridge
 from groundly_bridge.profiles import Launch, Profile, Unavailable, _relay_reads
-from groundly_contracts.sandbox import SandboxSupport
+from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.models.store import ModelStore
@@ -54,6 +54,7 @@ class RunCore:
     agent: Path  # the script, and what the agent leaves
     bridge: FixedService
     sandbox: FixedService
+    launches: list[LaunchRequest]  # what the unconfined sandbox was asked to start
 
     def script(self, *steps: dict, **change: object) -> None:
         """What the next agent to start does."""
@@ -136,13 +137,17 @@ async def run_core(
             raise missing
         return launch
 
+    launches: list[LaunchRequest] = []
+
+    def confine(request: LaunchRequest, _folder: object) -> list[str]:
+        launches.append(request)
+        return request.argv
+
     if confined:
         box = create_sandbox(token="s", closed=[home])
     else:
         support = no_sandbox or SandboxSupport(supported=True, cause=None)
-        box = create_sandbox(
-            token="s", confine=lambda request, folder: request.argv, supported=support
-        )
+        box = create_sandbox(token="s", confine=confine, supported=support)
     bridge_app = create_bridge(
         token="b",
         profiles=[Profile("claude", "Fake Claude", True, {}, resolve)],
@@ -178,7 +183,7 @@ async def run_core(
                 assert not task.done(), "Core did not start"
                 await asyncio.sleep(0.01)
             async with httpx.AsyncClient(base_url=url, timeout=60) as client:
-                found = RunCore(app, client, url, home, courses, agent, bridge, sandbox)
+                found = RunCore(app, client, url, home, courses, agent, bridge, sandbox, launches)
                 found.script(**(script or {}))
                 yield found
         finally:

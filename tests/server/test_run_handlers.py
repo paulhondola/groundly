@@ -5,14 +5,16 @@ import contextlib
 import threading
 
 import pytest
-from groundly_contracts.acp import BridgeEvent, Provider
+from groundly_contracts.acp import AgentOptions, BridgeEvent, ModelOption, Option, Provider
 from groundly_server.container import CoreSubjectFacts
 from groundly_server.modules.jobs import Job
 from groundly_server.modules.runs import (
     TOOLS,
+    ChoiceNotOffered,
     InvalidRunRequest,
     NoAgent,
     NotEligible,
+    OptionsUnread,
     UnknownRunTopic,
     application,
 )
@@ -21,6 +23,7 @@ from groundly_server.modules.runs.application import (
     GetRunLogHandler,
     ListAgents,
     ListAgentsHandler,
+    OptionLists,
     RequestRun,
     RequestRunHandler,
     RunLog,
@@ -39,6 +42,14 @@ MISSING = CLAUDE.model_copy(
     update={"available": False, "cause": "claude is not installed", "install_command": "npm i x"}
 )
 NOTHING = {"maps": 0, "questions": 0, "rejected": 0, "reviews": 0}
+LOW, HIGH = Option(id="low", label="Low"), Option(id="high", label="High")
+OFFERED = AgentOptions(
+    efforts=[LOW],
+    models=[
+        ModelOption(id="opus", label="Opus 5", efforts=[LOW, HIGH]),
+        ModelOption(id="haiku", label="Haiku 5", efforts=[]),
+    ],
+)
 
 
 class Facts:
@@ -48,9 +59,13 @@ class Facts:
         self.is_mapped = False
         self.topics = {1: RunTopic(False, (0,)), 2: RunTopic(True, (10, 9))}
         self.waiting = 1
+        self.made = "2026-01-01"
 
     def exists(self, subject):
         return self.known
+
+    def created(self, subject):
+        return self.made
 
     async def indexed(self, subject):
         return self.is_indexed
@@ -79,12 +94,14 @@ class Sandbox:
 class Jobs:
     def __init__(self):
         self.queued = []
+        self.choices = []
         self.held = False
 
-    async def enqueue_run(self, subject, flow, topic_id, agent):
+    async def enqueue_run(self, subject, flow, topic_id, agent, **choice):
         assert self.held
         self.queued.append((subject, flow, topic_id, agent))
-        return Job("run", subject, None, flow=flow, topic_id=topic_id, agent=agent, id=1)
+        self.choices.append(choice)
+        return Job("run", subject, None, flow=flow, topic_id=topic_id, agent=agent, id=1, **choice)
 
     @contextlib.asynccontextmanager
     async def admission(self, subject):
@@ -105,9 +122,21 @@ class Agents:
         self.on_stop = ["stopped"]
         self.stopped = 0
         self.started = asyncio.Event()
+        self.offered = OFFERED
+        self.unread: Exception | None = None
+        self.reads = []
+        self.asked = lambda: None  # called whenever Core asks the agent service something
 
     async def providers(self):
+        self.asked()
         return self.all
+
+    async def options(self, agent, deny):
+        self.asked()
+        self.reads.append((agent, deny))
+        if self.unread:
+            raise self.unread
+        return self.offered
 
     @contextlib.asynccontextmanager
     async def run(self, spec):
@@ -143,16 +172,19 @@ class World:
         self.facts, self.sandbox, self.jobs, self.agents = Facts(), Sandbox(), Jobs(), Agents()
         self.tokens, self.log = RunTokens(), RunLog()
         self.cancel = asyncio.Event()
+        self.lists = OptionLists()
 
-    async def request(self, flow="map", topic_id=None, subject="demo"):
-        handler = RequestRunHandler(self.jobs, self.facts, self.agents, self.sandbox)
-        return await handler.handle(RequestRun(subject, flow, topic_id))
+    async def request(self, flow="map", topic_id=None, subject="demo", **choice):
+        handler = RequestRunHandler(self.jobs, self.facts, self.agents, self.sandbox, self.lists)
+        return await handler.handle(RequestRun(subject, flow, topic_id, **choice))
 
-    async def start(self, flow="map", topic_id=None, job_id=1):
+    async def start(self, flow="map", topic_id=None, job_id=1, model=None, effort=None):
         handler = StartRunHandler(
-            self.facts, self.agents, self.sandbox, self.tokens, self.log, self.log
+            self.facts, self.agents, self.sandbox, self.tokens, self.log, self.log, self.lists
         )
-        return await handler.handle(StartRun(job_id, "demo", flow, topic_id, self.cancel))
+        return await handler.handle(
+            StartRun(job_id, "demo", flow, topic_id, "claude", model, effort, self.cancel)
+        )
 
     async def working(self, flow="write", topic_id=1):
         task = asyncio.create_task(self.start(flow, topic_id if flow == "write" else None))
@@ -184,7 +216,7 @@ REFUSALS = [
     ("grade", None, lambda w: setattr(w.facts, "waiting", 0), NotEligible, "no answers await review"),
     ("map", None, _unsupported, NoAgent, "no sandbox here"),
     ("map", None, lambda w: setattr(w.agents, "all", [MISSING]), NoAgent, "claude is not installed"),
-    ("map", None, lambda w: setattr(w.agents, "all", []), NoAgent, "Claude"),
+    ("map", None, lambda w: setattr(w.agents, "all", []), ChoiceNotOffered, "no agent named claude"),
 ]  # fmt: skip
 
 
@@ -236,6 +268,16 @@ async def test_a_request_queues_a_run_for_claude(flow, topic_id):
     job = await w.request(flow, topic_id)
     assert job.kind == "run"
     assert w.jobs.queued == [("demo", flow, topic_id, "claude")]
+
+
+@pytest.mark.parametrize(("flow", "topic_id"), [("map", None), ("write", 1), ("grade", None)])
+async def test_a_course_replaced_while_the_agent_starts_queues_nothing(flow, topic_id):
+    w = World()
+    # Only the course's creation time changes: the chore applies to the new one as well.
+    w.agents.asked = lambda: setattr(w.facts, "made", "2026-02-02")
+    with pytest.raises(NotEligible, match="replaced or changed"):
+        await w.request(flow, topic_id)
+    assert w.jobs.queued == []
 
 
 @pytest.mark.parametrize(
@@ -494,3 +536,113 @@ async def test_only_the_last_50_steps_and_the_last_10_runs_are_kept():
         log.ended(job)
     assert log.get(2) is None and log.get(3) is not None and log.get(12) is not None
     assert log.get(1) is not None and log.get(100) is not None  # unfinished runs stay
+
+
+@pytest.mark.parametrize(
+    ("choice", "cause"),
+    [
+        ({"agent": "codex"}, "Groundly offers no agent named codex"),
+        ({"model": "sonnet"}, "Claude does not offer the model sonnet"),
+        ({"model": "opus", "effort": "max"}, "does not offer the effort max for this model"),
+        ({"model": "haiku", "effort": "low"}, "does not offer the effort low for this model"),
+        ({"effort": "high"}, "does not offer the effort high for this model"),
+    ],
+)
+async def test_a_choice_off_the_list_queues_nothing(choice, cause):
+    w = World()
+    with pytest.raises(ChoiceNotOffered, match=cause):
+        await w.request(**choice)
+    assert w.jobs.queued == []
+
+
+async def test_the_defaults_read_no_list():
+    w = World()
+    job = await w.request()
+    assert (job.model, job.model_label, job.effort) == (None, None, None)
+    assert w.agents.reads == []
+
+
+async def test_an_unread_list_refuses_a_choice_with_its_cause():
+    w = World()
+    w.agents.unread = OptionsUnread("Claude is at its limit")
+    with pytest.raises(OptionsUnread, match="Claude is at its limit"):
+        await w.request(model="opus")
+    assert w.jobs.queued == []
+    await w.request()
+    assert w.jobs.queued == [("demo", "map", None, "claude")]
+
+
+async def test_the_label_comes_from_the_list():
+    w = World()
+    job = await w.request(model="opus", effort="high")
+    assert (job.model, job.model_label, job.effort) == ("opus", "Opus 5", "high")
+    assert w.agents.reads == [("claude", ("/home/g/.groundly", "/home/g/course"))]
+
+
+async def test_a_course_that_changed_meanwhile_refuses_the_run():
+    w = World()
+    w.agents.asked = lambda: setattr(w.facts, "is_mapped", True)
+    with pytest.raises(NotEligible, match="already has a map"):
+        await w.request()
+    assert w.jobs.queued == []
+
+
+async def test_a_course_removed_meanwhile_is_unknown():
+    w = World()
+
+    def remove():
+        w.facts.known, w.facts.made = False, None
+
+    w.agents.asked = remove
+    with pytest.raises(SubjectNotFound):
+        await w.request()
+    assert w.jobs.queued == []
+
+
+async def test_admission_is_free_while_the_agent_is_checked():
+    w = World()
+    held: list[bool] = []
+    w.agents.asked = lambda: held.append(w.jobs.held)
+    await w.request(model="opus")
+    assert held == [False, False]  # the agents, then the list
+
+
+async def test_a_queued_run_starts_with_its_own_choice_and_reads_no_list():
+    w = World()
+    w.agents.end("completed")
+    opus = Option(id="opus", label="Opus 5")
+    await w.start(model=opus, effort="high")
+    (spec,) = w.agents.specs
+    assert (spec.agent, spec.model, spec.effort) == ("claude", opus, "high")
+    assert w.agents.reads == []
+
+
+@pytest.mark.parametrize(
+    ("choice", "started", "outcome", "held"),
+    [
+        ({"effort": "high"}, False, "failed", False),
+        ({"model": Option(id="opus", label="Opus 5")}, False, "failed", False),
+        ({"effort": "high"}, True, "failed", True),
+        ({}, False, "failed", True),
+        ({"effort": "high"}, False, "completed", True),
+    ],
+)
+async def test_a_choice_that_fails_before_its_prompt_drops_the_list(choice, started, outcome, held):
+    w = World()
+    await w.request(model="opus")  # the list is held
+    if started:
+        w.agents.send("started")
+    w.agents.end(outcome)
+    await w.start(**choice)
+    await w.request(model="opus")
+    assert len(w.agents.reads) == (1 if held else 2)
+
+
+async def test_a_choice_that_fails_before_the_agent_is_asked_drops_the_list():
+    w = World()
+    await w.request(model="opus")
+    w.facts.is_mapped = True
+    await w.start(effort="high")
+    w.facts.is_mapped = False
+    await w.request(model="opus")
+    assert len(w.agents.reads) == 2

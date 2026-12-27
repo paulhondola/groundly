@@ -2,8 +2,9 @@
 turn what it does into neutral events.
 
 What the agent writes is data. It reaches an event only as a tool name from the run's list, a
-stop reason the protocol names or the capped summary, and no trace at all. A log takes it only
-as the name of a Claude Code tool, at a violation."""
+stop reason the protocol names, the capped summary or, in a cause, the model or effort the run
+asked for, and no trace at all. A log takes it only as the name of a Claude Code tool, at a
+violation."""
 
 import asyncio
 import contextlib
@@ -88,6 +89,23 @@ def _known(code: object, data: object, checked: bool) -> str | None:
 
 def _mode(options):
     return next((o for o in options if o.config_id == "mode"), None)
+
+
+def select_option(options, category: str) -> schema.SelectSessionConfigOption | None:
+    """The first `select` option of that category."""
+    return next(
+        (
+            o
+            for o in options or []
+            if isinstance(o, schema.SelectSessionConfigOption) and o.category == category
+        ),
+        None,
+    )
+
+
+def _holds(options, category: str, value: str) -> bool:
+    option = select_option(options, category)
+    return option is not None and option.current_value == value
 
 
 def _cancelled() -> schema.RequestPermissionResponse:
@@ -176,6 +194,53 @@ class AgentTransport:
                 self.version = version
         self._lines.append(message)
         return True
+
+
+def cause_of(
+    transport: AgentTransport,
+    exc: Exception,
+    checked: bool,
+    refuse: Callable[[str], None],
+) -> str:
+    """The sentence for what ended a talk with the agent. An agent of another protocol version
+    is refused from then on."""
+    if transport.version not in (None, 2):
+        cause = f"the agent speaks ACP v{transport.version} — update claude-agent-acp"
+        refuse(cause)
+        return cause
+    if transport.fault:
+        return transport.fault
+    # Never the error's message: the agent wrote it.
+    if isinstance(exc, RequestError):
+        return _known(exc.code, exc.data, checked) or "the agent refused a request"
+    return _STOPPED
+
+
+async def launch_agent(sandbox: httpx.AsyncClient, launch: Launch, deny: list[str]) -> Launched:
+    body = LaunchRequest(
+        argv=list(launch.argv),
+        env=launch.env,
+        read=list(launch.read),
+        write=list(launch.write),
+        deny=deny,
+        hosts=list(launch.hosts),
+    )
+    try:
+        r = await sandbox.post("/sandboxes", json=body.model_dump(), headers=inject_headers({}))
+    except httpx.HTTPError as exc:
+        raise _Fault(_NO_SANDBOX) from exc
+    if r.status_code != 201:
+        detail = None
+        with contextlib.suppress(ValueError, AttributeError):
+            detail = r.json().get("detail")
+        raise _Fault(detail if isinstance(detail, str) else "the sandbox refused the launch")
+    return Launched.model_validate_json(r.content)
+
+
+async def delete_sandbox(sandbox: httpx.AsyncClient, launched: Launched) -> None:
+    """Idempotent: a sandbox already gone answers 404."""
+    with contextlib.suppress(httpx.HTTPError):
+        await sandbox.delete(f"/sandboxes/{launched.id}", headers=inject_headers({}))
 
 
 class Run:
@@ -281,7 +346,7 @@ class Run:
             if self._decided.is_set():
                 return
             # Not cut short by a stop: a launch that is under way has to be deleted.
-            launched = await self._launch()
+            launched = await launch_agent(self.sandbox, self.launch, self.request.deny)
             try:
                 if self._decided.is_set():
                     return
@@ -290,38 +355,11 @@ class Run:
                         try:
                             await self._converse(launched)
                         finally:
-                            await self._delete(launched)
+                            await delete_sandbox(self.sandbox, launched)
                 except SocketFailed as exc:
                     raise _Fault("the bridge could not open the run's socket") from exc
             finally:
-                await self._delete(launched)
-
-    async def _launch(self) -> Launched:
-        body = LaunchRequest(
-            argv=list(self.launch.argv),
-            env=self.launch.env,
-            read=list(self.launch.read),
-            write=list(self.launch.write),
-            deny=self.request.deny,
-            hosts=list(self.launch.hosts),
-        )
-        try:
-            r = await self.sandbox.post(
-                "/sandboxes", json=body.model_dump(), headers=inject_headers({})
-            )
-        except httpx.HTTPError as exc:
-            raise _Fault(_NO_SANDBOX) from exc
-        if r.status_code != 201:
-            detail = None
-            with contextlib.suppress(ValueError, AttributeError):
-                detail = r.json().get("detail")
-            raise _Fault(detail if isinstance(detail, str) else "the sandbox refused the launch")
-        return Launched.model_validate_json(r.content)
-
-    async def _delete(self, launched: Launched) -> None:
-        """Idempotent: a sandbox already gone answers 404."""
-        with contextlib.suppress(httpx.HTTPError):
-            await self.sandbox.delete(f"/sandboxes/{launched.id}", headers=inject_headers({}))
+                await delete_sandbox(self.sandbox, launched)
 
     async def _converse(self, launched: Launched) -> None:
         transport = AgentTransport(self.sandbox, launched.id)
@@ -371,7 +409,7 @@ class Run:
                 **self.profile.session_meta,
             )
             self._session = session.session_id
-            await self._ask_first(connection, session.session_id)
+            await self._settle(connection, session.session_id, session.config_options)
             self._emit("started")
             # Set first: updates may arrive before the reply to the prompt.
             self._prompted = True
@@ -384,30 +422,49 @@ class Run:
         except _Fault as exc:
             self._decide("failed", str(exc))
         except Exception as exc:  # noqa: BLE001 - the SDK's errors have no common base
-            self._decide("failed", self._why(transport, exc))
+            cause = cause_of(transport, exc, self.checked, self.refuse)
+            self._decide("failed", cause)
 
-    def _why(self, transport: AgentTransport, exc: Exception) -> str:
-        if transport.version not in (None, 2):
-            cause = f"the agent speaks ACP v{transport.version} — update claude-agent-acp"
-            self.refuse(cause)
-            return cause
-        if transport.fault:
-            return transport.fault
-        # Never the error's message: the agent wrote it.
-        if isinstance(exc, RequestError):
-            return _known(exc.code, exc.data, self.checked) or "the agent refused a request"
-        return _STOPPED
+    async def _settle(self, connection, session: str, options) -> None:
+        """Set the model and the effort the run asks for, then the permission mode, last because
+        a change of model may change it. The agent has to ask before each call, and no prompt is
+        sent unless it confirms all of it: "no error" confirms nothing, as an adapter may take a
+        name for another."""
+        model, effort = self.request.model, self.request.effort
+        label = self.profile.label
+        no_model = f"{label} no longer offers {model.label} — choose another" if model else ""
+        no_effort = f"{label} no longer offers the effort {effort} — choose another"
 
-    async def _ask_first(self, connection, session: str) -> None:
-        """The agent has to ask before each call; no prompt is sent unless it says it will."""
+        async def choose(category: str, value: str, gone: str):
+            """The options as the agent answers them."""
+            if (option := select_option(options, category)) is None:
+                raise _Fault(gone)
+            return await self._set(connection, session, option.config_id, value, gone)
+
+        if model:
+            options = await choose("model", model.id, no_model)
+            # Before the effort is looked up, so that a model replaced by one without efforts
+            # fails by the model's name.
+            if not _holds(options, "model", model.id):
+                raise _Fault(no_model)
+        if effort:
+            options = await choose("thought_level", effort, no_effort)
+        options = await self._set(connection, session, "mode", "default", _NO_MODE)
+        if getattr(_mode(options), "current_value", None) != "default":
+            raise _Fault(_NO_MODE)
+        if model and not _holds(options, "model", model.id):
+            raise _Fault(no_model)
+        if effort and not _holds(options, "thought_level", effort):
+            raise _Fault(no_effort)
+
+    async def _set(self, connection, session: str, config_id: str, value: str, refused: str):
         try:
             answer = await connection.set_config_option(
-                config_id="mode", session_id=session, value="default", type="id"
+                config_id=config_id, session_id=session, value=value, type="id"
             )
         except RequestError as exc:
-            raise _Fault(_known(exc.code, exc.data, self.checked) or _NO_MODE) from exc
-        if getattr(_mode(answer.config_options), "current_value", None) != "default":
-            raise _Fault(_NO_MODE)
+            raise _Fault(_known(exc.code, exc.data, self.checked) or refused) from exc
+        return answer.config_options
 
     # The ACP client.
 

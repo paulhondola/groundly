@@ -31,6 +31,15 @@ export const jobQuery = (id: number) =>
     },
   });
 
+// A constant: asking Core for the agents would start the services, and a strip only reads the job.
+const AGENTS: Record<string, string> = { claude: "Claude" };
+
+/** Who ran it, such as "Claude · Opus · high effort". A default has no part of its own. */
+export function agentWords({ agent, model, model_label, effort }: RunInfo): string {
+  const parts = [AGENTS[agent] ?? agent, model_label ?? model, effort && `${effort} effort`];
+  return parts.filter(Boolean).join(" · ");
+}
+
 /** What Core counted under the run's token; null while it has counted nothing. `state` is the
  * job's: a working run shows no counts until it has stored something. */
 export function countWords(run: RunInfo, state?: string): string | null {

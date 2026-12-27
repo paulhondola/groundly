@@ -259,7 +259,17 @@ class JobRunner:
         self._queue.put_nowait(job.id)
         return job
 
-    async def enqueue_run(self, subject: str, flow: str, topic_id: int | None, agent: str) -> Job:
+    async def enqueue_run(
+        self,
+        subject: str,
+        flow: str,
+        topic_id: int | None,
+        agent: str,
+        *,
+        model: str | None = None,
+        model_label: str | None = None,
+        effort: str | None = None,
+    ) -> Job:
         """A queued run, which the lane starts as soon as its subject is free and fewer than
         the limit work. The same chore is never queued twice."""
         subject = SubjectName.parse(subject)
@@ -284,6 +294,9 @@ class JobRunner:
                     flow=flow,
                     topic_id=topic_id,
                     agent=agent,
+                    model=model,
+                    model_label=model_label,
+                    effort=effort,
                 )
             )
             assert job.id is not None
