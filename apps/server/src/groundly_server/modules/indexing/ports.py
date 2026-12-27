@@ -13,13 +13,15 @@ from groundly_contracts.rag import (
     RelativeFile,
 )
 
-from groundly_server.modules.subjects import Material, Source
+from groundly_server.modules.subjects import CourseIndex, Material, Source
 
 
 class SourceCatalog(Protocol):
     def exists(self, subject: str) -> bool: ...
 
     def sources(self, subject: str) -> list[Source]: ...
+
+    async def course_index(self, subject: str) -> CourseIndex | None: ...
 
     async def materials(self, subject: str, index: str) -> list[Material]: ...
 

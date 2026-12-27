@@ -660,6 +660,15 @@ class SourceIndexer:
         now = datetime.now(UTC).isoformat()
         scanned = _scanned(plans, rows, set(by_name), now)
         if rows or scanned:  # a subject with neither gets no subject.db
+            # A cancelled run never chooses the course's index: it records the scan only for the
+            # one already recorded.
+            recorded_index = await self._catalog.course_index(subject)
+            chosen_before = recorded_index is not None and recorded_index.name == index
+            if not chosen_before and cancel is not None and cancel.is_set():
+                nothing = IndexResult(
+                    subject=subject, linked=None, files=[], unavailable_sources=[]
+                )
+                return IndexRun(nothing, stopped_on_cancel=True)
             found = [(f.source, f.relative_path, f.sha256) for f in held]
             await self._catalog.record_scan(subject, index, inspected.title, scanned, found)
         rows = await self._rows(subject, index)

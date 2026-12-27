@@ -545,3 +545,77 @@ async def test_a_first_job_cancelled_before_a_file_leaves_the_choice_open(
 
     assert job["state"] == "succeeded", job
     assert _indexes(tmp_path, "demo") == [(built, 1)]
+
+
+async def _cancel_during_the_scan(client, monkeypatch, subject, **body) -> dict:
+    """Asks for an index run and cancels it while Core is still planning its scan."""
+    rag = app_transport[-1]
+    send = rag.handle_async_request
+    planning, go = asyncio.Event(), asyncio.Event()
+
+    async def held(request):
+        if request.url.path == "/indexed":
+            planning.set()
+            await go.wait()
+        return await send(request)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(rag, "handle_async_request", held)
+        asked = await client.post(f"/api/subjects/{subject}/index", json=body)
+        assert asked.status_code == 202, asked.text
+        await asyncio.wait_for(planning.wait(), 60)
+        await client.post(f"/api/jobs/{asked.json()['id']}/cancel", json={})
+        go.set()
+        job = await wait_job(client, asked.json()["id"])
+    assert job["state"] == "cancelled", job
+    return job
+
+
+async def test_a_first_job_cancelled_during_its_scan_records_no_index(
+    presets_core, tmp_path, monkeypatch
+):
+    _app, client, *_ = presets_core
+
+    await _cancel_during_the_scan(
+        client, monkeypatch, "demo", path=str(course(tmp_path)), index="fixed"
+    )
+
+    assert _indexes(tmp_path, "demo") == []
+    assert (await indexed(client, "demo"))["state"] == "succeeded"
+    assert _indexes(tmp_path, "demo") == [("default", 1)]
+
+
+async def test_a_cancel_during_the_scan_still_records_it_for_the_courses_index(
+    presets_core, tmp_path, monkeypatch
+):
+    _app, client, *_ = presets_core
+    folder = course(tmp_path)
+    await indexed(client, "demo", path=str(folder), index="fixed")
+    (folder / "more.md").write_text("more\n")
+
+    await _cancel_during_the_scan(client, monkeypatch, "demo")
+
+    listed = (await client.get("/api/subjects/demo/indexes")).json()["items"]
+    assert [(i["name"], i["searchable"], i["waiting"]) for i in listed] == [("fixed", 1, 1)]
+
+
+async def test_a_cancel_during_another_indexs_scan_keeps_the_recorded_one(
+    presets_core, tmp_path, monkeypatch
+):
+    _app, client, _embedder, gate, entered = presets_core
+    rag = app_transport[-1]
+    gate.clear()
+    first = await client.post(
+        "/api/subjects/demo/index", json={"path": str(course(tmp_path)), "index": "fixed"}
+    )
+    await asyncio.wait_for(entered.wait(), 60)  # recorded, and no file read yet
+    rag.cancelled = True
+    await client.post(f"/api/jobs/{first.json()['id']}/cancel", json={})
+    gate.set()
+    await wait_job(client, first.json()["id"])
+    rag.cancelled = False
+    assert _indexes(tmp_path, "demo") == [("fixed", 0)]
+
+    await _cancel_during_the_scan(client, monkeypatch, "demo", index="default")
+
+    assert _indexes(tmp_path, "demo") == [("fixed", 0)]

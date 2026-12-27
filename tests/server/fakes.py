@@ -65,6 +65,8 @@ class InMemorySubjectStore:
         materials: list[Material],
         held: Collection[tuple[str, str, str]],
     ) -> None:
+        if any(m.available for m in materials):
+            self.indexes[subject] = index
         await InMemorySubjectStore.save(self, subject, index, materials)
         for key, outcome in list(self._outcomes.items()):
             if (
