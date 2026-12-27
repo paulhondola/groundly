@@ -27,7 +27,7 @@ On an M1 Pro on 26 and 27 December. No check sent a prompt to a real account. "S
 
 | Doubt | Result | Consequence |
 | --- | --- | --- |
-| Can models and efforts be read without a session or tokens? | Yes, with `session/options`, in 0.7 to 3 s. Claude's efforts were the same for all five models. Codex offers efforts only for some models. Both adapters refuse an unknown model. | The list comes from the agent, with efforts for each model. |
+| Can models and efforts be read without a session or tokens? | Without tokens, yes. `session/options` answers in 0.7 to 3 s, but gives the efforts of the current model only. For those of each model, a session without a Groundly tool or a prompt sets one model after the other, 0.02 s each. Claude's efforts were the same for all five models. Codex offers efforts only for some models. Both adapters refuse an unknown model. | The list comes from the agent, with efforts for each model, read in a session that never gets a prompt. |
 | Can Claude's limit be read over ACP v2 without tokens? | Yes, with `quota/status`, about 0.3 s after `session/new`. Adapter 0.115.1 doesn't have it, 0.120.1 does. It also works inside Groundly's macOS sandbox profile. | `usage-limit` keeps Claude. An older adapter shows no limit. |
 | Does it work with the switches that Linux runs set? | No. With `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` the answer is an empty list, without an error. With `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING` and `DISABLE_AUTOUPDATER` instead, the limit is there, and only `api.anthropic.com` was contacted. Tested on macOS through a proxy, not on Linux. | `usage-limit` replaces that one switch. |
 | What does a limit look like? | Claude: a plan pool with a 5-hour and a weekly meter, a weekly pool for one model, and extra usage. Codex on a free account: one 30-day meter, and credits. | Pools and meters, never two fixed windows. |
@@ -69,7 +69,7 @@ On an M1 Pro on 26 and 27 December. No check sent a prompt to a real account. "S
 - Refresh reads the agents and the models again, so a newly installed adapter shows up.
 - Where no agent can run, the picker still shows, with each cause. Today a place without a sentence for the student's own agent shows nothing.
 
-**A reading.** The bridge launches the agent in the sandbox as for a run, but without a token, a Groundly tool or a prompt, asks, and deletes the sandbox. One reading per agent runs at a time, and others wait for its result. It ends after 30 seconds. Core keeps the list in memory until Refresh, a changed adapter or its own stop. Nothing reads at start-up or on a timer.
+**A reading.** The bridge launches the agent in the sandbox as for a run, but without a token, a Groundly tool or a prompt, opens a session, sets each model in turn to read its efforts, and deletes the sandbox. One reading per agent runs at a time, and others wait for its result. It ends after 30 seconds. Core keeps the list in memory until Refresh, a changed adapter or its own stop. Nothing reads at start-up or on a timer.
 
 **The request.** `RequestRun` takes `agent`, `model` and `effort`. Core accepts only a model and an effort from its list, and reads the list first if it has none. If that fails, a choice other than the default is refused with the cause. The job stores the choice in new columns of `jobs.db`, whose version is the next one after `main`'s.
 
@@ -159,8 +159,8 @@ If the allowance runs out, the card's PR stays open until it resets, 30 days at 
 
 | Where | Change | Card |
 | --- | --- | --- |
-| Bridge `GET /providers/{id}/options` | The models, each with its efforts. | `agent-choice` |
-| Bridge `GET /providers/{id}/usage` | The pools and meters. | `usage-limit` |
+| Bridge `POST /providers/{id}/options` | The models, each with its efforts. The body holds the sandbox's address and token and the closed folders, which a URL must not hold. | `agent-choice` |
+| Bridge `POST /providers/{id}/usage` | The pools and meters. The same body. | `usage-limit` |
 | Bridge `POST /runs` | `model` and `effort`, or null for the default. | `agent-choice` |
 | Bridge `POST /runs` | `text`: whether to send live text. | `run-progress` |
 | Bridge events | `text`, with the message so far. Only the newest is kept. | `run-progress` |

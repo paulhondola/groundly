@@ -279,7 +279,7 @@ sequenceDiagram
 | Runs on Windows | unavailable until a Windows sandbox exists |
 | Runs on WSL | refused with its cause |
 
-Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, from `agent-choice` `GET /providers/{id}/options`, and from `usage-limit` `GET /providers/{id}/usage`. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
+Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, from `agent-choice` `POST /providers/{id}/options`, and from `usage-limit` `POST /providers/{id}/usage`. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
 
 ## 8. Jobs
 
