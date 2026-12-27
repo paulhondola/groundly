@@ -5,12 +5,15 @@ import hashlib
 import json
 import shutil
 import sys
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from bench.accuracy import run as accuracy
 from bench.accuracy.score import PageScore, interval, score, words
+from tests.presets import THROWAWAY
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "corpus" / "Lectures" / "01-processes.pdf"
 
@@ -190,3 +193,77 @@ def test_another_engine_is_compared_with_docling_page_by_page():
 def test_an_unknown_engine_is_refused_before_anything_is_read(tmp_path):
     with pytest.raises(SystemExit):
         accuracy.main(["--sources", str(tmp_path), "--engine", "other"])
+
+
+def test_another_engine_reads_under_its_own_key(tmp_path, monkeypatch):
+    engine = replace(THROWAWAY, model="granite")
+    monkeypatch.setitem(accuracy.ENGINES, "throwaway", engine)
+    monkeypatch.setattr(accuracy, "RESULTS_DIR", tmp_path / "results")
+    of = {"sha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest()}
+    manifest = tmp_path / "manifest.json"
+    rows = [{"source": "rendered", "lang": "en", "render_of": {**of, "page": 1}}]
+    manifest.write_text(json.dumps({"pages": rows}))
+    worker = tmp_path / "worker.py"
+    worker.write_text(WORKER)
+
+    argv = [sys.executable, str(worker)]
+    path = accuracy.run(FIXTURE.parent, ["throwaway", "docling"], manifest, argv)
+
+    found = json.loads(path.read_text())["engines"]
+    assert found["throwaway"]["version"] == "1"
+    [(repo, _)] = found["throwaway"]["settings"]["model_revisions"].items()
+    assert repo.startswith("ibm-granite/granite-docling-258M")
+    assert "difference" in found["throwaway"]["languages"]["en"]
+    assert "difference" not in found["docling"]["languages"]["en"]
+
+
+def test_an_engines_child_gets_its_model_folder(tmp_path, monkeypatch):
+    engine = replace(THROWAWAY, model="granite")
+    monkeypatch.setitem(accuracy.ENGINES, "throwaway", engine)
+    store = SimpleNamespace(path=lambda name: tmp_path / name)
+    monkeypatch.setattr(accuracy, "default_store", lambda _: store)
+    monkeypatch.setattr(accuracy, "engine_model", lambda of: tmp_path / of.model)
+    made = []
+    monkeypatch.setattr(accuracy, "SubprocessExtractor", lambda **kwargs: made.append(kwargs))
+
+    accuracy._extractor("throwaway", None)
+    accuracy._extractor("docling", None)
+
+    mine, docling = made
+    assert (mine["engine"], mine["engine_model"]) == (engine, tmp_path / "granite")
+    assert mine["docling"] == tmp_path / "docling"
+    assert (docling["engine"], docling["engine_model"]) == (None, None)
+
+
+def test_a_run_without_docling_is_refused_before_anything_is_read(tmp_path, monkeypatch):
+    monkeypatch.setitem(accuracy.ENGINES, "throwaway", THROWAWAY)
+    with pytest.raises(SystemExit, match="`docling`"):
+        accuracy.main(["--sources", str(tmp_path), "--engine", "throwaway"])
+
+
+def test_readings_are_kept_when_a_computer_fault_follows_pages_at_the_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(accuracy, "RESULTS_DIR", tmp_path / "results")
+    of = {"sha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest()}
+    manifest = tmp_path / "manifest.json"
+    rows = [{"source": "rendered", "lang": "en", "render_of": {**of, "page": n}} for n in (1, 2)]
+    manifest.write_text(json.dumps({"pages": rows}))
+    worker = tmp_path / "worker.py"
+    worker.write_text(LIMIT_THEN_FAULT)
+
+    path = accuracy.run(FIXTURE.parent, ["docling"], manifest, [sys.executable, str(worker)])
+
+    english = json.loads(path.read_text())["engines"]["docling"]["languages"]["en"]
+    assert english["failed"] == {"output limit": 1, "computer": 1}
+
+
+# Its first page ends at the output limit, and the second finds no model.
+LIMIT_THEN_FAULT = """
+import json, sys
+from pathlib import Path
+
+for line in sys.stdin:
+    first = Path(json.loads(line)["in"]).name == "1.png"
+    if first:
+        print("page 1: Granite reached its output limit", file=sys.stderr, flush=True)
+    print(json.dumps({"status": "page_failed" if first else "model_unavailable"}), flush=True)
+"""

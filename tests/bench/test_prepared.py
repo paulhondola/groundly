@@ -1,9 +1,12 @@
 import hashlib
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from groundly_rag.embedding.mlx_xlmr import mlx_available
+from groundly_rag.models.catalog import catalog
 
 from bench import prepared, topic_gate
 from bench.retrieval import run as retrieval
@@ -109,6 +112,35 @@ def test_a_home_of_another_preset_is_refused(groundly, tmp_path):
     _open(saved)
     with pytest.raises(SystemExit, match="made for the preset `default`"):
         _open(saved, "fixed")
+
+
+def test_a_home_gets_the_model_of_its_presets_engine(groundly, monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(prepared, "_prepare_models", lambda _, preset: asked.append(preset))
+    _open(_home(tmp_path), "fixed")
+    assert asked == ["fixed"]
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_an_engines_model_is_fetched_once_into_a_cache_of_its_own(cached, monkeypatch, tmp_path):
+    required = tmp_path / "models"
+    (required / "docling").mkdir(parents=True)
+    monkeypatch.setattr(retrieval, "MODEL_CACHE", required)
+    monkeypatch.setattr(retrieval, "preset_engine", lambda _: replace(THROWAWAY, model="granite"))
+    stub = Path(__file__).parents[1] / "rag" / "stub_fetcher.py"
+    monkeypatch.setenv("GROUNDLY_RAG_FETCHER", str(stub))
+    optional = tmp_path / "optional" / "models"
+    folder = catalog(mlx=mlx_available())["granite"].folder
+    if cached:
+        (optional / "granite" / folder).mkdir(parents=True)
+        (optional / "granite" / folder / "marker.txt").write_text("granite")
+
+    retrieval._prepare_models(tmp_path / "home", "throwaway")
+
+    assert (tmp_path / "home" / "models" / "granite" / folder / "marker.txt").is_file()
+    assert (tmp_path / "home" / "models" / "docling").is_dir()
+    assert len(list(optional.glob("calls/*.json"))) == (0 if cached else 1)
+    assert [p.name for p in required.iterdir()] == ["docling"]
 
 
 @pytest.mark.parametrize("module", MODULES)

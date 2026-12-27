@@ -21,7 +21,10 @@ from typing import Any
 import pypdfium2
 from groundly_contracts.rag import RagFile
 from groundly_rag.document_io import read_document
+from groundly_rag.embedding.mlx_xlmr import mlx_available
+from groundly_rag.engines import ENGINES, Engine, model_revisions
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
+from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import default_store
 from groundly_rag.pipeline import _document_key
 
@@ -34,10 +37,10 @@ from bench.retrieval.run import (
     MemorySampler,
     _git,
     _hardware_info,
+    engine_model,
 )
 
 MANIFEST = ROOT / "bench" / "corpus" / "manifest.json"
-ENGINES = ("docling",)
 RENDER_SCALE = 2
 
 
@@ -74,24 +77,38 @@ def _render(row: dict, source: Path, png: Path) -> str:
         document.close()
 
 
-def _extractor(engine: str, argv: list[str] | None) -> SubprocessExtractor:
+def _names() -> tuple[str, ...]:
+    """Docling, which is in no table, and every engine of RAG's."""
+    return ("docling", *ENGINES)
+
+
+def _extractor(name: str, argv: list[str] | None) -> SubprocessExtractor:
     """Made as RAG makes it. An `argv` stands in for the child, which then needs no model."""
-    docling = default_store(MODEL_CACHE.parent).path("docling") if argv is None else None
-    return SubprocessExtractor(argv=argv, docling=docling)
+    engine = ENGINES.get(name)  # None for Docling
+    docling = model = None
+    if argv is None:
+        docling = default_store(MODEL_CACHE.parent).path("docling")
+        model = engine_model(engine) if engine else None
+    return SubprocessExtractor(argv=argv, docling=docling, engine=engine, engine_model=model)
 
 
 def _read(
-    extractor: SubprocessExtractor, png: Path, reference: str, worked: bool
+    extractor: SubprocessExtractor,
+    engine: Engine | None,
+    png: Path,
+    reference: str,
+    worked: bool,
 ) -> tuple[PageRead, Any]:
     """One page through the product's extraction, and the cache key it was read under. `worked`
-    says that the engine has already read a page."""
+    says that the engine has finished a page, read or failed."""
     file = RagFile(
         source="accuracy",
         path=str(png),
         relative_path=png.name,
         sha256=hashlib.sha256(png.read_bytes()).hexdigest(),
     )
-    key = _document_key(file, png, extractor)
+    revisions = model_revisions(engine, catalog(mlx=mlx_available())) if engine else {}
+    key = _document_key(file, png, extractor, engine=engine, revisions=revisions)
     output = png.with_suffix(".document")
     text, failed = None, None
     started = time.perf_counter()
@@ -152,8 +169,10 @@ def run(
     manifest: Path = MANIFEST,
     argv: list[str] | None = None,
 ) -> Path:
-    if unknown := [name for name in engines if name not in ENGINES]:
+    if unknown := [name for name in engines if name not in _names()]:
         raise SystemExit(f"no such engine: {', '.join(unknown)}")
+    if "docling" not in engines:
+        raise SystemExit("every engine is compared with `docling`: name it too")
     # A page is known by its place in the manifest, counted from 1.
     rows = {
         number: row
@@ -167,6 +186,8 @@ def run(
     }
     readings: dict[str, dict[int, PageRead]] = {}
     report: dict[str, Any] = {}
+    # Every engine's model is there before the first page, so a failed fetch loses no reading.
+    extractors = {name: _extractor(name, argv) for name in engines}
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)
         references = {
@@ -176,7 +197,7 @@ def run(
         for engine in engines:
             read = readings[engine] = {}
             peaks = {}
-            with _extractor(engine, argv) as extractor:
+            with extractors[engine] as extractor:
                 for lang, numbers in languages.items():
                     # This process and the extraction child under it.
                     sampler = MemorySampler(os.getpid())
@@ -184,8 +205,9 @@ def run(
                     try:
                         for number in numbers:
                             png = folder / f"{number}.png"
-                            worked = any(r.failed in (None, "no text") for r in read.values())
-                            read[number], key = _read(extractor, png, references[number], worked)
+                            read[number], key = _read(
+                                extractor, ENGINES.get(engine), png, references[number], bool(read)
+                            )
                     finally:
                         _, peaks[lang] = sampler.stop()
             report[engine] = {
@@ -221,7 +243,7 @@ def run(
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0])
     parser.add_argument("--sources", type=Path, required=True, help="Folder of the source PDFs")
-    parser.add_argument("--engine", action="append", required=True, choices=ENGINES)
+    parser.add_argument("--engine", action="append", required=True, choices=_names())
     args = parser.parse_args(argv)
     print(run(args.sources, args.engine))
 

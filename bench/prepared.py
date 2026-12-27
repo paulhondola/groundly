@@ -208,7 +208,7 @@ def open_home(
         for name in COURSES:
             shutil.rmtree(home / "subjects" / name / "representations", ignore_errors=True)
     code = _code_digest(preset)
-    _prepare_models(home)
+    _prepare_models(home, preset)
     try:
         pid = _start_and_prepare(groundly_bin, home, env, port)
         readings = {

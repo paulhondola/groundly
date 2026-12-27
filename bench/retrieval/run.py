@@ -28,6 +28,7 @@ from groundly_contracts.runtime import read_start
 from groundly_rag.embedding.mlx_xlmr import mlx_available
 from groundly_rag.engines import ENGINES, Engine, model_revisions
 from groundly_rag.models.catalog import catalog
+from groundly_rag.models.store import default_store
 from groundly_rag.pins import (
     CHUNK_MAX_TOKENS,
     DEFAULT_READER,
@@ -433,9 +434,22 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _prepare_models(home: Path) -> None:
+def engine_model(engine: Engine) -> Path | None:
+    """The folder of the engine's model in the test cache, fetched first if it is missing. It is
+    kept apart from MODEL_CACHE, so that the tests that list the models there see three."""
+    if engine.model is None:
+        return None
+    store = default_store(MODEL_CACHE.parent / "optional")
+    store.ensure([engine.model])
+    return store.path(engine.model)
+
+
+def _prepare_models(home: Path, preset: str = "default") -> None:
     if MODEL_CACHE.is_dir():
         shutil.copytree(MODEL_CACHE, home / "models", dirs_exist_ok=True)
+    if (engine := preset_engine(preset)) and (folder := engine_model(engine)):
+        target = home / "models" / folder.parent.name / folder.name
+        shutil.copytree(folder, target, dirs_exist_ok=True)
 
 
 def add_preset_argument(parser: argparse.ArgumentParser) -> None:
@@ -1350,7 +1364,7 @@ def run_bench(
     with _temporary_groundly_home() as (home, env, port):
         stopped = False
         if saved is None:
-            _prepare_models(home)
+            _prepare_models(home, preset)
             started = subprocess.run([groundly_bin, "start"], env=env, check=False)
             if started.returncode != 0:
                 _dump_logs(home)
