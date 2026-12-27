@@ -17,6 +17,14 @@ from groundly_rag.embedder import HashEmbedder
 from groundly_rag.engines import Engine, model_revisions
 from groundly_rag.extraction.extract import SubprocessExtractor
 from groundly_rag.models.catalog import catalog
+from groundly_rag.pins import (
+    DOCLING_LAYOUT_MODEL,
+    DOCLING_LAYOUT_REVISION,
+    DOCLING_MODELS_MODEL,
+    DOCLING_MODELS_REVISION,
+    EMBEDDING_MODEL,
+    HF_REVISION,
+)
 from groundly_rag.reranker import OverlapReranker
 
 from tests.presets import THROWAWAY, THROWAWAY_PRESET
@@ -171,8 +179,11 @@ def test_an_engine_leaves_other_types_to_docling(name):
 def test_an_engines_revisions_come_from_its_model():
     specs = catalog(mlx=False)
     assert model_revisions(THROWAWAY, specs) == {}
-    found = model_revisions(replace(THROWAWAY, model="docling"), specs)
-    assert found == {f.repo: f.revision for f in specs["docling"].files}
+    assert model_revisions(replace(THROWAWAY, model="docling"), specs) == {
+        DOCLING_LAYOUT_MODEL: DOCLING_LAYOUT_REVISION,
+        DOCLING_MODELS_MODEL: DOCLING_MODELS_REVISION,
+        EMBEDDING_MODEL: HF_REVISION,
+    }
 
 
 async def test_an_engines_own_version_changes_its_key_and_rebuilds_nothing(tmp_path, course):
@@ -186,3 +197,12 @@ async def test_an_engines_own_version_changes_its_key_and_rebuilds_nothing(tmp_p
         assert await _index(client, [], "throwaway", "op-00002") == (0, 0)
         assert len((await client.post("/indexed", json=held)).json()["files"]) == 1
         assert await _index(client, pdf, "throwaway", "op-00003") == (0, 1)
+
+
+async def test_an_engines_model_is_part_of_its_key(tmp_path, course):
+    pdf = course[:1]
+    async with _client(tmp_path) as client:
+        assert await _index(client, pdf, "throwaway", "op-00001") == (0, 1)
+    async with _client(tmp_path, replace(THROWAWAY, model="docling")) as client:
+        assert await _index(client, pdf, "throwaway", "op-00002") == (0, 1)
+        assert await _index(client, pdf, "throwaway", "op-00003") == (1, 0)
