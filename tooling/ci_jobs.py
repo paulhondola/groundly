@@ -87,7 +87,10 @@ JOBS = {
     ),
     "macos-models": (
         ANY,
-        "tests/e2e/test_acceptance.py tests/rag/conftest.py tests/rag/test_engine.py tests/fixtures",
+        (
+            "tests/e2e/test_acceptance.py tests/rag/conftest.py tests/rag/test_engine.py"
+            " tests/rag/test_granite.py tests/fixtures"
+        ),
     ),
     "windows": (
         ANY,
