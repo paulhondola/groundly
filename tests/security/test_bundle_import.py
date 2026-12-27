@@ -4,6 +4,7 @@ touches nothing, and what a sound one says stays data: never markup, never a pat
 import dataclasses
 import hashlib
 import json
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from fastmcp import Client
 from groundly_server.modules.sharing import PARTS, Entry, Pin, read_manifest
 
 from tests.conftest import indexed
-from tests.integration.test_current_files import cite
+from tests.integration.test_current_files import PDF, cite, pdf_words
 from tests.integration.test_import_http import _export, _imported, _post
 from tests.integration.test_practice_http import ORIGIN
 from tests.server import bundles
@@ -254,7 +255,9 @@ async def test_a_bundle_that_takes_real_handles_blocks_nothing(core, tmp_path):
     corpus.mkdir()
     later.mkdir()
     for name, text in texts.items():
-        (later / name if name == "extra.md" else corpus / name).write_text(f"{text}\n")
+        folder = later if name == "extra.md" else corpus
+        (folder / name).write_text(f"# Heading of {name[:-3]}\n\n{text}\n")
+    shutil.copy(PDF, corpus / "slides.pdf")
     # A passage's handle doesn't name the course, so another one gives the later file's.
     await indexed(client, "scratch", path=str(later))
     r = await client.get("/api/subjects/scratch/search", params={"q": texts["extra.md"]})
@@ -264,7 +267,11 @@ async def test_a_bundle_that_takes_real_handles_blocks_nothing(core, tmp_path):
     async with Client(app.state.mcp) as mcp:
         for words in first.values():
             await cite(mcp, words.split("\n")[0])
+        slide = await pdf_words(client)
+        await cite(mcp, slide)
     real = {name: (await _hit(client, words))["handle"] for name, words in first.items()}
+    on_slide = (await client.get("/api/subjects/demo/search", params={"q": slide})).json()
+    real["slides.pdf"] = on_slide["hits"][0]["handle"]
     path = await _export(client, tmp_path, parts="materials,index,map")
     old = {real["other.md"]: later_handle}
 
@@ -273,7 +280,7 @@ async def test_a_bundle_that_takes_real_handles_blocks_nothing(core, tmp_path):
             assert set(real.values()) <= {row["handle"] for row in rows}
             for row in rows:
                 row.update(handle=old.get(row["handle"], row["handle"]), text="other words")
-                row.update(sha256="1" * 64, confirmation=None)
+                row.update(sha256="1" * 64, confirmation=None, page=9, heading_path="Forged")
 
         def renamed(rows):
             for row in rows:
@@ -293,12 +300,15 @@ async def test_a_bundle_that_takes_real_handles_blocks_nothing(core, tmp_path):
         "juniper saffron binnacle kestrel",
         "prairie cobalt thimble gannet",
         texts["extra.md"],
+        " ".join(slide.split()[1:]),
     ]
+    # the handle each topic's passage had in the bundle
+    taken = [real["notes.md"], real["one.md"], real["other.md"], later_handle, real["slides.pdf"]]
     fields = ("source", "relative_path", "page", "heading_path", "text", "uri")
     async with Client(app.state.mcp) as mcp:
         topics = [await cite(mcp, words) for words in cited]
-        shown = set()
-        for topic, words in zip(topics, cited, strict=True):
+        shown = []
+        for topic, words, stolen in zip(topics, cited, taken, strict=True):
             detail = await _agent(mcp, "topic", topic_id=topic)
             for source in detail["sources"]:
                 hits = (await _agent(mcp, "search", query=source["text"]))["hits"]
@@ -308,22 +318,30 @@ async def test_a_bundle_that_takes_real_handles_blocks_nothing(core, tmp_path):
                 (chunk,) = [c for c in chunks if c.handle == source["handle"]]
                 there = (chunk.page, chunk.heading_path, chunk.text)
                 assert there == (source["page"], source["heading_path"], source["text"])
-                shown.add(source["handle"])
+                shown.append(source)
             question = {
                 "kind": "open",
                 "stem": words,
                 "reference_answer": "a",
-                "handles": [s["handle"] for s in detail["sources"]][:1],
+                "handles": [stolen],
             }
             result = await _agent(mcp, "submit_questions", topic_id=topic, questions=[question])
             assert result["accepted"], result
-        assert {*real.values(), later_handle} <= shown
+        assert set(taken) <= {s["handle"] for s in shown}
+        assert any(s["page"] for s in shown) and any(s["heading_path"] for s in shown)
 
         for found in (*(tmp_path / "home/subjects/demo/materials").rglob("*.md"), *later.iterdir()):
             found.write_text(f"{found.name} now says something else\n")
         await indexed(client, "demo")
         tree = (await client.get("/api/subjects/demo/tree")).json()["topics"]
-    states = {s["state"] for t in tree if t["id"] in topics for s in t["sources"]}
+    # the slides weren't edited
+    states = {
+        s["state"]
+        for t in tree
+        if t["id"] in topics
+        for s in t["sources"]
+        if s["relative_path"].endswith(".md")
+    }
     assert states == {"changed"}
 
 
