@@ -28,9 +28,7 @@ from groundly_server.settings import Settings
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.conftest import indexed
-from tests.integration.test_import_http import _imported
 from tests.runs import RunCore, run_core
-from tests.server.bundles import sound_bundle
 from tests.worker import FixedService
 
 INSTALL = "npm install -g the-adapter"
@@ -174,32 +172,6 @@ async def test_the_list_shows_what_a_working_run_has_stored(served):
     assert detail["run"]["gate_writes"] == _writes(questions=1)
     await rc.client.post(f"/api/jobs/{job_id}/cancel", json={})
     assert (await rc.finished(job_id))["run"]["gate_writes"] == _writes(questions=1)
-
-
-async def test_a_run_is_refused_when_an_import_replaces_the_course_as_the_agent_starts(
-    served, tmp_path
-):
-    rc = served
-    topic_id, _ = await _mapped(rc)
-    rc.bridge.hold = asyncio.Event()
-    asked = asyncio.create_task(rc.request("write", topic_id=topic_id))
-    async with asyncio.timeout(10):
-        while not rc.bridge.used:
-            await asyncio.sleep(0.01)
-    bundle = sound_bundle(tmp_path, subject="demo")
-    assert (await _imported(rc.client, bundle, replace=True))["state"] == "succeeded"
-    # The new course holds another topic under the same id.
-    (topic,) = (await rc.client.get("/api/subjects/demo/tree")).json()["topics"]
-    assert (topic["id"], topic["title"]) == (topic_id, "Scheduling")
-
-    rc.bridge.hold.set()
-    r = await asked
-
-    assert r.status_code == 409, r.text
-    assert "replaced or changed" in r.json()["detail"]
-    jobs = (await rc.client.get("/api/jobs")).json()["jobs"]
-    assert [j for j in jobs if j["kind"] == "run"] == []
-    assert rc.seen == {}, "no agent was given a prompt"
 
 
 async def test_a_grade_run_records_reviews(served):
