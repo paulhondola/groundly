@@ -44,7 +44,7 @@ Run with `/deliver`.
 2. RAG answers the first lookup of a switch and then stops. The switch still happens after that one failure, not after one failure per file (Task 4).
 3. A deletion stops after its first step while a gate check is under way. The gate stores nothing and reports the deletion, not a changed file or an ordinary rejection (Task 6).
 4. The student chooses a second index while the first switch is still under way, or a refusal arrives after the page noticed another switch. The control always ends on the index that is active (Task 9).
-5. The active index holds no outcome, because the course was imported without its files. It isn't mistaken for a deleted one, and its map stays usable (Tasks 1 and 6).
+5. The active index holds no outcome, because the course was imported without its files. It isn't mistaken for a deleted one, also after a switch, and its map stays usable (Tasks 1 and 6).
 
 ## File map
 
@@ -62,7 +62,7 @@ Run with `/deliver`.
 | `S/hosts/{api,mcp}.py`, `S/container.py` | Two routes, a job's index, status codes, wiring |
 | `R/app.py`, `C/rag.py`, `C/api.py` | The route that deletes one index; `JobInfo.index` |
 | `packages/client/src/groundly_client/__init__.py`, `apps/cli/src/groundly_cli/app.py` | `use_index`, `delete_index`; the group `groundly indexes`, the closing lines |
-| `apps/ui/src/lib/subjects/{queries.ts,MaterialTab.svelte}`, `apps/ui/src/lib/courses/line.ts`, `JobsPanel.svelte`, the course's `+page.svelte` | The choice of index, the search asked again, the sidebar line, job lines |
+| `apps/ui/src/lib/subjects/queries.ts`, `apps/ui/src/lib/course/MaterialTab.svelte`, `apps/ui/src/lib/courses/line.ts`, `JobsPanel.svelte`, the course's `+page.svelte` | The choice of index, the search asked again, the sidebar line, job lines |
 
 ## Where each Must item is proven
 
@@ -97,7 +97,7 @@ Items 4, 52 and 53, the part in `subject.db`.
 ```python
 def index_lost(conn: Connection, index: str) -> bool:
     """`index` isn't active and holds no outcome: it was deleted, a deletion of it has begun, or it
-    never held anything. Only a reader that saw it otherwise before can tell which."""
+    never held anything. Only a reader that got something from it before can tell which."""
     columns, outcomes = indexes_table.c, index_outcomes_table.c
     active = select(columns.name).where(columns.name == index, columns.active)
     held = select(outcomes.material_id).where(outcomes.representation == index)
@@ -108,7 +108,7 @@ def clear_index(conn: Connection, index: str) -> None:
     """Drops what every module stored for `index`. Its row stays."""
 ```
 
-- Produces, in `subjects/domain.py`: `CourseFiles` gets a last field `held: bool = False`, "the index was active or had an outcome when this was read", and these errors:
+- Produces, in `subjects/domain.py`: `CourseFiles` gets a last field `recorded: bool = False`, "the index had a row when this was read", and these errors:
 
 ```python
 class IndexNotFound(LookupError):
@@ -140,8 +140,8 @@ class IndexChanged(RuntimeError):
 ```python
 async def reread(self, subject: str, course: CourseFiles) -> list[Material]:
     """`materials` of the course's index, in one transaction with the check that it is still
-    there. Raises IndexChanged when `course.held` and the index was deleted since, or its deletion
-    has begun. A plain switch never raises it for an index that holds a file."""
+    there. Raises IndexChanged when its row was there and is gone, or when it had an outcome and is
+    `index_lost` now, which means that its deletion has begun. A plain switch never raises it."""
 
 async def switch(self, subject: str, index: str) -> tuple[CourseIndex, list[Material]]:
     """One transaction: `index` becomes the active one. Raises IndexNotFound or NothingSearchable."""
@@ -166,9 +166,9 @@ async def drop_removed(self, subject: str, removed: Collection[tuple[str, str]])
   - `test_a_deletion_can_stop_after_any_step`: after `begin_delete` the index is listed, holds nothing searchable and no handle of it is left, and `switch` raises `NothingSearchable`; `begin_delete` and `finish_delete` again remove the row; the other index's outcomes and handles, `evidence` and `evidence_confirmations` are equal to before.
   - `test_the_active_index_is_never_deleted`: `begin_delete` raises `IndexIsActive` with the title, and `finish_delete` leaves the row.
   - `test_removed_files_lose_their_outcome_in_every_index`: two indexes hold two files; `drop_removed` of one leaves the other file's outcomes and a `failed` outcome of the removed one. When the file is available again at the same revision it is waiting in both.
-  - `test_reread_tells_a_deletion_from_a_switch`: with `course` read while `default` was active: after a switch `reread` returns its files; after `begin_delete` and after `finish_delete` it raises `IndexChanged`. For an active index without any outcome it returns the files. For a course that never had an index it returns them too. For a subject without a `subject.db` it returns `[]`.
+  - `test_reread_tells_a_deletion_from_a_switch`: with `course` read while `default` was active: after a switch `reread` returns its files; after `begin_delete` and after `finish_delete` it raises `IndexChanged`. For an active index without any outcome, as after an import without files, it returns the files, also after a switch to another index. For a course that never had an index it returns them too. For a subject without a `subject.db` it returns `[]`.
 - [ ] **Step 2: Watch them fail,** because the methods don't exist.
-- [ ] **Step 3: Implement.** `course()` sets `held` with `not index_lost(conn, index)` in its own transaction. `switch` and `begin_delete` run `conn.exec_driver_sql("BEGIN IMMEDIATE")` before they read. The switch sets the active row to false first and then the new one to true, because the partial unique index allows only one:
+- [ ] **Step 3: Implement.** `course()` sets `recorded` in its own transaction. Whether the index had an outcome is read from `course.materials`: a status, or `changed`. `switch` and `begin_delete` run `conn.exec_driver_sql("BEGIN IMMEDIATE")` before they read. The switch sets the active row to false first and then the new one to true, because the partial unique index allows only one:
 
 ```python
 def work(check) -> tuple[CourseIndex, list[Material]]:
@@ -349,7 +349,7 @@ class IndexNotSearchable(RuntimeError):
 ```
 
 - [ ] **Step 1: Write the failing tests.**
-  - `test_subject_commands.py`, with a real store and a recording lookup: `test_a_switch_asks_rag_also_without_citations` (one call, with a searchable file of the new index at its revision); `test_a_switch_works_beside_an_index_job_and_an_agent_run`; `test_a_switch_is_refused_beside_an_import`, one queued before the lookup, so that RAG isn't asked, and one queued during it, so that the check under the admission refuses, both naming the job; `test_an_index_rag_cannot_search_is_not_switched_to`, for `IndexNotBuilt` and `IndexRefused`, naming the command; `test_a_course_replaced_during_the_lookup_is_not_switched` (`IndexChanged`), and one removed during it (`SubjectNotFound`); `test_an_index_deleted_during_the_lookup_is_not_switched_to`; `test_switching_to_the_active_index_changes_nothing`, which asks RAG nothing; the reply counts the files that wait.
+  - `test_subject_commands.py`, with a real store and a recording lookup: `test_a_switch_asks_rag_also_without_citations` (one call, with a searchable file of the new index at its revision); `test_a_switch_works_beside_an_index_job_and_an_agent_run`; `test_a_switch_is_refused_beside_an_import`, one queued before the lookup, so that RAG isn't asked, and one queued during it, so that the check under the admission refuses, both naming the job; `test_an_index_rag_cannot_search_is_not_switched_to`, for `IndexNotBuilt` and `IndexRefused`, naming the command; `test_a_course_replaced_during_the_lookup_is_not_switched` (`IndexChanged`), and one removed during it (`SubjectNotFound`); `test_an_index_deleted_during_the_lookup_is_not_switched_to`; `test_switching_to_the_active_index_is_checked_too`: it succeeds without a change, and is refused when that index has no searchable file or RAG can't search it; `test_a_switch_keeps_to_the_course_it_was_asked_for`, with a manifest edited to hold another course's name; the reply counts the files that wait.
   - `test_citation_lookup.py`: `test_a_switch_goes_on_when_the_lookup_fails`: for `RagUnavailable`, `RagFailed` and an unexpected error, at the probe and at the second file, `before_switch` returns, asks nothing more and logs the type only. `IndexNotBuilt` and `IndexRefused` are raised from the probe and from a later file.
   - `test_citation_store.py`: `test_two_lookups_at_once_agree`: one lookup for each of two indexes reads the same changed citation, and they answer with different pages. The first to store sets the page. The second changes neither the page nor stores a handle from its own page. With equal pages both handles are stored, each under its index.
 - [ ] **Step 2: Watch them fail.**
@@ -361,14 +361,12 @@ async def handle(self, cmd: SwitchIndex) -> IndexInfo:
     about is checked again under the admission, which a removal, an import's placing, an export's
     reading and a deletion hold too."""
     manifest = await asyncio.to_thread(_manifest, self._registry, cmd.subject)
-    subject = manifest.name
+    subject = own_spelling(cmd.subject, manifest.name)
     await self._jobs.refuse_busy(subject, "index")
     listed = {i.name: (i, files) for i, files in await self._store.indexes(subject)}
     if cmd.index not in listed:
         raise IndexNotFound(subject, cmd.index, sorted(listed))
     index, materials = listed[cmd.index]
-    if index.active:
-        return _index_info(index, materials)
     file = next((m for m in materials if m.searchable), None)
     if file is None:
         raise NothingSearchable(subject, index.name)
@@ -389,10 +387,10 @@ async def handle(self, cmd: SwitchIndex) -> IndexInfo:
         return _index_info(*await self._store.switch(subject, index.name))
 ```
 
-  `CitationLookup.before_switch` sends a `RagCitationsRequest` for `file` with an empty list of citations first, and then runs `_look_up` for each of `store.files(subject, index)`. Any other failure ends it with a warning, as in `revalidate`: the first one, because each further file could take RAG's whole 60 s to fail again. Never use RAG's `/indexed` as the probe: it refuses a preset that is no longer offered and answers an empty list for outdated settings, and both must stay switchable.
+  `CitationLookup.before_switch` sends a `RagCitationsRequest` for `file` with an empty list of citations first, and then runs `_look_up` for each of `store.files(subject, index)`. Any other failure ends it with a warning, as in `revalidate`: the first one, because each further file could take RAG's whole 60 s to fail again. The command an `IndexNotSearchable` names is itself refused when the index's preset is no longer offered. That is accepted: its refusal names the offered ones. Never use RAG's `/indexed` as the probe: it refuses a preset that is no longer offered and answers an empty list for outdated settings, and both must stay switchable.
 
   In `container.py`, `citation_lookup` also provides `SwitchLookup`, and `_register` registers the command. `IndexChanged`, `IndexNotFound`, `IndexNotSearchable`, `IndexIsActive`, `NothingSearchable` and `SwitchIndex` go into `subjects.__all__`.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_commands.py tests/server/test_citation_lookup.py tests/server/test_citation_store.py tests/server/test_handlers.py tests/architecture`. All pass.
+- [ ] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_commands.py tests/server/test_citation_lookup.py tests/server/test_citation_store.py tests/server/test_handlers.py tests/architecture/test_import_contracts.py tests/architecture/test_module_api.py tests/architecture/test_core_imports.py tests/architecture/test_storage_ownership.py`. All pass.
 - [ ] **Step 5: Commit** `feat: switch a course to another of its indexes`.
 
 ---
@@ -409,7 +407,7 @@ Item 4, the deletion.
 - Consumes: `begin_delete`, `finish_delete` from Task 1, `HttpRag.drop_index` from Task 2.
 - Produces: `DeleteIndex(subject: str, index: str)`, a `Command[IndexList]` that returns the indexes that are left, with its handler. `RagAdmin` gets `async def drop_index(self, subject: str, index: str) -> None`.
 
-- [ ] **Step 1: Write the failing tests:** `test_deleting_an_index_goes_through_three_steps` (a recording RAG sees an index without outcomes whose row is still there); `test_a_failed_deletion_is_finished_by_repeating_it`, for RAG failing, for RAG being unreachable, and for the row's step failing; `test_an_index_is_not_deleted_beside_a_job`, for an index job, an import and an agent run, queued and working, with nothing changed and the job named; `test_the_active_index_is_not_deleted`; `test_no_job_starts_during_a_deletion` (an index request made while RAG deletes is queued only after the row is gone); `test_a_switch_and_a_deletion_of_one_index_race`: with the switch held in its lookup, the deletion wins and the switch is refused; with the switch done first, the deletion is refused.
+- [ ] **Step 1: Write the failing tests:** `test_deleting_an_index_goes_through_three_steps` (a recording RAG sees an index without outcomes whose row is still there); `test_a_failed_deletion_is_finished_by_repeating_it`, for RAG failing, for RAG being unreachable, and for the row's step failing; `test_an_index_is_not_deleted_beside_a_job`, for an index job, an import and an agent run, queued and working, with nothing changed and the job named; `test_the_active_index_is_not_deleted`; `test_a_deletion_keeps_to_the_course_it_was_asked_for`, with a manifest edited to hold another course's name, whose index stays; `test_no_job_starts_during_a_deletion` (an index request made while RAG deletes is queued only after the row is gone); `test_a_switch_and_a_deletion_of_one_index_race`: with the switch held in its lookup, the deletion wins and the switch is refused; with the switch done first, the deletion is refused.
 - [ ] **Step 2: Watch them fail.**
 - [ ] **Step 3: Implement,** after `RemoveSubjectHandler`:
 
@@ -418,7 +416,8 @@ async def handle(self, cmd: DeleteIndex) -> IndexList:
     """The admission is held through all three steps, so no job starts and no switch lands
     between them. Stopped after any of them, the index holds nothing searchable, and the same
     command finishes the work."""
-    subject = (await asyncio.to_thread(_manifest, self._registry, cmd.subject)).name
+    manifest = await asyncio.to_thread(_manifest, self._registry, cmd.subject)
+    subject = own_spelling(cmd.subject, manifest.name)
     async with self._jobs.admission(subject):
         if (active := self._jobs.active(subject)) is not None:
             raise SubjectBusy(*active)
@@ -431,7 +430,7 @@ async def handle(self, cmd: DeleteIndex) -> IndexList:
 ```
 
   The name that reaches RAG is one the table holds, because `begin_delete` refuses any other.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_commands.py tests/architecture`. All pass.
+- [ ] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_commands.py tests/architecture/test_import_contracts.py tests/architecture/test_module_api.py`. All pass.
 - [ ] **Step 5: Commit** `feat: delete an index that isn't active`.
 
 ---
@@ -441,11 +440,11 @@ async def handle(self, cmd: DeleteIndex) -> IndexList:
 Items 5, 52 and 56.
 
 **Files:**
-- Modify: `S/modules/subjects/{application,__init__}.py`, `S/modules/retrieval/{application,ports}.py`, `S/modules/grounding/application/{questions,topics}.py`, `S/modules/grounding/ports.py`, `S/modules/grounding/adapters/{questions,topics}.py`, `S/hosts/{api,mcp}.py`, `C/skills/groundly-questions/SKILL.md`
-- Test: `tests/server/{test_handlers,test_headings,test_submit_questions,test_submit_tree,test_question_store,test_map_store}.py`, `tests/cli/test_skill.py`
+- Modify: `S/modules/subjects/{application,__init__}.py`, `S/modules/retrieval/{application,ports}.py`, `S/modules/grounding/application/{questions,topics}.py`, `S/modules/grounding/ports.py`, `S/modules/grounding/adapters/{questions,topics}.py`, `S/hosts/{api,mcp}.py`, `C/skills/groundly-questions/SKILL.md`, `S/modules/runs/domain.py`
+- Test: `tests/server/{test_runs_domain,test_handlers,test_headings,test_submit_questions,test_submit_tree,test_question_store,test_map_store}.py`, `tests/cli/test_skill.py`
 
 **Interfaces:**
-- Consumes: `reread`, `index_lost`, `IndexChanged`, `CourseFiles.held` from Task 1.
+- Consumes: `reread`, `index_lost`, `IndexChanged`, `CourseFiles.recorded` from Task 1.
 - Produces, exported by `subjects`:
 
 ```python
@@ -467,11 +466,11 @@ async def index_kept(catalog: Rereads, subject: str, course: CourseFiles) -> Asy
   - `test_a_switch_meanwhile_changes_nothing_for_a_reader`: each of the five finishes on its index and gives the result it gives without the switch, and the gates store a handle for that index only.
   - `test_other_failures_keep_their_cause`: without a deletion, `IndexNotBuilt`, `RagFailed` and `RagUnavailable` come through as they are.
   - `test_a_replaced_course_is_still_reported_as_replaced`: an import with another index name placed during the search gives `TopicChanged` and `MapChanged` as before, not `IndexChanged`.
-  - `test_question_store.py` and `test_map_store.py`: `add` and `replace` on an index whose deletion has begun raise `IndexChanged` before any other check, and the database is unchanged.
+  - `test_question_store.py` and `test_map_store.py`: `add` and `replace` on an index whose deletion has begun with passages raise `IndexChanged` before any other check, and the database is unchanged. A question with a malformed handle, on a course imported with a map and without its index, is still refused with `unknown_passage`.
   - `test_skill.py` and `test_submit_questions.py`: both details and both bullets of the skill say that the course's index may have changed and to call `topic` again.
 - [ ] **Step 2: Watch them fail.**
 - [ ] **Step 3: Implement the readers.** In `retrieval/application.py` each request to RAG runs inside `async with index_kept(self._catalog, subject, course):`, and each second read of the files becomes `await self._catalog.reread(subject, course)`. `GetHeadingsHandler` rereads only when it asked RAG, as today.
-- [ ] **Step 4: Implement the gates.** All three requests to RAG run inside `index_kept`, and the reads after them are `reread`. The check that the course is still the same one comes before each `reread` that follows an answer, so that a replaced course is reported as such: `_check_same` moves up one line in `SubmitTreeHandler`, and `SubmitQuestionsHandler` gets the same small method, which `handle` also uses under the admission. In `_add` and `_replace`, the first statement of the transaction is `if index_lost(conn, index): raise IndexChanged(subject)`. A gate reaches it only with passages RAG found in an index, so an index that never held anything can't get there. Existing store tests that write no outcome first record one.
+- [ ] **Step 4: Implement the gates.** All three requests to RAG run inside `index_kept`, and the reads after them are `reread`. The check that the course is still the same one comes before each `reread` that follows an answer, so that a replaced course is reported as such: `_check_same` moves up one line in `SubmitTreeHandler`, and `SubmitQuestionsHandler` gets the same small method, which `handle` also uses under the admission. In `_add` and `_replace`, the first check of the transaction is `if passages and index_lost(conn, index): raise IndexChanged(subject)`, so `passages` is worked out before it. Passages prove that the index held something. Without any, every question already has its fault, such as a malformed handle on a course that was imported without files, and keeps it. Existing store tests that store passages without an outcome first record one.
 - [ ] **Step 5: Implement the texts.** `IndexChanged` gets status 409 in `_STATUS` and joins `_DOMAIN_ERRORS` in `S/hosts/mcp.py`. The two details:
 
 ```python
@@ -487,6 +486,8 @@ _INCOMPLETE = (
 ```
 
   In the skill, the bullets on `unknown_passage` and `index_incomplete` get the same sentence: "The course's index may have changed since you read the handle: call `topic` again."
+
+  A page run's prompt tells the agent to leave out a question refused with `index_incomplete`. After a switch during a run that would drop questions which new handles would save, so the sentence for writing questions becomes: "If `submit_questions` refuses a question with `index_incomplete`, call `topic` again, submit it once more with the handles it gives, and leave it out if it is refused again", followed by the present rest from "submit the" on. The prompt stays a fixed template. `test_runs_domain.py` pins it and changes with it. The map's prompt cites no handle and stays.
 - [ ] **Step 6: Run** the test files above, `tests/integration/test_questions.py`, `tests/integration/test_topic_map.py` and `tests/server/test_runs_domain.py`. All pass.
 - [ ] **Step 7: Commit** `feat: say when a search's or gate's index was deleted`.
 
@@ -531,7 +532,7 @@ Items 59, 61 and 62.
   - `delete` asks "Delete the fixed-size index of apd? Building it again takes a new indexing run. The map, questions and tests stay." A no deletes nothing, `-y` skips the question, and an unknown index is refused before it, with and without `-y`. For the active index nothing is asked: Core's refusal is printed.
   - `groundly indexes passc delete apd fixed -y` and `groundly indexes --subject passc delete apd fixed -y` exit with an error and call neither `delete_index` nor anything else.
   - `groundly jobs` names an index job's index when it isn't `default`, and nothing otherwise.
-  - After a succeeded job for an index that isn't active: "Standard still answers searches — run `groundly indexes use apd fixed` to use Fixed-size", and, if the active one has waiting files, "Standard now has 3 files waiting — run `groundly index apd`" ("has 1 file waiting" for one). Both also after `groundly jobs retry`. Neither after a job for the active index, or when no index is active. The first isn't printed when the built index has no searchable file, because a switch to it would be refused.
+  - After a succeeded job for an index that isn't active: "Standard still answers searches — run `groundly indexes use apd fixed` to use Fixed-size", and, if the active one has waiting files, "Standard now has 3 files waiting — run `groundly index apd`" ("has 1 file waiting" for one). Both also after `groundly jobs retry`. Neither after a job for the active index, or when no index is active. When the built index has no searchable file, the first is only "Standard still answers searches.", because a switch to it would be refused.
   - After a cancelled or failed job: "2 files still wait in Fixed-size. Run `groundly index apd --index fixed`." The count is that of the job's own index, and the command has no `--index` when that index is the active one. This changes the pinned `test_a_stopped_job_says_how_many_files_wait`, whose two lines get "in By line". An index that isn't in the list gives no line.
   - A failed read of the list prints neither line and changes no exit code.
 - [ ] **Step 2: Watch them fail.**
@@ -556,7 +557,7 @@ if ctx.invoked_subcommand is not None:
 Items 21, 50, 60, 61 and 63.
 
 **Files:**
-- Modify: `apps/ui/src/lib/subjects/queries.ts`, `apps/ui/src/lib/subjects/MaterialTab.svelte`, the course's `+page.svelte` under `apps/ui/src/routes`, `apps/ui/src/lib/courses/line.ts`, `JobsPanel.svelte`, and the committed build
+- Modify: `apps/ui/src/lib/subjects/queries.ts`, `apps/ui/src/lib/course/MaterialTab.svelte`, the course's `+page.svelte` under `apps/ui/src/routes`, `apps/ui/src/lib/courses/line.ts`, `JobsPanel.svelte`, and the committed build
 - Test: `tests/browser/test_index_choice.py` (new), `tests/browser/{test_sidebar,test_jobs_panel,test_subject_page}.py`
 
 **Interfaces:**
@@ -567,12 +568,13 @@ Items 21, 50, 60, 61 and 63.
   - One index: Material shows no choice. Two: Files starts with a control named "Index" whose options are the titles, each with its waiting files, and the active one is chosen.
   - A switch updates the statuses, the waiting count on Material and the sidebar's line, and an open search is asked again exactly once, counted by the requests the page sends to `/search`. It shows a passage of the new index.
   - The same after `client.use_index` and a focus event on the window, also when another tab of the course was open. Reading the list for the first time asks no search, and neither does a focus without a switch.
-  - A refused switch, with the index deleted through the client before the page notices: the earlier index is shown as chosen, the cause is in an element with the role `alert`, and the control has the focus.
+  - A refused switch: the earlier index is shown as chosen, the cause is in an element with the role `alert`, and the control has the focus. Once with an import of the course queued, so that two indexes stay listed, and once with the index deleted through the client before the page notices, so that one is left: the control and the cause stay until the student leaves Material.
+  - When only the list of indexes can't be read, Material shows the cause and no choice, and the rest works.
   - Two quick choices: the control ends on the index that Core says is active.
   - The control works with the keyboard alone. At 375 px nothing overflows sideways, with a long title too.
   - "Read the folder again" after a switch, while a job for the other index is queued, shows Core's refusal.
   - Opening the page and Material starts no service, read from `groundly status` or the fake worker's start count, as the existing tests do.
-  - "Reading stopped early" names the index of a job that isn't the course's index, and doesn't when it is. The job list names one that isn't `default`.
+  - "Reading stopped early" names the index of a job that isn't the course's index, and doesn't when it is, also for a first `--index fixed` that failed before its scan was recorded, which shows `fixed`, and for a failed first run of `default` on a course without an index. The job list names one that isn't `default`.
   - `test_sidebar.py`: "12 files not read yet" and "1 file not read yet" in the trouble tone, after "Folder not connected" and before "No topic map yet", and not when none wait. If a case there or in `test_waiting_files.py` expects another line for a course with waiting files, it changes with it.
 - [ ] **Step 2: Watch them fail.**
 - [ ] **Step 3: Implement the list and what follows from it.** The query lives in the course's `+page.svelte`, so every tab follows a switch: `refresh()`, which runs on focus, also refetches it, and an effect invalidates what depends on the active index when its name changes from one known name to another:
@@ -591,10 +593,10 @@ $effect(() => {
 
   `rereadCourse` invalidates `["subjects"]` and every key of this course except the search, the list itself and the jobs. A page for another course starts anew: check whether the route's component is kept when only the course in the address changes, and reset `known` if it is.
 - [ ] **Step 4: Implement the search.** In `MaterialTab`, `since` gets a companion `sinceIndex`, the active index the search was last asked with, set in `search()` and in the one existing effect. That effect asks again once if either is newer. An index that isn't known yet, or none being active, is never a change.
-- [ ] **Step 5: Implement the control.** A native `<select>` with a visible label, first in the Files section, only with more than one index, and one line under it: "Searches, statuses and new questions use this index." It isn't disabled during the request, because that would drop the focus:
+- [ ] **Step 5: Implement the control.** A native `<select>` with a visible label, first in the Files section, shown with more than one index or while a refusal of a switch is shown, and with `value={active}`, and one line under it: "Searches, statuses and new questions use this index." It isn't disabled during the request, because that would drop the focus:
 
 ```ts
-let choosing = false;
+let choosing = $state(false);
 async function choose(event: Event & { currentTarget: HTMLSelectElement }) {
   const control = event.currentTarget;
   const index = control.value;
@@ -610,13 +612,15 @@ async function choose(event: Event & { currentTarget: HTMLSelectElement }) {
     await client.invalidateQueries({ queryKey: indexesQuery(subject).queryKey });
     choosing = false;
   }
-  // The browser keeps what was chosen: put back what is active.
-  control.value = active ?? "";
+  // The browser keeps what was chosen: put back what is active. `active` may not have followed
+  // the reread yet, so it is taken from what the reread stored.
+  const list = client.getQueryData<Schemas["IndexList"]>(indexesQuery(subject).queryKey);
+  control.value = list?.items.find((i) => i.active)?.name ?? "";
 }
 ```
 
-  A second choice during the request is put back at once, and the control is `aria-busy` meanwhile. Titles are text, never HTML.
-- [ ] **Step 6: Implement the lines.** In `lineOf`, after "Folder not connected": `if (course?.waiting) return { text: `${some(course.waiting, "file", "files")} not read yet`, tone: "trouble" };`. `JobsPanel` adds ` · {j.index}` after the course for an index job that isn't of `default`. "Reading stopped early" adds "This was the index {title}." when the job's index isn't the active one, or the only one if none is active; without the list it adds nothing.
+  A second choice during the request is put back at once, and the control is `aria-busy` meanwhile. Titles are text, never HTML. A failed read of the list goes where the page shows a failed outline.
+- [ ] **Step 6: Implement the lines.** In `lineOf`, after "Folder not connected": `if (course?.waiting) return { text: `${some(course.waiting, "file", "files")} not read yet`, tone: "trouble" };`. `JobsPanel` adds ` · {j.index}` after the course for an index job that isn't of `default`. "Reading stopped early" adds "This was the index {title}." when the job's index isn't the course's: the active one, else the listed one, else `default`. The title is the one in the list, or else the job's index name: a first run of a second index can fail before the course records it. While the list is loading or can't be read it adds nothing.
 - [ ] **Step 7: Build and check** the page as the constraints say, then **run** `uv run --locked pytest tests/browser/test_index_choice.py tests/browser/test_sidebar.py tests/browser/test_jobs_panel.py tests/browser/test_subject_page.py tests/browser/test_course_tabs.py tests/browser/test_waiting_files.py tests/browser/test_one_alert.py`. All pass.
 - [ ] **Step 8: Commit** `feat: choose the index of a course on Material`.
 
@@ -647,7 +651,7 @@ Items 1, 4, 5, 10, 48, 53, 54, 55, 56, 57 and 58, with the real RAG application 
   - `test_a_bundle_with_citations_of_another_index` (item 57): citations saved from `default`, `by-line` active, exported, deleted `default`, and imported under a new name and in place of the course.
   - `test_a_deletion_leaves_the_course_whole` (item 4): the folder is gone, and the map, questions, test history and every citation, also one saved from the deleted index, read back equal. The extraction cache is still there.
   - The third chunker's test (item 58) also builds its index beside `default` and switches to it.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/integration/test_index_switch.py tests/integration/test_index_presets.py tests/integration/test_citations_by_text.py tests/integration/test_export_http.py tests/integration/test_import_http.py`. All pass.
+- [ ] **Step 2: Run** `uv run --locked pytest tests/integration/test_index_switch.py tests/integration/test_index_presets.py`. All pass.
 - [ ] **Step 3: Commit** `test: two indexes of a course through Core and RAG`.
 
 ---
