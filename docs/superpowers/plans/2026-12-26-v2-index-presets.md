@@ -570,9 +570,9 @@ async def test_a_bundle_without_the_index_part_can_be_built_with_a_name(...): ..
 - Modify: `R/retrieval.py` (`RERANK_GROUP`)
 - Test: `tests/rag/test_retrieval.py`
 
-- [ ] **Step 1: Write the failing test.** `test_topics_are_ranked_six_at_a_time`: 13 queries through `search_many` with reranking give calls of 6, 6 and 1 queries to a recording reranker, and the lock is free between them. Adjust any test that counts groups of 8.
-- [ ] **Step 2: Watch it fail**, set `RERANK_GROUP = 6`, run `uv run --locked pytest tests/rag/test_retrieval.py tests/rag/test_gate_settings.py -q` and commit only this change.
-- [ ] **Step 3: Compare with Task 1.** Check the GPU as in Task 1. Run `bench.topic_gate` and `bench.question_gate` on this commit. Both exit 0, and `uv run --locked python -m bench.acceptance.gate_decisions BASE NOW` exits 0 for both pairs of files. A difference means Tasks 2 to 10 changed how `default` answers: find the commit, fix it with a test and repeat. Put the file names and both "N of N decisions equal" lines in an empty commit's message.
+- [x] **Step 1: Write the failing test.** `test_topics_are_ranked_six_at_a_time`: 13 queries through `search_many` with reranking give calls of 6, 6 and 1 queries to a recording reranker, and the lock is free between them. Adjust any test that counts groups of 8.
+- [x] **Step 2: Watch it fail**, set `RERANK_GROUP = 6`, run `uv run --locked pytest tests/rag/test_retrieval.py tests/rag/test_gate_settings.py -q` and commit only this change.
+- [x] **Step 3: Compare with Task 1.** Check the GPU as in Task 1. Run `bench.topic_gate` and `bench.question_gate` on this commit. Both exit 0, and `uv run --locked python -m bench.acceptance.gate_decisions BASE NOW` exits 0 for both pairs of files. A difference means Tasks 2 to 10 changed how `default` answers: find the commit, fix it with a test and repeat. Put the file names and both "N of N decisions equal" lines in an empty commit's message.
 
 ---
 
