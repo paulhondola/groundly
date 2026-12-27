@@ -177,6 +177,10 @@ def test_spans_that_do_not_fit_fall_back(passages):
         assert inside is None
         assert whole == Place(page, passages[0])
 
+        short = _passage(9, "short whole", page=page)
+        cites = [Cite("short whole", page, current), Cite("short", page, current)]
+        assert find([*passages, short], cites) == [Place(page, short), None]
+
 
 def test_a_short_text_must_fill_its_lines():
     line = "x = 1"
