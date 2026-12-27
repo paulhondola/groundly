@@ -34,7 +34,7 @@ old-exams/**/*.pdf
 !old-exams/sample.pdf
 ```
 
-Then run `uv run groundly index <course>`. A file the rules leave out is treated like a deleted one: the job lists it as `ignored`, and search and page reads no longer return its text. A rule Groundly can't read fails the run, which names the file and line and changes nothing.
+Then run `uv run groundly index <course>`. A file the rules leave out is treated like a deleted one: the job that first leaves it out lists it as `ignored`, and search and page reads no longer return its text. A rule Groundly can't read fails the run, which names the file and line and changes nothing.
 
 Ignoring a file doesn't remove the passages the topic map or the questions already cite. They stay visible there, and a bundle that holds the map or the questions carries them. With `index --copy`, write the rules in the original folder, because each copy replaces the copied ones.
 
