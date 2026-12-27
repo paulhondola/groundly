@@ -40,9 +40,11 @@ class GatedRag(httpx.AsyncBaseTransport):
     def __init__(self, app, gate: asyncio.Event) -> None:
         self._inner = httpx.ASGITransport(app)
         self._gate = gate
+        self.entered = asyncio.Event()  # an /index request has arrived
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/index":
+            self.entered.set()
             await self._gate.wait()
         return await self._inner.handle_async_request(request)
 
@@ -59,8 +61,9 @@ async def presets_core(tmp_path, cached_models):
         reranker=OverlapReranker(),
         extra_presets=[BY_LINE],
     )
+    transport = GatedRag(rag_app, gate)
     rag_client = httpx.AsyncClient(
-        transport=GatedRag(rag_app, gate),
+        transport=transport,
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
@@ -73,7 +76,7 @@ async def presets_core(tmp_path, cached_models):
         ) as client,
     ):
         try:
-            yield app, client, embedder, gate
+            yield app, client, embedder, gate, transport.entered
         finally:
             gate.set()
 
@@ -91,7 +94,7 @@ async def nothing_was_made(client, tmp_path) -> None:
 
 
 async def test_a_third_chunker_is_built_and_searched_through_core(presets_core, tmp_path):
-    _app, client, embedder, _gate = presets_core
+    _app, client, embedder, _gate, _entered = presets_core
     job = await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
     assert job["state"] == "succeeded", job
     assert [(i["relative_path"], i["status"]) for i in job["items"]] == [("notes.md", "indexed")]
@@ -104,7 +107,7 @@ async def test_a_third_chunker_is_built_and_searched_through_core(presets_core, 
 
 @pytest.mark.parametrize("asked", ["nope", "../x", "fixed size", ""])
 async def test_an_unoffered_name_is_refused_before_anything_changes(presets_core, tmp_path, asked):
-    _app, client, _embedder, _gate = presets_core
+    _app, client, _embedder, _gate, _entered = presets_core
     body = {"path": str(course(tmp_path)), "index": asked}
     r = await client.post("/api/subjects/demo/index", json=body)
     assert r.status_code == 422, r.text
@@ -116,7 +119,7 @@ async def test_an_unoffered_name_is_refused_before_anything_changes(presets_core
 async def test_a_rag_that_cannot_start_refuses_a_named_index(
     presets_core, tmp_path, monkeypatch, start_failed
 ):
-    _app, client, _embedder, _gate = presets_core
+    _app, client, _embedder, _gate, _entered = presets_core
     cause = RagUnavailable()
     if start_failed:
         cause = RagStartFailed("the port is taken", tmp_path / "rag.log")
@@ -132,7 +135,7 @@ async def test_a_rag_that_cannot_start_refuses_a_named_index(
 
 
 async def test_a_leftover_folder_keeps_its_refusal(presets_core, tmp_path):
-    _app, client, _embedder, _gate = presets_core
+    _app, client, _embedder, _gate, _entered = presets_core
     folder = str(course(tmp_path))
     assert (await indexed(client, "demo", path=folder))["state"] == "succeeded"
     (tmp_path / "home" / "subjects" / "demo" / "manifest.json").unlink()
@@ -143,15 +146,11 @@ async def test_a_leftover_folder_keeps_its_refusal(presets_core, tmp_path):
 
 
 async def test_a_plain_request_starts_no_service(presets_core, tmp_path, monkeypatch):
-    _app, client, _embedder, gate = presets_core
+    _app, client, _embedder, gate, entered = presets_core
     folder = str(course(tmp_path))
     gate.clear()  # an earlier job holds the lane
-    held = await client.post("/api/subjects/first/index", json={"path": folder})
-    for _ in range(500):
-        if (await client.get(f"/api/jobs/{held.json()['id']}")).json()["state"] == "running":
-            break
-        await asyncio.sleep(0.01)
-    await asyncio.sleep(0.2)  # the held job has made every call it makes before /index
+    await client.post("/api/subjects/first/index", json={"path": folder})
+    await asyncio.wait_for(entered.wait(), 60)  # it has made every call it makes before /index
     used, use = [], FixedWorker.use
 
     def recording(self, work):
@@ -177,7 +176,7 @@ async def _call(mcp, name, **args):
 
 
 async def test_a_course_with_another_index_answers_everywhere(presets_core, tmp_path):
-    app, client, _embedder, _gate = presets_core
+    app, client, _embedder, _gate, _entered = presets_core
     job = await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
     assert job["state"] == "succeeded", job
 

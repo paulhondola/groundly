@@ -263,7 +263,8 @@ class SubjectCatalog:
         return await self._store.materials(subject, index)
 
     async def course_index(self, subject: str) -> CourseIndex | None:
-        if not self.exists(subject):  # a folder that isn't listed may still hold a subject.db
+        # A folder that isn't listed may still hold a subject.db.
+        if not await asyncio.to_thread(self.exists, subject):
             return None
         return await self._store.course_index(subject)
 
