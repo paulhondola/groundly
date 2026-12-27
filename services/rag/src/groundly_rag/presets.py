@@ -42,7 +42,6 @@ PRESETS: tuple[Preset, ...] = (
         "Fixed-size",
         BuiltWith("fixed", 1, {"size": 512, "overlap": 64}),
         lambda tokenizer, _embedder: FixedChunker(tokenizer, size=512, overlap=64),
-        offered=False,
     ),
 )
 
