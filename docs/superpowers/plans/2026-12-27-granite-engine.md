@@ -150,7 +150,7 @@ def reading_code(preset: str) -> list[Path]: ...
 
   `open_home` starts Groundly in `home` with `_start_and_prepare`, leaves it running with both courses of `COURSES` indexed, and returns this run's reading of each. Each benchmark gets `--home FOLDER` (`Path | None`, default None). Its result then also holds `"home": {"first": ..., "now": ...}` `first` with the fields of `Reading` but `failed_files`, `now` with only `files`, `read`, `reused` and `failed`: time and memory come only from a first reading.
 
-- [ ] **Step 1: Write the failing tests** with the fake `groundly` of `tests/bench/test_preset_argument.py`, extended to write a small cache folder and an `index.db` when it indexes:
+- [x] **Step 1: Write the failing tests** with the fake `groundly` of `tests/bench/test_preset_argument.py`, extended to write a small cache folder and an `index.db` when it indexes:
   - `test_an_empty_folder_is_filled_before_anything_is_searched`: after `open_home` with a missing folder, that folder holds the home and a `prepared.json`, holds no `models`, and was complete when the fake recorded the first command after `stop`.
   - `test_a_saved_home_is_never_changed`: a digest over names and bytes of the saved folder is equal before and after a second `open_home`.
   - `test_the_second_run_deletes_the_indexes_and_indexes_again`: the copy has no `representations/<preset>` when `groundly index` runs.
@@ -160,8 +160,8 @@ def reading_code(preset: str) -> list[Path]: ...
   - `test_a_run_cut_while_saving_leaves_no_home`: an exception while copying leaves the folder absent or empty and a `<FOLDER>.partial`. The next run deletes that before it reads anything, and fills the folder.
   - `test_a_failed_file_stops_default_and_not_an_engine`: with `default` a failed item is a `SystemExit`; with a preset whose engine isn't Docling (monkeypatch the check) it is counted. A job that isn't `succeeded` stops both.
   - `test_kinds_of_causes_hold_no_name`: the causes "page 12: Granite reached its output limit, probably by repeating itself", "page 3: Granite gave no answer", "page 4: Granite failed: x", "page 5: Granite's answer couldn't be read", "extraction timed out — no page finished within 300s", "no readable text — OCR found nothing to extract", and "secret-name.pdf broke" give the kinds `output limit`, `no answer`, `error`, `unreadable answer`, `timeout`, `no text` and `other`. These four give `computer`: "Granite's model isn't installed", "Granite's model couldn't be loaded: x", "the GPU failed while Granite read page 12" and "Granite stopped while reading page 2, probably because the GPU failed or ran out of memory".
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Implement.**
   - The home is built in the temporary home, as today. To save it: stop Groundly (`_stop_server`), copy everything but `models` to `<FOLDER>.partial`, write `prepared.json` there, rename it to FOLDER, then start Groundly again in the temporary home.
   - `prepared.json` holds the preset, both first readings with `failed_files`, the commit, and the SHA-256 over the contents of `reading_code(preset)`. In this task that is `R/extraction/extract_worker.py`, `R/extraction/formats.py`, `R/document.py` and `R/document_io.py`; Task 5 adds the engine's own module.
   - With a saved home: check it, copy it into the temporary home, delete `subjects/<name>/representations` of both courses in the copy, add the models with `_prepare_models`, start, and run `groundly index <name> --index <preset>` without a folder.
@@ -170,8 +170,8 @@ def reading_code(preset: str) -> list[Path]: ...
   - `REFERENCE` in `bench/topic_gate.py` and `DEFAULT_CORPUS` in `bench/retrieval/run.py` use `reference_folder()`, so the saved home names the main checkout's folder and survives this worktree. Mind the import order: `bench/prepared.py` imports from `bench/retrieval/run.py`, so `reference_folder` lives in `run.py` if that would be a cycle, and is imported into `prepared.py`.
   - With `--home`, `run_bench` measures the subject `apd` with the source name the course folder gives (`apd-materials`), as the gates do. Without it, nothing changes for `default` and `fixed`: subject `bench`, a home of its own, `index_s` and memory as today. A preset with another engine is refused without `--home` by all three benchmarks, before anything is read: "--home is needed for this preset". With a saved home, `index_s` and peak memory in the result are those of the first reading of `apd`, and this run's are left out. A failed file counts as not found, which `metrics` already does.
   - The gates pass `failed_files` of each course to `Course`.
-- [ ] **Step 4: Run the tests and commit.** `uv run --locked pytest tests/bench -q`.
-- [ ] **Step 5: Check it for real on `default`.** With `H=<main checkout>/bench/results/homes/default`: run `uv run --locked python -m bench.topic_gate --home $H`, then `bench.question_gate --home $H`. The first reads every file, the second reports 0 read. `uv run --locked python -m bench.acceptance.gate_decisions` against Task 1's files exits 0 for both pairs, and a digest of `$H` is the same before and after the second run (items 15 and 16). Put the two "N of N decisions equal" lines in an empty commit.
+- [x] **Step 4: Run the tests and commit.** `uv run --locked pytest tests/bench -q`.
+- [x] **Step 5: Check it for real on `default`.** With `H=<main checkout>/bench/results/homes/default`: run `uv run --locked python -m bench.topic_gate --home $H`, then `bench.question_gate --home $H`. The first reads every file, the second reports 0 read. `uv run --locked python -m bench.acceptance.gate_decisions` against Task 1's files exits 0 for both pairs, and a digest of `$H` is the same before and after the second run (items 15 and 16). Put the two "N of N decisions equal" lines in an empty commit.
 
 ---
 
