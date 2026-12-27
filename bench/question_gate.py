@@ -11,7 +11,6 @@ import json
 import platform
 import random
 import re
-import subprocess
 import sys
 import time
 from collections import Counter
@@ -25,18 +24,24 @@ from groundly_client import Client
 from groundly_contracts.api import TopicNode
 from groundly_contracts.runtime import read_start
 
+from bench.prepared import (
+    COURSES,
+    REFERENCE,
+    add_home_argument,
+    home_record,
+    open_home,
+    require_home,
+)
 from bench.retrieval.run import (
     RESULTS_DIR,
     _groundly_executable,
     _hardware_info,
     _index_facts,
-    _prepare_models,
-    _start_and_prepare,
     _stop_server,
     _temporary_groundly_home,
     add_preset_argument,
 )
-from bench.topic_gate import COURSES, REFERENCE, _paths
+from bench.topic_gate import _paths
 
 QUESTIONS = REFERENCE / "questions"
 REAL_MINIMUM, NEW_MINIMUM, WRONG_MAXIMUM = 78, 19, 18
@@ -313,11 +318,13 @@ async def _wrong(course: Course, questions: list[dict]) -> dict[str, Any]:
     }
 
 
-async def _course(url: str, subject: str, folder: Path, out: dict[str, Any]) -> None:
+async def _course(
+    url: str, subject: str, folder: Path, out: dict[str, Any], failed: frozenset[str]
+) -> None:
     tree = json.loads((REFERENCE / "topic-maps" / f"{subject}.json").read_text())
     real = json.loads((QUESTIONS / f"{subject}.json").read_text())
     async with McpClient(f"{url}/mcp", timeout=600) as mcp:
-        course = Course(mcp, subject, folder)
+        course = Course(mcp, subject, folder, failed)
         pruned = await _accepted_tree(course, tree, out[subject])
         # Read before anything submits a map again.
         stored = await asyncio.to_thread(Client(url).tree, subject)
@@ -334,37 +341,37 @@ async def _course(url: str, subject: str, folder: Path, out: dict[str, Any]) -> 
         del pruned
 
 
-def _measure(groundly_bin: str, out: dict[str, Any], preset: str) -> None:
+def _measure(
+    groundly_bin: str, out: dict[str, Any], preset: str, saved: Path | None = None
+) -> None:
     for name in COURSES:
         if not (REFERENCE / f"{name}-materials").is_dir():
             raise SystemExit(f"missing bench/reference/{name}-materials")
     with _temporary_groundly_home() as (home, env, port):
-        _prepare_models(home)
-        _start_and_prepare(groundly_bin, home, env, port)
+        readings = open_home(groundly_bin, home, env, port, preset, saved)
         try:
             info = read_start()
             assert info is not None
             out["preset"], out["index_bytes"] = preset, {}
+            if saved is not None:
+                out["home"] = home_record(saved, readings)
             for name in COURSES:
-                command = [groundly_bin, "index", name, str(REFERENCE / f"{name}-materials")]
-                indexed = subprocess.run([*command, "--index", preset], check=False, env=env)
-                if indexed.returncode != 0:
-                    raise SystemExit(f"groundly index {name} failed")
                 out["built_with"], out["index_bytes"][name] = _index_facts(home, name, preset)
             out["decisions"] = {}
             for name in COURSES:
                 out[name] = {}
-                asyncio.run(_course(info.url, name, REFERENCE / f"{name}-materials", out))
+                folder, failed = REFERENCE / f"{name}-materials", readings[name].failed_files
+                asyncio.run(_course(info.url, name, folder, out, failed))
                 print(name, json.dumps(out[name], default=str)[:2000], flush=True)
             out["done"] = True
         finally:
             _stop_server(groundly_bin, env)
 
 
-def run(preset: str) -> tuple[dict[str, Any], bool]:
+def run(preset: str, saved: Path | None = None) -> tuple[dict[str, Any], bool]:
     out: dict[str, Any] = {}
     try:
-        _measure(_groundly_executable(), out, preset)
+        _measure(_groundly_executable(), out, preset, saved)
     except OSError:
         # The temporary home can still be written to while the stopped server finishes; the
         # measurements are complete once `out` says so.
@@ -406,8 +413,11 @@ def _judge(out: dict[str, Any]) -> tuple[dict[str, Any], bool]:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="python -m bench.question_gate")
     add_preset_argument(ap)
-    preset = ap.parse_args(argv).preset
-    result, ok = run(preset)
+    add_home_argument(ap)
+    args = ap.parse_args(argv)
+    require_home(args.preset, args.home)
+    preset = args.preset
+    result, ok = run(preset, args.home)
     apd, real = result["apd"], result["real_total"]
     print(f"real questions     {real['accepted']}/{real['submitted']}  rejected {real['rejected']}")
     print(f"new questions      {apd['new']['accepted']}/{apd['new']['submitted']}")

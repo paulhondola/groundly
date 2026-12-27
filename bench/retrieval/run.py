@@ -50,7 +50,27 @@ from bench.retrieval.rebuild import index_token_stats, measure_fixed_rebuild
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_QUERIES = ROOT / "bench" / "retrieval" / "queries" / "apd.json"
-DEFAULT_CORPUS = ROOT / "bench" / "reference" / "apd-materials"
+
+
+def _git(*args: str) -> str | None:
+    """What git answers in this checkout, or None when it can't."""
+    try:
+        res = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def reference_folder() -> Path:
+    """This checkout's reference folder, or in a worktree without one the main checkout's."""
+    local = ROOT / "bench" / "reference"
+    if local.is_dir():
+        return local
+    common = _git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common).parent / "bench" / "reference" if common else local
+
+
+DEFAULT_CORPUS = reference_folder() / "apd-materials"
 RESULTS_DIR = ROOT / "bench" / "results"
 MODEL_CACHE = Path.home() / ".cache" / "groundly-tests" / "models"
 EXPECTED_APD_DIGEST = "3c11d58782adce682cc97bcc0924317801e058d6d12a70596763ad10ed51aaa5"
@@ -468,7 +488,10 @@ def _temporary_groundly_home() -> Iterator[tuple[Path, dict[str, str], int]]:
                 os.environ["GROUNDLY_PORT"] = prev_port
 
 
-def _print_comparison(label: str, summary: dict[str, float]) -> None:
+def _print_comparison(label: str, summary: dict[str, float | None]) -> None:
+    def shown(value: float | None, spec: str) -> str:
+        return "-" if value is None else format(value, spec)
+
     rows = [
         ("hit_exact@8", f"{summary['hit_exact@8']:.3f}", f"{V1_BASELINE['hit_exact@8']:.3f}"),
         (
@@ -483,9 +506,13 @@ def _print_comparison(label: str, summary: dict[str, float]) -> None:
         ),
         ("p50 ms", f"{summary['p50_ms']:.1f}", f"{V1_BASELINE['p50_ms']:.1f}"),
         ("p95 ms", f"{summary['p95_ms']:.1f}", f"{V1_BASELINE['p95_ms']:.1f}"),
-        ("index s", f"{summary['index_s']:.1f}", f"{V1_BASELINE['index_s']:.1f}"),
-        ("peak RSS MB", f"{summary['peak_rss_mb']:.0f}", f"{V1_BASELINE['peak_rss_mb']:.0f}"),
-        ("peak foot MB", f"{summary['peak_footprint_mb']:.0f}", "-"),
+        ("index s", shown(summary["index_s"], ".1f"), f"{V1_BASELINE['index_s']:.1f}"),
+        (
+            "peak RSS MB",
+            shown(summary["peak_rss_mb"], ".0f"),
+            f"{V1_BASELINE['peak_rss_mb']:.0f}",
+        ),
+        ("peak foot MB", shown(summary["peak_footprint_mb"], ".0f"), "-"),
     ]
     print(f"\n{'Metric':<16} {label:>12} {'v1 baseline':>12}")
     print("-" * 42)
@@ -1285,7 +1312,10 @@ def run_bench(
     corpus: Path,
     no_rerank: bool = False,
     preset: str = "default",
+    saved: Path | None = None,
 ) -> Path:
+    from bench import prepared  # it builds on this module
+
     if not re.fullmatch(r"[A-Za-z0-9._-]+", label):
         raise SystemExit(f"invalid --label {label!r}: use letters, digits, '.', '_' or '-'")
     if not queries_path.is_file():
@@ -1293,60 +1323,68 @@ def run_bench(
     labelled = json.loads(queries_path.read_text())
     if not isinstance(labelled, list) or not labelled:
         raise SystemExit(f"no queries in {queries_path}")
+    # With a home, the corpus measured is the one the home holds.
+    subject = SUBJECT if saved is None else "apd"
+    if saved is not None:
+        corpus = prepared.REFERENCE / SOURCE_NAME
     digest = validate_corpus(corpus)
     groundly_bin = _groundly_executable()
 
     with _temporary_groundly_home() as (home, env, port):
-        started_by_us = False
         stopped = False
-        _prepare_models(home)
-        started = subprocess.run([groundly_bin, "start"], env=env, check=False)
-        if started.returncode != 0:
-            _dump_logs(home)
-            raise SystemExit(f"groundly start failed with exit code {started.returncode}")
-        start_info = read_start()
-        if start_info is None or start_info.port != port:
-            _dump_logs(home)
-            raise SystemExit(
-                "Core started but start.json is missing or bound to an unexpected port"
-            )
-        started_by_us = True
-        try:
-            # Pre-install models before timing indexing.
-            installed = subprocess.run([groundly_bin, "models", "install"], env=env, check=False)
-            if installed.returncode != 0:
+        if saved is None:
+            _prepare_models(home)
+            started = subprocess.run([groundly_bin, "start"], env=env, check=False)
+            if started.returncode != 0:
+                _dump_logs(home)
+                raise SystemExit(f"groundly start failed with exit code {started.returncode}")
+            start_info = read_start()
+            if start_info is None or start_info.port != port:
                 _dump_logs(home)
                 raise SystemExit(
-                    f"groundly models install failed with exit code {installed.returncode}"
+                    "Core started but start.json is missing or bound to an unexpected port"
                 )
+        else:
+            readings = prepared.open_home(groundly_bin, home, env, port, preset, saved)
+        try:
+            if saved is None:
+                # Pre-install models before timing indexing.
+                installed = subprocess.run(
+                    [groundly_bin, "models", "install"], env=env, check=False
+                )
+                if installed.returncode != 0:
+                    _dump_logs(home)
+                    raise SystemExit(
+                        f"groundly models install failed with exit code {installed.returncode}"
+                    )
 
-            sampler = MemorySampler(start_info.pid)
-            t_index = time.perf_counter()
-            sampler.start()
-            command = [groundly_bin, "index", SUBJECT, str(corpus.resolve())]
-            command += ["--name", SOURCE_NAME, "--index", preset]
-            try:
-                indexed = subprocess.run(command, env=env, check=False)
-            finally:
-                peak_rss_mb, peak_footprint_mb = sampler.stop()
-            index_s = time.perf_counter() - t_index
-            if indexed.returncode != 0:
-                _dump_logs(home)
-                raise SystemExit(f"groundly index failed with exit code {indexed.returncode}")
-            built_with, index_bytes = _index_facts(home, SUBJECT, preset)
+                sampler = MemorySampler(start_info.pid)
+                t_index = time.perf_counter()
+                sampler.start()
+                command = [groundly_bin, "index", SUBJECT, str(corpus.resolve())]
+                command += ["--name", SOURCE_NAME, "--index", preset]
+                try:
+                    indexed = subprocess.run(command, env=env, check=False)
+                finally:
+                    peak_rss_mb, peak_footprint_mb = sampler.stop()
+                index_s = time.perf_counter() - t_index
+                if indexed.returncode != 0:
+                    _dump_logs(home)
+                    raise SystemExit(f"groundly index failed with exit code {indexed.returncode}")
+            built_with, index_bytes = _index_facts(home, subject, preset)
 
             client = Client()
             rerank = not no_rerank
 
             t_load = time.perf_counter()
-            client.search(SUBJECT, labelled[0]["query"], k=K, rerank=rerank)
+            client.search(subject, labelled[0]["query"], k=K, rerank=rerank)
             load_s = time.perf_counter() - t_load
 
             hits: list[list[tuple[str, int | None, float]]] = []
             latencies_ms: list[float] = []
             for item in labelled:
                 t_q = time.perf_counter()
-                result = client.search(SUBJECT, item["query"], k=K, rerank=rerank)
+                result = client.search(subject, item["query"], k=K, rerank=rerank)
                 latencies_ms.append((time.perf_counter() - t_q) * 1000.0)
                 hits.append([(h.relative_path, h.page, h.score) for h in result.hits])
 
@@ -1355,14 +1393,30 @@ def run_bench(
             _stop_server(groundly_bin, env)
             stopped = True
         finally:
-            if started_by_us and not stopped:
+            if not stopped:
                 with contextlib.suppress(SystemExit):  # the first error says more
                     _stop_server(groundly_bin, env)
 
     scored = metrics(labelled, hits, k=K)
     ranks = query_ranks(labelled, hits, k=K)
-    memory_diag = sampler.diagnostics()
-    proc_tree = sampler.process_tree()
+    if saved is None:
+        memory_diag = sampler.diagnostics()
+        measured = {
+            "index_s": index_s,
+            "peak_rss_mb": peak_rss_mb,
+            "peak_footprint_mb": peak_footprint_mb,
+            "complete_peak_footprint_mb": memory_diag["complete_peak_footprint_mb"],
+            "memory_diagnostics": memory_diag,
+            "process_tree": sampler.process_tree(),
+        }
+    else:
+        record = prepared.home_record(saved, readings)
+        first = record["first"][subject]
+        measured = {
+            "index_s": first["seconds"],
+            "peak_footprint_mb": first["peak_footprint_mb"],
+            "home": record,
+        }
     p50_ms = _percentile(latencies_ms, 0.50)
     p95_ms = _percentile(latencies_ms, 0.95)
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -1388,12 +1442,7 @@ def run_bench(
         "p50_ms": p50_ms,
         "p95_ms": p95_ms,
         "load_s": load_s,
-        "index_s": index_s,
-        "peak_rss_mb": peak_rss_mb,
-        "peak_footprint_mb": peak_footprint_mb,
-        "complete_peak_footprint_mb": memory_diag["complete_peak_footprint_mb"],
-        "memory_diagnostics": memory_diag,
-        "process_tree": proc_tree,
+        **measured,
         "job_counts": job_counts,
         "latencies_ms": latencies_ms,
         "hits": hits,
@@ -1404,9 +1453,7 @@ def run_bench(
         **scored,
         "p50_ms": p50_ms,
         "p95_ms": p95_ms,
-        "index_s": index_s,
-        "peak_rss_mb": peak_rss_mb,
-        "peak_footprint_mb": peak_footprint_mb,
+        **{k: measured.get(k) for k in ("index_s", "peak_rss_mb", "peak_footprint_mb")},
     }
     _print_comparison(label, summary)
     print(f"\nresults written: {out_path}")
@@ -1423,7 +1470,13 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--trials", type=int, default=3, help="Number of trials for --phase-5a")
     ap.add_argument("--control", type=Path, default=None, help="Phase 4 control report JSON")
     add_preset_argument(ap)
+    from bench import prepared  # it builds on this module
+
+    prepared.add_home_argument(ap)
     args = ap.parse_args(argv)
+    prepared.require_home(args.preset, args.home)
+    if args.phase_5a and args.home is not None:
+        ap.error("--phase-5a makes its own homes")
     if args.phase_5a and args.preset != "default":
         ap.error("--phase-5a measures the default index only")
     if args.phase_5a:
@@ -1445,6 +1498,7 @@ def main(argv: list[str] | None = None) -> None:
         corpus=args.corpus,
         no_rerank=args.no_rerank,
         preset=args.preset,
+        **({} if args.home is None else {"saved": args.home}),
     )
 
 
