@@ -3,12 +3,14 @@
 import hashlib
 import json
 import sys
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 import httpx
 import pypdfium2
 import pytest
+from groundly_rag import app as rag_app
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.extraction import extract
@@ -206,6 +208,50 @@ async def test_other_types_stay_with_docling_in_the_same_child(client, tmp_path)
     assert [o["status"] for o in outcomes] == ["indexed"] * 2, outcomes
     texts = {name: text for name, _, text in await _hits(client, "semaphore")}
     assert "throwaway" not in texts["note.txt"]
+
+
+async def test_the_child_is_given_the_folder_of_the_engines_model(
+    tmp_path, monkeypatch, cached_models
+):
+    argv = [sys.executable, str(WORKER)]
+    start = rag_app.SubprocessExtractor
+    monkeypatch.setattr(
+        rag_app, "SubprocessExtractor", lambda **given: start(**{**given, "argv": argv})
+    )
+    app = create_app(
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        models=cached_models,
+        extra_presets=[THROWAWAY_PRESET],
+        extra_engines=[replace(THROWAWAY, model="docling")],
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as client:
+        [outcome] = await _index(client, _file(_pdf(tmp_path, "model")))
+        assert outcome["status"] == "indexed", outcome
+        texts = {text for _, _, text in await _hits(client)}
+    assert texts == {f"throwaway {cached_models.path('docling')}"}
+
+
+async def test_a_model_that_cant_load_is_named_by_the_engine_that_reads(
+    client, tmp_path, monkeypatch
+):
+    def unloadable(*args, **kwargs):
+        raise extract.ModelUnavailable(f"no weights in {tmp_path / 'models'}")
+
+    monkeypatch.setattr(extract.SubprocessExtractor, "extract_document", unloadable)
+    note = tmp_path / "note.txt"
+    note.write_text("A semaphore counts.\n")
+    read, left = await _index(client, _file(_pdf(tmp_path, "ok")), _file(note))
+    assert read["error"] == "Throwaway's model couldn't be loaded"
+    assert left["error"] == (
+        "the extraction model couldn't be loaded — run `groundly models install`"
+    )
 
 
 def _chained(link: str, inner: BaseException) -> RuntimeError:

@@ -32,6 +32,8 @@ def read_pages(path: Path, pages: list[int] | None, ocr_lang: str | None):
         doc.add_page(page_no=1, size=Size(width=100, height=100))
         if not (behavior == "empty-2" and n == 2):
             text = f"throwaway {WORDS[(n - 1) % len(WORDS)]}"
+            if behavior == "model":
+                text = f"throwaway {os.environ.get('GROUNDLY_ENGINE_MODEL')}"
             where = ProvenanceItem(
                 page_no=1, bbox=BoundingBox(l=0, t=0, r=10, b=10), charspan=(0, len(text))
             )
