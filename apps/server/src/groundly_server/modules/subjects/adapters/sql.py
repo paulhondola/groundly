@@ -118,6 +118,21 @@ class SqlSubjectStore:
 
         await run_unit_of_work(work)
 
+    async def record_import(
+        self, subject: str, index: str, title: str, materials: list[Material]
+    ) -> None:
+        engine = self._database.engine(subject)
+
+        def work(check) -> None:
+            with engine.begin() as conn:
+                for m in materials:
+                    _upsert(conn, index, m)
+                _record(conn, index, title)
+                activate(conn, index)
+                check()
+
+        await run_unit_of_work(work)
+
     async def record_scan(
         self,
         subject: str,

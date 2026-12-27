@@ -181,8 +181,10 @@ class TransferStore(Protocol):
         """`work` gets None for a subject without a subject.db, and none is created."""
         ...
 
-    async def load(self, subject: str, work: Callable[[TransferWriter], _T]) -> _T:
-        """Commits what `work` wrote, or nothing when it raises."""
+    async def load(
+        self, subject: str, work: Callable[[TransferWriter], _T], index: str | None
+    ) -> _T:
+        """Commits what `work` wrote, or nothing when it raises. Evidence records `index`."""
         ...
 
     async def evidence_after(self, subject: str, after: int, limit: int) -> list[tuple[int, Row]]:

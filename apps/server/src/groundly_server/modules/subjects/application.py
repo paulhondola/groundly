@@ -20,7 +20,6 @@ from groundly_contracts.api import (
     SubjectList,
     SubjectOutline,
 )
-from groundly_contracts.rag import DEFAULT_INDEX
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.infra.threads import run_to_end
@@ -249,10 +248,20 @@ class SubjectCatalog:
         return staged_home / "subjects" / manifest.name
 
     async def stage_materials(
-        self, staged_home: Path, subject: str, materials: Sequence[Material]
+        self,
+        staged_home: Path,
+        subject: str,
+        index: str,
+        title: str,
+        materials: Sequence[Material],
+        *,
+        mapped: bool,
     ) -> None:
-        if materials:  # saving nothing would still create subject.db
-            await self._store.at(staged_home).save(subject, DEFAULT_INDEX, list(materials))
+        """An imported course's rows and its index. With no file and no topic there is no index
+        to record, and no subject.db is created for one."""
+        if materials or mapped:
+            store = self._store.at(staged_home)
+            await store.record_import(subject, index, title, list(materials))
 
     async def place(self, staged_home: Path, subject: str, replace: bool) -> None:
         """Once begun it runs to its end. The caller holds the subject's admission."""

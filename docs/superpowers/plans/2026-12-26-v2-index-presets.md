@@ -522,7 +522,7 @@ def test_a_stopped_job_says_how_many_files_wait(fake, state): ...
 - Produces: `BundleManifest.representation: str | None` with any well-formed name. `REPRESENTATION` leaves `sharing/domain.py`, `REPRESENTATION_KIND` stays
 - Produces: `TransferStore.load(..., index: str | None)`, which imported evidence records; `SubjectCatalog.stage_materials(staged_home, subject, index: str, title: str, materials, *, mapped: bool)`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```python
 # tests/server/test_bundle_format.py
@@ -551,16 +551,16 @@ async def test_a_bundle_without_the_index_part_can_be_built_with_a_name(...): ..
     # indexes == [], then {"index": "by-line"} is accepted
 ```
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_bundle_format.py tests/server/test_import.py tests/integration/test_index_presets.py -q`. Expected: "cannot serve representation".
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_bundle_format.py tests/server/test_import.py tests/integration/test_index_presets.py -q`. Expected: "cannot serve representation".
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - Export writes the name its materials were read with into the manifest, and asks RAG for that index. An export of an index whose preset is no longer offered works.
   - `_index_fields` checks the name against the pattern of a course's name and 64 characters, and still refuses another kind. RAG decides whether the preset is offered. Its refusal reaches the student through the existing `_IMPORT_CAUSES`.
   - The map is loaded with the bundle's name before the index is built. `stage_materials` runs whenever the bundle has the index part and brings a file or a map with at least one topic, which is what `mapped` says, also with no material row: it writes the rows, records the index with RAG's title and calls `activate`.
   - `build_index` in RAG already writes the preset's settings (Task 2). Without that the next run would take the import for a structural index.
   - Nothing in the bundle's format changes, and it carries no settings.
 
-- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_export.py tests/server/test_bank_transfer.py tests/server/test_subjects_store.py tests/server/test_subject_catalog.py tests/server/test_bundle_reader.py tests/integration/test_export_http.py tests/integration/test_import_http.py tests/rag/test_transfer.py -q`. Expected: all pass.
+- [x] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_export.py tests/server/test_bank_transfer.py tests/server/test_subjects_store.py tests/server/test_subject_catalog.py tests/server/test_bundle_reader.py tests/integration/test_export_http.py tests/integration/test_import_http.py tests/rag/test_transfer.py -q`. Expected: all pass.
 
 ---
 

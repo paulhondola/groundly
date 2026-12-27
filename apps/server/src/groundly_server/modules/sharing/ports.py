@@ -41,7 +41,14 @@ class SubjectFiles(Protocol):
     def stage(self, staged_home: Path, manifest: Manifest, sources: Sequence[str]) -> Path: ...
 
     async def stage_materials(
-        self, staged_home: Path, subject: str, materials: Sequence[Material]
+        self,
+        staged_home: Path,
+        subject: str,
+        index: str,
+        title: str,
+        materials: Sequence[Material],
+        *,
+        mapped: bool,
     ) -> None: ...
 
     async def place(self, staged_home: Path, subject: str, replace: bool) -> None: ...
@@ -57,6 +64,7 @@ class MapData(Protocol):
         folder: Path,
         parts: Sequence[str],
         files: Mapping[tuple[str, str], str],
+        index: str | None,
     ) -> MapCounts: ...
 
     def citations(

@@ -1,6 +1,7 @@
 """A request names an index: Core takes RAG's offered presets and builds and reads the named one."""
 
 import asyncio
+import json
 import sqlite3
 
 import httpx
@@ -16,7 +17,9 @@ from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
+from tests.integration.test_import_http import _export, _hits, _imported, _post, _transfers, _tree
 from tests.presets import BY_LINE
+from tests.server.bundles import sound_bundle
 from tests.worker import FixedWorker, no_agents
 
 # The stub reranker scores 1.0 only when one passage, here one line, holds every word asked for.
@@ -37,18 +40,24 @@ class Recorder(HashEmbedder):
 
 
 class GatedRag(httpx.AsyncBaseTransport):
-    """The RAG app, with every /index run held until `gate` is set."""
+    """The RAG app, with every /index run held until `gate` is set, and failing while `broken`."""
 
     def __init__(self, app, gate: asyncio.Event) -> None:
         self._inner = httpx.ASGITransport(app)
         self._gate = gate
         self.entered = asyncio.Event()  # an /index request has arrived
+        self.broken = False
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/index":
             self.entered.set()
             await self._gate.wait()
+            if self.broken:
+                return httpx.Response(500, json={"detail": "the disk gave out"})
         return await self._inner.handle_async_request(request)
+
+
+app_transport: list[GatedRag] = []
 
 
 @pytest.fixture
@@ -64,6 +73,7 @@ async def presets_core(tmp_path, cached_models):
         extra_presets=[BY_LINE],
     )
     transport = GatedRag(rag_app, gate)
+    app_transport.append(transport)
     rag_client = httpx.AsyncClient(
         transport=transport,
         base_url="http://rag",
@@ -265,3 +275,176 @@ async def test_indexes_lists_without_a_service(presets_core, tmp_path, monkeypat
 
     r = await client.get("/api/subjects/a%20b/indexes")
     assert r.status_code == 422 and "invalid subject name" in r.json()["detail"], r.text
+
+
+def _indexes(tmp_path, subject) -> list[tuple]:
+    path = tmp_path / "home" / "subjects" / subject / "subject.db"
+    if not path.exists():
+        return []
+    with sqlite3.connect(path) as c:
+        return c.execute("SELECT name, active FROM indexes").fetchall()
+
+
+async def _mapped_course(app, client, tmp_path) -> int:
+    """`demo`, built with by-line, with one topic and one question; the topic's id."""
+    job = await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
+    assert job["state"] == "succeeded", job
+    async with Client(app.state.mcp) as mcp:
+        mapped = await _call(mcp, "submit_tree", tree=[_topic(LINES[0])])
+        assert mapped["accepted"], mapped
+        topic_id = mapped["topics"][0]["id"]
+        written = await _call(
+            mcp,
+            "submit_questions",
+            topic_id=topic_id,
+            questions=[await _question(mcp, topic_id, LINES[0], 10)],
+        )
+        assert written["rejected"] == [], written
+    return topic_id
+
+
+async def _question(mcp, topic_id, line, words, subject="demo") -> dict:
+    read = await mcp.call_tool("topic", {"subject": subject, "topic_id": topic_id})
+    return {
+        "kind": "open",
+        "stem": " ".join(line.split()[:words]),
+        "reference_answer": "at dusk",
+        "handles": [read.structured_content["sources"][0]["handle"]],
+    }
+
+
+@pytest.mark.parametrize("replaced", [None, "default"])
+async def test_a_course_with_another_index_round_trips(presets_core, tmp_path, replaced):
+    app, client, _embedder, _gate, _entered = presets_core
+    topic_id = await _mapped_course(app, client, tmp_path)
+    body = {"name": "copy"}
+    if replaced:
+        old = await indexed(client, "copy", path=str(course(tmp_path, "old")))
+        assert old["state"] == "succeeded", old
+        assert _indexes(tmp_path, "copy") == [("default", 1)]
+        body["replace"] = True
+
+    job = await _imported(client, await _export(client, tmp_path), **body)
+
+    assert job["state"] == "succeeded", job
+    assert _indexes(tmp_path, "copy") == [("by-line", 1)]
+    assert await _hits(client, "copy") == await _hits(client, "demo")
+    (node,) = (await _tree(client, "copy"))["topics"]
+    assert [s["state"] for s in node["sources"]] == ["current"]
+    with sqlite3.connect(tmp_path / "home/subjects/copy/subject.db") as c:
+        assert c.execute("SELECT DISTINCT representation FROM evidence").fetchall() == [
+            ("by-line",)
+        ]
+    async with Client(app.state.mcp) as mcp:
+
+        async def call(name, **args):
+            return (await mcp.call_tool(name, {"subject": "copy", **args})).structured_content
+
+        written = await call(
+            "submit_questions",
+            topic_id=topic_id,
+            questions=[await _question(mcp, topic_id, LINES[0], 11, "copy")],
+        )
+        assert written["rejected"] == [] and len(written["accepted"]) == 1, written
+        remapped = await call("submit_tree", tree=[{**_topic(LINES[0]), "id": topic_id}])
+        assert remapped["accepted"], remapped
+
+
+async def test_indexing_after_an_import_without_materials_keeps_answering(presets_core, tmp_path):
+    app, client, _embedder, _gate, _entered = presets_core
+    await _mapped_course(app, client, tmp_path)
+    path = await _export(client, tmp_path, parts="index,map")
+    assert (await _imported(client, path, name="copy"))["state"] == "succeeded"
+    before = await _hits(client, "copy")
+
+    job = await indexed(client, "copy")
+
+    assert job["state"] == "succeeded", job
+    assert await _hits(client, "copy") == before != []
+    manifest = tmp_path / "home/subjects/copy/representations/by-line/manifest.json"
+    assert json.loads(manifest.read_text())["built_with"] == {
+        "chunker": "lines",
+        "version": 1,
+        "settings": {},
+    }
+
+
+@pytest.mark.parametrize("order", ["queued", "cancelled", "failed"])
+async def test_imports_between_requests_leave_one_index(presets_core, tmp_path, order):
+    _app, client, _embedder, gate, entered = presets_core
+    await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
+    bundle = await _export(client, tmp_path)
+    target = {"path": str(course(tmp_path, "target"))}
+    rag = app_transport[-1]
+
+    gate.clear()
+    entered.clear()
+    if order == "cancelled":  # held behind another subject's job, so it never starts
+        held = await client.post("/api/subjects/other/index", json=target)
+        await asyncio.wait_for(entered.wait(), 60)
+    asked = await client.post("/api/subjects/target/index", json={**target, "index": "default"})
+    assert asked.status_code == 202, asked.text
+    job_id = asked.json()["id"]
+    if order == "cancelled":
+        assert (await client.post(f"/api/jobs/{job_id}/cancel", json={})).status_code < 300
+    else:
+        await asyncio.wait_for(entered.wait(), 60)
+        refused = await _post(client, bundle, name="target", replace=True)
+        assert refused.status_code == 409, refused.text  # the job is unfinished
+    assert len(_indexes(tmp_path, "target")) <= 1
+    rag.broken = order == "failed"
+    gate.set()
+    ended = await wait_job(client, job_id)
+    rag.broken = False
+    assert ended["state"] == {"queued": "succeeded"}.get(order, order), ended
+    if order == "cancelled":
+        await wait_job(client, held.json()["id"])
+    assert len(_indexes(tmp_path, "target")) <= 1
+
+    job = await _imported(client, bundle, name="target", replace=True)
+    assert job["state"] == "succeeded", job
+    assert _indexes(tmp_path, "target") == [("by-line", 1)]
+
+    if order != "queued":
+        r = await client.post(f"/api/jobs/{job_id}/retry", json={})
+        assert r.status_code == 409 and "by-line" in r.json()["detail"], r.text
+    r = await client.post("/api/subjects/target/index", json={"index": "default"})
+    assert r.status_code == 409 and "by-line" in r.json()["detail"], r.text
+    assert _indexes(tmp_path, "target") == [("by-line", 1)]
+    assert (await indexed(client, "target"))["state"] == "succeeded"
+    assert _indexes(tmp_path, "target") == [("by-line", 1)]
+
+
+async def test_a_bundle_without_the_index_part_can_be_built_with_a_name(presets_core, tmp_path):
+    _app, client, _embedder, _gate, _entered = presets_core
+    await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
+    path = await _export(client, tmp_path, parts="materials")
+    assert (await _imported(client, path, name="copy"))["state"] == "succeeded"
+    assert await _listed(client, "copy") == []
+
+    job = await indexed(client, "copy", index="by-line")
+
+    assert job["state"] == "succeeded", job
+    assert _indexes(tmp_path, "copy") == [("by-line", 1)]
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+async def test_an_import_of_an_unoffered_preset_places_nothing(core, tmp_path, replaced):
+    _app, client = core  # its RAG offers `default` only
+    subject = tmp_path / "home/subjects/apd"
+    before = None
+    if replaced:
+        assert (await indexed(client, "apd", path=str(course(tmp_path))))["state"] == "succeeded"
+        before = {p: p.read_bytes() for p in subject.rglob("*.json*")}
+    path = sound_bundle(tmp_path, representation="by-line")
+
+    job = await _imported(client, path, replace=replaced)
+
+    assert job["state"] == "failed", job
+    assert job["error"] == "the preset `by-line` isn't offered — use one of: default"
+    if replaced:
+        assert {p: p.read_bytes() for p in subject.rglob("*.json*")} == before
+        assert _indexes(tmp_path, "apd") == [("default", 1)]
+    else:
+        assert not subject.exists()
+    assert _transfers(tmp_path) == []

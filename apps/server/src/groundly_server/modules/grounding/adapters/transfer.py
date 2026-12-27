@@ -4,7 +4,6 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
 
-from groundly_contracts.rag import DEFAULT_INDEX
 from sqlalchemy import Connection, select, text
 from sqlalchemy.dialects.sqlite import insert
 
@@ -125,8 +124,9 @@ class _Snapshot:
 
 
 class _Writer:
-    def __init__(self, conn: Connection) -> None:
+    def __init__(self, conn: Connection, index: str | None) -> None:
         self._conn = conn
+        self._index = index
 
     def topic(self, row: Row) -> None:
         self._conn.execute(insert(topics_table).values(dict(row)))
@@ -144,7 +144,7 @@ class _Writer:
     def evidence(self, row: Row) -> int:
         values = {name: row[name] for name in _EVIDENCE_FIELDS}
         stored = self._conn.execute(
-            insert(evidence_table).values(representation=DEFAULT_INDEX, **values)
+            insert(evidence_table).values(representation=self._index, **values)
         ).lastrowid
         if confirmation := row["confirmation"]:
             self._conn.execute(
@@ -194,13 +194,15 @@ class SqlTransferStore:
 
         return await run_to_end(read)
 
-    async def load(self, subject: str, work: Callable[[TransferWriter], _T]) -> _T:
+    async def load(
+        self, subject: str, work: Callable[[TransferWriter], _T], index: str | None
+    ) -> _T:
         engine = self._database.engine(subject)
 
         def write() -> _T:
             with engine.begin() as conn:
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
-                return work(_Writer(conn))
+                return work(_Writer(conn, index))
 
         return await run_to_end(write)
 

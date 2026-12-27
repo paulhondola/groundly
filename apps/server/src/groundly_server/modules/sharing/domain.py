@@ -17,7 +17,7 @@ RESTS_ON = {"materials": None, "index": None, "map": "index", "questions": "map"
 FORMAT = 1
 MAX_ENTRIES, MAX_MANIFEST_BYTES, SPARE_BYTES = 100_000, 64 * 2**20, 10**9
 MAX_DIRECTORY_BYTES = 64 * 2**20  # the zip's own directory
-REPRESENTATION, REPRESENTATION_KIND = "default", "classic-rag"
+REPRESENTATION_KIND = "classic-rag"
 DATA_ENTRIES = {
     "index": ("index/passages.jsonl", "index/vectors.f32"),
     "map": ("map/topics.jsonl", "map/evidence.jsonl"),
@@ -34,6 +34,7 @@ _MAX_SEGMENTS = 64
 _MAX_INTEGER = 2**63 - 1  # the largest a column holds
 _MAX_PAGES = 1_000_000
 _MAX_TITLE, _MAX_SHORT = 200, 100
+_MAX_INDEX = 64
 _MAX_QUOTED = 200
 
 
@@ -352,9 +353,13 @@ def _index_fields(
         _short(p["revision"], "the pin's revision"),
         _int(p["dimensions"], "the pin's dimensions", 1),
     )
-    representation = _short(d["representation"], "representation")
+    # It names a folder. Whether a preset goes by it is RAG's to decide.
+    text = _str(d["representation"], "representation")
+    if len(text) > _MAX_INDEX:
+        raise InvalidBundle(f"the representation name is over {_MAX_INDEX} characters")
+    representation = _name(text, "representation")
     kind = _short(d["representation_kind"], "representation_kind")
-    if (representation, kind) != (REPRESENTATION, REPRESENTATION_KIND):
+    if kind != REPRESENTATION_KIND:
         raise InvalidBundle(
             f"this Groundly cannot serve representation {quoted(representation)} ({kind})"
         )

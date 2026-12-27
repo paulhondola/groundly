@@ -2,10 +2,12 @@
 steps, what a cancel or a fault leaves behind, and what a placed subject records."""
 
 import asyncio
+import contextlib
 import dataclasses
 import errno
 import logging
 import os
+import sqlite3
 import threading
 import time
 import zipfile
@@ -24,6 +26,8 @@ from groundly_server.container import DispatchingImporter
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.grounding import Citation, MapCounts
+from groundly_server.modules.grounding.adapters import SqlBankStore, SqlTransferStore
+from groundly_server.modules.grounding.application import BankTransfer
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.sharing import (
@@ -133,16 +137,18 @@ class _Rig:
         self._step("stage")
         return self.catalog.stage(staged_home, manifest, sources)
 
-    async def stage_materials(self, staged_home, subject, materials):
+    async def stage_materials(self, staged_home, subject, index, title, materials, *, mapped):
         self._step("rows")
-        await self.catalog.stage_materials(staged_home, subject, materials)
+        await self.catalog.stage_materials(
+            staged_home, subject, index, title, materials, mapped=mapped
+        )
 
     async def place(self, staged_home, subject, replace):
         self._step("place")
         await self.catalog.place(staged_home, subject, replace)
 
     # MapData
-    async def load(self, staged_home, subject, folder, parts, files):
+    async def load(self, staged_home, subject, folder, parts, files, index):
         self._step("load")
         self.loaded = (subject, tuple(parts), dict(files))
         return self.counts
@@ -159,7 +165,7 @@ class _Rig:
         self._step("build")
         self.builds.append(request)
         return RagTransferBuild(
-            title="Standard",
+            title="Rig's own",
             cancelled=False,
             files=[
                 RagBuiltFile(source=f.source, relative_path=f.relative_path, chunks=self.chunks)
@@ -809,3 +815,45 @@ async def test_a_stopping_core_stops_a_running_extraction(tmp_path):
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(run, 10)
     assert stopped == [True] and not _placed(rig)
+
+
+def _indexes(rig: _Rig, subject="apd") -> list[tuple] | None:
+    path = rig.home / "subjects" / subject / "subject.db"
+    if not path.exists():
+        return None
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        return conn.execute("SELECT name, title, active FROM indexes").fetchall()
+
+
+async def test_a_map_whose_index_lists_no_file_is_active(tmp_path):
+    rig = _Rig(tmp_path)
+    database = SubjectDatabase(rig.home)
+    real_map = BankTransfer(SqlTransferStore(database), SqlBankStore(database))
+    parts = ("index", "map", "questions")
+    path = sound_bundle(tmp_path, parts=parts, files=(), passages=0, representation="by-line")
+    job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig))
+    await job.handle(RunImportJob("apd", str(path), False, None, asyncio.Event()))
+    assert _indexes(rig) == [("by-line", "Rig's own", 1)]
+
+
+async def test_materials_without_an_index_record_none(tmp_path):
+    rig = _Rig(tmp_path)
+    await _run(rig, sound_bundle(tmp_path, parts=("materials",)))
+    assert _placed(rig) and _indexes(rig) is None
+
+
+async def test_an_empty_map_and_no_file_record_none(tmp_path):
+    rig = _Rig(tmp_path)
+    rig.counts, rig.cited = MapCounts(0, 0), []
+    path = sound_bundle(
+        tmp_path, parts=("index", "map"), files=(), passages=0, topics=0, questions=0
+    )
+    await _run(rig, path)
+    assert _placed(rig) and _indexes(rig) is None
+
+
+async def test_the_title_is_rags_not_the_bundles(tmp_path):
+    rig = _Rig(tmp_path)
+    await _run(rig, sound_bundle(tmp_path, representation="by-line"))
+    assert [r.representation for r in rig.builds] == ["by-line"]
+    assert _indexes(rig) == [("by-line", "Rig's own", 1)]

@@ -476,7 +476,7 @@ async def test_the_sound_bundle_is_sound(tmp_path):
     database = SubjectDatabase(tmp_path / "home")
     files = {(SOURCE, PATH): SHA}
     counts = await BankTransfer(SqlTransferStore(database), SqlBankStore(database)).load(
-        staged_home, "apd", tmp_path / "data", manifest.parts, files
+        staged_home, "apd", tmp_path / "data", manifest.parts, files, "default"
     )
     assert counts == MapCounts(manifest.topics, manifest.questions)
     built = transfer.build_index(
@@ -523,6 +523,6 @@ async def test_an_export_asks_for_the_courses_index(tmp_path):
             asked.append(request.representation)
             return await super().export_passages(request)
 
-    with pytest.raises(NotExportable):  # a bundle can't name another index yet
-        await _export(ByLine(tmp_path))
+    exported = await _export(ByLine(tmp_path))
     assert asked == ["by-line"]
+    assert read_manifest(_entries(exported.path)["bundle.json"]).representation == "by-line"

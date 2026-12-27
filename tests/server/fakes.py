@@ -51,6 +51,12 @@ class InMemorySubjectStore:
                 self._outcomes[subject, index, m.source, m.relative_path] = replace(m)
             self._put(subject, m)
 
+    async def record_import(
+        self, subject: str, index: str, title: str, materials: list[Material]
+    ) -> None:
+        self.indexes[subject] = index
+        await InMemorySubjectStore.save(self, subject, index, materials)
+
     async def record_scan(
         self,
         subject: str,

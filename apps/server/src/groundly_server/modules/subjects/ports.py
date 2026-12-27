@@ -65,6 +65,13 @@ class SubjectStore(Protocol):
         active, that removes every other index with its outcomes."""
         ...
 
+    async def record_import(
+        self, subject: str, index: str, title: str, materials: list[Material]
+    ) -> None:
+        """One transaction: upsert as `save` does, record `index` under `title`, also with no
+        material, and activate it as `save` does."""
+        ...
+
     def at(self, home: Path) -> "SubjectStore":
         """The same store over another home, such as a staged one."""
         ...

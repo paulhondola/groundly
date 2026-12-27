@@ -220,7 +220,8 @@ async def test_a_staged_subject_reads_back_through_the_ordinary_catalog_once_pla
     staged = catalog.transfer("import")
 
     folder = catalog.stage(staged, manifest, ["lab", "curs"])
-    await catalog.stage_materials(staged, "demo", [_material("curs", "a.pdf")])
+    rows = [_material("curs", "a.pdf")]
+    await catalog.stage_materials(staged, "demo", "default", "Standard", rows, mapped=False)
     assert folder == staged / "subjects" / "demo" and not catalog.exists("demo")
     await catalog.place(staged, "demo", False)
 
@@ -238,5 +239,5 @@ async def test_a_staged_subject_without_rows_has_no_subject_db(tmp_path: Path) -
     catalog = SubjectCatalog(FileRegistry(home), SqlSubjectStore(SubjectDatabase(home)))
     staged = catalog.transfer("import")
     folder = catalog.stage(staged, Manifest("demo", None, "t"), [])
-    await catalog.stage_materials(staged, "demo", [])
+    await catalog.stage_materials(staged, "demo", "default", "Standard", [], mapped=False)
     assert not (folder / "subject.db").exists()
