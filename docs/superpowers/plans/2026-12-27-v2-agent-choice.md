@@ -313,14 +313,14 @@ Run with `/deliver`.
 - "Claude · Opus · high effort": the agent's name, the model's label, else its id, and the effort's id with " effort". A part that is null is left out. So a run with the defaults, and one from before this card, reads "Claude". The agent's name comes from a constant `{ claude: "Claude" }`, else its id: the strip must not ask for the agents, because that starts the services.
 - The strip shows it as a muted line under the state, live and ended. Activity shows it in a run's row after the flow. Both wrap.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_runs.py::test_the_strip_names_the_choice_of_its_own_run`: with one run working, a second one is queued with Opus and High. The picker then changes to the default. The strip still reads "Claude · Opus · high effort", waiting and ended, and no request to `/api/runs/agents` is made for the strip on a page that offers no run.
   - `test_jobs_panel.py::test_a_runs_row_names_its_choice`, with `serve_jobs`: all three, the model alone, the effort alone, none, and a label with markup of 100 characters at 375 px. It shows as text and the page doesn't scroll sideways.
   - `test_jobs_panel.py::test_a_run_keeps_its_choice_after_a_restart`: a run with a choice in one `run_core`, then Settings on a second one on the same folder.
-- [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/browser/test_runs.py tests/browser/test_jobs_panel.py -q -k choice`.
-- [ ] **Step 3: Implement** and build the page.
-- [ ] **Step 4: Run** both files and `tests/browser/test_sidebar.py`. All pass.
-- [ ] **Step 5: Commit:** `feat(ui): name a run's agent, model and effort`.
+- [x] **Step 2: Watch them fail:** `uv run --locked pytest tests/browser/test_runs.py tests/browser/test_jobs_panel.py -q -k choice`.
+- [x] **Step 3: Implement** and build the page.
+- [x] **Step 4: Run** both files and `tests/browser/test_sidebar.py`. All pass.
+- [x] **Step 5: Commit:** `feat(ui): name a run's agent, model and effort`.
 
 ### Task 7: The documents
 

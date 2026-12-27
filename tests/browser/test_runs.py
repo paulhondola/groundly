@@ -2,6 +2,7 @@
 that run: in Chromium on the committed build, with every part real but the agent."""
 
 import asyncio
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -1144,3 +1145,53 @@ async def test_write_more_on_a_full_topic_says_why_and_keeps_the_button(run_site
     await expect(page.get_by_role("alert")).to_have_text(cause)
     await expect(button(page, "Write more questions")).to_be_visible()
     await expect(strip(page, "Question")).to_have_text("")
+
+
+async def test_the_strip_names_the_choice_of_its_own_run(run_site, page):
+    rc = run_site
+    first, second = await two_topics(rc)
+    await rc.course("other")
+    models = [{"id": "opus", "name": "Opus", "efforts": [["high", "High"]]}]
+    rc.script(SEARCH, SLEEP, models=models)
+    working = await rc.start("write", topic_id=first["id"])
+    await page.goto(f"{rc.url}/s/demo")
+    # The working agent has read its script once its step shows.
+    await expect(strip(page, "Question")).to_contain_text("Searching the course", timeout=RAN)
+    rc.script(models=models)
+    panel = await open_topic(page, second["title"])
+    await page.get_by_role("button", name=re.compile(r"^Agent:")).click()
+    choice = page.get_by_role("group", name="Agent, model and effort")
+    await choice.get_by_role("combobox", name="Model").select_option("opus")
+    await choice.get_by_role("combobox", name="Effort").select_option("high")
+    await panel.get_by_role("button", name=re.compile("^Write questions")).click()
+    own = panel.get_by_role("status")
+    named = "Claude · Opus · high effort"
+    await expect(own).to_contain_text("Waiting")
+    await expect(own).to_contain_text(named)
+
+    await courses(page).get_by_role("link", name="other", exact=True).click()
+    await page.get_by_role("button", name=re.compile(r"^Agent:")).click()
+    await choice.get_by_role("combobox", name="Model").select_option("")
+    await choice.get_by_role("combobox", name="Effort").select_option("")
+    await expect(page.get_by_role("button", name=re.compile(r"^Agent:"))).to_have_accessible_name(
+        "Agent: Fake Claude · Default"
+    )
+    await courses(page).get_by_role("link", name="demo", exact=True).click()
+    panel = await open_topic(page, second["title"])
+    own = panel.get_by_role("status")
+    await expect(own).to_contain_text("Waiting")
+    await expect(own).to_contain_text(named)
+
+    # A tab with the topics closed offers no run: its strips ask for no agents.
+    other = await page.context.new_page()
+    urls: list[str] = []
+    other.on("request", lambda r: urls.append(r.url) if "/api/runs/agents" in r.url else None)
+    await other.goto(f"{rc.url}/s/demo")
+    above = strip(other, "Question").filter(has_text=second["title"])
+    await expect(above).to_contain_text(named)
+    await other.wait_for_timeout(1000)
+    assert urls == []
+
+    await rc.client.post(f"/api/jobs/{working}/cancel", json={})
+    await expect(own).to_contain_text("Finished, but stored nothing", timeout=RAN)
+    await expect(own).to_contain_text(named)
