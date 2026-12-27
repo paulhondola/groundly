@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import sys
 import threading
+from functools import partial
 from pathlib import Path
 
 import groundly_rag.app as rag_app
@@ -23,7 +24,7 @@ from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.extraction_cache import ExtractionCache
 from groundly_rag.fusion import METHODS
-from groundly_rag.index_store import IndexStore, IndexTooNew
+from groundly_rag.index_store import CLEAN, IndexStore, IndexTooNew
 from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore
 from groundly_rag.pipeline import OfflineTokenizer
@@ -2439,3 +2440,106 @@ async def test_cleanup_reaches_the_others_when_default_is_linked(tmp_path):
         assert response.json() == {"warnings": ["prune_failed"]}
     assert _files_under(elsewhere) == before
     assert _held(tmp_path, "by-line") == ["echo-kept.txt"]
+
+
+def _as_an_earlier_build_left_it(home):
+    """The `default` index of `os`, with `echo-gone.txt` deleted from it without wiping."""
+    path = _index_folder(home, "default") / "index.db"
+    with contextlib.closing(IndexStore(path)) as store:
+        store.conn.execute("PRAGMA secure_delete=OFF")
+        store.remove_files([("x", "echo-gone.txt")])
+        store.conn.execute("PRAGMA application_id = 0")
+    assert b"quokkasaurus" in _bytes(home, "default")
+
+
+def _marked_clean(home):
+    path = _index_folder(home, "default") / "index.db"
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        return conn.execute("PRAGMA application_id").fetchone()[0] == CLEAN
+
+
+async def test_cleanup_wipes_what_an_earlier_build_left(tmp_path):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        _as_an_earlier_build_left_it(tmp_path)
+        response = await c.post("/cache/prune", json=_prune(removed=GONE))
+        assert response.json() == {"warnings": []}
+    assert b"quokkasaurus" not in _bytes(tmp_path, "default")
+    assert _marked_clean(tmp_path)
+
+
+class _HeldReranker(OverlapReranker):
+    def __init__(self):
+        super().__init__()
+        self.entered, self.go = threading.Event(), threading.Event()
+
+    def compute_score(self, pairs):
+        self.entered.set()
+        assert self.go.wait(30)
+        return super().compute_score(pairs)
+
+
+async def test_cleanup_during_a_search_leaves_no_removed_text(tmp_path):
+    reranker = _HeldReranker()
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=reranker,
+        extractor_argv=STUB,
+        extra_presets=(BY_LINE,),
+    )
+    async with _client(app) as c:
+        await _two_indexes(c, tmp_path)
+        search = asyncio.create_task(_search_in(c, "default"))
+        try:
+            assert await asyncio.to_thread(reranker.entered.wait, 30)
+            response = await c.post("/cache/prune", json=_prune(removed=GONE))
+            assert response.json() == {"warnings": []}
+            assert b"quokkasaurus" not in _bytes(tmp_path, "default")
+        finally:
+            reranker.go.set()
+        assert (await search).status_code == 200
+
+
+async def _cleaned_at_the_next_try(client, home):
+    """The index still answers, is not marked clean, and a later cleanup finishes the work."""
+    assert not _marked_clean(home)
+    assert (await _search_in(client, "default")).json()["hits"]
+    response = await client.post("/cache/prune", json=_prune(removed=GONE))
+    assert response.json() == {"warnings": []}
+    assert b"quokkasaurus" not in _bytes(home, "default")
+    assert _marked_clean(home)
+
+
+async def test_cleanup_blocked_by_a_reader_warns_and_is_tried_again(tmp_path):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        _as_an_earlier_build_left_it(tmp_path)
+        path = _index_folder(tmp_path, "default") / "index.db"
+        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT COUNT(*) FROM files").fetchone()
+            response = await c.post("/cache/prune", json=_prune(removed=GONE))
+            assert response.json() == {"warnings": ["prune_failed"]}
+        await _cleaned_at_the_next_try(c, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "statement", ["VACUUM", "PRAGMA wal_checkpoint", "PRAGMA application_id ="]
+)
+async def test_a_failed_wipe_is_a_warning_and_is_tried_again(tmp_path, monkeypatch, statement):
+    class Failing(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.startswith(statement):
+                raise sqlite3.OperationalError("database or disk is full")
+            return super().execute(sql, *args)
+
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        _as_an_earlier_build_left_it(tmp_path)
+        with monkeypatch.context() as patched:
+            patched.setattr(sqlite3, "connect", partial(sqlite3.connect, factory=Failing))
+            response = await c.post("/cache/prune", json=_prune(removed=GONE))
+        assert response.json() == {"warnings": ["prune_failed"]}
+        await _cleaned_at_the_next_try(c, tmp_path)

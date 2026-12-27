@@ -1,7 +1,9 @@
+import contextlib
 import hashlib
 import json
 import re
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from groundly_rag.document import Block, Locator, Page
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.index_store import (
+    CLEAN,
     SCHEMA_VERSION,
     IndexMissing,
     IndexOutdated,
@@ -23,7 +26,7 @@ from groundly_rag.index_store import (
     passage_handle,
 )
 from groundly_rag.reranker import OverlapReranker
-from groundly_rag.retrieval import search
+from groundly_rag.retrieval import encode_queries, search
 from groundly_rag.spool import stage_vectors
 
 A, B = "a" * 64, "b" * 64
@@ -601,3 +604,119 @@ def test_a_search_that_is_reading_keeps_its_snapshot(tmp_path):
     assert reader.conn.execute(match).fetchone()[0] == 0
     reader.close()
     store.close()
+
+
+_LEFT = b"zqxleftover"
+
+
+def _application_id(path):
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        return conn.execute("PRAGMA application_id").fetchone()[0]
+
+
+def _left(folder):
+    return sum(p.read_bytes().count(_LEFT) for p in folder.glob("index.db*"))
+
+
+def _unclean_index(path, mark=0):
+    """As an earlier build left it: two files removed without wiping, one that filled whole
+    vector pages and one between the two that stay, and no clean mark."""
+    store, emb = IndexStore(path), HashEmbedder()
+    for name, count, word in (
+        ("first.md", 1100, _LEFT.decode()),
+        ("kept.md", 30, "deadlock"),
+        ("middle.md", 30, _LEFT.decode()),
+        ("last.md", 30, "scheduling"),
+    ):
+        texts = [f"{word} circular wait {name} {i}" for i in range(count)]
+        store.replace_file("lec", name, A, _chunks(*texts), emb.encode(texts))
+    store.conn.execute("PRAGMA secure_delete=OFF")
+    store.remove_files([("lec", "first.md"), ("lec", "middle.md")])
+    store.conn.execute(f"PRAGMA application_id = {mark}")
+    store.close()
+
+
+def _answers(path):
+    store = IndexStore(path, read_only=True)
+    try:
+        (query,) = encode_queries(HashEmbedder(), ["deadlock circular wait 7"])
+        rankings = {c.name: c.search(store.conn, query, 100) for c in store.channels}
+        rows = store.conn.execute("SELECT id, text, handle FROM chunks ORDER BY id").fetchall()
+        return rankings, rows, store.passages([row[2] for row in rows]), store.indexed()
+    finally:
+        store.close()
+
+
+def _scrub(path):
+    """The statements one scrub ran."""
+    store, ran = IndexStore(path), []
+    store.conn.set_trace_callback(ran.append)
+    try:
+        store.scrub()
+    finally:
+        store.close()
+    return ran
+
+
+def test_a_new_index_is_marked_clean_and_never_rewritten(tmp_path):
+    IndexStore(tmp_path / "index.db").close()
+
+    assert _application_id(tmp_path / "index.db") == CLEAN
+    assert "VACUUM" not in _scrub(tmp_path / "index.db")
+
+
+@pytest.mark.parametrize("mark", [0, 7], ids=["no-mark", "another-value"])
+def test_an_unclean_index_is_rewritten_once_and_answers_the_same(tmp_path, mark):
+    path = tmp_path / "index.db"
+    _unclean_index(path, mark)
+    assert _left(tmp_path)
+    before = _answers(path)
+    rankings, rows, *_ = before
+    assert set(rankings) == {"dense", "sparse", "bm25"} and all(rankings.values())
+    assert [r[0] for r in rows] != list(range(rows[0][0], rows[0][0] + len(rows)))  # gaps
+
+    assert "VACUUM" in _scrub(path)
+
+    assert not _left(tmp_path)
+    assert _answers(path) == before
+    assert _application_id(path) == CLEAN
+    assert "VACUUM" not in _scrub(path)
+
+
+_CUT = """
+import os, sqlite3, sys
+from functools import partial
+from pathlib import Path
+
+
+class Cut(sqlite3.Connection):
+    def execute(self, sql, *args):
+        if sql.startswith(sys.argv[2]):
+            os._exit(9)
+        return super().execute(sql, *args)
+
+
+sqlite3.connect = partial(sqlite3.connect, factory=Cut)
+from groundly_rag.index_store import IndexStore
+
+IndexStore(Path(sys.argv[1])).scrub()
+"""
+
+
+@pytest.mark.parametrize(
+    "statement", ["VACUUM", "PRAGMA wal_checkpoint", "PRAGMA application_id ="]
+)
+def test_a_scrub_that_is_cut_off_leaves_a_readable_index_not_marked_clean(tmp_path, statement):
+    path = tmp_path / "index.db"
+    _unclean_index(path)
+    before = _answers(path)
+
+    cut = subprocess.run(
+        [sys.executable, "-c", _CUT, str(path), statement], check=False, timeout=60
+    )
+
+    assert cut.returncode == 9
+    assert _answers(path) == before
+    assert _application_id(path) != CLEAN
+    assert "VACUUM" in _scrub(path)
+    assert not _left(tmp_path)

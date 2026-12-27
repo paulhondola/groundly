@@ -576,6 +576,7 @@ def create_app(
                         store = IndexStore(path)
                         try:
                             store.remove_files(removed)
+                            store.scrub()
                         finally:
                             store.close()
             except Exception as exc:  # noqa: BLE001 - the next index is still cleaned

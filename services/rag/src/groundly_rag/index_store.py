@@ -39,6 +39,10 @@ from groundly_rag.spool import (
 SCHEMA_VERSION = 8
 _DELETE_BATCH_SIZE = 256
 _STAGE_READ_BATCH_SIZE = 64
+# index.db's `application_id`, the clean mark: every deletion since the file was created, or
+# rewritten whole, was wiped, so its free space holds no removed passage's text. An index without
+# the mark, or with another value, counts as not clean.
+CLEAN = 0x47524E31
 
 # What a query needs to match: an index built with other values must be rebuilt.
 _IDENTITY = {"embedding_model": EMBEDDING_MODEL, "hf_revision": HF_REVISION, "dim": EMBEDDING_DIM}
@@ -172,6 +176,8 @@ class IndexStore:
             version = self._version(conn, path)
         if version == 0:
             with conn:
+                # Before any content: a file is never marked after something unwiped left it.
+                conn.execute(f"PRAGMA application_id = {CLEAN}")
                 for ddl in _DDL:
                     conn.execute(ddl)
                 for channel in channels:
@@ -304,6 +310,19 @@ class IndexStore:
                 self._conn.execute("DELETE FROM files WHERE source = ? AND relative_path = ?", key)
             # A deleted passage's words stay in the full-text index until its segments merge.
             self._conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('optimize')")
+
+    def scrub(self) -> None:
+        """After a removal, leave its text in none of the index's files: rewrite an index that is
+        not marked clean, then empty the log, which a reader that only reads never does. Raises
+        when either fails or a reader holds the log, and then leaves the mark as it was."""
+        clean = self._conn.execute("PRAGMA application_id").fetchone()[0] == CLEAN
+        if not clean:
+            self._conn.execute("VACUUM")
+        if self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            raise sqlite3.OperationalError("the log is in use")
+        # Last: being cut off anywhere above leaves the index to be rewritten again.
+        if not clean:
+            self._conn.execute(f"PRAGMA application_id = {CLEAN}")
 
     def replace_staged(self, file: RagFile, path: Path) -> None:
         """Atomically swap one file's chunks and all channel entries from a closed SQLite spool."""
