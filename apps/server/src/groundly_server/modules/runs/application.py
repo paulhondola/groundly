@@ -456,10 +456,12 @@ class RequestRunHandler:
 
     async def handle(self, cmd: RequestRun) -> Job:
         """The subject's admission is held only to read the course: the agent service may be
-        slow to start, and nothing of the subject waits for it."""
+        slow to start, and nothing of the subject waits for it. A course replaced meanwhile
+        is refused: its topic ids name other topics."""
         subject = SubjectName.parse(cmd.subject)
         async with self._jobs.admission(subject):
             await _check_course(self._facts, subject, cmd.flow, cmd.topic_id)
+            created = await asyncio.to_thread(self._facts.created, subject)
         provider = await _check_agent(self._agents, self._sandbox, cmd.agent)
         label = None
         if cmd.model is not None or cmd.effort is not None:
@@ -467,6 +469,10 @@ class RequestRunHandler:
             label = _chosen(options, provider.label, cmd.model, cmd.effort)
         async with self._jobs.admission(subject):
             await _check_course(self._facts, subject, cmd.flow, cmd.topic_id)
+            if await asyncio.to_thread(self._facts.created, subject) != created:
+                raise NotEligible(
+                    "the course was replaced or changed while the agent started; try again"
+                )
             return await self._jobs.enqueue_run(
                 subject,
                 cmd.flow,

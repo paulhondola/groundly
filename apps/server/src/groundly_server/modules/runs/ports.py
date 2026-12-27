@@ -33,6 +33,10 @@ class SubjectFacts(Protocol):
 
     def exists(self, subject: str) -> bool: ...
 
+    def created(self, subject: str) -> str | None:
+        """When the course was made; another one put at its name has another time."""
+        ...
+
     async def indexed(self, subject: str) -> bool:
         """At least one material is indexed."""
         ...

@@ -406,6 +406,9 @@ class CoreSubjectFacts:
     def exists(self, subject: str) -> bool:
         return self._catalog.exists(subject)
 
+    def created(self, subject: str) -> str | None:
+        return self._catalog.created(subject)
+
     async def indexed(self, subject: str) -> bool:
         return any(m.searchable for m in await self._catalog.materials(subject))
 

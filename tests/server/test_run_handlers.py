@@ -59,9 +59,13 @@ class Facts:
         self.is_mapped = False
         self.topics = {1: RunTopic(False, (0,)), 2: RunTopic(True, (10, 9))}
         self.waiting = 1
+        self.made = "2026-01-01"
 
     def exists(self, subject):
         return self.known
+
+    def created(self, subject):
+        return self.made
 
     async def indexed(self, subject):
         return self.is_indexed
@@ -263,6 +267,16 @@ async def test_a_request_queues_a_run_for_claude(flow, topic_id):
     job = await w.request(flow, topic_id)
     assert job.kind == "run"
     assert w.jobs.queued == [("demo", flow, topic_id, "claude")]
+
+
+@pytest.mark.parametrize(("flow", "topic_id"), [("map", None), ("write", 1), ("grade", None)])
+async def test_a_course_replaced_while_the_agent_starts_queues_nothing(flow, topic_id):
+    w = World()
+    # Only the course's creation time changes: the chore applies to the new one as well.
+    w.agents.asked = lambda: setattr(w.facts, "made", "2026-02-02")
+    with pytest.raises(NotEligible, match="replaced or changed"):
+        await w.request(flow, topic_id)
+    assert w.jobs.queued == []
 
 
 @pytest.mark.parametrize(
@@ -568,6 +582,18 @@ async def test_a_course_that_changed_meanwhile_refuses_the_run():
     w = World()
     w.agents.asked = lambda: setattr(w.facts, "is_mapped", True)
     with pytest.raises(NotEligible, match="already has a map"):
+        await w.request()
+    assert w.jobs.queued == []
+
+
+async def test_a_course_removed_meanwhile_is_unknown():
+    w = World()
+
+    def remove():
+        w.facts.known, w.facts.made = False, None
+
+    w.agents.asked = remove
+    with pytest.raises(SubjectNotFound):
         await w.request()
     assert w.jobs.queued == []
 
