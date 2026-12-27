@@ -59,7 +59,9 @@
   const stamp = $derived(`${run?.id}:${live}`);
   let failed = $state<{ text: string; stamp: string } | null>(null);
 
-  const start = createMutation(() => startRun(client, subject, { flow, topic_id: topicId ?? null }));
+  const start = createMutation(() =>
+    startRun(client, subject, { flow, topic_id: topicId ?? null, agent: "claude" }),
+  );
 
   let starting = false;
   async function begin() {

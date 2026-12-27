@@ -216,7 +216,7 @@ Run with `/deliver`.
 - The choice: with no model and no effort nothing is read. Otherwise the list comes from `OptionLists.get`. A model not on it raises `ChoiceNotOffered(f"{provider.label} does not offer the model {model}")`. An effort must be one of the chosen model's, or of `AgentOptions.efforts` without a model; else `f"{provider.label} does not offer the effort {effort} for this model"`. The stored label is the list's, never the request's.
 - `StartRunHandler` runs `_check_course` and `_check_agent` for the job's own agent, turns `ChoiceNotOffered` into a failed run like `NoAgent`, and never reads a list: the bridge confirms the choice. When a run with a model or an effort ends as failed and the bridge sent no `started` event, it calls `OptionLists.drop` for the agent, so that a model withdrawn without a new adapter isn't offered again from the old list. `DispatchingRunExecutor` passes the job's fields, with `Option(id=job.model, label=job.model_label or job.model)`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_run_options.py`, on `OptionLists` with a counting `read`: `test_a_list_is_read_once`; `test_callers_at_once_share_one_reading`; `test_a_refresh_and_a_changed_install_read_again`; `test_a_failure_reaches_everyone_and_is_not_kept`; `test_a_caller_who_leaves_cancels_nothing`: two callers, the first cancelled, the second gets the list and it is held; with both cancelled and a reading that fails, nothing is logged.
   - `test_run_handlers.py`: `test_a_choice_off_the_list_queues_nothing`, parametrized over an unknown agent, an unknown model, an unknown effort, an effort of another model, and an effort the default model lacks; `test_the_defaults_read_no_list`; `test_an_unread_list_refuses_a_choice_with_its_cause` and lets the defaults through; `test_the_label_comes_from_the_list`; `test_a_course_that_changed_meanwhile_refuses_the_run`: `providers()` maps the course while it is asked, and the run is refused with "already has a map"; `test_admission_is_free_while_the_agent_is_checked`; `test_a_queued_run_starts_with_its_own_choice_and_reads_no_list`.
   - `test_run_choice.py`, on `run_core` with the fake's models:
@@ -230,10 +230,10 @@ Run with `/deliver`.
     - `test_labels_are_in_no_log_trace_or_url`: with tracing set up as `traced` does, a label with a marker text, read, chosen, run, and refused at the start. The marker is in no span, no log line and no path of the access log.
     - `test_the_agent_list_shows_no_install_key`.
   - `test_runs.py`: `_spec()` and `StartRun` calls elsewhere follow the new fields; `test_a_bridge_that_cannot_read_options`, on `_bridge_of`: a string detail, HTTP 500, garbage and a refused connection, each with its error.
-- [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/server/test_run_options.py tests/server/test_run_handlers.py tests/integration/test_run_choice.py -q`.
-- [ ] **Step 3: Implement**, then regenerate the OpenAPI file and the types. Correct the docstring of `SubjectFacts`, which is now asked under a request's two admissions and at a run's start under none.
-- [ ] **Step 4: Run** those files, `tests/integration/test_runs.py`, `tests/server/test_run_lane.py`, `tests/contracts` and `tests/security/test_perimeter.py`. All pass.
-- [ ] **Step 5: Commit:** `feat(runs): check and keep a run's agent, model and effort`.
+- [x] **Step 2: Watch them fail:** `uv run --locked pytest tests/server/test_run_options.py tests/server/test_run_handlers.py tests/integration/test_run_choice.py -q`.
+- [x] **Step 3: Implement**, then regenerate the OpenAPI file and the types. Correct the docstring of `SubjectFacts`, which is now asked under a request's two admissions and at a run's start under none.
+- [x] **Step 4: Run** those files, `tests/integration/test_runs.py`, `tests/server/test_run_lane.py`, `tests/contracts` and `tests/security/test_perimeter.py`. All pass.
+- [x] **Step 5: Commit:** `feat(runs): check and keep a run's agent, model and effort`.
 
 ### Task 5: The picker
 

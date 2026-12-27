@@ -189,6 +189,34 @@
         "title": "AgentList",
         "type": "object"
       },
+      "AgentOptions": {
+        "additionalProperties": false,
+        "description": "`efforts` are those of the agent's default model.",
+        "properties": {
+          "efforts": {
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            },
+            "maxItems": 20,
+            "title": "Efforts",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelOption"
+            },
+            "maxItems": 50,
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "efforts",
+          "models"
+        ],
+        "title": "AgentOptions",
+        "type": "object"
+      },
       "AgentSeen": {
         "additionalProperties": false,
         "description": "An agent by the name it gave itself; `name` None stands for every call without one.",
@@ -1898,6 +1926,61 @@
         "title": "ModelList",
         "type": "object"
       },
+      "ModelOption": {
+        "additionalProperties": false,
+        "properties": {
+          "efforts": {
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            },
+            "maxItems": 20,
+            "title": "Efforts",
+            "type": "array"
+          },
+          "id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "efforts"
+        ],
+        "title": "ModelOption",
+        "type": "object"
+      },
+      "Option": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "Option",
+        "type": "object"
+      },
       "OutlineNode": {
         "additionalProperties": false,
         "properties": {
@@ -2421,6 +2504,25 @@
       "RunRequest": {
         "additionalProperties": false,
         "properties": {
+          "agent": {
+            "default": "claude",
+            "pattern": "^[a-z0-9-]{1,40}$",
+            "title": "Agent",
+            "type": "string"
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          },
           "flow": {
             "enum": [
               "map",
@@ -2429,6 +2531,19 @@
             ],
             "title": "Flow",
             "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           },
           "topic_id": {
             "anyOf": [
@@ -4107,6 +4222,56 @@
           }
         },
         "summary": "Agents"
+      }
+    },
+    "/api/runs/agents/{agent}/options": {
+      "get": {
+        "description": "An agent's models and efforts, read if Core holds none; `refresh` reads them again.",
+        "operationId": "agent_options_api_runs_agents__agent__options_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agent Options"
       }
     },
     "/api/status": {

@@ -5,7 +5,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from groundly_contracts.acp import BridgeEvent, Provider, ToolState
+from groundly_contracts.acp import AgentOptions, BridgeEvent, Option, Provider, ToolState
 
 from groundly_server.modules.jobs import Job
 from groundly_server.modules.runs.domain import RunScope, RunTopic
@@ -28,8 +28,8 @@ class RunJobs(Protocol):
 
 
 class SubjectFacts(Protocol):
-    """Asked while a run request holds the subject's admission, which is not reentrant: an
-    implementation must not take it again."""
+    """Asked under each of a run request's two admissions, and at a run's start under none. The
+    admission is not reentrant: an implementation must not take it."""
 
     def exists(self, subject: str) -> bool: ...
 
@@ -59,6 +59,8 @@ class RunSpec:
     tools: tuple[str, ...]
     token: str = field(repr=False)
     deny: tuple[str, ...]
+    model: Option | None = None  # None leaves the agent's default, as for the effort
+    effort: str | None = None
 
 
 class AgentRun(Protocol):
@@ -73,6 +75,10 @@ class Agents(Protocol):
     async def providers(self) -> list[Provider]: ...
 
     def run(self, spec: RunSpec) -> AbstractAsyncContextManager[AgentRun]: ...
+
+    async def options(self, agent: str, deny: tuple[str, ...]) -> AgentOptions:
+        """What the agent offers, read now. Raises OptionsUnread or BridgeUnavailable."""
+        ...
 
 
 class SandboxSupport(Protocol):
