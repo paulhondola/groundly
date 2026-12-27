@@ -117,7 +117,7 @@ def find(passages: Sequence[StoredPassage], citations: Sequence[RagCitation]) ->
 
 `RagCitation` comes in Task 2. Until then `find` takes any object with `text: str`, `page: int | None` and `current: bool`: declare a `Protocol` named `Wanted` in this module with these three read-only properties and use it as the type for good.
 
-- [ ] **Step 1: Write the failing tests** in `tests/rag/test_citations.py`. Build passages with the real chunkers and `OfflineTokenizer`, not by hand, except for the misfits.
+- [x] **Step 1: Write the failing tests** in `tests/rag/test_citations.py`. Build passages with the real chunkers and `OfflineTokenizer`, not by hand, except for the misfits.
   - `test_every_presets_pages_rebuild_exactly`: for every entry of `PRESETS`, and for the same chunker classes with sizes small enough to split blocks (`size=8, overlap=0`, `10/2` and `30/5`), over seeded random pages, numbered and not: `rebuild(...)[0] == "\n".join(block.text for block in page.blocks)`, and each passage's text stands at its place.
   - `test_a_window_with_line_breaks_at_both_ends_fits`: a `FixedChunker` window whose text starts and ends with the break between two blocks is on a page that rebuilds.
   - `test_spans_that_do_not_fit_fall_back`: `rebuild` is None for: no spans; a span ending at 2**63 − 1; a gap inside a block; a missing block number; a span of another page; a passage that doesn't read what stands at its place; a file without page numbers whose span has a page. For each, `find` still finds a text of 100 characters or more inside a passage, and a shorter one only when it is a passage's whole text, also for a current citation.
@@ -130,8 +130,8 @@ def find(passages: Sequence[StoredPassage], citations: Sequence[RagCitation]) ->
   - `test_a_text_moves_across_the_edge_between_two_parts`: a file without page numbers of more than 1,000,000 characters, in two parts, each one block with order 0 and its own `char_start`: a text across the edge is found.
   - `test_patterns_and_whitespace_are_plain_text`: `a[i]*(b+c)`, `^$`, `é` in both forms (they differ), and a whitespace-only text, which is found only as a whole passage or, for a current citation, anywhere on its page.
   - `test_a_repetitive_page_answers_500_citations`: one page of 1,000,000 characters that repeats a short line, 500 different texts: under 60 seconds.
-- [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/rag/test_citations.py`. The module doesn't exist.
-- [ ] **Step 3: Implement `rebuild`.** This body rebuilt every page exactly in a trial on 1,500 random pages, each cut by both chunkers at the three small sizes of step 1:
+- [x] **Step 2: Watch them fail:** `uv run --locked pytest tests/rag/test_citations.py`. The module doesn't exist.
+- [x] **Step 3: Implement `rebuild`.** This body rebuilt every page exactly in a trial on 1,500 random pages, each cut by both chunkers at the three small sizes of step 1:
 
 ```python
 def rebuild(passages):
@@ -198,7 +198,7 @@ def rebuild(passages):
     return text, places
 ```
 
-- [ ] **Step 4: Implement `find`.** Group the passages by page, in the order they come, pages without a number first and the others ascending. Rebuild a page when it is first asked about and keep the result for the call. On one page, for a text `t`:
+- [x] **Step 4: Implement `find`.** Group the passages by page, in the order they come, pages without a number first and the others ascending. Rebuild a page when it is first asked about and keep the result for the call. On one page, for a text `t`:
   1. A passage whose whole text is `t`: found, and the first of them is the passage. This holds on a page that wasn't rebuilt too.
   2. `len(t) >= 100`: found if `t` is in the page's text. The passage is the first in the order (length, id) whose text contains `t`. On a page that wasn't rebuilt, found only if there is such a passage.
   3. Shorter, page rebuilt: found if `t` fills whole lines somewhere. The passage is the first in the order (length, id) that covers one of those places from end to end. If there is no such place and the citation is current: found if `t` is on the page, with the passage as in 2.
@@ -213,8 +213,8 @@ re.compile(
 ```
 
   A current citation is looked for on its own page only. Any other: its own page first, then the others in order, and the first page that has it wins.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/rag/test_citations.py`. All pass.
-- [ ] **Step 6: Commit** `feat(rag): find a citation's text in a file's stored passages`.
+- [x] **Step 5: Run** `uv run --locked pytest tests/rag/test_citations.py`. All pass.
+- [x] **Step 6: Commit** `feat(rag): find a citation's text in a file's stored passages`.
 
 ---
 
