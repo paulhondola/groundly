@@ -138,6 +138,7 @@ def test_subject_calls_use_their_routes():
         "/api/subjects/os/title": info,
         "/api/subjects/os/remove": {"subject": "os"},
         "/api/subjects/os/outline": {"subject": "os", "title": "OS", "sources": []},
+        "/api/subjects/os/indexes": {"items": []},
     }
 
     def answer(request):
@@ -150,11 +151,13 @@ def test_subject_calls_use_their_routes():
     assert client.title("os", "OS").name == "os"
     assert client.remove("os").subject == "os"
     assert client.outline("os").subject == "os"
+    assert client.indexes("os").items == []
     assert sent == [
         ("GET", "/api/subjects", None),
         ("POST", "/api/subjects/os/title", {"title": "OS"}),
         ("POST", "/api/subjects/os/remove", {}),
         ("GET", "/api/subjects/os/outline", None),
+        ("GET", "/api/subjects/os/indexes", None),
     ]
 
 

@@ -17,6 +17,7 @@ from groundly_contracts.api import (
     ImportInfo,
     ImportInfoBody,
     IndexBody,
+    IndexList,
     JobDetail,
     JobInfo,
     JobList,
@@ -174,6 +175,9 @@ class Client:
 
     def subjects(self) -> SubjectList:
         return self._call(SubjectList, "GET", "/api/subjects")
+
+    def indexes(self, subject: str) -> IndexList:
+        return self._call(IndexList, "GET", f"/api/subjects/{subject}/indexes")
 
     def title(self, subject: str, title: str) -> SubjectInfo:
         try:

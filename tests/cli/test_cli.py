@@ -20,6 +20,8 @@ from groundly_contracts.api import (
     FusedPlace,
     HitExplain,
     ImportInfo,
+    IndexInfo,
+    IndexList,
     JobDetail,
     JobInfo,
     JobList,
@@ -119,8 +121,9 @@ class FakeClient:
     def __init__(self, base_url: str | None = None) -> None:
         self.base_url = base_url
 
-    def index(self, subject, path=None, name=None, copy=False):
-        self.calls.append(("index", subject, path, name, *(["copy"] if copy else [])))
+    def index(self, subject, path=None, name=None, copy=False, index=None):
+        extra = [*(["copy"] if copy else []), *([index] if index else [])]
+        self.calls.append(("index", subject, path, name, *extra))
         return _job(linked="corpus" if path is not None else None)
 
     def job(self, job_id):
@@ -132,6 +135,14 @@ class FakeClient:
 
     def subjects(self):
         return SubjectList(subjects=[], broken=[])
+
+    listed: ClassVar[list] = []  # what indexes() answers, or raises
+
+    def indexes(self, subject):
+        self.calls.append(("indexes", subject))
+        if isinstance(self.listed, BaseException):
+            raise self.listed
+        return IndexList(items=list(self.listed))
 
     def jobs(self):
         return JobList(
@@ -160,6 +171,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(cli, "POLL_SECONDS", 0)
     FakeClient.calls.clear()
     FakeClient.script.clear()
+    monkeypatch.setattr(FakeClient, "listed", [])
     return FakeClient
 
 
@@ -177,7 +189,7 @@ def test_index_prints_each_item_once_then_the_summary_and_the_state(tmp_path, fa
         "indexed  corpus/b.md  (2 pages, 5 chunks)",
         "missing  corpus/c.md",
         "failed   corpus/d.md  — cannot read: denied",
-        "1 indexed, 1 unchanged, 1 missing, 1 failed",
+        "1 indexed, 1 unchanged, 0 ignored, 1 missing, 1 failed",
         "job 7 succeeded",
     ]
     fake.script += [_job(state="succeeded", items=[A, B])]
@@ -228,8 +240,8 @@ def test_jobs_lists_cancels_and_retries(fake):
     r = CliRunner().invoke(app, ["jobs"])
     assert r.exit_code == 0, r.output
     assert r.output.splitlines() == [
-        "8  import  os  running  1 indexed, 0 unchanged, 0 missing, 0 failed",
-        "7  index  os  failed  1 indexed, 0 unchanged, 0 missing, 1 failed  — RAG down",
+        "8  import  os  running  1 indexed, 0 unchanged, 0 ignored, 0 missing, 0 failed",
+        "7  index  os  failed  1 indexed, 0 unchanged, 0 ignored, 0 missing, 1 failed  — RAG down",
     ]
     r = CliRunner().invoke(app, ["jobs", "cancel", "8"])
     assert r.exit_code == 0 and r.output.splitlines() == ["job 8 cancelling"]
@@ -303,7 +315,10 @@ def test_index_follows_the_job_and_exits_with_its_outcome(inprocess):
     lines = r.output.splitlines()
     assert lines[:2] == ["job 1 queued", f"linked notes → {notes.resolve()}"]
     assert lines[2].startswith("indexed  notes/faults.md  (")
-    assert lines[-2:] == ["1 indexed, 0 unchanged, 0 missing, 0 failed", "job 1 succeeded"]
+    assert lines[-2:] == [
+        "1 indexed, 0 unchanged, 0 ignored, 0 missing, 0 failed",
+        "job 1 succeeded",
+    ]
     (notes / "locked.md").write_text("secret")
     (notes / "locked.md").chmod(0)
     try:
@@ -312,7 +327,7 @@ def test_index_follows_the_job_and_exits_with_its_outcome(inprocess):
         (notes / "locked.md").chmod(0o600)
     assert r.exit_code == 1, r.output
     assert r.output.splitlines()[-2:] == [
-        "0 indexed, 1 unchanged, 0 missing, 1 failed",
+        "0 indexed, 1 unchanged, 0 ignored, 0 missing, 1 failed",
         "job 2 succeeded",
     ]
     r = CliRunner().invoke(app, ["index", "demo", "--name", "labs"])
@@ -332,7 +347,10 @@ def test_a_source_whose_folder_is_gone_is_reported(inprocess):
         "source labs is unavailable — its folder is missing or now leads elsewhere; its files are kept"
         in lines
     )
-    assert lines[-2:] == ["0 indexed, 1 unchanged, 0 missing, 0 failed", "job 3 succeeded"]
+    assert lines[-2:] == [
+        "0 indexed, 1 unchanged, 0 ignored, 0 missing, 0 failed",
+        "job 3 succeeded",
+    ]
     assert not any("source notes" in line for line in lines)
 
 
@@ -1301,7 +1319,7 @@ def test_index_prints_job_cache_warnings(fake, monkeypatch):
     monkeypatch.setattr(
         fake,
         "index",
-        lambda self, subject, path=None, name=None, copy=False: JobInfo(
+        lambda self, subject, path=None, name=None, copy=False, index=None: JobInfo(
             id=1,
             kind="index",
             subject=subject,
@@ -1956,3 +1974,81 @@ def test_no_command_mentions_stale():
         assert "stale" not in r.output.lower(), path
     for source in Path(cli.__file__).parent.glob("*.py"):
         assert "stale" not in source.read_text(encoding="utf-8").lower(), source.name
+
+
+def _index_info(waiting=1, active=True):
+    return IndexInfo(
+        name="by-line",
+        title="By line",
+        active=active,
+        searchable=1,
+        waiting=waiting,
+        failed=1,
+    )
+
+
+@pytest.mark.parametrize("active, word", [(True, "active"), (False, "not active")])
+def test_indexes_prints_each_index(fake, monkeypatch, active, word):
+    monkeypatch.setattr(fake, "listed", [_index_info(active=active)])
+    r = CliRunner().invoke(app, ["indexes", "apd"])
+    assert r.exit_code == 0, r.output
+    assert fake.calls == [("indexes", "apd")]
+    assert r.output.splitlines() == [f"by-line  By line  {word}  1 searchable, 1 waiting, 1 failed"]
+
+
+def test_a_course_without_an_index_says_so(fake):
+    r = CliRunner().invoke(app, ["indexes", "apd"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines() == ["apd has no index yet. Run `groundly index apd`."]
+
+
+def test_index_passes_the_name(tmp_path, fake):
+    fake.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["index", "os", str(tmp_path), "--index", "by-line"])
+    assert r.exit_code == 0, r.output
+    assert fake.calls[0] == ("index", "os", tmp_path, None, "by-line")
+
+
+def test_a_newly_ignored_file_reads_ignored(fake):
+    items = [_outcome("b.md", "indexed"), _outcome("e.md", "ignored")]
+    fake.script += [_job(state="succeeded", items=items)]
+    r = CliRunner().invoke(app, ["index", "os"])
+    assert r.exit_code == 0, r.output
+    lines = r.output.splitlines()
+    assert any(line.startswith("ignored ") and line.endswith("e.md") for line in lines)
+    assert "1 indexed, 0 unchanged, 1 ignored, 0 missing, 0 failed" in lines
+
+
+@pytest.mark.parametrize("state", ["cancelled", "failed"])
+@pytest.mark.parametrize(
+    "waiting, line",
+    [
+        (2, "2 files still wait. Run `groundly index apd`."),
+        (1, "1 file still waits. Run `groundly index apd`."),
+        (0, None),
+    ],
+)
+def test_a_stopped_job_says_how_many_files_wait(fake, monkeypatch, state, waiting, line):
+    monkeypatch.setattr(fake, "listed", [_index_info(waiting=waiting)])
+    fake.script += [_job(state=state, subject="apd", items=[])]
+    r = CliRunner().invoke(app, ["jobs", "retry", "7"])
+    assert r.exit_code == 1, r.output
+    assert ("indexes", "apd") in fake.calls
+    assert [s for s in r.output.splitlines() if "still wait" in s] == ([line] if line else [])
+
+
+@pytest.mark.parametrize(
+    "state, kind", [("succeeded", "index"), ("failed", "import"), ("interrupted", "index")]
+)
+def test_no_other_job_counts_waiting_files(fake, monkeypatch, state, kind):
+    monkeypatch.setattr(fake, "listed", [_index_info(waiting=2)])
+    fake.script += [_job(state=state, kind=kind, items=[])]
+    r = CliRunner().invoke(app, ["jobs", "retry", "7"])
+    assert "still wait" not in r.output and not [c for c in fake.calls if c[0] == "indexes"]
+
+
+def test_a_failed_count_of_waiting_files_is_not_shown(fake, monkeypatch):
+    monkeypatch.setattr(fake, "listed", GroundlyError("Groundly isn't running"))
+    fake.script += [_job(state="failed", items=[], error="boom")]
+    r = CliRunner().invoke(app, ["index", "os"])
+    assert r.exit_code == 1 and r.output.splitlines()[-1] == "job 7 failed \u2014 boom", r.output

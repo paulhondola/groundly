@@ -1,5 +1,6 @@
 from groundly_server.modules.subjects.application import (
     LinkResult,
+    ListIndexes,
     ListSubjects,
     OpenMaterial,
     Outline,
@@ -61,6 +62,7 @@ __all__ = [
     "InvalidSubjectName",
     "LeftoverSubjectData",
     "LinkResult",
+    "ListIndexes",
     "ListSubjects",
     "Manifest",
     "Material",

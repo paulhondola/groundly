@@ -35,6 +35,11 @@ class SubjectStore(Protocol):
         none is created."""
         ...
 
+    async def indexes(self, subject: str) -> list[tuple[CourseIndex, list[Material]]]:
+        """Every recorded index, the active one first, each with `materials` of it, all in one
+        transaction; none for a subject with no subject.db, and none is created."""
+        ...
+
     async def materials(self, subject: str, index: str) -> list[Material]:
         """Every recorded material, with what `index` did with it; empty for a subject with no
         subject.db."""

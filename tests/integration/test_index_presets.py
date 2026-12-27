@@ -11,6 +11,8 @@ from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.infra.workers import RagStartFailed, RagUnavailable
+from groundly_server.modules.subjects import Manifest
+from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
@@ -215,3 +217,51 @@ async def test_a_course_with_another_index_answers_everywhere(presets_core, tmp_
             ("by-line",)
         ]
         assert c.execute("SELECT name, active FROM indexes").fetchall() == [("by-line", 1)]
+
+
+async def _listed(client, subject):
+    r = await client.get(f"/api/subjects/{subject}/indexes")
+    assert r.status_code == 200, r.text
+    return r.json()["items"]
+
+
+async def test_indexes_lists_without_a_service(presets_core, tmp_path, monkeypatch):
+    _app, client, _embedder, _gate, _entered = presets_core
+    folder = course(tmp_path)
+    for name in ("broken.md", "later.md"):
+        (folder / name).write_text(f"# {name}\n\nquorum ledger harmonica\n")
+    job = await indexed(client, "demo", path=str(folder), index="by-line")
+    assert job["state"] == "succeeded", job
+    home = tmp_path / "home"
+    with sqlite3.connect(home / "subjects" / "demo" / "subject.db") as c:
+        of = "material_id IN (SELECT id FROM materials WHERE relative_path = ?)"
+        c.execute(f"UPDATE index_outcomes SET status = 'failed' WHERE {of}", ("broken.md",))
+        c.execute(f"DELETE FROM index_outcomes WHERE {of}", ("later.md",))
+    search = (await client.get("/api/subjects/demo/search", params={"q": "page fault"})).json()
+
+    def refused(self, work):
+        raise AssertionError("listing indexes used a service")
+
+    monkeypatch.setattr(FixedWorker, "use", refused)
+    (found,) = await _listed(client, "demo")
+    assert found == {
+        "name": "by-line",
+        "title": "By line",
+        "active": True,
+        "searchable": 1,
+        "waiting": 1,
+        "failed": 1,
+    }
+    assert (found["waiting"], found["failed"]) == (search["waiting"], search["failed"])
+
+    registry = FileRegistry(home)
+    registry.write_manifest(Manifest("bare", None, "t"))  # listed, without a subject.db
+    assert await _listed(client, "bare") == []
+    assert not (home / "subjects" / "bare" / "subject.db").exists()
+    assert await _listed(client, "nobody") == []
+    assert not (home / "subjects" / "nobody").exists()
+    (home / "subjects" / "demo" / "manifest.json").unlink()  # not listed, its subject.db stays
+    assert await _listed(client, "demo") == []
+
+    r = await client.get("/api/subjects/a%20b/indexes")
+    assert r.status_code == 422 and "invalid subject name" in r.json()["detail"], r.text

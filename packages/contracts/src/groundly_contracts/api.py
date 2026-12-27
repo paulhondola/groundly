@@ -348,6 +348,21 @@ class SubjectList(_Strict):
     broken: list[BrokenSubject]
 
 
+class IndexInfo(_Strict):
+    name: str
+    title: str
+    active: bool
+    searchable: int
+    waiting: int
+    failed: int
+
+
+class IndexList(_Strict):
+    """A course's indexes; empty for a course without one."""
+
+    items: list[IndexInfo]
+
+
 class TitleBody(_Strict):
     """A subject's title is a label shown beside its name, never accepted in its place."""
 

@@ -479,6 +479,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/indexes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Indexes */
+    get: operations["indexes_api_subjects__subject__indexes_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/subjects/{subject}/outline": {
     parameters: {
       query?: never;
@@ -1134,6 +1151,29 @@ export interface components {
       name?: string | null;
       /** Path */
       path?: string | null;
+    };
+    /** IndexInfo */
+    IndexInfo: {
+      /** Active */
+      active: boolean;
+      /** Failed */
+      failed: number;
+      /** Name */
+      name: string;
+      /** Searchable */
+      searchable: number;
+      /** Title */
+      title: string;
+      /** Waiting */
+      waiting: number;
+    };
+    /**
+     * IndexList
+     * @description A course's indexes; empty for a course without one.
+     */
+    IndexList: {
+      /** Items */
+      items: components["schemas"]["IndexInfo"][];
     };
     /** JobCounts */
     JobCounts: {
@@ -2587,6 +2627,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["JobInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  indexes_api_subjects__subject__indexes_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IndexList"];
         };
       };
       /** @description Validation Error */

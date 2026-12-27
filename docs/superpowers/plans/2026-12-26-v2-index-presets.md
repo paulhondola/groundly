@@ -480,7 +480,7 @@ async def test_a_course_with_another_index_answers_everywhere(...): ...
 - Produces, in `C/api.py`: `IndexInfo(name: str, title: str, active: bool, searchable: int, waiting: int, failed: int)`, `IndexList(items: list[IndexInfo])`
 - Produces: query `ListIndexes(subject)`, route `GET /api/subjects/{subject}/indexes`, `Client.indexes(subject) -> IndexList`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```python
 # tests/integration/test_index_presets.py
@@ -503,11 +503,11 @@ def test_a_stopped_job_says_how_many_files_wait(fake, state): ...
     # Not after a job that succeeded or an import. An error of this extra request is not shown and keeps the exit code
 ```
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/cli/test_cli.py tests/integration/test_index_presets.py -q`. Expected: no command `indexes`.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/cli/test_cli.py tests/integration/test_index_presets.py -q`. Expected: no command `indexes`.
 
-- [ ] **Step 3: Implement.** `ListIndexes` parses the name with `SubjectName.parse` first, then gives an empty list for a course that has no `subject.db` or isn't listed. Otherwise it reads the rows of `indexes` and each one's files in one transaction, and counts with `coverage`. It never asks RAG. `--index` has the help "Which index to build or update; without it, the course's own." for now: Task 13 adds the limits. `_follow` fetches `indexes` after an index job ended cancelled or failed and adds up `waiting`. `README.md` line 37 says that the job lists a file a rule newly leaves out as `ignored`, and its command list gains `groundly indexes`.
+- [x] **Step 3: Implement.** `ListIndexes` parses the name with `SubjectName.parse` first, then gives an empty list for a course that has no `subject.db` or isn't listed. Otherwise it reads the rows of `indexes` and each one's files in one transaction, and counts with `coverage`. It never asks RAG. `--index` has the help "Which index to build or update; without it, the course's own." for now: Task 13 adds the limits. `_follow` fetches `indexes` after an index job ended cancelled or failed and adds up `waiting`. `README.md` line 37 says that the job lists a file a rule newly leaves out as `ignored`, and its command list gains `groundly indexes`.
 
-- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_subject_commands.py tests/client/test_client.py tests/architecture/test_openapi_drift.py -q`. Expected: all pass, `S/static` unchanged.
+- [x] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_subject_commands.py tests/client/test_client.py tests/architecture/test_openapi_drift.py -q`. Expected: all pass, `S/static` unchanged.
 
 ---
 

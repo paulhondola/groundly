@@ -11,6 +11,8 @@ from typing import BinaryIO
 
 from groundly_contracts.api import (
     FailedFile,
+    IndexInfo,
+    IndexList,
     OutlineNode,
     Removed,
     SourceInfo,
@@ -324,6 +326,39 @@ class ListSubjectsHandler:
             elif error is not None and (fault := broken(name, error)) is not None:
                 unread.append(fault)
         return SubjectList(subjects=subjects, broken=unread)
+
+
+@query
+@dataclass(frozen=True)
+class ListIndexes(Query[IndexList]):
+    subject: str
+
+
+class ListIndexesHandler:
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore) -> None:
+        self._registry = registry
+        self._store = store
+
+    async def handle(self, q: ListIndexes) -> IndexList:
+        """From subject.db alone. A course that isn't listed has no index, even when its folder
+        holds a subject.db."""
+        subject = SubjectName.parse(q.subject)
+        if await asyncio.to_thread(self._registry.manifest, subject) is None:
+            return IndexList(items=[])
+        items = []
+        for index, materials in await self._store.indexes(subject):
+            unread = coverage(materials)
+            items.append(
+                IndexInfo(
+                    name=index.name,
+                    title=index.title,
+                    active=index.active,
+                    searchable=sum(m.searchable for m in materials),
+                    waiting=unread.waiting,
+                    failed=unread.failed,
+                )
+            )
+        return IndexList(items=items)
 
 
 @command

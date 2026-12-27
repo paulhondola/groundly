@@ -76,6 +76,24 @@ class SqlSubjectStore:
 
         return await run_unit_of_work(work)
 
+    async def indexes(self, subject: str) -> list[tuple[CourseIndex, list[Material]]]:
+        if not self._database.exists(subject):
+            return []
+        engine = self._database.engine(subject)
+        columns = indexes_table.c
+
+        def work(_check) -> list[tuple[CourseIndex, list[Material]]]:
+            with engine.begin() as conn:
+                conn.exec_driver_sql("BEGIN")  # the indexes and their files come from one snapshot
+                rows = conn.execute(
+                    select(columns.name, columns.title, columns.active).order_by(
+                        columns.active.desc(), columns.name
+                    )
+                ).all()
+                return [(CourseIndex(r.name, r.title, r.active), _read(conn, r.name)) for r in rows]
+
+        return await run_unit_of_work(work)
+
     async def materials(self, subject: str, index: str) -> list[Material]:
         if not self._database.exists(subject):
             return []

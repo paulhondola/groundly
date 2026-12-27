@@ -120,6 +120,24 @@ def test_the_outline_shows_waiting_files_and_drops_deleted_ones():
     assert [(c.name, c.status) for c in root.children] == [("new.md", "waiting")]
 
 
+async def test_every_recorded_index_is_read_with_its_own_files(tmp_path):
+    database = SubjectDatabase(tmp_path)
+    store = SqlSubjectStore(database)
+    assert await store.indexes("demo") == [] and not database.exists("demo")
+    FileRegistry(tmp_path).write_manifest(Manifest("demo", None, "t"))
+    seen = replace(material("corpus", "a.md"), status=None)
+    await store.record_scan("demo", "default", "Standard", [seen], set())
+    await store.save("demo", "default", [material("corpus", "a.md")])
+    with database.engine("demo").begin() as conn:  # a second one, which no request makes yet
+        conn.exec_driver_sql("INSERT INTO indexes VALUES ('fixed', 'Fixed-size', 'u', 0)")
+    found = await store.indexes("demo")
+    assert [(i.name, i.title, i.active) for i, _ in found] == [
+        ("default", "Standard", True),
+        ("fixed", "Fixed-size", False),
+    ]
+    assert [[m.status for m in files] for _, files in found] == [["indexed"], [None]]
+
+
 async def _course(tmp_path, materials):
     registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
     subject(registry, tmp_path)

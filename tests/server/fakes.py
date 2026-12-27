@@ -33,6 +33,12 @@ class InMemorySubjectStore:
         name = self.indexes.get(subject)
         return None if name is None else CourseIndex(name, name, True)
 
+    async def indexes(self, subject: str) -> list[tuple[CourseIndex, list[Material]]]:
+        found = await InMemorySubjectStore.course_index(self, subject)
+        if found is None:
+            return []
+        return [(found, await InMemorySubjectStore.materials(self, subject, found.name))]
+
     async def materials(self, subject: str, index: str) -> list[Material]:
         return sorted(
             (self._read(subject, index, m) for m in self.rows.get(subject, {}).values()),
