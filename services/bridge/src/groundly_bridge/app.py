@@ -54,7 +54,7 @@ def create_app(
 ) -> FastAPI:
     known = {p.id: p for p in (profiles if profiles is not None else (claude_profile(),))}
     connect = sandbox or _sandbox_client
-    relay = relay_argv or (sys.executable, "-m", "groundly_mcp")
+    relay = relay_argv or (sys.executable, "-P", "-m", "groundly_mcp")
     sign_ins = checks or Checks()
     runs: dict[int, Run] = {}
     starting: dict[int, bool] = {}  # ids whose agent is being looked for: was one stopped?
