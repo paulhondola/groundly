@@ -53,7 +53,15 @@
     const lacks = (offered: Pick[], pick: Pick | null) =>
       !!pick && !offered.some((o) => o.id === pick.id);
     if (lacks(list.models, now.model) || lacks(effortsOf(now.model), now.effort))
-      lose(wordsOf(agent.label, now));
+      return lose(wordsOf(agent.label, now));
+    // An id can be an alias: the name kept beside it follows what the agent calls it now.
+    const named = (offered: Pick[], pick: Pick | null): Pick | null => {
+      const label = offered.find((o) => o.id === pick?.id)?.label;
+      return pick && label && label !== pick.label ? { id: pick.id, label } : pick;
+    };
+    const model = named(list.models, now.model);
+    const effort = named(effortsOf(now.model), now.effort);
+    if (model !== now.model || effort !== now.effort) choose({ ...now, model, effort });
   });
 
   function pickModel(value: string) {
