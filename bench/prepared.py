@@ -81,7 +81,8 @@ def reading_code(preset: str) -> list[Path]:
     """The files whose change makes a saved extraction of this preset old."""
     package = Path(groundly_rag.__file__).parent
     names = ("extraction/extract_worker.py", "extraction/formats.py", "document.py")
-    files = [package / name for name in (*names, "document_io.py")]
+    names = (*names, "document_io.py", "extraction/failures.py")
+    files = [package / name for name in names]
     if engine := preset_engine(preset):
         files.append(Path(inspect.getfile(engine.read_pages)))
     return files
