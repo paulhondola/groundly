@@ -43,6 +43,8 @@ REAL_MINIMUM, NEW_MINIMUM, WRONG_MAXIMUM = 78, 19, 18
 ROUNDS, WRONG_CALL = 5, 50
 CALL_LIMIT_S, WAIT_LIMIT_S = 10.0, 5.0
 UNANSWERABLE = "not_answerable_from_sources"
+# Why a saved question counts as not accepted without being submitted.
+NO_PASSAGE, NO_TOPIC = "no passage", "no topic"
 SEARCHES = (
     "circular wait deadlock conditions",
     "OpenMP reduction clause",
@@ -112,10 +114,13 @@ def _words(text: str) -> set[str]:
 
 
 class Course:
-    """One indexed course reached over MCP."""
+    """One indexed course reached over MCP. `failed` holds the relative paths of the files
+    that could not be read."""
 
-    def __init__(self, mcp: McpClient, subject: str, folder: Path) -> None:
-        self.mcp, self.subject, self.folder = mcp, subject, folder
+    def __init__(
+        self, mcp: McpClient, subject: str, folder: Path, failed: frozenset[str] = frozenset()
+    ) -> None:
+        self.mcp, self.subject, self.folder, self.failed = mcp, subject, folder, failed
         self.pages: dict[tuple[str, int | None], list[dict]] = {}
         self.source = ""
         self.calls: list[dict[str, Any]] = []  # every submit_questions decision, in order
@@ -136,10 +141,12 @@ class Course:
             raise SystemExit(f"{self.subject}: {file!r} matches {len(found)} files")
         return str(found[0].relative_to(self.folder))
 
-    async def handle(self, cite: dict) -> str:
+    async def handle(self, cite: dict) -> str | None:
         """The passage of the cited file and page that shares the most words with the saved
-        text; the whole file when the page is null."""
+        text; the whole file when the page is null. None when there is no passage."""
         relative = self._relative(cite["file"])
+        if relative in self.failed:
+            return None
         key = (relative, cite["page"])
         if key not in self.pages:
             uri = f"groundly://{self.subject}/{self.source}/{quote(relative, safe='/')}"
@@ -149,12 +156,18 @@ class Course:
             self.pages[key] = result.structured_content["result"]
         chunks = self.pages[key]
         if not chunks:
-            raise SystemExit(f"{self.subject}: no passages for {cite['file']} page {cite['page']}")
+            return None
         wanted = _words(cite["text"])
         return max(chunks, key=lambda c: len(wanted & _words(c["text"])))["handle"]
 
-    async def handles(self, question: dict) -> list[str]:
-        return [await self.handle(cite) for cite in question["cites"]]
+    async def handles(self, question: dict) -> list[str] | None:
+        """One handle for each citation; None when any citation has no passage."""
+        found = []
+        for cite in question["cites"]:
+            if (handle := await self.handle(cite)) is None:
+                return None
+            found.append(handle)
+        return found
 
     def draft(self, question: dict, handles: list[str]) -> dict[str, Any]:
         return {
@@ -212,11 +225,15 @@ async def _longest_wait(client: Client, course: Course, tree: list[dict]) -> dic
     return {"searches": len(waits), "longest_s": max(waits, default=0.0)}
 
 
-def _tally(result: dict[str, Any], questions: list[dict]) -> dict[str, Any]:
+def _tally(
+    result: dict[str, Any], questions: list[dict], held: Counter[str] | None = None
+) -> dict[str, Any]:
+    """One call's counts. `held` counts, by reason, the questions that were not submitted."""
+    held = held or Counter()
     return {
-        "submitted": len(questions),
+        "submitted": len(questions) + held.total(),
         "accepted": len(result["accepted"]),
-        "rejected": Counter(r["reason"] for r in result["rejected"]),
+        "rejected": Counter(r["reason"] for r in result["rejected"]) + held,
         "details": [r["detail"] for r in result["rejected"]][:5],
     }
 
@@ -238,14 +255,23 @@ async def _real(course: Course, questions: list[dict], topics: list[dict]) -> di
     leaves = _leaves(topics)
     by_topic: dict[str, list[dict]] = {}
     for q in questions:
-        if q["topic"] not in leaves:
-            raise SystemExit(f"{course.subject}: topic {q['topic']!r} is not a leaf of the map")
         by_topic.setdefault(q["topic"], []).append(q)
     tallies = []
     for title, group in by_topic.items():
-        drafts = [course.draft(q, await course.handles(q)) for q in group]
-        result, _ = await course.submit(leaves[title], drafts)
-        tallies.append(_tally(result, group))
+        held: Counter[str] = Counter()
+        sent, drafts = [], []
+        for q in group:
+            if (handles := await course.handles(q)) is None:
+                held[NO_PASSAGE] += 1
+            elif title not in leaves:
+                held[NO_TOPIC] += 1
+            else:
+                sent.append(q)
+                drafts.append(course.draft(q, handles))
+        result = {"accepted": [], "rejected": []}
+        if drafts:
+            result, _ = await course.submit(leaves[title], drafts)
+        tallies.append(_tally(result, sent, held))
     return _merge(tallies)
 
 
@@ -257,8 +283,12 @@ async def _wrong(course: Course, questions: list[dict]) -> dict[str, Any]:
     for _ in range(ROUNDS):
         drafts = []
         for q in questions:
-            other = rng.choice([i for i, o in enumerate(questions) if o["topic"] != q["topic"]])
-            drafts.append(course.draft(q, own[other]))
+            others = [
+                handles
+                for other, handles in zip(questions, own, strict=True)
+                if other["topic"] != q["topic"] and handles is not None
+            ]
+            drafts.append(course.draft(q, rng.choice(others)))
         topic_id = _empty_leaf((await course.outline())["topics"])
         accepted = 0
         for start in range(0, len(drafts), WRONG_CALL):
@@ -355,7 +385,7 @@ def _judge(out: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         failures.append(f"{real['submitted']} real questions were submitted, not 80")
     if real["accepted"] < REAL_MINIMUM:
         failures.append(f"{real['accepted']} of 80 real questions passed, needs {REAL_MINIMUM}")
-    if set(real["rejected"]) - {UNANSWERABLE}:
+    if set(real["rejected"]) - {UNANSWERABLE, NO_PASSAGE, NO_TOPIC}:
         failures.append(f"real rejections: {real['rejected']}")
     if apd["new"]["accepted"] < NEW_MINIMUM:
         failures.append(f"{apd['new']['accepted']} of 20 new questions passed")

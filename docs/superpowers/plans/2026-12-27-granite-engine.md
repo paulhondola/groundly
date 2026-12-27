@@ -102,7 +102,7 @@ No product code. **If Granite doesn't run, stop: return `blocked` with the error
 **Interfaces:**
 - Produces: `NO_PASSAGE = "no passage"`, `NO_TOPIC = "no topic"`; `Course(mcp, subject, folder, failed: frozenset[str] = frozenset())`, where `failed` holds relative paths of files that could not be read; `Course.handles(question) -> list[str] | None`, None when any citation has no passage
 
-- [ ] **Step 1: Write the failing tests** against a fake `mcp` whose `call_tool` records its arguments and answers from a dict:
+- [x] **Step 1: Write the failing tests** against a fake `mcp` whose `call_tool` records its arguments and answers from a dict:
   - `test_a_question_without_a_passage_is_not_submitted`: three questions of one topic, the second cites a page whose `get_page` result is empty. `_real` submits two drafts and returns `submitted == 3`, `accepted == 2`, `rejected == {"no passage": 1}`.
   - `test_a_question_on_a_failed_file_asks_for_no_page`: the cited file is in `failed`. The question counts as "no passage", and no `get_page` call was made for it.
   - `test_a_topic_whose_questions_all_lack_passages_submits_nothing`.
@@ -110,9 +110,9 @@ No product code. **If Granite doesn't run, stop: return `blocked` with the error
   - `test_wrong_citations_come_only_from_questions_with_passages`: `_wrong` still submits `ROUNDS * len(questions)`, and no draft holds an empty list of handles.
   - `test_the_draws_are_unchanged_when_every_question_has_passages`: the handles `_wrong` submits for six made-up questions of three topics equal a list written down from the code **before** this change.
   - `test_the_limits_count_no_passage_as_not_accepted`: `_judge` on a made-up result with 80 submitted, 77 accepted and 3 "no passage" has exactly one failure, the one about 78; with 78 accepted and 2 "no passage" it has none.
-- [ ] **Step 2: Watch them fail.** For `test_the_draws_are_unchanged_when_every_question_has_passages`, first write down the draws from the unchanged code; it passes before and after, so it isn't part of "watch it fail". Run `uv run --locked pytest tests/bench/test_question_gate.py -q --continue-on-collection-errors`.
-- [ ] **Step 3: Implement.** Only an empty `get_page` result and a file in `failed` mean "no passage": any other error of the tool still stops the benchmark. In `_wrong` the pool becomes the questions of another topic **whose own handles aren't None**; the seed and the order of the draws stay. `_tally` gets the questions that were held back, so `submitted` still counts them. `_real` looks up the handles before the topic, and the `SystemExit` for a topic that isn't a leaf goes. `_judge` allows the reasons `UNANSWERABLE`, `NO_PASSAGE` and `NO_TOPIC`. No limit changes.
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/bench -q`.
+- [x] **Step 2: Watch them fail.** For `test_the_draws_are_unchanged_when_every_question_has_passages`, first write down the draws from the unchanged code; it passes before and after, so it isn't part of "watch it fail". Run `uv run --locked pytest tests/bench/test_question_gate.py -q --continue-on-collection-errors`.
+- [x] **Step 3: Implement.** Only an empty `get_page` result and a file in `failed` mean "no passage": any other error of the tool still stops the benchmark. In `_wrong` the pool becomes the questions of another topic **whose own handles aren't None**; the seed and the order of the draws stay. `_tally` gets the questions that were held back, so `submitted` still counts them. `_real` looks up the handles before the topic, and the `SystemExit` for a topic that isn't a leaf goes. `_judge` allows the reasons `UNANSWERABLE`, `NO_PASSAGE` and `NO_TOPIC`. No limit changes.
+- [x] **Step 4: Run and commit.** `uv run --locked pytest tests/bench -q`.
 
 ---
 
