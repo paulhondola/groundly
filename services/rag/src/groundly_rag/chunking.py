@@ -675,7 +675,15 @@ class FixedChunker:
         while cursor < n:
             while block_idx + 1 < len(block_ranges) and block_ranges[block_idx][2] <= cursor:
                 block_idx += 1
-            heading_path = block_ranges[block_idx][0].heading_path
+            # The window's first text names it: a heading's own path doesn't include the heading.
+            heading_path = next(
+                (
+                    block.heading_path
+                    for block, _, _ in block_ranges[block_idx:]
+                    if block.kind not in _HEADING_KINDS
+                ),
+                block_ranges[-1][0].heading_path,
+            )
             context_prefix = _build_context_prefix(
                 self._tokenizer, heading_path, self._max_context_tokens
             )

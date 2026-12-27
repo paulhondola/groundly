@@ -11,14 +11,14 @@ import httpx
 import pytest
 from groundly_contracts import rag as contracts
 from groundly_rag.app import create_app
-from groundly_rag.chunking import StructuralChunker
+from groundly_rag.chunking import FixedChunker, StructuralChunker
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.pipeline import OfflineTokenizer
 from groundly_rag.presets import PRESETS, UNRECORDED, BuiltWith, recorded, same
 from groundly_rag.reranker import OverlapReranker
 from pydantic import ValidationError
 
-from tests.presets import BY_LINE
+from tests.presets import BY_LINE, StubDefault
 
 STUB = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
 NOTES = "round robin gives a time quantum\na deadlock needs circular wait"
@@ -134,6 +134,22 @@ def test_both_presets_are_pinned():
     chunker = default.build(OfflineTokenizer(), HashEmbedder())
     assert isinstance(chunker, StructuralChunker)
     assert (chunker._size, chunker._overlap) == (512, 64), pinned
+
+
+async def test_a_slides_title_is_its_heading(tmp_path):
+    path = tmp_path / "slide.pdf"
+    path.write_bytes(b"%PDF-1.4 slide")
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    file = {"source": "lec", "path": str(path), "relative_path": "slide.pdf", "sha256": sha}
+    fixed = StubDefault(FixedChunker(OfflineTokenizer()))
+    async with _client(tmp_path / "home", extra_presets=[fixed]) as c:
+        reply = await c.post("/index", json=_named(operation="op-00001", files=[file]))
+        assert '"status":"indexed"' in reply.text.replace(" ", ""), reply.text
+        headings = await c.post("/headings", json=_named(source="lec"))
+        (found,) = headings.json()["files"]
+        assert found["headings"] == [{"page": 1, "heading_path": "Deadlocks"}]
+        search = await c.post("/search", json=_named(query="circular wait"))
+        assert [h["heading_path"] for h in search.json()["hits"]] == ["Deadlocks"]
 
 
 def test_what_a_manifest_records():

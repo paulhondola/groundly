@@ -692,3 +692,71 @@ def test_overlap_prefers_unit_boundary_over_mid_unit_token_offset() -> None:
     assert len(single_passages) >= 2
     assert single_passages[1].source_spans[0].start < single_passages[0].source_spans[0].end
     assert _reconstruct_block_coverage(single_block, single_passages) == single_sentence
+
+
+def _blocks(*specs: tuple[str, str, tuple[str, ...]]) -> Page:
+    blocks = tuple(
+        Block(kind=kind, text=text, heading_path=path, order=order, locator=Locator(page=1))
+        for order, (kind, text, path) in enumerate(specs)
+    )
+    return Page(ordinal=0, physical_page=1, blocks=blocks)
+
+
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        pytest.param(
+            _blocks(
+                ("title", "Title", ()),
+                ("list_item", "one two", ("Title",)),
+                ("list_item", "three", ("Title",)),
+            ),
+            [("Title\none two\nthree", ("Title",))],
+            id="title-and-bullets",
+        ),
+        pytest.param(
+            _blocks(
+                ("paragraph", "a1 a2 a3 a4 a5 a6 a7 a8 a9", ("A",)),
+                ("heading", "B", ()),
+                ("paragraph", "b1", ("B",)),
+            ),
+            [("a1 a2 a3 a4 a5 a6 a7", ("A",)), (" a8 a9\nB\nb1", ("A",))],
+            id="starts-inside-a-paragraph",
+        ),
+        pytest.param(
+            _blocks(
+                ("paragraph", "a1 a2 a3 a4 a5 a6 a7", ("A",)),
+                ("heading", "B", ()),
+                ("paragraph", "b1", ("B",)),
+            ),
+            [("a1 a2 a3 a4 a5 a6 a7", ("A",)), ("\nB\nb1", ("B",))],
+            id="starts-at-the-end-of-a-paragraph",
+        ),
+        pytest.param(
+            _blocks(
+                ("paragraph", "a1 a2 a3 a4", ("A",)),
+                ("heading", "h1 h2 h3 h4 h5", ()),
+                ("paragraph", "b1", ("B",)),
+            ),
+            [("a1 a2 a3 a4\nh1 h2 h3", ("A",)), (" h4 h5\nb1", ("B",))],
+            id="starts-inside-a-heading",
+        ),
+        pytest.param(
+            _blocks(
+                ("title", "t1 t2 t3 t4 t5 t6 t7 t8", ()),
+                ("heading", "h1", ("T",)),
+            ),
+            [
+                ("t1 t2 t3 t4 t5 t6 t7", ("T",)),
+                (" t8\nh1", ("T",)),
+            ],
+            id="only-headings",
+        ),
+    ],
+)
+def test_a_window_takes_the_heading_of_its_first_text(
+    page: Page, expected: list[tuple[str, tuple[str, ...]]]
+) -> None:
+    # Ten tokens: two special, and seven words beside a one-word heading.
+    passages = FixedChunker(StubTokenizer(), size=10, overlap=0).chunks(page)
+    assert [(p.text, p.heading_path) for p in passages] == expected
