@@ -65,7 +65,7 @@ On an M1 Pro on 26 and 27 December. No check sent a prompt to a real account. "S
 - "Agent's default" is always the first choice for the model and the effort. It sets nothing in the session. An adapter's own entry named `default` is the same choice and isn't shown twice.
 - The efforts are those of the chosen model. A model without any shows no effort.
 - While the list is read, the panel says so and the default can be started. If it can't be read, the panel gives the cause, and the default still works.
-- The browser remembers the last choice, one for all courses and chores. It isn't study data and doesn't go to `progress.db`. If the choice is no longer offered, the picker names it, says so and falls back to the default before anything starts.
+- The browser remembers the last choice, one for all courses and chores. It isn't study data and doesn't go to `progress.db`. If the choice is no longer offered, the picker names it, says so and falls back to the default before anything starts. A choice made while a click was waiting stays.
 - Refresh reads the agents and the models again, so a newly installed adapter shows up.
 - Where no agent can run, the picker still shows, with each cause. Today a place without a sentence for the student's own agent shows nothing.
 
@@ -75,9 +75,9 @@ On an M1 Pro on 26 and 27 December. No check sent a prompt to a real account. "S
 
 **Holding the course.** The course's admission is held only for reading its state. Core checks the course, lets go, checks the sandbox, the agent and the choice, then takes admission again, repeats the check of the course and queues the run. An index request in between isn't blocked.
 
-**The start.** The bridge sets the model, then the effort, before the prompt. If the adapter refuses one, or doesn't confirm it, the run fails with "Claude no longer offers <model> — choose another", and no prompt is sent.
+**The start.** The bridge sets the model, then the effort, before the prompt. If the adapter refuses one, or doesn't confirm it, the run fails with "Claude no longer offers <model> — choose another", and no prompt is sent. For the effort it says "Claude no longer offers the effort <effort> — choose another". Another error, such as a missing sign-in, keeps its own cause. When a run with a choice fails before its prompt, Core drops the agent's list, so the next one is read again.
 
-**The strip and Activity** show the agent, the model and the effort. A run from before this card shows its agent only.
+**The strip and Activity** show the agent, the model and the effort. A run with the defaults, or from before this card, shows its agent only.
 
 Names and labels from an agent are its writing: cut to 100 characters, inserted as text, and never in a log or a trace.
 
