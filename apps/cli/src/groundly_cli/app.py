@@ -280,7 +280,11 @@ def index(
     index_name: Annotated[
         str | None,
         typer.Option(
-            "--index", help="Which index to build or update; without it, the course's own."
+            "--index",
+            help="Which index to build or update; without it, the course's own. `fixed` splits "
+            "text into equal windows: it keeps few of the headings of notes, so a map made from "
+            "them is coarser, and an edit to a file without pages marks most of its citations "
+            "changed.",
         ),
     ] = None,
 ) -> None:
