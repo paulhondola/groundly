@@ -3,7 +3,7 @@ import json
 import os
 import sqlite3
 import subprocess
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -13,6 +13,7 @@ from groundly_rag.presets import PRESETS
 
 from bench import prepared, question_gate, topic_gate
 from bench.retrieval import run as retrieval
+from tests.presets import THROWAWAY
 
 SETTINGS = {p.name: asdict(p.built_with) for p in PRESETS}
 MODULES = [topic_gate, question_gate, retrieval]
@@ -231,6 +232,16 @@ def test_the_retrieval_run_builds_and_records_the_preset(groundly, monkeypatch, 
     assert groundly.models, "the test models are copied before Groundly starts"
     assert (result["preset"], result["built_with"]) == ("fixed", SETTINGS["fixed"])
     assert result["index_bytes"] > 0
+
+
+def test_the_retrieval_result_pins_the_engine(groundly, monkeypatch, tmp_path):
+    assert "engine" not in _retrieval_result(monkeypatch, tmp_path, "default")["pins"]
+    engine = replace(THROWAWAY, model="docling", settings=lambda: {"scale": 2})
+    monkeypatch.setattr(retrieval, "preset_engine", lambda _: engine)
+    pinned = _retrieval_result(monkeypatch, tmp_path, "fixed")["pins"]["engine"]
+    revisions = pinned.pop("model_revisions")
+    assert pinned == {"name": "throwaway", "version": "1", "settings": {"scale": 2}}
+    assert "docling-project/docling-models" in revisions
 
 
 @pytest.mark.parametrize(

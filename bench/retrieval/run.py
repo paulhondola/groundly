@@ -25,6 +25,9 @@ import psutil
 from groundly_client import Client
 from groundly_contracts.rag import RagFile
 from groundly_contracts.runtime import read_start
+from groundly_rag.embedding.mlx_xlmr import mlx_available
+from groundly_rag.engines import ENGINES, Engine, model_revisions
+from groundly_rag.models.catalog import catalog
 from groundly_rag.pins import (
     CHUNK_MAX_TOKENS,
     DEFAULT_READER,
@@ -530,8 +533,14 @@ def _dump_logs(home: Path) -> None:
                 print("\n".join(tail), file=sys.stderr)
 
 
-def _pinned_models() -> dict[str, object]:
-    return {
+def preset_engine(preset: str) -> Engine | None:
+    """The engine that reads this preset's PDFs and images; None for Docling."""
+    name = next(p.built_with.engine for p in PRESETS if p.name == preset)
+    return None if name == "docling" else ENGINES[name]
+
+
+def _pinned_models(preset: str = "default") -> dict[str, object]:
+    pins: dict[str, object] = {
         "default_reader": DEFAULT_READER,
         "embedding_model": EMBEDDING_MODEL,
         "embedding_revision": HF_REVISION,
@@ -543,6 +552,14 @@ def _pinned_models() -> dict[str, object]:
         "docling_models_revision": DOCLING_MODELS_REVISION,
         "chunk_max_tokens": CHUNK_MAX_TOKENS,
     }
+    if engine := preset_engine(preset):
+        pins["engine"] = {
+            "name": engine.name,
+            "version": engine.version(),
+            "settings": dict(engine.settings()),
+            "model_revisions": model_revisions(engine, catalog(mlx=mlx_available())),
+        }
+    return pins
 
 
 def _hardware_info() -> dict[str, object]:
@@ -1435,7 +1452,7 @@ def run_bench(
         "query_count": len(labelled),
         "k": K,
         "rerank": not no_rerank,
-        "pins": _pinned_models(),
+        "pins": _pinned_models(preset),
         "hardware": _hardware_info(),
         "metrics": scored,
         "per_query_ranks": ranks,

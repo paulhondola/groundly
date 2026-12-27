@@ -5,6 +5,7 @@ a run only ever copies it."""
 import argparse
 import contextlib
 import hashlib
+import inspect
 import json
 import shutil
 import subprocess
@@ -26,6 +27,7 @@ from bench.retrieval.run import (
     _prepare_models,
     _start_and_prepare,
     _stop_server,
+    preset_engine,
     reference_folder,
 )
 
@@ -59,13 +61,9 @@ class Reading:
     failed_files: frozenset[str]  # relative paths; never written into a result
 
 
-def read_by_docling(preset: str) -> bool:
-    return preset in ("default", "fixed")
-
-
 def require_home(preset: str, saved: Path | None) -> None:
     """Another engine takes hours to read a course, so it is read once, into a saved home."""
-    if saved is None and not read_by_docling(preset):
+    if saved is None and preset_engine(preset):
         raise SystemExit("--home is needed for this preset")
 
 
@@ -83,7 +81,10 @@ def reading_code(preset: str) -> list[Path]:
     """The files whose change makes a saved extraction of this preset old."""
     package = Path(groundly_rag.__file__).parent
     names = ("extraction/extract_worker.py", "extraction/formats.py", "document.py")
-    return [package / name for name in (*names, "document_io.py")]
+    files = [package / name for name in (*names, "document_io.py")]
+    if engine := preset_engine(preset):
+        files.append(Path(inspect.getfile(engine.read_pages)))
+    return files
 
 
 def _code_digest(preset: str) -> str:
@@ -134,7 +135,7 @@ def index_course(
         raise SystemExit(f"{subject}: the course folder the home indexed can't be reached")
     failed = [item for item in job.items if item.status == "failed"]
     kinds = failure_kinds(item.error or "" for item in failed)
-    if failed and read_by_docling(preset):
+    if failed and not preset_engine(preset):
         raise SystemExit(f"{subject}: {len(failed)} files failed: {kinds}")
     return Reading(
         seconds=seconds,

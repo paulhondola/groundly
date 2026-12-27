@@ -8,6 +8,7 @@ import pytest
 from bench import prepared, topic_gate
 from bench.retrieval import run as retrieval
 from tests.bench.test_preset_argument import MODULES, _retrieval_result, groundly
+from tests.presets import THROWAWAY
 
 __all__ = ["groundly"]  # the fixture, used by its name
 
@@ -96,6 +97,13 @@ def test_the_reading_code_is_there():
     assert all(path.is_file() for path in prepared.reading_code("default"))
 
 
+def test_an_engines_module_is_part_of_its_reading_code(monkeypatch):
+    docling = prepared.reading_code("default")
+    monkeypatch.setattr(prepared, "preset_engine", lambda _: THROWAWAY)
+    presets = Path(__file__).parents[1] / "presets.py"  # holds the engine's `read_pages`
+    assert prepared.reading_code("default") == [*docling, presets]
+
+
 def test_a_home_of_another_preset_is_refused(groundly, tmp_path):
     saved = _home(tmp_path)
     _open(saved)
@@ -105,7 +113,7 @@ def test_a_home_of_another_preset_is_refused(groundly, tmp_path):
 
 @pytest.mark.parametrize("module", MODULES)
 def test_another_engine_needs_a_home(module, groundly, monkeypatch):
-    monkeypatch.setattr(prepared, "read_by_docling", lambda _: False)
+    monkeypatch.setattr(prepared, "preset_engine", lambda _: THROWAWAY)
     label = ["--label", "x"] if module is retrieval else []
     with pytest.raises(SystemExit, match="--home is needed for this preset"):
         module.main([*label, "--preset", "fixed"])
@@ -174,7 +182,7 @@ def test_a_failed_file_stops_default_and_not_an_engine(groundly, monkeypatch, tm
     with pytest.raises(SystemExit, match="timeout"):
         _open(_home(tmp_path))
     assert not _home(tmp_path).exists()
-    monkeypatch.setattr(prepared, "read_by_docling", lambda _: False)
+    monkeypatch.setattr(prepared, "preset_engine", lambda _: THROWAWAY)
     reading = _open(_home(tmp_path))["apd"]
     assert (reading.files, reading.failed) == (2, {"timeout": 1})
     assert reading.failed_files == {"0.md"}
