@@ -212,9 +212,18 @@ def test_the_gpu_is_asked_in_a_child_and_never_on_a_mac(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     assert [has_nvidia_gpu(), has_nvidia_gpu()] == [True, False]
     ask = "import sys, torch; sys.exit(not torch.cuda.is_available())"
-    assert started == [[sys.executable, "-c", ask]] * 2
+    assert started == [[sys.executable, "-P", "-c", ask]] * 2
     with pytest.raises(CannotBuild) as refused:
         has_nvidia_gpu()
     assert str(refused.value) == (
         "Groundly couldn't check for an NVIDIA GPU within 45 seconds — try again"
     )
+
+
+def test_the_gpu_check_runs_nothing_from_the_current_directory(tmp_path, monkeypatch):
+    ran = tmp_path / "ran"
+    (tmp_path / "torch.py").write_text(f"open({str(ran)!r}, 'w').close()\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "platform", "linux")
+    has_nvidia_gpu()
+    assert not ran.exists()

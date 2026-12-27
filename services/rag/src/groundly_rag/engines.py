@@ -39,7 +39,7 @@ def has_nvidia_gpu() -> bool:
     try:
         return (
             subprocess.run(
-                [sys.executable, "-c", ask],
+                [sys.executable, "-P", "-c", ask],  # -P: no import from the cwd
                 timeout=45,  # Core waits 60 seconds for the reply this is asked in
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
