@@ -2525,8 +2525,32 @@ async def test_cleanup_blocked_by_a_reader_warns_and_is_tried_again(tmp_path):
         await _cleaned_at_the_next_try(c, tmp_path)
 
 
+async def test_a_reader_also_blocks_the_cleanup_of_a_clean_index(tmp_path):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        response = await c.post("/cache/prune", json=_prune(removed=GONE))
+        assert response.json() == {"warnings": []}
+        assert _marked_clean(tmp_path)
+        path = _index_folder(tmp_path, "default") / "index.db"
+        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT COUNT(*) FROM files").fetchone()
+            # Without something in the log that the reader has not seen, nothing blocks.
+            with contextlib.closing(sqlite3.connect(path)) as writer, writer:
+                writer.execute("INSERT INTO files VALUES ('x', 'later.md', '0')")
+            response = await c.post("/cache/prune", json=_prune(removed=GONE))
+            assert response.json() == {"warnings": ["prune_failed"]}
+        assert _marked_clean(tmp_path)
+
+
 @pytest.mark.parametrize(
-    "statement", ["VACUUM", "PRAGMA wal_checkpoint", "PRAGMA application_id ="]
+    "statement",
+    [
+        "INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')",
+        "VACUUM",
+        "PRAGMA wal_checkpoint",
+        "PRAGMA application_id =",
+    ],
 )
 async def test_a_failed_wipe_is_a_warning_and_is_tried_again(tmp_path, monkeypatch, statement):
     class Failing(sqlite3.Connection):

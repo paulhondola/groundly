@@ -1,8 +1,10 @@
 import contextlib
 import hashlib
 import json
+import random
 import re
 import sqlite3
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -665,7 +667,9 @@ def test_a_new_index_is_marked_clean_and_never_rewritten(tmp_path):
     assert "VACUUM" not in _scrub(tmp_path / "index.db")
 
 
-@pytest.mark.parametrize("mark", [0, 7], ids=["no-mark", "another-value"])
+@pytest.mark.parametrize(
+    "mark", [0, 7, 0x47524E31], ids=["no-mark", "another-value", "an-earlier-mark"]
+)
 def test_an_unclean_index_is_rewritten_once_and_answers_the_same(tmp_path, mark):
     path = tmp_path / "index.db"
     _unclean_index(path, mark)
@@ -703,8 +707,11 @@ IndexStore(Path(sys.argv[1])).scrub()
 """
 
 
+_REBUILD = "INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')"
+
+
 @pytest.mark.parametrize(
-    "statement", ["VACUUM", "PRAGMA wal_checkpoint", "PRAGMA application_id ="]
+    "statement", [_REBUILD, "VACUUM", "PRAGMA wal_checkpoint", "PRAGMA application_id ="]
 )
 def test_a_scrub_that_is_cut_off_leaves_a_readable_index_not_marked_clean(tmp_path, statement):
     path = tmp_path / "index.db"
@@ -720,3 +727,91 @@ def test_a_scrub_that_is_cut_off_leaves_a_readable_index_not_marked_clean(tmp_pa
     assert _application_id(path) != CLEAN
     assert "VACUUM" in _scrub(path)
     assert not _left(tmp_path)
+
+
+def test_only_a_deletion_of_passages_clears_the_clean_mark(tmp_path):
+    path, emb = tmp_path / "index.db", HashEmbedder()
+    store = IndexStore(path)
+    texts = ["circular wait"]
+    store.replace_file("lec", "a.md", A, _chunks(*texts), emb.encode(texts))
+    assert _application_id(path) == CLEAN
+
+    # Fails after the old passages are deleted: rolled back, the mark with them.
+    with pytest.raises(TypeError):
+        store.replace_file("lec", "a.md", B, _chunks("deadlock"), [(None, None)])
+    store.remove_files([("lec", "never.md")])
+    assert _application_id(path) == CLEAN
+
+    store.replace_file("lec", "a.md", B, _chunks(*texts), emb.encode(texts))
+    assert _application_id(path) != CLEAN
+    store.scrub()
+    store.remove_files([("lec", "a.md")])
+    assert _application_id(path) != CLEAN
+    store.close()
+
+
+# What a removed file holds here and no other does: words at both ends, its headings, its name,
+# a token id (stored as b"ZQA") and that token's weight.
+_WEIGHT = struct.unpack(">d", b"AqzSPRSE")[0]
+_TOKEN = 0x5A5141
+_WORDS, _HEADING, _NAME = (b"zqgone", b"zzqpre"), b"zqhead", b"zqname"
+_MARKS = (*_WORDS, _HEADING, _NAME, b"AqzSPRSE", b"ZQA")
+
+
+def _mixed_index(path, seed, files, passages, words):
+    """An index in which every third file is to be removed, and those files."""
+    r = random.Random(seed)
+    store = IndexStore(path)
+    ((dense, _),) = HashEmbedder().encode(["x"])
+    removed = []
+    for f in range(files):
+        gone = f % 3 == 0
+        chunks, encoded = [], []
+        for p in range(passages):
+            n = f * 100_000 + p * 1000
+            text = " ".join(
+                (f"zzqpre{n + w}" if w % 3 == 0 else f"{n + w}zqgone") if gone else f"{n + w}keep"
+                for w in range(r.randint(1, words))
+            )
+            sparse = {
+                r.randrange(2000): _WEIGHT if gone else r.random() for _ in range(r.randint(1, 30))
+            }
+            if gone:
+                sparse[_TOKEN] = _WEIGHT
+            heading = f"{n}zqhead" if gone else "kept"
+            chunks.append(ChunkData(page=1, heading_path=heading, text=text, token_count=2))
+            encoded.append((dense, sparse))
+        name = f"f{f}-zqname.md" if gone else f"f{f}-kept.md"
+        store.replace_file("lec", name, A, chunks, encoded)
+        if gone:
+            removed.append(("lec", name))
+    return store, removed
+
+
+def _marks_in(folder):
+    return {m for p in folder.glob("index.db*") for m in _MARKS if m in p.read_bytes()}
+
+
+# (seed, files, passages a file, most words a passage), and what is still there if the removal
+# is only wiped. The layouts depend on SQLite: one that leaves none of it proves nothing, and
+# fails. The last keeps words in the full-text index also after VACUUM.
+@pytest.mark.parametrize(
+    ("shape", "stays"),
+    [
+        ((0, 8, 40, 40), (b"zqgone", b"AqzSPRSE")),
+        ((0, 2, 200, 5), (b"AqzSPRSE", b"ZQA")),
+        ((0, 8, 100, 8), (*_WORDS, b"AqzSPRSE", b"ZQA")),
+        ((5, 2, 100, 40), (*_WORDS, _HEADING, _NAME, b"AqzSPRSE")),
+        ((1, 3, 150, 20), (*_WORDS, _HEADING, _NAME, b"AqzSPRSE")),
+    ],
+)
+def test_no_byte_of_a_removed_file_is_left_after_scrub(tmp_path, shape, stays):
+    store, removed = _mixed_index(tmp_path / "index.db", *shape)
+    store.remove_files(removed)
+    store.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert _marks_in(tmp_path) >= set(stays)
+
+    store.scrub()
+
+    assert not _marks_in(tmp_path)
+    store.close()

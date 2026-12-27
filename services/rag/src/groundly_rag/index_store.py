@@ -39,10 +39,9 @@ from groundly_rag.spool import (
 SCHEMA_VERSION = 8
 _DELETE_BATCH_SIZE = 256
 _STAGE_READ_BATCH_SIZE = 64
-# index.db's `application_id`, the clean mark: every deletion since the file was created, or
-# rewritten whole, was wiped, so its free space holds no removed passage's text. An index without
-# the mark, or with another value, counts as not clean.
-CLEAN = 0x47524E31
+# index.db's `application_id`, the clean mark: no passage was deleted since the file was created
+# or last rewritten whole. An index with any other value is rewritten at its next cleanup.
+CLEAN = 0x47524E32
 
 # What a query needs to match: an index built with other values must be rebuilt.
 _IDENTITY = {"embedding_model": EMBEDDING_MODEL, "hf_revision": HF_REVISION, "dim": EMBEDDING_DIM}
@@ -176,7 +175,7 @@ class IndexStore:
             version = self._version(conn, path)
         if version == 0:
             with conn:
-                # Before any content: a file is never marked after something unwiped left it.
+                # Before any content, so that no later step can mark a file that had a deletion.
                 conn.execute(f"PRAGMA application_id = {CLEAN}")
                 for ddl in _DDL:
                     conn.execute(ddl)
@@ -215,7 +214,7 @@ class IndexStore:
     def _connect(path: Path) -> sqlite3.Connection:
         conn = sqlite3.connect(path, check_same_thread=False)
         conn.execute("PRAGMA journal_mode=WAL")
-        # A removed passage's words don't stay behind in the file's free pages.
+        # Wipes what a deletion frees. Stale copies elsewhere go only with `scrub`'s rewrite.
         conn.execute("PRAGMA secure_delete=ON")
         return conn
 
@@ -253,6 +252,8 @@ class IndexStore:
                 channel.delete(self._conn, ids)
             placeholders = ",".join("?" for _ in ids)
             self._conn.execute(f"DELETE FROM chunks WHERE id IN ({placeholders})", ids)
+            # After the delete, so inside its transaction.
+            self._conn.execute("PRAGMA application_id = 0")
 
     def replace_file(
         self,
@@ -299,8 +300,8 @@ class IndexStore:
                     channel.write(self._conn, cur.lastrowid, chunk.text, enc)
 
     def remove_files(self, files: Iterable[tuple[str, str]]) -> None:
-        """Forget the (source, relative path) files, in one transaction. Afterwards no table
-        holds their words, also for a file whose passages were already deleted."""
+        """Forget the (source, relative path) files, in one transaction, also a file whose
+        passages were already deleted. Their words may stay in the file until `scrub`."""
         keys = list(files)
         if not keys:
             return
@@ -308,15 +309,19 @@ class IndexStore:
             for key in keys:
                 self._delete_file_chunks(key)
                 self._conn.execute("DELETE FROM files WHERE source = ? AND relative_path = ?", key)
-            # A deleted passage's words stay in the full-text index until its segments merge.
+            # Merges the full-text segments, which drops most of a deleted passage's words;
+            # `scrub` rebuilds the index, which leaves none.
             self._conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('optimize')")
 
     def scrub(self) -> None:
-        """After a removal, leave its text in none of the index's files: rewrite an index that is
-        not marked clean, then empty the log, which a reader that only reads never does. Raises
-        when either fails or a reader holds the log, and then leaves the mark as it was."""
+        """After a removal, leave its text in none of the index's files: an index that is not
+        marked clean gets its full-text index rebuilt from the passages and its file rewritten,
+        then the log is emptied, which a reader that only reads never does. Raises when a step
+        fails or a reader holds the log, and then leaves the mark as it was."""
         clean = self._conn.execute("PRAGMA application_id").fetchone()[0] == CLEAN
         if not clean:
+            with self._conn:
+                self._conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
             self._conn.execute("VACUUM")
         if self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
             raise sqlite3.OperationalError("the log is in use")
