@@ -278,7 +278,7 @@ Run with `/deliver`.
   - *Do:* `GET /api/runs/agents/claude/options`. Then post a run `{"flow": "map", "model": "sonnet", "effort": "low"}` with the header `Origin: http://127.0.0.1:<port>`, and wait for it. If the list has other ids, take a model that isn't the default.
   - *Look for:* the list has several models, each with efforts, no `default`, and the labels Claude Code shows. The second `GET` answers in under a second. The run succeeds with a stored map, and its job has the model, its label and the effort. `<home>/logs` and `traces.db` hold no label of a model. No `claude` process and no sandbox folder of these two is left.
   - *After:* stop only the Core you started. Put the list, the seconds of both reads and the job's `run` in the task's note. If the adapter doesn't confirm a model it lists, stop and return `blocked` with what it answered.
-- [ ] **Step 2: Write the failing tests** in `test_agent_picker.py`, on `run_site` with the fake's models:
+- [x] **Step 2: Write the failing tests** in `test_agent_picker.py`, on `run_site` with the fake's models:
   - `test_a_choice_starts_the_run`: open, Opus, High, start. The request's body and the agent's `seen["config"]` have both.
   - `test_opening_a_course_reads_no_options`: no request ends in `/options` until a picker opens.
   - `test_the_choice_is_kept_and_shared`: after a reload, and on another course's button, "Claude · Opus · High" shows (the label is the fake's).
@@ -294,10 +294,10 @@ Run with `/deliver`.
   - `test_a_label_with_markup_is_text`: no `img` or `b` element, no dialog, in the select, the button and the alert.
   - `test_a_browser_without_storage_still_picks`, with the init script `REFUSED` of `tests/browser/test_appearance.py`; and one with `groundly:agent` set to `{"agent": 3}`.
   - In `test_runs.py`, tests that pin "nothing is shown" for a place without a sentence change to the cause.
-- [ ] **Step 3: Watch them fail:** build the page, then `uv run --locked pytest tests/browser/test_agent_picker.py -q`.
-- [ ] **Step 4: Implement.** Use the `modern-web-guidance` skill, if it is there, for the panel and the selects.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/browser/test_agent_picker.py tests/browser/test_runs.py tests/browser/test_course_tabs.py tests/browser/test_waiting_files.py tests/browser/test_map_practice.py tests/browser/test_result_page.py -q`. All pass.
-- [ ] **Step 6: Commit:** `feat(ui): pick the agent, model and effort beside each run`.
+- [x] **Step 3: Watch them fail:** build the page, then `uv run --locked pytest tests/browser/test_agent_picker.py -q`.
+- [x] **Step 4: Implement.** Use the `modern-web-guidance` skill, if it is there, for the panel and the selects.
+- [x] **Step 5: Run** `uv run --locked pytest tests/browser/test_agent_picker.py tests/browser/test_runs.py tests/browser/test_course_tabs.py tests/browser/test_waiting_files.py tests/browser/test_map_practice.py tests/browser/test_result_page.py -q`. All pass.
+- [x] **Step 6: Commit:** `feat(ui): pick the agent, model and effort beside each run`.
 
 ### Task 6: The strip and Activity name the choice
 
