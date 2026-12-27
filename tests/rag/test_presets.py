@@ -111,6 +111,7 @@ async def _answers_everywhere(client, home, index="default") -> None:
         "/page": _named(index, **at),
         "/headings": _named(index, source="lec"),
         "/passages": _named(index, handles=[search.json()["hits"][0]["handle"]]),
+        "/citations": _named(index, file={**at, "sha256": note["sha256"]}, citations=[]),
         "/transfer/export": _named(
             index, folder=str(folder), files=[{**at, "sha256": note["sha256"]}]
         ),
@@ -353,6 +354,11 @@ REQUESTS_ABOUT_ONE_INDEX = {
         **_PIN,
     },
     contracts.RagStagedPassagesRequest: {"home": "h", "subject": "s", "handles": []},
+    contracts.RagCitationsRequest: {
+        "subject": "s",
+        "file": {**_AT, "sha256": "a" * 64},
+        "citations": [],
+    },
 }
 
 

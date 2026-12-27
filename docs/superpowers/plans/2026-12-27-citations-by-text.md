@@ -258,14 +258,14 @@ class RagCitationsResponse(_Strict):
 
 `RagStagedPassagesRequest` and its route stay until Task 5.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/rag/test_citations.py`: `test_the_route_answers_for_a_course_and_for_a_staged_home` (the same index in both places gives the same answer, and no model is loaded); `test_a_revision_the_index_does_not_hold_finds_nothing` (all None, also when the held revision has the texts); `test_more_than_500_citations_in_one_request_are_refused` (422).
   - `tests/rag/test_app.py`: the parametrized refusals of a staged folder outside `transfers/`, behind a link or not directly under it (around line 1852) also cover `/citations` with a `home`. A missing index is 404.
   - `tests/contracts/test_http_rag.py`: `test_find_citations_returns_the_places_in_order`, and `test_a_refused_citation_answer`, parametrized, each raising `RagFailed` whose message holds no text of the reply: another number of places than asked; a passage of another source, of another path, of another revision; a passage whose page differs from the place's; a passage that doesn't contain the citation's text; a place on another page than a current citation's. A 404 raises `IndexNotBuilt`, a timeout `RagFailed`.
-- [ ] **Step 2: Watch them fail.** The names don't exist.
-- [ ] **Step 3: Implement.** `POST /citations`, run in the thread pool, takes the home from `transfer_folder(home, req.home, direct=True)` when one is given and otherwise the service's own, and opens the index read only with `_open_readonly`, as `_staged_passages` does. It calls `file_passages`, then `find`. `find_citations` posts with a 60-second timeout and checks every point of the test above before it returns anything.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/rag/test_citations.py tests/rag/test_app.py tests/rag/test_presets.py tests/rag/test_index_store.py tests/contracts/test_http_rag.py tests/contracts/test_dtos.py`. All pass.
-- [ ] **Step 5: Commit** `feat: ask the RAG service where citations' texts stand`.
+- [x] **Step 2: Watch them fail.** The names don't exist.
+- [x] **Step 3: Implement.** `POST /citations`, run in the thread pool, takes the home from `transfer_folder(home, req.home, direct=True)` when one is given and otherwise the service's own, and opens the index read only with `_open_readonly`, as `_staged_passages` does. It calls `file_passages`, then `find`. `find_citations` posts with a 60-second timeout and checks every point of the test above before it returns anything.
+- [x] **Step 4: Run** `uv run --locked pytest tests/rag/test_citations.py tests/rag/test_app.py tests/rag/test_presets.py tests/rag/test_index_store.py tests/contracts/test_http_rag.py tests/contracts/test_dtos.py`. All pass.
+- [x] **Step 5: Commit** `feat: ask the RAG service where citations' texts stand`.
 
 ---
 

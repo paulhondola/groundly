@@ -27,6 +27,9 @@ from groundly_contracts.rag import (
     RagCachePruneRequest,
     RagCachePruneResponse,
     RagCancelResponse,
+    RagCitationPlace,
+    RagCitationsRequest,
+    RagCitationsResponse,
     RagDropResponse,
     RagFileOutcome,
     RagHeadingsRequest,
@@ -362,6 +365,37 @@ class HttpRag:
         if response.status_code != 200:
             raise self._fail(response)
         return self._asked_passages(response, request.handles)
+
+    async def find_citations(self, request: RagCitationsRequest) -> list[RagCitationPlace | None]:
+        response = await self._post("finding citations", "/citations", request, timeout=60)
+        if response.status_code == 404:
+            # Core has already found the subject: only its index can be missing or outdated.
+            raise IndexNotBuilt(request.subject)
+        if response.status_code != 200:
+            raise self._fail(response)
+        places = _reply(RagCitationsResponse, response).places
+        if len(places) != len(request.citations):
+            raise RagFailed("the RAG service did not return one answer per citation")
+        file = request.file
+        for citation, place in zip(request.citations, places, strict=True):
+            if place is None:
+                continue
+            if citation.current and place.page != citation.page:
+                raise RagFailed("the RAG service moved a current citation")
+            passage = place.passage
+            if passage is None:
+                continue
+            if (passage.source, passage.relative_path, passage.sha256) != (
+                file.source,
+                file.relative_path,
+                file.sha256,
+            ):
+                raise RagFailed("the RAG service returned a passage of another file or revision")
+            if passage.page != place.page:
+                raise RagFailed("the RAG service returned a passage of another page")
+            if citation.text not in passage.text:
+                raise RagFailed("the RAG service returned a passage without the cited text")
+        return places
 
     async def export_passages(self, request: RagTransferExportRequest) -> RagTransferExport:
         response = await self._post(

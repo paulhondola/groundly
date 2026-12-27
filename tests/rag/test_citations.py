@@ -1,17 +1,23 @@
 """A page rebuilt from its stored passages, and where a citation's text stands in it."""
 
 import random
+import shutil
 import time
 from dataclasses import dataclass, replace
 from itertools import count
 
+import httpx
 import pytest
+from groundly_rag.app import create_app
 from groundly_rag.chunking import FixedChunker, SourceSpan, StructuralChunker
 from groundly_rag.citations import Place, StoredPassage, find, rebuild
 from groundly_rag.document import Block, Locator, Page, SplitBoundary
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.extraction.extract import ChunkData
+from groundly_rag.index_store import IndexStore
 from groundly_rag.pipeline import OfflineTokenizer
 from groundly_rag.presets import PRESETS
+from groundly_rag.spool import serialize_source_spans
 
 SMALL = ((8, 0), (10, 2), (30, 5))
 
@@ -301,3 +307,122 @@ def test_a_repetitive_page_answers_500_citations():
 
     assert time.perf_counter() - began < 60
     assert any(found) and not all(found)
+
+
+A, B = "a" * 64, "b" * 64
+ACROSS = "one two three four\nfive six seven eight"
+
+
+class _Fails:
+    loaded = False
+
+    def __getattr__(self, name):
+        raise AssertionError("a lookup used a model")
+
+
+def _index(home, passages, spans):
+    """A course index of revision A whose stored spans are `spans`, one string per passage."""
+    store = IndexStore(home / "subjects/apd/representations/default/index.db")
+    chunks = [ChunkData(p.text, p.heading_path, p.page, 2) for p in passages]
+    store.replace_file("lec", "a.pdf", A, chunks, HashEmbedder().encode([p.text for p in passages]))
+    with store.conn:
+        for passage, raw in zip(passages, spans, strict=True):
+            store.conn.execute(
+                "UPDATE chunks SET source_spans = ? WHERE text = ?", (raw, passage.text)
+            )
+    store.close()
+
+
+def _built(home):
+    passages = _whole("one two three four", "five six seven eight")
+    _index(home, passages, [serialize_source_spans(p.spans) for p in passages])
+
+
+def _ask(*texts, sha256=A, **over):
+    return {
+        "subject": "apd",
+        "representation": "default",
+        "file": {"source": "lec", "relative_path": "a.pdf", "sha256": sha256},
+        "citations": [{"text": text, "page": 1, "current": False} for text in texts],
+    } | over
+
+
+async def _post(home, body):
+    app = create_app(token="t", home=home, embedder=_Fails(), reranker=_Fails())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as client:
+        return await client.post("/citations", json=body)
+
+
+async def test_the_route_answers_for_a_course_and_for_a_staged_home(tmp_path):
+    home = tmp_path / "home"
+    _built(home)
+    staged = home / "transfers/import-1"
+    shutil.copytree(home / "subjects", staged / "subjects")
+    ask = _ask("five six seven eight", ACROSS, "nine")
+
+    course = await _post(home, ask)
+    assert course.status_code == 200, course.text
+    one, across, missing = course.json()["places"]
+    assert one["page"] == 1
+    assert {k: v for k, v in one["passage"].items() if k != "handle"} == {
+        "source": "lec",
+        "relative_path": "a.pdf",
+        "sha256": A,
+        "page": 1,
+        "heading_path": None,
+        "text": "five six seven eight",
+    }
+    # Only the rebuilt page holds a text of two passages: the stored spans are read.
+    assert across == {"page": 1, "passage": None}
+    assert missing is None
+
+    shutil.rmtree(home / "subjects")
+    assert (await _post(home, ask | {"home": str(staged)})).json() == course.json()
+    assert (await _post(home, ask)).status_code == 404
+    assert (await _post(home, ask | {"home": ""})).status_code == 409
+
+
+async def test_a_revision_the_index_does_not_hold_finds_nothing(tmp_path):
+    _built(tmp_path)
+
+    reply = await _post(tmp_path, _ask("five six", "one two three four", sha256=B))
+
+    assert reply.json() == {"places": [None, None]}
+
+
+async def test_more_than_500_citations_in_one_request_are_refused(tmp_path):
+    _built(tmp_path)
+
+    assert (await _post(tmp_path, _ask(*["nine"] * 500))).status_code == 200
+    assert (await _post(tmp_path, _ask(*["nine"] * 501))).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not json",
+        "7",
+        "[7]",
+        "[{}]",
+        "[" * 100_000,
+        '[{"block_order":0,"start":"0","end":100,"locator":{"page":1}}]',
+        '[{"block_order":0,"start":0,"end":1.5,"locator":{"page":1}}]',
+        '[{"block_order":true,"start":0,"end":100,"locator":{"page":1}}]',
+        '[{"block_order":0,"start":0,"end":100,"locator":{"page":0}}]',
+        '[{"block_order":0,"start":0,"end":100,"locator":7}]',
+        '[{"block_order":0,"start":0,"end":100,"locator":{"line":1}}]',
+    ],
+)
+async def test_unreadable_stored_spans_are_a_misfit(tmp_path, raw):
+    text = f"{LONG} tail"
+    _index(tmp_path, [_passage(0, text)], [raw])
+
+    reply = await _post(tmp_path, _ask(LONG, "tail"))
+
+    assert reply.status_code == 200, reply.text
+    inside, short = reply.json()["places"]
+    assert inside["passage"]["text"] == text and short is None

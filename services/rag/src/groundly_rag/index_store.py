@@ -21,6 +21,7 @@ from groundly_contracts.rag import (
 )
 
 from groundly_rag.channels import CHANNELS, Channel
+from groundly_rag.citations import StoredPassage
 from groundly_rag.embedder import Encoded
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.models.paths import is_link
@@ -29,6 +30,7 @@ from groundly_rag.presets import BuiltWith, recorded, same
 from groundly_rag.spool import (
     SPOOL_SCHEMA_VERSION,
     deserialize_dense_blob,
+    deserialize_source_spans,
     deserialize_sparse_weights,
 )
 
@@ -479,6 +481,22 @@ class IndexStore:
                 handle=h, source=s, relative_path=p, sha256=sha, page=pg, heading_path=hp, text=t
             )
             for h, s, p, sha, pg, hp, t in rows
+        ]
+
+    def file_passages(self, source: str, relative_path: str, sha256: str) -> list[StoredPassage]:
+        """One file's passages, ordered by page then chunk id, and none unless the index holds
+        the file at revision `sha256`. One statement, so both are of one moment."""
+        rows = self._conn.execute(
+            """SELECT c.id, c.handle, c.page, c.heading_path, c.text, c.source_spans
+               FROM chunks c
+               JOIN files f ON f.source = c.source AND f.relative_path = c.relative_path
+               WHERE c.source = ? AND c.relative_path = ? AND f.sha256 = ?
+               ORDER BY c.page, c.id""",
+            (source, relative_path, sha256),
+        )
+        return [
+            StoredPassage(cid, handle, page, heading, text, deserialize_source_spans(spans))
+            for cid, handle, page, heading, text, spans in rows
         ]
 
     def headings(self, source: str, prefix: str | None) -> list[RagFileHeadings]:

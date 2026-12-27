@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from groundly_rag.chunking import Chunker, Passage, SourceSpan
-from groundly_rag.document import Page, is_strict_int
+from groundly_rag.document import InvalidDocument, Locator, Page, is_strict_int
 from groundly_rag.embedder import Embedder
 from groundly_rag.embedding.embeddings import (
     ModelOutputError,
@@ -64,6 +64,20 @@ def serialize_source_spans(spans: tuple[SourceSpan, ...]) -> str:
         for span in spans
     ]
     return json.dumps(payload, separators=(",", ":"), allow_nan=False, ensure_ascii=False)
+
+
+def deserialize_source_spans(raw: str) -> tuple[SourceSpan, ...]:
+    """The spans an index stores for a passage, or none when they can't be read: an index can
+    hold anything there."""
+    try:
+        spans = tuple(
+            SourceSpan(s["block_order"], s["start"], s["end"], Locator(**s["locator"]))
+            for s in json.loads(raw)
+        )
+    except (ValueError, TypeError, KeyError, RecursionError, InvalidDocument):
+        return ()
+    numbers = (n for s in spans for n in (s.block_order, s.start, s.end))
+    return spans if all(map(is_strict_int, numbers)) else ()
 
 
 def serialize_sparse_weights(weights: object) -> str:

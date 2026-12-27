@@ -7,10 +7,13 @@ import httpx
 import pytest
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
+    RagCitation,
+    RagCitationsRequest,
     RagFile,
     RagFileOutcome,
     RagHeadingsRequest,
     RagIndexDone,
+    RagIndexedFile,
     RagIndexedResponse,
     RagIndexRequest,
     RagPageRequest,
@@ -1116,3 +1119,83 @@ async def test_a_reply_without_its_settings_is_refused():
         await _answering(200, {"hits": []}).search(
             RagSearchRequest(representation="default", subject="s", query="q")
         )
+
+
+_CITED = "round robin"
+_CITATIONS = RagCitationsRequest(
+    subject="s",
+    representation="default",
+    file=RagIndexedFile(source="lec", relative_path="a.pdf", sha256="a" * 64),
+    citations=[
+        RagCitation(text=_CITED, page=1, current=True),
+        RagCitation(text="deadlock", page=None, current=False),
+    ],
+)
+_PASSAGE = {
+    "handle": "0" * 16,
+    "source": "lec",
+    "relative_path": "a.pdf",
+    "sha256": "a" * 64,
+    "page": 1,
+    "heading_path": None,
+    "text": f"SECRET {_CITED}",
+}
+_PLACE = {"page": 1, "passage": _PASSAGE}
+
+
+def _off(**change):
+    return {"page": 1, "passage": _PASSAGE | change}
+
+
+async def test_find_citations_returns_the_places_in_order():
+    moved = {"page": 7, "passage": None}
+
+    places = await _answering(200, {"places": [_PLACE, moved]}).find_citations(_CITATIONS)
+    assert [p and (p.page, p.passage and p.passage.handle) for p in places] == [
+        (1, "0" * 16),
+        (7, None),
+    ]
+    assert await _answering(200, {"places": [None, None]}).find_citations(_CITATIONS) == [
+        None,
+        None,
+    ]
+
+
+@pytest.mark.parametrize(
+    "places",
+    [
+        pytest.param([_PLACE], id="too few"),
+        pytest.param([_PLACE, None, None], id="too many"),
+        pytest.param([_off(source="SECRET"), None], id="another source"),
+        pytest.param([_off(relative_path="SECRET.pdf"), None], id="another path"),
+        pytest.param([_off(sha256="b" * 64), None], id="another revision"),
+        pytest.param([_off(page=2), None], id="passage off its place"),
+        pytest.param([_off(text="SECRET"), None], id="text not held"),
+        pytest.param(
+            [{"page": 2, "passage": _PASSAGE | {"page": 2}}, None], id="current citation moved"
+        ),
+        pytest.param([{"page": 2, "passage": None}, None], id="current moved, no passage"),
+        pytest.param([{"page": "SECRET", "passage": None}, None], id="not the contract"),
+    ],
+)
+async def test_a_refused_citation_answer(places):
+    with pytest.raises(RagFailed) as raised:
+        await _answering(200, {"places": places}).find_citations(_CITATIONS)
+
+    assert "SECRET" not in str(raised.value) and _CITED not in str(raised.value)
+
+
+async def test_a_lookup_names_a_missing_index_and_waits_a_minute():
+    with pytest.raises(IndexNotBuilt):
+        await _answering(404, {"detail": "no index"}).find_citations(_CITATIONS)
+
+    seen: list[float] = []
+
+    def handler(request):
+        seen.append(request.extensions["timeout"]["read"])
+        raise httpx.ReadTimeout("slow", request=request)
+
+    rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    with pytest.raises(RagFailed, match="did not answer within 60 s"):
+        await rag.find_citations(_CITATIONS)
+    assert seen == [60]
