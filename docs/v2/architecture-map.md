@@ -238,7 +238,8 @@ flowchart TB
 | Verified snapshots, RAG-owned chunking, cache and index orchestration outside `app.py` | 5a |
 | Passages and vectors as data files: export of the listed files, build of a staged index through the indexing writer, passage lookup in it; folders under `transfers/` only | 9a |
 | Files left out of each channel before ranking | 5b1 |
-| Named presets, several representations and activation | 5b2 |
+| Named presets and the active index | [`index-presets`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
+| Several representations at once, and switching the active one | 5b2 |
 | Retrieval profiles, fusion methods `rrf` and `score-sum`, scores from each channel | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) |
 | OCR extensions, experimental semantic chunker | 5d–5e |
 
@@ -363,7 +364,7 @@ flowchart TB
 | Idle settings in `config.toml`, complete models in `models/<model>/<revision>/` | 4 |
 | Subject-local extraction cache shared across RAG builds | 5a |
 | Per-file outcomes for each representation in `subject.db` | 5b1 |
-| Representation catalog and the active one | 5b2 |
+| Representation catalog (the table of indexes in `subject.db`) and the active one | `index-presets` |
 | Evidence and topics in `subject.db` (schema 2, upgraded in place) | 6a |
 | Questions in `subject.db` | 6b |
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
@@ -536,7 +537,8 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | 4 | On-demand services, idle settings, `groundly models`, offline use once installed, status tree, linked job spans, trace retention and lifecycle measurements. |
 | [5a](../superpowers/specs/2026-12-14-v2-phase-5a-pipeline-design.md) | Verified snapshots, shared extraction cache, `groundly cache`, structural chunking and fixed-size benchmark windows. |
 | [5b1](../superpowers/specs/2026-12-22-v2-phase-5b1-current-files-design.md) | Search only files at their last scanned revision, count the files left out, and read ignore rules. |
-| [5b2](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes, choose the chunker by preset, switch the active one and match saved citations by text. |
+| [`index-presets`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Choose the chunker of a course's index by preset. |
+| [5b2](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | `citations-by-text` and `index-switch`: keep several indexes, switch the active one and match saved citations by text. |
 | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) | Select and explain an alternative to RRF on a compatible index. |
 | 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
