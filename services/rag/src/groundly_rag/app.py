@@ -18,7 +18,6 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from groundly_contracts.api import CacheWarning, ModelList, SearchSettings
 from groundly_contracts.rag import (
-    DEFAULT_INDEX,
     RagBatchSearchRequest,
     RagBatchSearchResponse,
     RagCacheClearRequest,
@@ -551,9 +550,11 @@ def create_app(
         """Forget the removed files in every index of the course, and delete an index nothing can
         search. No index is rebuilt. Returns False when one was left alone or failed."""
         # Refused before anything is listed: nothing behind a linked folder is opened or deleted.
-        representations = _index_path(home, req.subject, DEFAULT_INDEX).parents[1]
-        if is_link(representations):
-            raise HTTPException(409, "the representation path contains a symlink or junction")
+        representations = home
+        for part in ("subjects", req.subject, "representations"):
+            representations /= part
+            if is_link(representations):
+                return False
         if not representations.exists():
             return True
         removed = [(f.source, f.relative_path) for f in req.removed]

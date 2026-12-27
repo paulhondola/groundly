@@ -2282,6 +2282,9 @@ async def test_an_explained_search_can_find_nothing(rag, tmp_path):
     assert r.json() == {"hits": [], "settings": _SETTINGS}
 
 
+GONE = ("echo-gone.txt",)
+
+
 def _index_folder(home, name):
     return home / "subjects/os/representations" / name
 
@@ -2289,7 +2292,10 @@ def _index_folder(home, name):
 async def _two_indexes(client, home):
     """The indexes `by-line` and `default` of one course, each holding the same two notes."""
     files = []
-    for name, text in (("gone.txt", "quokkasaurus quantum"), ("kept.txt", "round robin")):
+    for name, text in (
+        ("echo-gone.txt", "quokkasaurus quantum\n" * 400),
+        ("echo-kept.txt", "round robin"),
+    ):
         note = home / name
         note.write_text(text)
         files.append({"source": "x", "path": str(note), "relative_path": name})
@@ -2297,6 +2303,10 @@ async def _two_indexes(client, home):
         body = _body("os", files, f"op-{number:05}") | {"representation": representation}
         done = _outcomes(await client.post("/index", json=body))
         assert [out["status"] for out in done] == ["indexed", "indexed"]
+
+
+def _bytes(home, name):
+    return b"".join(p.read_bytes() for p in _index_folder(home, name).glob("index.db*")).lower()
 
 
 def _held(home, name):
@@ -2343,17 +2353,17 @@ async def test_cleanup_reaches_every_index(tmp_path):
         _edit_manifest(_index_folder(tmp_path, "by-line"), built_with=other)
         names = ("by-line", "default")
         manifests = [(_index_folder(tmp_path, n) / "manifest.json").read_bytes() for n in names]
-        response = await c.post("/cache/prune", json=_prune())
+        assert all(b"quokkasaurus" in _bytes(tmp_path, n) for n in names)
+        response = await c.post("/cache/prune", json=_prune(removed=GONE))
         assert response.json() == {"warnings": []}
     for name, manifest in zip(names, manifests, strict=True):
         folder = _index_folder(tmp_path, name)
-        stored = b"".join(p.read_bytes() for p in folder.glob("index.db*"))
-        assert b"quokkasaurus" not in stored.lower(), name
-        assert _held(tmp_path, name) == ["kept.txt"]
+        assert b"quokkasaurus" not in _bytes(tmp_path, name), name
+        assert _held(tmp_path, name) == ["echo-kept.txt"]
         assert (folder / "manifest.json").read_bytes() == manifest
 
 
-@pytest.mark.parametrize("removed", [("gone.txt",), ()], ids=["removed", "nothing-removed"])
+@pytest.mark.parametrize("removed", [GONE, ()], ids=["removed", "nothing-removed"])
 @pytest.mark.parametrize(
     "broken",
     [_earlier_schema, lambda folder: _edit_manifest(folder, hf_revision="0" * 40)],
@@ -2375,7 +2385,7 @@ async def test_cleanup_skips_a_stray_file(tmp_path):
         await _two_indexes(c, tmp_path)
         stray = _index_folder(tmp_path, ".DS_Store")
         stray.write_bytes(b"stray")
-        response = await c.post("/cache/prune", json=_prune())
+        response = await c.post("/cache/prune", json=_prune(removed=GONE))
         assert response.json() == {"warnings": []}
     assert stray.read_bytes() == b"stray"
 
@@ -2412,8 +2422,20 @@ async def test_cleanup_leaves_another_owners_index(tmp_path, foreign):
             untouched = tmp_path / "elsewhere"
             _linked_away(folder.parent, untouched)
         before = _files_under(untouched)
-        response = await c.post("/cache/prune", json=_prune())
+        response = await c.post("/cache/prune", json=_prune(removed=GONE))
         assert response.json() == {"warnings": ["prune_failed"]}
     assert _files_under(untouched) == before
     if foreign != "linked-representations":
-        assert _held(tmp_path, "default") == ["kept.txt"]
+        assert _held(tmp_path, "default") == ["echo-kept.txt"]
+
+
+async def test_cleanup_reaches_the_others_when_default_is_linked(tmp_path):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        elsewhere = tmp_path / "elsewhere"
+        _linked_away(_index_folder(tmp_path, "default"), elsewhere)
+        before = _files_under(elsewhere)
+        response = await c.post("/cache/prune", json=_prune(removed=GONE))
+        assert response.json() == {"warnings": ["prune_failed"]}
+    assert _files_under(elsewhere) == before
+    assert _held(tmp_path, "by-line") == ["echo-kept.txt"]

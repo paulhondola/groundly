@@ -209,6 +209,8 @@ class IndexStore:
     def _connect(path: Path) -> sqlite3.Connection:
         conn = sqlite3.connect(path, check_same_thread=False)
         conn.execute("PRAGMA journal_mode=WAL")
+        # A removed passage's words don't stay behind in the file's free pages.
+        conn.execute("PRAGMA secure_delete=ON")
         return conn
 
     @staticmethod
