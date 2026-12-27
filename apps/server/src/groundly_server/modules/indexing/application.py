@@ -583,9 +583,11 @@ class SourceIndexer:
         """Builds or updates `index` of the course, and touches no other index's outcomes.
         `mirror` names, by source, the folders to copy into copied sources before the scan.
 
-        The whole scan is recorded before anything is sent, so a run that stops leaves the files it
-        did not reach waiting. Every outcome is recorded in subject.db before it is reported to
-        `on_outcome`; each file the RAG service commits is its own unit of work. Setting `cancel` asks the RAG service to stop after its current
+        The whole scan is recorded before anything is sent, so a run that stops after that leaves
+        the files it did not reach waiting. A run cancelled before its scan is recorded, for an
+        index the course doesn't record yet, records nothing. Every outcome is recorded in
+        subject.db before it is reported to `on_outcome`; each file the RAG service commits is
+        its own unit of work. Setting `cancel` asks the RAG service to stop after its current
         file; the stream is still read to its end."""
         subject = SubjectName.parse(subject)
         if not self._catalog.exists(subject):

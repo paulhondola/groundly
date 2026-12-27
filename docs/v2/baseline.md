@@ -104,6 +104,8 @@ The other course's topics, proposed for a course, were rejected as a tree on bot
 
 `index.db` of passc: 6,209,536 bytes on `default` and 6,139,904 on `fixed`.
 
+Peak RSS of the two runs was 4,074 and 4,554 MB on `default` and 4,192 and 4,143 MB on `fixed`: single runs vary too much to rank the presets by memory.
+
 ### What missing headings cost
 
 One topic map of apd built with `fixed`, made by the real Claude from the page on 27 December 2026, on commit `dd7570d2`. The topic gate accepted it with the first run of the 2 allowed.
