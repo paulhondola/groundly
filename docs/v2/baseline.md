@@ -142,3 +142,19 @@ Lines added and removed (`git show --numstat`).
 | `22348579`, the chunker itself in 5a | +212 −64, `chunking.py` | +175 −1 | +81 −0 |
 
 Of the 212 lines of 5a, the class `FixedChunker` is 113; the rest moved helpers it shares with the structural chunker out of that class. Between the registry and `6a8c246b`, `771d98b0` gave a window the heading of its first text: +9 −1 in `chunking.py`, +106 −2 in tests.
+
+## v2: citations found by text (`citations-by-text`)
+
+Measured on 27 December 2026 on the same machine, macOS 27.3, on AC power, on commit `ae4b5e70`, with `bench.retrieval.citations`: apd's 200 files indexed with `default` through Core in a temporary home, then `fixed` built beside it in RAG from the same extraction cache (200 hits, no miss). Every passage of one index was looked up in the other as a current citation of its own page. No vector plays a part, so `fixed` was built without the embedding model. One run.
+
+| Index | Settings in the index's own `manifest.json` |
+|---|---|
+| `default` | chunker `structural`, version 1, size 512, overlap 64 |
+| `fixed` | chunker `fixed`, version 1, size 512, overlap 64 |
+
+| Passages of | Looked up in | Passages | Found by text | With a handle | With an identical passage's handle | Share with a handle |
+|---|---|---|---|---|---|---|
+| `default` | `fixed` | 2,186 | 2,186 | 2,148 | 947 | 98.3% |
+| `fixed` | `default` | 1,212 | 1,212 | 953 | 947 | 78.6% |
+
+The limit is on the first row: every passage found, and at least 97% with a handle. A passage that is found without a handle stays current, and no one passage of the other index holds it. A later change to `citations.py`, `chunking.py`, `presets.py` or `index_store.py` of the RAG service makes these figures old.
