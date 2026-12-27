@@ -36,7 +36,7 @@ Run with `/deliver`.
 - A task that changes behavior an existing test pins changes that test in the same commit. The lists of such tests come from reading the code: if another one fails because it asserts what the spec replaces, change it too and say so in the task's note.
 - Each task ends green on the tests its run step names, and on `uv run --locked --all-packages ruff check src apps packages services tests`, `uv run --locked ruff format --check` on the files it touched, `uv run --locked --all-packages pyrefly check` and `uv run --locked --all-packages lint-imports --no-cache`.
 - An edit hook runs `ruff --fix` after each Python edit and removes imports that are not used yet: change the body first, add the import last.
-- Tick "watch it fail" only after you ran the new tests with `--continue-on-collection-errors` and saw them fail for the stated reason.
+- Tick "watch it fail" only after you ran the new tests with `--continue-on-collection-errors` and saw them fail for the stated reason. A new test that describes what today's code already does passes at once: break the line it guards, see it fail, restore the line, and name it in the note.
 
 ## Review Focus
 
@@ -336,10 +336,12 @@ class SwitchLookup(Protocol):
 class IndexNotSearchable(RuntimeError):
     """RAG can't search the index. `cause` is what it named, when building alone can't help."""
 
-    def __init__(self, subject: str, index: str, cause: str | None) -> None:
+    def __init__(self, subject: str, index: str, cause: str | None, active: bool) -> None:
         build = f"`groundly index {subject} --index {index}`"
         if cause is None:
             then = f"build it again with {build}"
+        elif active:  # it can't be deleted
+            then = cause
         else:
             then = (
                 f"{cause}. To build it again, run `groundly indexes delete {subject} {index}` "
@@ -349,7 +351,7 @@ class IndexNotSearchable(RuntimeError):
 ```
 
 - [ ] **Step 1: Write the failing tests.**
-  - `test_subject_commands.py`, with a real store and a recording lookup: `test_a_switch_asks_rag_also_without_citations` (one call, with a searchable file of the new index at its revision); `test_a_switch_works_beside_an_index_job_and_an_agent_run`; `test_a_switch_is_refused_beside_an_import`, one queued before the lookup, so that RAG isn't asked, and one queued during it, so that the check under the admission refuses, both naming the job; `test_an_index_rag_cannot_search_is_not_switched_to`, for `IndexNotBuilt` and `IndexRefused`, naming the command; `test_a_course_replaced_during_the_lookup_is_not_switched` (`IndexChanged`), and one removed during it (`SubjectNotFound`); `test_an_index_deleted_during_the_lookup_is_not_switched_to`; `test_switching_to_the_active_index_is_checked_too`: it succeeds without a change, and is refused when that index has no searchable file or RAG can't search it; `test_a_switch_keeps_to_the_course_it_was_asked_for`, with a manifest edited to hold another course's name; the reply counts the files that wait.
+  - `test_subject_commands.py`, with a real store and a recording lookup: `test_a_switch_asks_rag_also_without_citations` (one call, with a searchable file of the new index at its revision); `test_a_switch_works_beside_an_index_job_and_an_agent_run`; `test_a_switch_is_refused_beside_an_import`, one queued before the lookup, so that RAG isn't asked, and one queued during it, so that the check under the admission refuses, both naming the job; `test_an_index_rag_cannot_search_is_not_switched_to`, for `IndexNotBuilt` and `IndexRefused`, naming the command; `test_a_course_replaced_during_the_lookup_is_not_switched` (`IndexChanged`), and one removed during it, before a later file is looked up (`SubjectNotFound`, and the course's folder isn't made again); `test_an_index_deleted_during_the_lookup_is_not_switched_to`; `test_switching_to_the_active_index_is_checked_too`: it succeeds without a change, and is refused when that index has no searchable file or RAG can't search it, without advice to delete it; `test_a_switch_keeps_to_the_course_it_was_asked_for`, with a manifest edited to hold another course's name; the reply counts the files that wait.
   - `test_citation_lookup.py`: `test_a_switch_goes_on_when_the_lookup_fails`: for `RagUnavailable`, `RagFailed` and an unexpected error, at the probe and at the second file, `before_switch` returns, asks nothing more and logs the type only. `IndexNotBuilt` and `IndexRefused` are raised from the probe and from a later file.
   - `test_citation_store.py`: `test_two_lookups_at_once_agree`: one lookup for each of two indexes reads the same changed citation, and they answer with different pages. The first to store sets the page. The second changes neither the page nor stores a handle from its own page. With equal pages both handles are stored, each under its index.
 - [ ] **Step 2: Watch them fail.**
@@ -376,9 +378,9 @@ async def handle(self, cmd: SwitchIndex) -> IndexInfo:
     try:
         await self._lookup.before_switch(subject, index.name, asked)
     except IndexNotBuilt as exc:
-        raise IndexNotSearchable(subject, index.name, None) from exc
+        raise IndexNotSearchable(subject, index.name, None, index.active) from exc
     except IndexRefused as exc:
-        raise IndexNotSearchable(subject, index.name, str(exc)) from exc
+        raise IndexNotSearchable(subject, index.name, str(exc), index.active) from exc
     async with self._jobs.admission(subject):
         await self._jobs.refuse_busy(subject, "index")
         now = await asyncio.to_thread(_manifest, self._registry, subject)
@@ -440,7 +442,7 @@ async def handle(self, cmd: DeleteIndex) -> IndexList:
 Items 5, 52 and 56.
 
 **Files:**
-- Modify: `S/modules/subjects/{application,__init__}.py`, `S/modules/retrieval/{application,ports}.py`, `S/modules/grounding/application/{questions,topics}.py`, `S/modules/grounding/ports.py`, `S/modules/grounding/adapters/{questions,topics}.py`, `S/hosts/{api,mcp}.py`, `C/skills/groundly-questions/SKILL.md`, `S/modules/runs/domain.py`
+- Modify: `S/modules/subjects/{ports,application,__init__}.py`, `S/modules/retrieval/{application,ports}.py`, `S/modules/grounding/application/{questions,topics}.py`, `S/modules/grounding/ports.py`, `S/modules/grounding/adapters/{questions,topics}.py`, `S/hosts/{api,mcp}.py`, `C/skills/groundly-questions/SKILL.md`, `S/modules/runs/domain.py`
 - Test: `tests/server/{test_runs_domain,test_handlers,test_headings,test_submit_questions,test_submit_tree,test_question_store,test_map_store}.py`, `tests/cli/test_skill.py`
 
 **Interfaces:**
@@ -462,7 +464,7 @@ async def index_kept(catalog: Rereads, subject: str, course: CourseFiles) -> Asy
   `Rereads` is a protocol in `subjects/ports.py` with `reread` alone. `MaterialCatalog` and grounding's `CourseFiles` port get `reread`, and lose `materials` where nothing else uses it.
 
 - [ ] **Step 1: Write the failing tests.** For each of search, page, headings, the question gate and the topic gate, `test_..._whose_index_is_deleted_says_so`, over the moments a deletion can be at when RAG is asked, with a real store and a fake RAG that runs the deletion's steps: after step 1 with RAG still answering in full, after step 2 with RAG raising `IndexNotBuilt`, during step 2 with RAG raising `RagFailed`, and after step 3. Each raises `IndexChanged`, stores nothing, and its message doesn't contain "index it with". Also:
-  - The question gate, with the deletion after its lookup and with one between its last search and its write. The tree gate, with one between its last read and its write.
+  - The question gate, with the deletion after its lookup and with one between its last search and its write, the second also when every cited handle is unknown. The tree gate, with one between its last read and its write.
   - `test_a_switch_meanwhile_changes_nothing_for_a_reader`: each of the five finishes on its index and gives the result it gives without the switch, and the gates store a handle for that index only.
   - `test_other_failures_keep_their_cause`: without a deletion, `IndexNotBuilt`, `RagFailed` and `RagUnavailable` come through as they are.
   - `test_a_replaced_course_is_still_reported_as_replaced`: an import with another index name placed during the search gives `TopicChanged` and `MapChanged` as before, not `IndexChanged`.
@@ -470,7 +472,7 @@ async def index_kept(catalog: Rereads, subject: str, course: CourseFiles) -> Asy
   - `test_skill.py` and `test_submit_questions.py`: both details and both bullets of the skill say that the course's index may have changed and to call `topic` again.
 - [ ] **Step 2: Watch them fail.**
 - [ ] **Step 3: Implement the readers.** In `retrieval/application.py` each request to RAG runs inside `async with index_kept(self._catalog, subject, course):`, and each second read of the files becomes `await self._catalog.reread(subject, course)`. `GetHeadingsHandler` rereads only when it asked RAG, as today.
-- [ ] **Step 4: Implement the gates.** All three requests to RAG run inside `index_kept`, and the reads after them are `reread`. The check that the course is still the same one comes before each `reread` that follows an answer, so that a replaced course is reported as such: `_check_same` moves up one line in `SubmitTreeHandler`, and `SubmitQuestionsHandler` gets the same small method, which `handle` also uses under the admission. In `_add` and `_replace`, the first check of the transaction is `if passages and index_lost(conn, index): raise IndexChanged(subject)`, so `passages` is worked out before it. Passages prove that the index held something. Without any, every question already has its fault, such as a malformed handle on a course that was imported without files, and keeps it. Existing store tests that store passages without an outcome first record one.
+- [ ] **Step 4: Implement the gates.** All three requests to RAG run inside `index_kept`, and the reads after them are `reread`. The check that the course is still the same one comes before each `reread` that follows an answer, so that a replaced course is reported as such: `_check_same` moves up one line in `SubmitTreeHandler`, and `SubmitQuestionsHandler` gets the same small method, which `handle` also uses under the admission. After it, still under the admission and before `add`, `handle` calls `reread` once more: a deletion holds the same admission, so from there on none can begin, and a refusal of unknown handles can't hide one. In `_add` and `_replace`, the first check of the transaction is `if passages and index_lost(conn, index): raise IndexChanged(subject)`, so `passages` is worked out before it. Passages prove that the index held something. Without any, every question already has its fault, such as a malformed handle on a course that was imported without files, and keeps it. Existing store tests that store passages without an outcome first record one.
 - [ ] **Step 5: Implement the texts.** `IndexChanged` gets status 409 in `_STATUS` and joins `_DOMAIN_ERRORS` in `S/hosts/mcp.py`. The two details:
 
 ```python
@@ -529,11 +531,11 @@ Items 59, 61 and 62.
 - [ ] **Step 1: Write the failing tests.**
   - The list prints as today, also through `--subject use` and `--subject delete`. `groundly indexes` without a course says to name one.
   - `use` prints "Fixed-size now answers searches." and, when files wait, "3 files wait. Run `groundly index apd`." A refusal prints Core's cause and exits 1.
-  - `delete` asks "Delete the fixed-size index of apd? Building it again takes a new indexing run. The map, questions and tests stay." A no deletes nothing, `-y` skips the question, and an unknown index is refused before it, with and without `-y`. For the active index nothing is asked: Core's refusal is printed.
+  - `delete` asks "Delete the fixed-size index of apd? Building it again takes a new indexing run. The map, questions and tests stay." A no deletes nothing, `-y` skips the question, and an unknown index is refused before it, with and without `-y`. For an index the list shows as active, the CLI prints "Standard is active — switch to another index first", exits 1 and sends nothing: a switch may have happened since, and Core would then delete it without the question. With `-y` it is sent, and Core's refusal is printed.
   - `groundly indexes passc delete apd fixed -y` and `groundly indexes --subject passc delete apd fixed -y` exit with an error and call neither `delete_index` nor anything else.
   - `groundly jobs` names an index job's index when it isn't `default`, and nothing otherwise.
-  - After a succeeded job for an index that isn't active: "Standard still answers searches — run `groundly indexes use apd fixed` to use Fixed-size", and, if the active one has waiting files, "Standard now has 3 files waiting — run `groundly index apd`" ("has 1 file waiting" for one). Both also after `groundly jobs retry`. Neither after a job for the active index, or when no index is active. When the built index has no searchable file, the first is only "Standard still answers searches.", because a switch to it would be refused.
-  - After a cancelled or failed job: "2 files still wait in Fixed-size. Run `groundly index apd --index fixed`." The count is that of the job's own index, and the command has no `--index` when that index is the active one. This changes the pinned `test_a_stopped_job_says_how_many_files_wait`, whose two lines get "in By line". An index that isn't in the list gives no line.
+  - After a job for an index that isn't active: if it succeeded, "Standard still answers searches — run `groundly indexes use apd fixed` to use Fixed-size", and, however it ended, if the active one has waiting files, "Standard now has 3 files waiting — run `groundly index apd`" ("has 1 file waiting" for one). Both also after `groundly jobs retry`. Neither after a job for the active index, or when no index is active. When the built index has no searchable file, the first is only "Standard still answers searches.", because a switch to it would be refused.
+  - After a cancelled or failed job: "2 files still wait in Fixed-size. Run `groundly index apd --index fixed`." The count is that of the job's own index, and the command has no `--index` when that index is the active one. This changes the pinned `test_a_stopped_job_says_how_many_files_wait`, whose two lines get "in By line". An index that isn't in the list gives no such line. For an index that isn't active, the line on the active one's waiting files follows it.
   - A failed read of the list prints neither line and changes no exit code.
 - [ ] **Step 2: Watch them fail.**
 - [ ] **Step 3: Implement.** The group's parser lets `groundly indexes passc delete ...` reach the callback with a course and a subcommand. There it must be refused:
