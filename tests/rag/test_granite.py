@@ -541,4 +541,7 @@ async def test_granite_reads_a_generated_file(
         (("b.png", 1), ("semaphore", "threads")),
     ):
         assert all(word in held[at] for word in words), (at, held[at])
+    # one table, with its rows and cells
+    [table] = [h["text"] for h in hits if (h["relative_path"], h["page"]) == ("a.pdf", 3)]
+    assert table == "\n".join("\t".join(row) for row in CELLS)
     assert seen == []
