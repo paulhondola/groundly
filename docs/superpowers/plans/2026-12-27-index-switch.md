@@ -617,7 +617,7 @@ async function choose(event: Event & { currentTarget: HTMLSelectElement }) {
 
   A second choice during the request is put back at once, and the control is `aria-busy` meanwhile. Titles are text, never HTML.
 - [ ] **Step 6: Implement the lines.** In `lineOf`, after "Folder not connected": `if (course?.waiting) return { text: `${some(course.waiting, "file", "files")} not read yet`, tone: "trouble" };`. `JobsPanel` adds ` · {j.index}` after the course for an index job that isn't of `default`. "Reading stopped early" adds "This was the index {title}." when the job's index isn't the active one, or the only one if none is active; without the list it adds nothing.
-- [ ] **Step 7: Build and check** the page as the constraints say, then **run** `uv run --locked pytest --trace off tests/browser/test_index_choice.py tests/browser/test_sidebar.py tests/browser/test_jobs_panel.py tests/browser/test_subject_page.py tests/browser/test_course_tabs.py tests/browser/test_waiting_files.py tests/browser/test_one_alert.py`. All pass. If pytest doesn't know `--trace`, leave it out.
+- [ ] **Step 7: Build and check** the page as the constraints say, then **run** `uv run --locked pytest tests/browser/test_index_choice.py tests/browser/test_sidebar.py tests/browser/test_jobs_panel.py tests/browser/test_subject_page.py tests/browser/test_course_tabs.py tests/browser/test_waiting_files.py tests/browser/test_one_alert.py`. All pass.
 - [ ] **Step 8: Commit** `feat: choose the index of a course on Material`.
 
 ---
