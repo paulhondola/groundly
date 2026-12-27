@@ -5,7 +5,7 @@ Groundly is a local-first study app: it indexes course materials, serves cited e
 ## Where things are decided
 
 - **Architecture and decisions:** [v2 architecture spec](docs/superpowers/specs/2026-12-09-v2-architecture-design.md) — the source of truth.
-- **Phase and component specs:** `docs/superpowers/specs/<date>-<component, card or idea>-design.md`; plans in `docs/superpowers/plans/`. Those from before 27 December 2026 have `v2-` or `v2-phase-` after the date.
+- **Phase and component specs:** `docs/superpowers/specs/<date>-<component, card or idea>-design.md`; plans in `docs/superpowers/plans/`. Older ones may have `v2-` or `v2-phase-` after the date.
 - **v1 parity:** [docs/v2/parity.md](docs/v2/parity.md) — every v1 capability with its v2 phase.
 - **Performance baseline:** [docs/v2/baseline.md](docs/v2/baseline.md).
 - **v1 reference only:** [docs/v1/](docs/v1/README.md) and commit `d4cc0fb` (`git show d4cc0fb:<path>`). v1 is retired; nothing in v2 reads its data.

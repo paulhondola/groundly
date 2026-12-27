@@ -61,6 +61,10 @@ test("a new phase starts on its own branch in the thread's worktree", (t) => {
   assert.equal(git(thread, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD"));
   assert.equal(git(thread, "branch", "--show-current"), "feat/8");
   assert.deepEqual(openHere(thread, "8").branch, opened.branch);
+  git(thread, "branch", "-m", "fix/8");
+  assert.equal(openHere(thread, "fix/8").branch, "fix/8");
+  assert.equal(phaseWorkspace(thread)?.branch, "fix/8");
+  assert.throws(() => openHere(thread, "feat/8"), /Phase 8 is on branch fix\/8/);
   assert.throws(() => openHere(thread, "feat/9"), /already belongs to phase 8/);
 });
 

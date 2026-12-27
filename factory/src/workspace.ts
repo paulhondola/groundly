@@ -41,13 +41,13 @@ export function phaseWorkspace(root: string): PhaseWorkspace | null {
   return { phase, branch: original, root, gitDir: gitDir(root), ...(plan ? { plan } : {}) };
 }
 
-export const validate = (phase: string) => requireCondition(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(phase) && phase.length <= 64,
+const validate = (phase: string) => requireCondition(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(phase) && phase.length <= 64,
   "Use a phase ID or a lowercase idea slug of up to 64 characters");
 
 // A new branch is `<kind>/<phase>`. Its worktree and records are named after the phase alone.
 export const BRANCH_KINDS = ["feat", "fix", "bug", "docs", "design", "web", "ci", "test", "chore"];
 
-export const isPhaseBranch = (name: string, phase: string) =>
+const isPhaseBranch = (name: string, phase: string) =>
   name === `v2-phase-${phase}` || BRANCH_KINDS.some((kind) => name === `${kind}/${phase}`);
 
 // Splits `feat/model-choice` into its phase and branch. A phase that exists needs no kind.
@@ -60,22 +60,32 @@ export function parseName(value: string): { phase: string; name?: string } {
   return { phase, name: value };
 }
 
+// A kind that differs from the phase's own is a mistake. An old v2-phase branch has none to differ from.
+export function requireSameBranch({ phase, branch: name }: Pick<PhaseWorkspace, "phase" | "branch">, wanted?: string): void {
+  requireCondition(!wanted || name === wanted || name === `v2-phase-${phase}`,
+    `Phase ${phase} is on branch ${name}. Open it as ${phase}, or rename that branch first`);
+}
+
 // The phase's local branch, or the name to create it with. An existing branch keeps its name.
 export function chooseBranch(root: string, phase: string, name?: string): { name: string; exists: boolean } {
   const existing = git(root, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
     .split("\n").filter((other) => isPhaseBranch(other, phase));
   if (name && existing.includes(name)) return { name, exists: true };
   requireCondition(existing.length < 2, `Phase ${phase} has several branches: ${existing.join(", ")}. Name one`);
-  if (existing[0]) return { name: existing[0], exists: true };
+  if (existing[0]) {
+    requireSameBranch({ phase, branch: existing[0] }, name);
+    return { name: existing[0], exists: true };
+  }
   requireCondition(name, `Phase ${phase} is new. Name its branch as <kind>/${phase}, with one of: ${BRANCH_KINDS.join(", ")}`);
   return { name, exists: false };
 }
 
 export function findWorkspace(root: string, phase: string): PhaseWorkspace | null {
   validate(phase);
-  const matches = workspaceRoots(root).filter(existsSync).flatMap((path) => {
-    const registered = phaseWorkspace(path);
-    if (registered) return registered.phase === phase ? [registered] : [];
+  const roots = workspaceRoots(root).filter(existsSync);
+  const registered = roots.flatMap((path) => phaseWorkspace(path) ?? []).filter((item) => item.phase === phase);
+  // A branch name alone counts only while no worktree is registered for the phase.
+  const matches = registered.length ? registered : roots.filter((path) => !phaseWorkspace(path)).flatMap((path) => {
     const current = branch(path);
     return isPhaseBranch(current, phase)
       ? [{ phase, branch: current, root: path, gitDir: gitDir(path) }] : [];
@@ -131,6 +141,14 @@ export function ensureHooks(root: string): void {
   }
 }
 
+// Until a delivery starts, a phase follows its branch to a new name.
+export function followRename(workspace: PhaseWorkspace): PhaseWorkspace {
+  const actual = branch(workspace.root);
+  const renamed = actual !== workspace.branch && isPhaseBranch(actual, workspace.phase)
+    && !existsSync(join(stateDirectory(workspace.root), "run.json"));
+  return renamed ? register({ ...workspace, branch: actual }) : workspace;
+}
+
 export function ensureWorkspace(root: string, value: string, workspaceHome: string): PhaseWorkspace {
   requireCondition(isAbsolute(workspaceHome), "Use an absolute workspace home");
   const { phase, name: wanted } = parseName(value);
@@ -140,16 +158,15 @@ export function ensureWorkspace(root: string, value: string, workspaceHome: stri
     if (!existing) return null;
     const current = phaseWorkspace(existing.root);
     if (!current) {
+      requireSameBranch(existing, wanted);
       ensureHooks(existing.root);
       return register(existing);
     }
     requireCondition(current.phase === phase, `Workspace now belongs to phase ${current.phase}; reopen it by that ID`);
-    // Until a delivery starts, a renamed phase follows its branch to the new name.
-    const actual = branch(existing.root);
-    const renamed = actual !== current.branch && isPhaseBranch(actual, phase)
-      && !existsSync(join(stateDirectory(existing.root), "run.json"));
     ensureHooks(existing.root);
-    return renamed ? register({ ...current, branch: actual }) : current;
+    const followed = followRename(current);
+    requireSameBranch(followed, wanted);
+    return followed;
   };
   const registered = changeInventory(root, phase, reuse);
   if (registered) return registered;

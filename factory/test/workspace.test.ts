@@ -93,7 +93,8 @@ test("a renamed phase follows its branch to the new name until delivery starts",
   git(root, "push", "origin", "main");
   git(root, "branch", "v2-phase-7"); // A phase opens on its branch when it already exists.
   const home = join(root, "home");
-  const opened = ensureWorkspace(root, "7", home);
+  const opened = ensureWorkspace(root, "feat/7", home);
+  assert.equal(opened.branch, "v2-phase-7");
   const plan = "docs/superpowers/plans/test.md";
   bindWorkspacePlan(opened.root, plan);
   renameWorkspace(opened.root, "7a");
@@ -108,9 +109,13 @@ test("a renamed phase follows its branch to the new name until delivery starts",
   assert.deepEqual(ensureWorkspace(root, "7a", home), { ...opened, phase: "7a", branch: "v2-phase-7a", plan });
   assert.equal(phaseWorkspace(opened.root)?.branch, "v2-phase-7a");
 
+  git(opened.root, "branch", "-m", "feat/7a");
+  assert.equal(ensureWorkspace(root, "7a", home).branch, "feat/7a");
+  assert.throws(() => ensureWorkspace(root, "fix/7a", home), /Phase 7a is on branch feat\/7a/);
+
   // A retrospective's branch is not the phase's branch.
   git(opened.root, "switch", "-c", "retro-phase-7a");
-  assert.equal(ensureWorkspace(root, "7a", home).branch, "v2-phase-7a");
+  assert.equal(ensureWorkspace(root, "7a", home).branch, "feat/7a");
 });
 
 test("opening a phase installs lefthook hooks when lefthook.yml is present", (t) => {
@@ -195,4 +200,10 @@ test("a phase on an old v2-phase branch keeps it, also halfway through a deliver
   git(root, "branch", "feat/agents");
   assert.throws(() => ensureWorkspace(root, "agents", home), /several branches: docs\/agents, feat\/agents/);
   assert.equal(ensureWorkspace(root, "docs/agents", home).branch, "docs/agents");
+  assert.throws(() => ensureWorkspace(root, "feat/agents", home), /Phase agents is on branch docs\/agents/);
+
+  // Another session's branch with the same name doesn't get in a registered phase's way.
+  const other = join(root, "other");
+  git(root, "worktree", "add", "-b", "docs/model-choice", other);
+  assert.equal(ensureWorkspace(root, "model-choice", home).root, opened.root);
 });

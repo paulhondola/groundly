@@ -3,8 +3,8 @@ import { rmSync } from "node:fs";
 import { acquireClaim, releaseClaim } from "./claim.ts";
 import { branch, fetchMain, git, isAncestor, isClean, requireCondition } from "./git.ts";
 import { load } from "./run.ts";
-import { changeInventory, chooseBranch, commonGitDir, ensureHooks, findWorkspace, gitDir, metadata, parseName, phaseWorkspace,
-  refuseArchivedPhase, register, type PhaseWorkspace } from "./workspace.ts";
+import { changeInventory, chooseBranch, commonGitDir, ensureHooks, findWorkspace, followRename, gitDir, metadata, parseName, phaseWorkspace,
+  refuseArchivedPhase, register, requireSameBranch, type PhaseWorkspace } from "./workspace.ts";
 
 // Makes this worktree the phase's own. A project thread can't write to any other worktree, so the
 // phase's branch and plan come to the thread. The worktree they leave keeps its files.
@@ -16,7 +16,9 @@ export function openHere(root: string, value: string): PhaseWorkspace {
     refuseArchivedPhase(root, phase);
     const current = phaseWorkspace(root);
     requireCondition(!current || current.phase === phase, `This worktree already belongs to phase ${current?.phase}`);
-    const old = findWorkspace(root, phase);
+    const found = findWorkspace(root, phase);
+    const old = found?.root === root ? followRename(found) : found;
+    if (old) requireSameBranch(old, wanted);
     if (old?.root === root) return register(old);
     requireCondition(isClean(root), "This worktree has uncommitted changes");
     requireCondition(isAncestor(root, "HEAD", "origin/main"), "This worktree has commits that aren't on main");
