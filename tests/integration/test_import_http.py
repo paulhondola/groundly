@@ -20,7 +20,7 @@ from groundly_server.settings import Settings
 from tests.conftest import indexed, running, wait_job
 from tests.integration.test_practice_http import ORIGIN, _course, _draw
 from tests.integration.test_topic_map import PDF
-from tests.server.bundles import sound_bundle
+from tests.server.bundles import SHA, _evidence, sound_bundle
 from tests.worker import FixedWorker, no_agents
 
 QUERY = "circular wait deadlock"
@@ -174,6 +174,25 @@ async def test_materials_only_imports_copies_and_then_indexes(core, tmp_path):
         assert [(t, s) for _, t, s in await _hits(client, "copy")] == [
             (t, s) for _, t, s in await _hits(client, "demo")
         ]
+
+
+async def test_a_bundle_of_9a_imports_with_its_confirmations(core, tmp_path, monkeypatch):
+    """A confirmation as an export wrote it before citations had handles of their own."""
+    _app, client = core
+
+    def confirmed(position: int) -> dict:
+        row = _evidence(position)
+        if position == 1:
+            confirmation = {"sha256": SHA, "page": 2, "handle": row["handle"]}
+            row |= {"sha256": "1" * 64, "page": 1, "confirmation": confirmation}
+        return row
+
+    monkeypatch.setattr("tests.server.bundles._evidence", confirmed)
+    job = await _imported(client, sound_bundle(tmp_path))
+    assert job["state"] == "succeeded", job
+    (topic,) = (await _tree(client, "apd"))["topics"]
+    (source,) = topic["subtopics"][0]["sources"]
+    assert (source["state"], source["page"]) == ("current", 2)
 
 
 async def test_new_ids_start_above_the_highest_ever_given(core, tmp_path):

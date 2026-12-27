@@ -48,7 +48,6 @@ from groundly_contracts.rag import (
     RagPresetList,
     RagSearchRequest,
     RagSearchResponse,
-    RagStagedPassagesRequest,
     RagTransferBuild,
     RagTransferBuildRequest,
     RagTransferExport,
@@ -553,14 +552,6 @@ def create_app(
         with _reserve_maintenance([req.subject], "importing"), _operation(req.operation) as stop:
             return build_index(path, folder, home / "staging", req, stop, preset)
 
-    def _staged_passages(req: RagStagedPassagesRequest) -> RagPassagesResponse:
-        staged = transfer_folder(home, req.home, direct=True)
-        store = _open_readonly(_index_path(staged, req.subject, req.representation), req.subject)
-        try:
-            return RagPassagesResponse(passages=store.passages(req.handles))
-        finally:
-            store.close()
-
     @app.exception_handler(TransferRefused)
     async def refused(request: Request, exc: TransferRefused) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=409)
@@ -576,10 +567,6 @@ def create_app(
     @app.post("/transfer/build")
     async def transfer_build(req: RagTransferBuildRequest) -> RagTransferBuild:
         return await run_in_threadpool(_build, req)
-
-    @app.post("/transfer/passages")
-    async def transfer_passages(req: RagStagedPassagesRequest) -> RagPassagesResponse:
-        return await run_in_threadpool(_staged_passages, req)
 
     def _remove_passages(req: RagCachePruneRequest) -> bool:
         """Forget the removed files in every index of the course, and delete an index nothing can

@@ -2,8 +2,10 @@
 it, whichever way the index splits the file."""
 
 import asyncio
+import json
 import shutil
 import sqlite3
+import zipfile
 from contextlib import asynccontextmanager
 
 import httpx
@@ -11,7 +13,9 @@ import pytest
 from fastmcp import Client
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.chunking import FixedChunker
+from groundly_rag.citations import rebuild
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.index_store import IndexStore
 from groundly_rag.presets import BuiltWith, Preset
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
@@ -29,6 +33,7 @@ from tests.integration.test_current_files import (
     pdf_words,
     stored,
 )
+from tests.integration.test_import_http import _export, _imported
 from tests.integration.test_topic_map import _insert_blank_first_page
 from tests.worker import FixedWorker, no_agents
 
@@ -309,3 +314,140 @@ async def test_a_stopped_run_leaves_every_handle(
             job = await indexed(client, "demo", **body)
         assert job["state"] == "failed", job
         await unchanged()
+
+
+async def round_trip(client, tmp_path) -> list[dict]:
+    """The course exported and imported over itself; the confirmations the bundle held."""
+    path = await _export(client, tmp_path)
+    with zipfile.ZipFile(path) as bundle:
+        lines = [
+            json.loads(line)
+            for name in bundle.namelist()
+            if name.endswith("evidence.jsonl")
+            for line in bundle.read(name).splitlines()
+        ]
+    job = await _imported(client, path, replace=True)
+    assert job["state"] == "succeeded", job
+    return [line["confirmation"] for line in lines if line["confirmation"]]
+
+
+def reading(found) -> list[list[tuple[str, int | None, str]]]:
+    return [[(s["state"], s["page"], s["text"]) for s, _ in topic] for topic in found]
+
+
+def _page_text(tmp_path, index: str, name: str) -> str:
+    """The text of a file without page numbers, rebuilt from its passages."""
+    ((sha256,),) = _sql(tmp_path, f"SELECT sha256 FROM materials WHERE relative_path = '{name}'")
+    path = tmp_path / f"home/subjects/demo/representations/{index}/index.db"
+    store = IndexStore(path, read_only=True)
+    try:
+        passages = store.file_passages("corpus", name, sha256)
+    finally:
+        store.close()
+    assert len(passages) > 1
+    rebuilt = rebuild(passages)
+    assert rebuilt is not None
+    return rebuilt[0]
+
+
+@both
+async def test_an_edited_course_survives_two_round_trips(core, tmp_path, index):
+    app, client = core
+    folder = corpus(tmp_path, "notes.md", "one.md")
+    long = [" ".join(f"{word}{n}" for n in range(600)) for word in ("heron", "bison")]
+    (folder / "long.md").write_text(f"# First\n\n{long[0]}\n\n# Second\n\n{long[1]}\n")
+    await run(client, path=str(folder), index=index)
+    short = "binnacle saffron"
+    async with Client(app.state.mcp) as mcp:
+        topics = [
+            await cite(mcp, words)
+            for words in [NOTES, ONE, " ".join(long[0].split()[:12]), await pdf_words(client)]
+        ]
+        notes = folder / "notes.md"
+        notes.write_text(notes.read_text() + "\n# Later\n\nplain filler line\n")
+        _insert_blank_first_page(folder / "slides.pdf")
+        await run(client)
+
+        # As earlier splits left them: a short text from the middle of a line, and a text no
+        # single passage holds.
+        wanted = {"one.md": short, "long.md": _page_text(tmp_path, index, "long.md")}
+        with sqlite3.connect(tmp_path / "home/subjects/demo/subject.db") as conn:
+            for name, text in wanted.items():
+                (first,) = conn.execute(
+                    "SELECT min(id) FROM evidence WHERE relative_path = ?", (name,)
+                ).fetchone()
+                conn.execute("UPDATE evidence SET text = ? WHERE id = ?", (text, first))
+                conn.execute("DELETE FROM evidence_handles WHERE evidence_id = ?", (first,))
+        await run(client)
+        before = await cited(client, mcp, topics)
+        found = {s["text"]: (s["state"], handle) for topic in before for s, handle in topic}
+        assert found[wanted["long.md"]] == ("current", None)
+        assert found[short][0] == "current" and found[short][1]
+        assert {state for state, _ in found.values()} == {"current"}
+
+        for _ in range(2):
+            confirmations = await round_trip(client, tmp_path)
+            assert confirmations and all(c["handle"] is None for c in confirmations)
+            after = await cited(client, mcp, topics)
+            assert reading(after) == reading(before)
+            await assert_handles(client, after)
+
+        source, handle = after[0][0]
+        question = {
+            "kind": "open",
+            "stem": source["text"],
+            "reference_answer": "a",
+            "handles": [handle],
+        }
+        result = await call(mcp, "submit_questions", topic_id=topics[0], questions=[question])
+    assert result["accepted"], result
+
+
+async def test_a_course_with_rebuilt_settings_round_trips(tmp_path, cached_models):
+    folder = corpus(tmp_path)
+    async with core_with(tmp_path, cached_models, _windows(512, 64)) as (app, client):
+        await run(client, path=str(folder), index="windows")
+        async with Client(app.state.mcp) as mcp:
+            topics = await cite_all(client, mcp)
+
+    async with core_with(tmp_path, cached_models, _windows(12, 2)) as (app, client):
+        await run(client)
+        async with Client(app.state.mcp) as mcp:
+            before = await cited(client, mcp, topics)
+            await round_trip(client, tmp_path)
+            after = await cited(client, mcp, topics)
+        assert reading(after) == reading(before)
+        await assert_handles(client, after)
+
+
+@both
+async def test_two_identical_passages_of_a_page_are_stored(core, tmp_path, index):
+    app, client = core
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    (folder / "same.md").write_text("quorum " * 3000 + "\n")
+    await run(client, path=str(folder), index=index)
+    words = " ".join(["quorum"] * 12)
+    async with Client(app.state.mcp) as mcp:
+        await cite(mcp, words)
+        await round_trip(client, tmp_path)
+        # another title, so the first topic stays beside it
+        topic = await cite(mcp, "Quorum " + words)
+        sources = (await call(mcp, "topic", topic_id=topic))["sources"]
+        chunks = await passages(client, sources[0])
+        texts = [c["text"] for c in chunks]
+        # the text the file's full passages all have
+        same = max(texts, key=texts.count)
+        twins = [c for c in chunks if c["text"] == same]
+        held = {s["handle"] for s in sources}
+        handles = [c["handle"] for c in twins if c["handle"] in held][:2]
+        assert len(set(handles)) == 2 and len({c["page"] for c in twins}) == 1
+        question = {"kind": "open", "stem": words, "reference_answer": "a", "handles": handles}
+        result = await call(mcp, "submit_questions", topic_id=topic, questions=[question])
+    assert result["accepted"], result
+    for owner in ("topic", "question"):
+        query = (
+            f"SELECT handle FROM {owner}_evidence JOIN evidence ON evidence.id = evidence_id"
+            f" WHERE handle IN ('{handles[0]}', '{handles[1]}')"
+        )
+        assert set(_sql(tmp_path, query)) == {(h,) for h in handles}

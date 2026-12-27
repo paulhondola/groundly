@@ -19,7 +19,6 @@ from groundly_contracts.rag import (
     RagPageRequest,
     RagPassagesRequest,
     RagSearchRequest,
-    RagStagedPassagesRequest,
     RagTransferBuildRequest,
     RagTransferExportRequest,
     RelativeFile,
@@ -1024,9 +1023,6 @@ _BUILD = RagTransferBuildRequest(
     dimensions=1024,
     kind="classic-rag",
 )
-_STAGED = RagStagedPassagesRequest(
-    home="/h/transfers/y", subject="s", representation="default", handles=["0" * 16]
-)
 
 
 def _replying(status, body) -> tuple[HttpRag, list]:
@@ -1046,7 +1042,6 @@ def _replying(status, body) -> tuple[HttpRag, list]:
     [
         ("export_passages", _EXPORT, "/transfer/export", _EXPORTED, None),
         ("build_index", _BUILD, "/transfer/build", _BUILT, None),
-        ("staged_passages", _STAGED, "/transfer/passages", {"passages": [_PASSAGE]}, 60),
     ],
 )
 async def test_a_transfer_sends_its_request_and_validates_the_reply(
@@ -1074,8 +1069,6 @@ async def test_a_transfer_sends_its_request_and_validates_the_reply(
         ("export_passages", _EXPORT, _EXPORTED | {"stale": [_LISTED[0] | {"sha256": "b" * 64}]}),
         ("export_passages", _EXPORT, _EXPORTED | {"stale": _LISTED}),
         ("build_index", _BUILD, _BUILT | {"files": []}),
-        ("staged_passages", _STAGED, {"passages": [_PASSAGE, _PASSAGE]}),
-        ("staged_passages", _STAGED, {"passages": [_PASSAGE | {"handle": "1" * 16}]}),
     ],
 )
 async def test_a_transfer_reply_that_does_not_answer_its_request_is_refused(call, request_, body):

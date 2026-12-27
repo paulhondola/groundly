@@ -414,15 +414,15 @@ class CitationCheck(Protocol): async def check_import(...)   # as above
 - Consumes: Task 4's `CitationCheck` and `CitationNotFound`.
 - Produces: no new name. `RagStagedPassagesRequest`, `HttpRag.staged_passages` and the route `/transfer/passages` go.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_bank_transfer.py`: `test_every_loaded_citation_gets_a_fresh_key`: 16 lowercase hex characters, none of the bundle's, different in two loads of one bundle, and each topic and question still cites the right passages. `test_a_confirmation_travels_without_a_handle`: a dump writes null, also for a citation without a handle, and a load takes null, a handle and any other value.
   - `test_bundle_import.py`: `test_a_bundle_that_takes_real_handles_blocks_nothing`: a bundle whose citations carry the handles of the course's real passages, with other text on outdated revisions, imports. Then a map and a question that cite those passages are accepted, and `topic` shows each exactly as `search` and `get_page` give it: text, page, heading, source, path and handle. The same for a file that is added to the course only after the import. After an edit that changes their text, they read "changed".
   - `test_citations.py`, for `default` and `fixed`: `test_an_edited_course_survives_two_round_trips`: edited after its map was made, with a citation that is current without a handle and one with a short text from the middle of a line. Export, import, export, import: every citation that was current is current on the same page, no confirmation in either bundle has a handle, and a question citing handles from `topic` is accepted. `test_a_course_with_rebuilt_settings_round_trips`: after the rebuild of Task 4's test, the export imports. `test_two_identical_passages_of_a_page_are_stored`: one topic and one question that each cite two identical passages of one page.
   - `test_a_bundle_of_9a_imports_with_its_confirmations` in `test_import_http.py`: a bundle whose confirmation lines hold handles, as an export wrote them before this card. Take the exact line shape from `git show 0f060565:apps/server/src/groundly_server/modules/grounding/adapters/transfer.py`. The moved citation is current on its confirmed page.
-- [ ] **Step 2: Watch them fail.** Those that Task 4 already makes pass are named in the task's note.
-- [ ] **Step 3: Implement.** `_load` stores each evidence line under `secrets.token_hex(8)` and keeps the bundle's key only in its own map from key to row. The checks for a key that is listed twice or that nothing cites stay. Remove the old route, its DTO, its client method and their tests, after moving what `test_staged_passages_are_looked_up_by_handle` proves about staged homes to `/citations`, if Task 2 doesn't already prove it.
-- [ ] **Step 4: Run** the test files above and `tests/server/test_export.py`. All pass.
-- [ ] **Step 5: Commit** `feat: check a bundle's citations by their text`.
+- [x] **Step 2: Watch them fail.** Those that Task 4 already makes pass are named in the task's note.
+- [x] **Step 3: Implement.** `_load` stores each evidence line under `secrets.token_hex(8)` and keeps the bundle's key only in its own map from key to row. The checks for a key that is listed twice or that nothing cites stay. Remove the old route, its DTO, its client method and their tests, after moving what `test_staged_passages_are_looked_up_by_handle` proves about staged homes to `/citations`, if Task 2 doesn't already prove it.
+- [x] **Step 4: Run** the test files above and `tests/server/test_export.py`. All pass.
+- [x] **Step 5: Commit** `feat: check a bundle's citations by their text`.
 
 ---
 

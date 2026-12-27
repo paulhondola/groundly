@@ -49,7 +49,6 @@ from groundly_contracts.rag import (
     RagPresetList,
     RagSearchRequest,
     RagSearchResponse,
-    RagStagedPassagesRequest,
     RagTransferBuild,
     RagTransferBuildRequest,
     RagTransferExport,
@@ -428,12 +427,6 @@ class HttpRag:
         if not result.cancelled and built != [(f.source, f.relative_path) for f in request.files]:
             raise RagFailed("the RAG service did not report one result per file")
         return result
-
-    async def staged_passages(self, request: RagStagedPassagesRequest) -> RagPassagesResponse:
-        response = await self._post("reading passages", "/transfer/passages", request, timeout=60)
-        if response.status_code != 200:
-            raise self._fail(response)
-        return self._asked_passages(response, request.handles)
 
     async def presets(self) -> list[RagPreset]:
         response = await self._request("listing the presets", "GET", "/presets", None, timeout=60)

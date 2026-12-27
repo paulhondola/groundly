@@ -313,13 +313,6 @@ class RagTransferBuild(_Strict):
     files: list[RagBuiltFile]
 
 
-class RagStagedPassagesRequest(_Strict):
-    home: str
-    subject: str
-    representation: IndexName
-    handles: list[Handle] = Field(max_length=500)
-
-
 class RagCachePruneRequest(_Strict):
     subject: str
     current: list[RagIndexedFile]

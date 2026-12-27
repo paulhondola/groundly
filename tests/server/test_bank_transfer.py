@@ -4,6 +4,7 @@ whole load."""
 import dataclasses
 import json
 import math
+import re
 import sqlite3
 import tracemalloc
 
@@ -139,6 +140,54 @@ def _bytes(folder):
     return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*.jsonl")}
 
 
+def _numbered(folder):
+    """The data files with each citation's key replaced by the order it first appears in: every
+    load gives fresh keys."""
+    seen = {}
+
+    def number(found):
+        return seen.setdefault(found[0], b'"key %d"' % len(seen))
+
+    files = sorted(_bytes(folder).items())
+    return {name: re.sub(rb'"[0-9a-f]{16}"', number, data) for name, data in files}
+
+
+def _keys(database):
+    """Each citation's key by its text."""
+    with database.engine("os").connect() as conn:
+        return dict(conn.exec_driver_sql("SELECT text, handle FROM evidence").all())
+
+
+def _citations(database):
+    """What each topic and question cites, by the text of the passages."""
+    with database.engine("os").connect() as conn:
+        return [
+            conn.exec_driver_sql(
+                f"SELECT {owner}_id, position, text FROM {owner}_evidence"
+                " JOIN evidence ON evidence.id = evidence_id ORDER BY 1, 2"
+            ).all()
+            for owner in ("topic", "question")
+        ]
+
+
+async def test_every_loaded_citation_gets_a_fresh_key(database, tmp_path):
+    await _fill(database)
+    await _transfer(database).dump("os", tmp_path / "data", BOTH)
+    original = _keys(database)
+    loads = []
+    for name in ("one", "two"):
+        FileRegistry(tmp_path / name).write_manifest(Manifest("os", None, "t"))
+        target = SubjectDatabase(tmp_path / name)
+        await _transfer(target).load(tmp_path / name, "os", tmp_path / "data", BOTH, "default")
+        assert _citations(target) == _citations(database)
+        keys = _keys(target)
+        assert all(re.fullmatch("[0-9a-f]{16}", key) for key in keys.values())
+        assert len(keys) == len(original)
+        assert not set(keys.values()) & set(original.values())
+        loads.append(set(keys.values()))
+    assert not loads[0] & loads[1]
+
+
 async def test_a_dump_loads_back_equal(database, staged, tmp_path):
     await _fill(database)
     # b.pdf gets a newer revision, and one of its passages is found again in it
@@ -155,7 +204,7 @@ async def test_a_dump_loads_back_equal(database, staged, tmp_path):
     assert loaded == counts
     assert await _read(staged) == await _read(database)
     await _transfer(staged).dump("os", tmp_path / "again", BOTH)
-    assert _bytes(tmp_path / "again") == _bytes(tmp_path / "data")
+    assert _numbered(tmp_path / "again") == _numbered(tmp_path / "data")
 
 
 async def test_two_dumps_of_an_unchanged_subject_are_byte_identical(database, tmp_path):

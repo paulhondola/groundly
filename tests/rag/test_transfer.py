@@ -1,7 +1,6 @@
 import errno
 import hashlib
 import json
-import shutil
 import sqlite3
 import threading
 import tracemalloc
@@ -516,23 +515,3 @@ async def test_validation_holds_no_file_in_memory(home):
     finally:
         tracemalloc.stop()
     assert peak < size / 10
-
-
-async def test_staged_passages_are_looked_up_by_handle(home):
-    original = _index(home)
-    folder, staged = await _export(home), _transfers(home, "import-1")
-    handles = _rows(original)[0]
-    ask = {"home": str(staged), "subject": "apd2", "representation": "default"}
-    async with _client(home) as c:
-        await c.post("/transfer/build", json=_build_body(staged, folder))
-        reply = await c.post("/transfer/passages", json=ask | {"handles": [handles[3], "0" * 16]})
-        none = await c.post("/transfer/passages", json=ask | {"handles": []})
-    [passage] = reply.json()["passages"]
-    assert (passage["handle"], passage["relative_path"], passage["sha256"]) == (
-        handles[3],
-        "b/two.pdf",
-        A,
-    )
-    assert passage["text"] == CORPUS["b/two.pdf"][0]
-    assert none.json() == {"passages": []}
-    shutil.rmtree(staged)

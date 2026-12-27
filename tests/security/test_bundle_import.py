@@ -8,9 +8,12 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from fastmcp import Client
 from groundly_server.modules.sharing import PARTS, Entry, Pin, read_manifest
 
-from tests.integration.test_import_http import _imported, _post
+from tests.conftest import indexed
+from tests.integration.test_current_files import cite
+from tests.integration.test_import_http import _export, _imported, _post
 from tests.integration.test_practice_http import ORIGIN
 from tests.server import bundles
 from tests.server.bundles import sound_bundle, write_bundle
@@ -225,6 +228,103 @@ async def test_a_passage_confirmed_on_the_page_it_moved_to_imports(core, tmp_pat
     _moved(path, 3)
     job = await _imported(client, path)
     assert job["state"] == "succeeded", job
+
+
+async def _agent(mcp, tool: str, **arguments):
+    result = await mcp.call_tool(tool, {"subject": "demo", **arguments})
+    return result.structured_content
+
+
+async def _hit(client, words: str) -> dict:
+    r = await client.get("/api/subjects/demo/search", params={"q": words})
+    assert r.status_code == 200, r.text
+    (found,) = [h for h in r.json()["hits"] if words in h["text"]]
+    return found
+
+
+async def test_a_bundle_that_takes_real_handles_blocks_nothing(core, tmp_path):
+    app, client = core
+    texts = {
+        "notes.md": "pelican abacus marigold tundra\nwalrus compass orchid meridian",
+        "one.md": "kestrel binnacle saffron juniper",
+        "other.md": "gannet thimble cobalt prairie",
+        "extra.md": "quokka marmalade breakfast otter",
+    }
+    corpus, later = tmp_path / "corpus", tmp_path / "later"
+    corpus.mkdir()
+    later.mkdir()
+    for name, text in texts.items():
+        (later / name if name == "extra.md" else corpus / name).write_text(f"{text}\n")
+    # A passage's handle doesn't name the course, so another one gives the later file's.
+    await indexed(client, "scratch", path=str(later))
+    r = await client.get("/api/subjects/scratch/search", params={"q": texts["extra.md"]})
+    later_handle = r.json()["hits"][0]["handle"]
+    await indexed(client, "demo", path=str(corpus))
+    first = {name: texts[name] for name in ("notes.md", "one.md", "other.md")}
+    async with Client(app.state.mcp) as mcp:
+        for words in first.values():
+            await cite(mcp, words.split("\n")[0])
+    real = {name: (await _hit(client, words))["handle"] for name, words in first.items()}
+    path = await _export(client, tmp_path, parts="materials,index,map")
+    old = {real["other.md"]: later_handle}
+
+    def edit(data):
+        def outdated(rows):
+            assert set(real.values()) <= {row["handle"] for row in rows}
+            for row in rows:
+                row.update(handle=old.get(row["handle"], row["handle"]), text="other words")
+                row.update(sha256="1" * 64, confirmation=None)
+
+        def renamed(rows):
+            for row in rows:
+                for c in row.get("evidence", ()):
+                    c["handle"] = old.get(c["handle"], c["handle"])
+
+        _lines(data, "map/evidence.jsonl", outdated)
+        _lines(data, "map/topics.jsonl", renamed)
+
+    _rewrite(path, edit)
+    job = await _imported(client, path, replace=True)
+    assert job["state"] == "succeeded", job
+    await indexed(client, "demo", path=str(later))
+
+    cited = [
+        "walrus compass orchid meridian",
+        "juniper saffron binnacle kestrel",
+        "prairie cobalt thimble gannet",
+        texts["extra.md"],
+    ]
+    fields = ("source", "relative_path", "page", "heading_path", "text", "uri")
+    async with Client(app.state.mcp) as mcp:
+        topics = [await cite(mcp, words) for words in cited]
+        shown = set()
+        for topic, words in zip(topics, cited, strict=True):
+            detail = await _agent(mcp, "topic", topic_id=topic)
+            for source in detail["sources"]:
+                hits = (await _agent(mcp, "search", query=source["text"]))["hits"]
+                (hit,) = [h for h in hits if h["handle"] == source["handle"]]
+                assert [source[f] for f in fields] == [hit[f] for f in fields]
+                chunks = (await mcp.call_tool("get_page", {"uri": source["uri"]})).data
+                (chunk,) = [c for c in chunks if c.handle == source["handle"]]
+                there = (chunk.page, chunk.heading_path, chunk.text)
+                assert there == (source["page"], source["heading_path"], source["text"])
+                shown.add(source["handle"])
+            question = {
+                "kind": "open",
+                "stem": words,
+                "reference_answer": "a",
+                "handles": [s["handle"] for s in detail["sources"]][:1],
+            }
+            result = await _agent(mcp, "submit_questions", topic_id=topic, questions=[question])
+            assert result["accepted"], result
+        assert {*real.values(), later_handle} <= shown
+
+        for found in (*(tmp_path / "home/subjects/demo/materials").rglob("*.md"), *later.iterdir()):
+            found.write_text(f"{found.name} now says something else\n")
+        await indexed(client, "demo")
+        tree = (await client.get("/api/subjects/demo/tree")).json()["topics"]
+    states = {s["state"] for t in tree if t["id"] in topics for s in t["sources"]}
+    assert states == {"changed"}
 
 
 async def test_another_pin_a_groundly_1_bundle_and_an_unknown_part_are_refused_by_name(

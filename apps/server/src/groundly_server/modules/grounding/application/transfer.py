@@ -9,6 +9,7 @@ from a line."""
 import json
 import math
 import re
+import secrets
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -399,6 +400,8 @@ def _load(writer: TransferWriter, folder: Path, parts: Sequence[str]) -> MapCoun
                 cited.setdefault(handle, line.place())
 
     # Each handle once and only cited ones: the citations above bound the number of rows.
+    # A bundle's handles only link its lines. Each row gets a fresh key, so none takes the place
+    # of a passage this computer's index holds.
     ids: dict[str, int] = {}
     for part in ("map", "questions"):
         if part not in parts:
@@ -412,7 +415,7 @@ def _load(writer: TransferWriter, folder: Path, parts: Sequence[str]) -> MapCoun
             confirmation = row["confirmation"]
             if confirmation is not None and confirmation["sha256"] == row["sha256"]:
                 raise line.refuse("a confirmation names a revision other than the passage's own")
-            ids[row["handle"]] = writer.evidence(row)
+            ids[row["handle"]] = writer.evidence(row | {"handle": secrets.token_hex(8)})
     for handle, line in cited.items():
         if handle not in ids:
             raise line.refuse("cites a passage no evidence line holds")

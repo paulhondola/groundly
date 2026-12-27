@@ -1884,8 +1884,6 @@ def _transfer_request(route, root, /, **over):
             "dimensions": pins.EMBEDDING_DIM,
             "kind": "classic-rag",
         },
-        "passages": {"home": str(staged), "subject": "apd2", "representation": "default"}
-        | {"handles": ["0" * 16]},
         "citations": {"home": str(staged), "subject": "apd2", "representation": "default"}
         | {"file": files[0], "citations": []},
     }
@@ -1906,7 +1904,6 @@ def _transfer_home(home):
         ("export", "folder"),
         ("build", "folder"),
         ("build", "home"),
-        ("passages", "home"),
         ("citations", "home"),
     ],
 )
@@ -2022,7 +2019,7 @@ async def test_no_model_is_loaded_by_a_transfer(tmp_path):
 
     _transfer_home(tmp_path)
     async with _transfer_app(tmp_path, embedder=_Fails(), reranker=_Fails()) as c:
-        for route in ("export", "build", "passages"):
+        for route in ("export", "build", "citations"):
             url, body = _transfer_request(route, tmp_path)
             reply = await c.post(url, json=body)
             assert reply.status_code == 200, reply.text

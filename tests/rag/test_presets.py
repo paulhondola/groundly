@@ -350,7 +350,6 @@ REQUESTS_ABOUT_ONE_INDEX = {
         "files": [],
         **_PIN,
     },
-    contracts.RagStagedPassagesRequest: {"home": "h", "subject": "s", "handles": []},
     contracts.RagCitationsRequest: {
         "subject": "s",
         "file": {**_AT, "sha256": "a" * 64},
