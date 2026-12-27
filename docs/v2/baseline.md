@@ -63,7 +63,7 @@ The ratio is 1.010, within the bound of 1.10. Against `main` before the phase (`
 
 ## v2: two presets (`index-presets`)
 
-Measured on 27 December 2026 on the same machine, macOS 27.3, on AC power, on commit `b3b9f1a3`, with the offer of `fixed` withdrawn. They repeat a first measurement on `c5ea2a63`, made before fixes to the RAG service and indexing: both presets decide every part of both gates, and rank the 50 queries, the same as then. Not comparable with the v1 rows above.
+Measured on 27 December 2026 on the same machine, macOS 27.3, on AC power, on commit `3c869e26`, with the offer of `fixed` withdrawn. They are the third measurement: the two before, on `c5ea2a63` and `b3b9f1a3`, were made before review fixes to the RAG service and indexing. In all three, each preset decides every part of both gates, and ranks the 50 queries, the same. Not comparable with the v1 rows above.
 
 | Preset | Settings in the index's own `manifest.json` |
 |---|---|
@@ -84,7 +84,7 @@ Models: `BAAI/bge-m3` at `5617a9f61b028005a4858fdac845db406aefb181`, `BAAI/bge-r
 | Wrong citations accepted | 8 of 350 | none | 8 of 350 | none | 18 |
 | Longest search wait (s) | 3.1 (17 searches) | not timed | 3.9 (16 searches) | not timed | 5.0 |
 
-The other course's topics, proposed for a course, were rejected as a tree on both presets: apd's in passc 77 of 80 topics rejected on `default` and 79 on `fixed`, passc's in apd 46 of 47 and 47 of 47. The topic gate's 80 apd topics took 29.1 s cold on `default` and 36.6 s on `fixed`.
+The other course's topics, proposed for a course, were rejected as a tree on both presets: apd's in passc 77 of 80 topics rejected on `default` and 79 on `fixed`, passc's in apd 46 of 47 and 47 of 47. The topic gate's 80 apd topics took 29.1 s cold on `default` and 36.7 s on `fixed`.
 
 `default` decides as it did before the card (`bf63f2c7`): 233 of 233 topic gate decisions, which include the hits of the 50 apd queries in order, and 688 of 688 question gate decisions are equal.
 
@@ -97,14 +97,14 @@ The other course's topics, proposed for a course, were rejected as a tree on bot
 | `hit_exact@8` | 0.960 | 0.940 |
 | `hit_within1@8` | 1.000 | 0.980 |
 | `mrr_within1@8` | 0.840 | 0.852 |
-| Build time, 200 files (s) | 232.6 | 226.4 |
+| Build time, 200 files (s) | 233.7 | 225.0 |
 | Size of `index.db` (bytes) | 19,763,200 | 14,721,024 |
-| `search` p50 / p95 (ms) | 538 / 796 | 601 / 811 |
-| Peak RSS (MB) | 4,554 | 4,143 |
+| `search` p50 / p95 (ms) | 541 / 798 | 603 / 810 |
+| Peak RSS (MB) | 4,434 | 4,134 |
 
 `index.db` of passc: 6,209,536 bytes on `default` and 6,139,904 on `fixed`.
 
-Peak RSS of the two runs was 4,074 and 4,554 MB on `default` and 4,192 and 4,143 MB on `fixed`: single runs vary too much to rank the presets by memory.
+Peak RSS of the three runs was 4,074, 4,554 and 4,434 MB on `default` and 4,192, 4,143 and 4,134 MB on `fixed`: single runs vary too much to rank the presets by memory.
 
 ### What missing headings cost
 
