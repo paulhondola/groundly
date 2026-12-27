@@ -13,6 +13,8 @@ from groundly_server.infra.subject_db import (
     topic_evidence_table,
     topics_table,
 )
+from groundly_server.modules.grounding.adapters import SqlCitationStore
+from groundly_server.modules.grounding.domain import Found
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry
 from sqlalchemy import Engine, event, insert
@@ -445,6 +447,26 @@ def test_the_upgrade_files_only_handles_the_index_holds(
             c.execute("UPDATE evidence_confirmations SET handle = ?", (confirmed,))
     SubjectDatabase(tmp_path).engine("os")
     assert _query(path, "SELECT handle FROM evidence_handles") == ([(shown,)] if shown else [])
+
+
+async def test_an_undone_edit_gets_a_handle_only_from_a_lookup(tmp_path):
+    """The upgrade comes between the scan that undid an edit and the next completed run."""
+    path = _old(tmp_path, 6)  # the citation was confirmed at `s2`, on page 3
+    with sqlite3.connect(path) as c:
+        c.execute("UPDATE materials SET sha256 = 's' WHERE id = 1")
+        c.execute("UPDATE index_outcomes SET sha256 = 's2' WHERE material_id = 1")
+    database = SubjectDatabase(tmp_path)
+    database.engine("os")
+    with sqlite3.connect(path) as c:  # the edit is made again, and scanned
+        c.execute("UPDATE materials SET sha256 = 's2' WHERE id = 1")
+    assert _query(path, "SELECT * FROM evidence_handles") == []
+
+    store = SqlCitationStore(database)
+    (file,) = await store.files("os", "fixed")
+    (wanted,) = await store.wanted("os", "fixed", file, 0, 500)
+    assert (wanted.page, wanted.current) == (3, True)
+    await store.store("os", "fixed", file, [Found(wanted.key, True, 3, "h3")])
+    assert _query(path, "SELECT handle FROM evidence_handles") == [("h3",)]
 
 
 @pytest.mark.parametrize("version", EARLIER)

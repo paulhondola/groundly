@@ -80,10 +80,12 @@ class FakeRag:
         self.silent: set[str] = set()
         self.only: dict[str, list[str]] = {}
         self.lookups, self.searches = [], []
-        self.during = None
+        self.during = self.during_lookup = None
 
     async def passages(self, request):
         self.lookups.append(request)
+        if self.during_lookup is not None:
+            await self.during_lookup()
         found = [self.known[h] for h in request.handles if h in self.known]
         return RagPassagesResponse(
             passages=[
@@ -157,8 +159,8 @@ class Demo:
         self.rag = FakeRag()
         link_source(self.registry, "os", folder, None)
 
-    async def file(self, path, sha=SHA, available=True, status="indexed", error=None):
-        material = Material("course", path, sha, 1, 1, status, available, 1, 1, error, "now")
+    async def file(self, path, sha=SHA, available=True, status="indexed", error=None, at="now"):
+        material = Material("course", path, sha, 1, 1, status, available, 1, 1, error, at)
         await self.files.record_import("os", "default", "Standard", [material])
 
     async def leaf(self, title="Leaf", *subtopics):
@@ -213,6 +215,17 @@ async def test_an_accepted_question_stores_the_handle_it_cited(demo):
     with sqlite3.connect(demo.home / "subjects" / "os" / "subject.db") as conn:
         stored = conn.execute("SELECT handle, indexed_at FROM evidence_handles").fetchall()
     assert (H2, "now") in stored
+
+
+async def test_a_file_indexed_again_during_the_lookup_gets_no_handle(demo):
+    topic = await demo.leaf()
+    demo.rag.during_lookup = lambda: demo.file("a.pdf", at="later")  # the same revision
+    assert (await demo.submit(topic, _q("Why?", H2))).accepted
+    (read,) = await demo.maps.read("os")
+    assert not read.questions[0].source_changed
+    with sqlite3.connect(demo.home / "subjects" / "os" / "subject.db") as conn:
+        stored = conn.execute("SELECT handle FROM evidence_handles").fetchall()
+    assert (H2,) not in stored
 
 
 def test_the_public_reasons_are_the_domains():

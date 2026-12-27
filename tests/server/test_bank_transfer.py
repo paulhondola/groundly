@@ -40,7 +40,6 @@ from tests.server.material_rows import change_material, confirm, insert_material
 
 SHA, SHA2, SHA3 = "a" * 64, "b" * 64, "c" * 64
 BOTH = ("map", "questions")
-FILES = {("course", "a.pdf"): SHA, ("course", "b.pdf"): SHA}
 
 
 def _handle(n):

@@ -104,8 +104,8 @@ class Demo:
         self.search = FakeSearch()
         link_source(self.registry, "os", folder, None)
 
-    async def file(self, sha=SHA, available=True, path="a.pdf", status="indexed"):
-        material = Material("course", path, sha, 1, 1, status, available, 1, 1, None, "now")
+    async def file(self, sha=SHA, available=True, path="a.pdf", status="indexed", at="now"):
+        material = Material("course", path, sha, 1, 1, status, available, 1, 1, None, at)
         await self.files.record_import("os", "default", "Standard", [material])
 
     async def submit(self, *tree, subject="os", first_map=False):
@@ -601,3 +601,19 @@ async def test_a_waiting_file_that_fails_meanwhile_counts(demo):
     demo.search.during = fails
     (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
     assert rejection.reason == "index_incomplete"
+
+
+_HANDLES = "SELECT handle, indexed_at FROM evidence_handles"
+
+
+async def test_an_accepted_map_stores_the_handle_it_cites(demo):
+    await demo.submit(_draft("Processes"))
+    assert _stored(demo, _HANDLES) == [(_handle("Processes\nabout Processes"), "now")]
+
+
+async def test_a_file_indexed_again_during_the_search_gets_no_handle(demo):
+    demo.search.during = lambda: demo.file(at="later")  # the same revision, indexed anew
+    assert (await demo.submit(_draft("Processes"))).accepted
+    (source,) = (await demo.tree()).topics[0].sources
+    assert source.state == "current"
+    assert _stored(demo, _HANDLES) == []
