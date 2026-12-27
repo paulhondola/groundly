@@ -673,14 +673,14 @@ At most 2 real Claude runs. If a check fails on something the spec decides, fix 
 **Files:**
 - Modify: `docs/v2/baseline.md` (the cost of missing headings)
 
-- [ ] **Step 1: Prepare.** A temporary home and a free port. Copy the models from `~/.cache/groundly-tests/models` to its `models/` with `cp -Rc`. Check `claude auth status`: if it isn't signed in, return `blocked`. `bench/reference` is there.
-- [ ] **Step 2: Use it from the command line.** On `tests/fixtures/corpus`, copied without `expected.json`, as `demo`:
+- [x] **Step 1: Prepare.** A temporary home and a free port. Copy the models from `~/.cache/groundly-tests/models` to its `models/` with `cp -Rc`. Check `claude auth status`: if it isn't signed in, return `blocked`. `bench/reference` is there.
+- [x] **Step 2: Use it from the command line.** On `tests/fixtures/corpus`, copied without `expected.json`, as `demo`:
   1. `groundly indexes demo` before anything says that it has no index yet, and `groundly index demo <folder> --index nope` names both offered presets. `groundly subjects` shows no course.
   2. `groundly index demo <folder> --index fixed`, then `groundly index demo`: the second reads every file as unchanged. `groundly indexes demo` shows one line, `fixed`, "Fixed-size", active.
   3. `groundly index demo --index default` is refused with "a second one isn't supported yet".
   4. Add a rule to a `.groundly/` folder of the copy that leaves out one file, and index again: that file reads `ignored`.
   5. Start indexing a larger copy and cancel it: the command says how many files still wait, and the next `groundly index` finishes them.
   6. Export `demo`, import it as `demo2`: `groundly indexes demo2` shows `fixed`, and the same search gives the same hits.
-- [ ] **Step 3: Map a real course.** `groundly index apd bench/reference/apd-materials --index fixed`, then press "Create topic map" for `apd` on the page, in a browser you drive. Look for: the run ends well, the gate accepted the tree, its topics cite both paged files and notes, and every cited page opens. If the run fails for a cause outside this card, use the second one.
-- [ ] **Step 4: Record what missing headings cost.** In the section of Task 13, from the stored map and the outline: number of topics, how many cite a file with pages and how many a note, how many distinct headings the index holds of each kind next to those of `default` (the spec's figures are 605 of 644 for paged files and 48 of 184 for notes), and the number of runs used. No titles, no file names.
-- [ ] **Step 5: Clean up and commit.** Stop the server you started, delete the temporary home, and remove `bench/reference` from this checkout: it is a copy. `git status` is clean after the commit, whose message says which commit each check ran on, what was run and what was seen.
+- [x] **Step 3: Map a real course.** `groundly index apd bench/reference/apd-materials --index fixed`, then press "Create topic map" for `apd` on the page, in a browser you drive. Look for: the run ends well, the gate accepted the tree, its topics cite both paged files and notes, and every cited page opens. If the run fails for a cause outside this card, use the second one.
+- [x] **Step 4: Record what missing headings cost.** In the section of Task 13, from the stored map and the outline: number of topics, how many cite a file with pages and how many a note, how many distinct headings the index holds of each kind next to those of `default` (the spec's figures are 605 of 644 for paged files and 48 of 184 for notes), and the number of runs used. No titles, no file names.
+- [x] **Step 5: Clean up and commit.** Stop the server you started, delete the temporary home, and remove `bench/reference` from this checkout: it is a copy. `git status` is clean after the commit, whose message says which commit each check ran on, what was run and what was seen.

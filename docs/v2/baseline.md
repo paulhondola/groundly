@@ -104,6 +104,28 @@ The other course's topics, proposed for a course, were rejected as a tree on bot
 
 `index.db` of passc: 6,209,536 bytes on `default` and 6,139,904 on `fixed`.
 
+### What missing headings cost
+
+One topic map of apd built with `fixed`, made by the real Claude from the page on 27 December 2026, on commit `dd7570d2`. The topic gate accepted it with the first run of the 2 allowed.
+
+| Count | Value |
+|---|---|
+| Topics (top-level, subtopics) | 84 (14, 70) |
+| Topics that cite a file with pages | 84 |
+| Topics that cite a note | 31, each of them also a file with pages |
+| Citations of files with pages, of notes | 335, 49 |
+
+A note is a file without pages: Markdown and source code. The files with pages are PDFs and images.
+
+Distinct headings in the index, counted per file:
+
+| Kind | `default` | `fixed` |
+|---|---|---|
+| Files with pages | 644 | 605 |
+| Notes | 184 | 48 |
+
+Every heading `fixed` holds is one `default` holds too.
+
 ### What adding `fixed` cost
 
 Lines added and removed (`git show --numstat`).
