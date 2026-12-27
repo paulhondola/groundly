@@ -1,13 +1,14 @@
 """The topic map in subject.db. Evidence rows are written once and never updated: what happens to
 a file afterwards is recorded beside them."""
 
+from groundly_contracts.rag import DEFAULT_INDEX
 from sqlalchemy import Connection, delete, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
-    CURRENT_OUTCOME,
     SubjectDatabase,
+    current_outcome_of,
     evidence_confirmations_table,
     evidence_table,
     index_outcomes_table,
@@ -89,7 +90,7 @@ class SqlMapStore:
             )
             .select_from(
                 evidence_table.join(materials_table, SAME_FILE)
-                .join(index_outcomes_table, CURRENT_OUTCOME)
+                .join(index_outcomes_table, current_outcome_of(DEFAULT_INDEX))
                 .outerjoin(evidence_confirmations_table)
             )
             .where(

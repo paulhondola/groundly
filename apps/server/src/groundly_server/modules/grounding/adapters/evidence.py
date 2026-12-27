@@ -3,16 +3,17 @@
 from collections.abc import Collection
 from datetime import UTC, datetime
 
+from groundly_contracts.rag import DEFAULT_INDEX
 from sqlalchemy import Connection, Table, and_, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.subject_db import (
-    CURRENT_OUTCOME,
-    OUTCOME,
+    current_outcome_of,
     evidence_confirmations_table,
     evidence_table,
     index_outcomes_table,
     materials_table,
+    outcome_of,
     question_evidence_table,
     topic_evidence_table,
 )
@@ -75,7 +76,7 @@ def read_files(conn: Connection, subject: str) -> Files:
             outcome.sha256.label("outcome_sha256"),
             outcome.status,
             outcome.error,
-        ).select_from(materials_table.outerjoin(index_outcomes_table, OUTCOME))
+        ).select_from(materials_table.outerjoin(index_outcomes_table, outcome_of(DEFAULT_INDEX)))
     )
     files = {}
     for row in rows:
@@ -160,7 +161,7 @@ def evidence_by_owner(
             link.join(evidence_table)
             .outerjoin(evidence_confirmations_table)
             .outerjoin(materials_table, SAME_FILE)
-            .outerjoin(index_outcomes_table, CURRENT_OUTCOME)
+            .outerjoin(index_outcomes_table, current_outcome_of(DEFAULT_INDEX))
         )
         .order_by(owner_column, link.c.position)
     )

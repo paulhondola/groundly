@@ -4,16 +4,16 @@
 from collections.abc import Collection
 from pathlib import Path
 
+from groundly_contracts.rag import DEFAULT_INDEX
 from sqlalchemy import Connection, Row, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
-    OUTCOME,
-    REPRESENTATION,
     SubjectDatabase,
     index_outcomes_table,
     materials_table,
+    outcome_of,
 )
 from groundly_server.modules.subjects.domain import Material
 
@@ -61,7 +61,7 @@ class SqlSubjectStore:
                 _outcomes.error,
                 _outcomes.indexed_at,
             )
-            .select_from(materials_table.outerjoin(index_outcomes_table, OUTCOME))
+            .select_from(materials_table.outerjoin(index_outcomes_table, outcome_of(DEFAULT_INDEX)))
             .order_by(_materials.source, _materials.relative_path)
         )
 
@@ -123,7 +123,7 @@ def _upsert(conn: Connection, m: Material) -> None:
     }
     conn.execute(
         insert(index_outcomes_table)
-        .values(material_id=material_id, representation=REPRESENTATION, **outcome)
+        .values(material_id=material_id, representation=DEFAULT_INDEX, **outcome)
         .on_conflict_do_update(index_elements=["material_id", "representation"], set_=outcome)
     )
 
@@ -131,7 +131,7 @@ def _upsert(conn: Connection, m: Material) -> None:
 def _drop_lost(conn: Connection, held: set[tuple[str, str, str]]) -> None:
     query = (
         select(_materials.id, _materials.source, _materials.relative_path, _outcomes.sha256)
-        .select_from(materials_table.join(index_outcomes_table, OUTCOME))
+        .select_from(materials_table.join(index_outcomes_table, outcome_of(DEFAULT_INDEX)))
         .where(_outcomes.status == "indexed")
     )
     lost = [
@@ -142,6 +142,6 @@ def _drop_lost(conn: Connection, held: set[tuple[str, str, str]]) -> None:
     for material_id in lost:
         conn.execute(
             delete(index_outcomes_table).where(
-                _outcomes.material_id == material_id, _outcomes.representation == REPRESENTATION
+                _outcomes.material_id == material_id, _outcomes.representation == DEFAULT_INDEX
             )
         )

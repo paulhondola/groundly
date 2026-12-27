@@ -253,7 +253,7 @@ def index_name(conn: Connection) -> str                     # course_index's nam
 def activate(conn: Connection, index: str) -> None
 ```
 
-- [ ] **Step 1: Write the failing tests.** Copy today's schema into the test file as `SCHEMA_5`, add 5 to both parametrized lists, and assert the new version as `SCHEMA_VERSION`, not a number.
+- [x] **Step 1: Write the failing tests.** Copy today's schema into the test file as `SCHEMA_5`, add 5 to both parametrized lists, and assert the new version as `SCHEMA_VERSION`, not a number.
 
 ```python
 def test_each_earlier_version_upgrades_and_reads_back_equal(...): ...
@@ -270,11 +270,11 @@ def test_the_first_indexed_file_activates(tmp_path): ...
 
   `test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable` also covers 5, and fails at the insert of the index row.
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_subject_db.py -q`. Expected: no table `indexes`.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_subject_db.py -q`. Expected: no table `indexes`.
 
-- [ ] **Step 3: Implement.** The new version is the next one after `main`'s. No other open card changes this database. The two steps guarded by `version > 0`, renaming `materials` and `_split_materials`, now run only for `0 < version < 5`. For any `version > 0` the upgrade then inserts `default` titled Standard and calls `activate`. A new file gets no row. `index_outcomes` gets no foreign key. `activate` is the only place that decides activity.
+- [x] **Step 3: Implement.** The new version is the next one after `main`'s. No other open card changes this database. The two steps guarded by `version > 0`, renaming `materials` and `_split_materials`, now run only for `0 < version < 5`. For any `version > 0` the upgrade then inserts `default` titled Standard and calls `activate`. A new file gets no row. `index_outcomes` gets no foreign key. `activate` is the only place that decides activity.
 
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/server/test_subject_db.py tests/server/test_subjects_store.py tests/server/test_map_store.py tests/server/test_question_store.py -q`. Expected: all pass.
+- [x] **Step 4: Run and commit.** `uv run --locked pytest tests/server/test_subject_db.py tests/server/test_subjects_store.py tests/server/test_map_store.py tests/server/test_question_store.py -q`. Expected: all pass.
 
 ---
 

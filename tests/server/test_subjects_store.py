@@ -81,17 +81,17 @@ async def test_a_scan_is_recorded_whole_or_not_at_all(tmp_path):
     ]
 
 
-async def test_schema_is_version_5(tmp_path):
+async def test_schema_is_version_6(tmp_path):
     await SqlSubjectStore(SubjectDatabase(tmp_path)).save("os", [_m("a", "x.pdf", status="failed")])
     with sqlite3.connect(tmp_path / "subjects" / "os" / "subject.db") as c:
-        assert c.execute("pragma user_version").fetchone()[0] == 5
+        assert c.execute("pragma user_version").fetchone()[0] == 6
 
 
 async def test_a_newer_schema_is_named(tmp_path):
     folder = tmp_path / "subjects" / "os"
     with sqlite3.connect(folder / "subject.db") as c:
-        c.execute("PRAGMA user_version = 6")
-    with pytest.raises(StoreTooNew, match="schema 6"):
+        c.execute("PRAGMA user_version = 7")
+    with pytest.raises(StoreTooNew, match="schema 7"):
         await SqlSubjectStore(SubjectDatabase(tmp_path)).materials("os")
 
 
