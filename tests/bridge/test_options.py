@@ -260,7 +260,7 @@ async def test_a_reading_refuses_an_agent_of_another_version(tmp_path):
 
 @pytest.mark.parametrize("how", ["refused", "not-acp"])
 async def test_an_error_in_a_reading_keeps_the_agents_words_out(tmp_path, caplog, how):
-    models = [model("SECRET-MODEL", error={"code": -32603})]
+    models = [model("SECRET-ID", name="SECRET-NAME", error={"code": -32603})]
     if how == "refused":
         fake = Fake(tmp_path, models=models)
     else:
