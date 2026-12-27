@@ -587,7 +587,7 @@ Three commits: the heading rule, the preset, and its tests through Core.
 **Interfaces:**
 - Produces: the preset `Preset("fixed", "Fixed-size", BuiltWith("fixed", 1, {"size": 512, "overlap": 64}), ..., offered=False)`
 
-- [ ] **Step 1: Write the failing test of the heading rule.**
+- [x] **Step 1: Write the failing test of the heading rule.**
 
 ```python
 def test_a_window_takes_the_heading_of_its_first_text(case): ...
@@ -601,13 +601,13 @@ def test_a_window_takes_the_heading_of_its_first_text(case): ...
 
   In `tests/rag/test_presets.py`, `test_a_slides_title_is_its_heading`: a slide with a title and bullets, indexed with `FixedChunker`, has its title as heading in `/headings` and on a search hit.
 
-- [ ] **Step 2: Watch it fail, implement, commit.** "Its first text" is the first block that ends after the window's start and whose kind isn't in `_HEADING_KINDS`. If no such block follows on the page, it is the last heading's `heading_path`. Only `FixedChunker` changes. Run `uv run --locked pytest tests/rag/test_chunking.py tests/rag/test_extraction_cache.py tests/rag/test_presets.py -q`.
+- [x] **Step 2: Watch it fail, implement, commit.** "Its first text" is the first block that ends after the window's start and whose kind isn't in `_HEADING_KINDS`. If no such block follows on the page, it is the last heading's `heading_path`. Only `FixedChunker` changes. Run `uv run --locked pytest tests/rag/test_chunking.py tests/rag/test_extraction_cache.py tests/rag/test_presets.py -q`.
 
-- [ ] **Step 3: Register `fixed` in one commit that touches only `R/` and `tests/`.** Extend `test_both_presets_are_pinned` with it first: name, title, `BuiltWith`, a `FixedChunker` of 512 and 64. Add that `/presets` lists only `default`, and both with `all_presets=True`. Run `uv run --locked pytest tests/rag/test_presets.py -q`. Nothing else goes into this commit: its diff is item 19's evidence.
+- [x] **Step 3: Register `fixed` in one commit that touches only `R/` and `tests/`.** Extend `test_both_presets_are_pinned` with it first: name, title, `BuiltWith`, a `FixedChunker` of 512 and 64. Add that `/presets` lists only `default`, and both with `all_presets=True`. Run `uv run --locked pytest tests/rag/test_presets.py -q`. Nothing else goes into this commit: its diff is item 19's evidence.
 
-- [ ] **Step 4: Test it through Core, in a third commit.** In `test_index_presets.py`, with `create_rag(..., all_presets=True)`, run the by-line tests of Tasks 7 to 9 for `fixed` too, by a parameter: `test_a_course_with_another_index_answers_everywhere`, `test_a_course_with_another_index_round_trips`, `test_indexing_after_an_import_without_materials_keeps_answering`, `test_a_bundle_without_the_index_part_can_be_built_with_a_name`. Add `test_fixed_then_a_plain_run_builds_only_fixed`: a request with `{"index": "fixed"}` followed at once by a plain one, then "read the folder again" with an empty body, leaves one index, `fixed`, active, and no folder `representations/default`. A first `fixed` job cancelled after its scan leaves the choice open: a plain request continues `fixed`, and `default` is accepted. Cancelled earlier, a plain request builds `default`.
+- [x] **Step 4: Test it through Core, in a third commit.** In `test_index_presets.py`, with `create_rag(..., all_presets=True)`, run the by-line tests of Tasks 7 to 9 for `fixed` too, by a parameter: `test_a_course_with_another_index_answers_everywhere`, `test_a_course_with_another_index_round_trips`, `test_indexing_after_an_import_without_materials_keeps_answering`, `test_a_bundle_without_the_index_part_can_be_built_with_a_name`. Add `test_fixed_then_a_plain_run_builds_only_fixed`: a request with `{"index": "fixed"}` followed at once by a plain one, then "read the folder again" with an empty body, leaves one index, `fixed`, active, and no folder `representations/default`. A first `fixed` job cancelled after its scan leaves the choice open: a plain request continues `fixed`, and `default` is accepted. Cancelled earlier, a plain request builds `default`.
 
-- [ ] **Step 5: Run and commit.** `uv run --locked pytest tests/integration/test_index_presets.py tests/rag/test_presets.py tests/rag/test_chunking.py -q`. Expected: all pass.
+- [x] **Step 5: Run and commit.** `uv run --locked pytest tests/integration/test_index_presets.py tests/rag/test_presets.py tests/rag/test_chunking.py -q`. Expected: all pass.
 
 ---
 

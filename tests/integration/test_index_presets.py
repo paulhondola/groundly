@@ -28,6 +28,17 @@ LINES = (
     "zebrafish quorum ledger harmonica lantern drifts across the harbour at dusk",
     "a page fault occurs when the missing page is not resident in memory",
 )
+# The passages of `course()` in each index: by line, or the whole short file in one window.
+PASSAGES = {"by-line": ["Notes", *LINES], "fixed": ["\n".join(["Notes", *LINES])]}
+BUILT_WITH = {
+    "by-line": {"chunker": "lines", "version": 1, "settings": {}},
+    "fixed": {"chunker": "fixed", "version": 1, "settings": {"size": 512, "overlap": 64}},
+}
+both = pytest.mark.parametrize("index", ["by-line", "fixed"])
+
+
+def _holding(index, line) -> str:
+    return next(passage for passage in PASSAGES[index] if line in passage)
 
 
 class Recorder(HashEmbedder):
@@ -48,6 +59,7 @@ class GatedRag(httpx.AsyncBaseTransport):
         self._gate = gate
         self.entered = asyncio.Event()  # an /index request has arrived
         self.broken = False
+        self.cancelled = False  # answer as a run that a cancel stopped before its first file
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/index":
@@ -55,6 +67,8 @@ class GatedRag(httpx.AsyncBaseTransport):
             await self._gate.wait()
             if self.broken:
                 return httpx.Response(500, json={"detail": "the disk gave out"})
+            if self.cancelled:
+                return httpx.Response(200, content=b'{"done": true, "cancelled": true}\n')
         return await self._inner.handle_async_request(request)
 
 
@@ -72,6 +86,7 @@ async def presets_core(tmp_path, cached_models):
         embedder=embedder,
         reranker=OverlapReranker(),
         extra_presets=[BY_LINE],
+        all_presets=True,
     )
     transport = GatedRag(rag_app, gate)
     app_transport.append(transport)
@@ -124,7 +139,9 @@ async def test_an_unoffered_name_is_refused_before_anything_changes(presets_core
     body = {"path": str(course(tmp_path)), "index": asked}
     r = await client.post("/api/subjects/demo/index", json=body)
     assert r.status_code == 422, r.text
-    assert r.json()["detail"] == f"there is no index `{asked}` — use one of: default, by-line"
+    assert (
+        r.json()["detail"] == f"there is no index `{asked}` — use one of: default, fixed, by-line"
+    )
     await nothing_was_made(client, tmp_path)
 
 
@@ -188,16 +205,17 @@ async def _call(mcp, name, **args):
     return (await mcp.call_tool(name, {"subject": "demo", **args})).structured_content
 
 
-async def test_a_course_with_another_index_answers_everywhere(presets_core, tmp_path):
+@both
+async def test_a_course_with_another_index_answers_everywhere(presets_core, tmp_path, index):
     app, client, _embedder, _gate, _entered = presets_core
-    job = await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
+    job = await indexed(client, "demo", path=str(course(tmp_path)), index=index)
     assert job["state"] == "succeeded", job
 
     found = await client.get("/api/subjects/demo/search", params={"q": "zebrafish quorum"})
     hit = found.json()["hits"][0]
-    assert hit["text"] == LINES[0]
+    assert hit["text"] == _holding(index, LINES[0])
     page = await client.get("/api/page", params={"uri": hit["uri"]})
-    assert [c["text"] for c in page.json()["chunks"]] == ["Notes", *LINES]  # one passage per line
+    assert [c["text"] for c in page.json()["chunks"]] == PASSAGES[index]
     outline = await client.get("/api/subjects/demo/outline")
     assert outline.status_code == 200 and "notes.md" in outline.text
 
@@ -209,7 +227,7 @@ async def test_a_course_with_another_index_answers_everywhere(presets_core, tmp_
         topic_id = mapped["topics"][0]["id"]
         read = await _call(mcp, "topic", topic_id=topic_id)
         passage = read["sources"][0]
-        assert passage["text"] == LINES[0]
+        assert passage["text"] == _holding(index, LINES[0])
         question = {
             "kind": "open",
             "stem": " ".join(LINES[0].split()[:10]),
@@ -224,10 +242,8 @@ async def test_a_course_with_another_index_answers_everywhere(presets_core, tmp_
     tree = (await client.get("/api/subjects/demo/tree")).json()
     assert [s["state"] for s in tree["topics"][0]["sources"]] == ["current"]
     with sqlite3.connect(tmp_path / "home" / "subjects" / "demo" / "subject.db") as c:
-        assert c.execute("SELECT DISTINCT representation FROM evidence").fetchall() == [
-            ("by-line",)
-        ]
-        assert c.execute("SELECT name, active FROM indexes").fetchall() == [("by-line", 1)]
+        assert c.execute("SELECT DISTINCT representation FROM evidence").fetchall() == [(index,)]
+        assert c.execute("SELECT name, active FROM indexes").fetchall() == [(index, 1)]
 
 
 async def _listed(client, subject):
@@ -286,9 +302,9 @@ def _indexes(tmp_path, subject) -> list[tuple]:
         return c.execute("SELECT name, active FROM indexes").fetchall()
 
 
-async def _mapped_course(app, client, tmp_path) -> int:
-    """`demo`, built with by-line, with one topic and one question; the topic's id."""
-    job = await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
+async def _mapped_course(app, client, tmp_path, index="by-line") -> int:
+    """`demo`, built with `index`, with one topic and one question; the topic's id."""
+    job = await indexed(client, "demo", path=str(course(tmp_path)), index=index)
     assert job["state"] == "succeeded", job
     async with Client(app.state.mcp) as mcp:
         mapped = await _call(mcp, "submit_tree", tree=[_topic(LINES[0])])
@@ -314,10 +330,11 @@ async def _question(mcp, topic_id, line, words, subject="demo") -> dict:
     }
 
 
+@both
 @pytest.mark.parametrize("replaced", [None, "default"])
-async def test_a_course_with_another_index_round_trips(presets_core, tmp_path, replaced):
+async def test_a_course_with_another_index_round_trips(presets_core, tmp_path, replaced, index):
     app, client, _embedder, _gate, _entered = presets_core
-    topic_id = await _mapped_course(app, client, tmp_path)
+    topic_id = await _mapped_course(app, client, tmp_path, index)
     body = {"name": "copy"}
     if replaced:
         old = await indexed(client, "copy", path=str(course(tmp_path, "old")))
@@ -328,14 +345,12 @@ async def test_a_course_with_another_index_round_trips(presets_core, tmp_path, r
     job = await _imported(client, await _export(client, tmp_path), **body)
 
     assert job["state"] == "succeeded", job
-    assert _indexes(tmp_path, "copy") == [("by-line", 1)]
+    assert _indexes(tmp_path, "copy") == [(index, 1)]
     assert await _hits(client, "copy") == await _hits(client, "demo")
     (node,) = (await _tree(client, "copy"))["topics"]
     assert [s["state"] for s in node["sources"]] == ["current"]
     with sqlite3.connect(tmp_path / "home/subjects/copy/subject.db") as c:
-        assert c.execute("SELECT DISTINCT representation FROM evidence").fetchall() == [
-            ("by-line",)
-        ]
+        assert c.execute("SELECT DISTINCT representation FROM evidence").fetchall() == [(index,)]
     async with Client(app.state.mcp) as mcp:
 
         async def call(name, **args):
@@ -351,17 +366,16 @@ async def test_a_course_with_another_index_round_trips(presets_core, tmp_path, r
         assert remapped["accepted"], remapped
 
 
-async def test_indexing_after_an_import_without_materials_keeps_answering(presets_core, tmp_path):
+@both
+async def test_indexing_after_an_import_without_materials_keeps_answering(
+    presets_core, tmp_path, index
+):
     app, client, _embedder, _gate, _entered = presets_core
-    await _mapped_course(app, client, tmp_path)
+    await _mapped_course(app, client, tmp_path, index)
     path = await _export(client, tmp_path, parts="index,map")
     assert (await _imported(client, path, name="copy"))["state"] == "succeeded"
-    manifest = tmp_path / "home/subjects/copy/representations/by-line/manifest.json"
-    assert json.loads(manifest.read_text())["built_with"] == {
-        "chunker": "lines",
-        "version": 1,
-        "settings": {},
-    }
+    manifest = tmp_path / "home/subjects/copy/representations" / index / "manifest.json"
+    assert json.loads(manifest.read_text())["built_with"] == BUILT_WITH[index]
     before = await _hits(client, "copy")
 
     job = await indexed(client, "copy")
@@ -418,17 +432,20 @@ async def test_imports_between_requests_leave_one_index(presets_core, tmp_path, 
     assert _indexes(tmp_path, "target") == [("by-line", 1)]
 
 
-async def test_a_bundle_without_the_index_part_can_be_built_with_a_name(presets_core, tmp_path):
+@both
+async def test_a_bundle_without_the_index_part_can_be_built_with_a_name(
+    presets_core, tmp_path, index
+):
     _app, client, _embedder, _gate, _entered = presets_core
-    await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
+    await indexed(client, "demo", path=str(course(tmp_path)), index=index)
     path = await _export(client, tmp_path, parts="materials")
     assert (await _imported(client, path, name="copy"))["state"] == "succeeded"
     assert await _listed(client, "copy") == []
 
-    job = await indexed(client, "copy", index="by-line")
+    job = await indexed(client, "copy", index=index)
 
     assert job["state"] == "succeeded", job
-    assert _indexes(tmp_path, "copy") == [("by-line", 1)]
+    assert _indexes(tmp_path, "copy") == [(index, 1)]
 
 
 async def test_an_index_whose_preset_is_no_longer_offered_still_exports(
@@ -471,3 +488,61 @@ async def test_an_import_of_an_unoffered_preset_places_nothing(core, tmp_path, r
     else:
         assert not subject.exists()
     assert _transfers(tmp_path) == []
+
+
+async def test_fixed_then_a_plain_run_builds_only_fixed(presets_core, tmp_path):
+    _app, client, _embedder, gate, _entered = presets_core
+    folder = str(course(tmp_path))
+    gate.clear()
+    asked = [
+        await client.post("/api/subjects/demo/index", json=body)
+        for body in ({"path": folder, "index": "fixed"}, {"path": folder})
+    ]
+    assert [r.status_code for r in asked] == [202, 202], [r.text for r in asked]
+    gate.set()
+    for r in asked:
+        assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+
+    assert (await indexed(client, "demo"))["state"] == "succeeded"  # "read the folder again"
+
+    assert _indexes(tmp_path, "demo") == [("fixed", 1)]
+    built = tmp_path / "home/subjects/demo/representations"
+    assert [p.name for p in built.iterdir()] == ["fixed"]
+
+
+@pytest.mark.parametrize(
+    ("scanned", "asked", "built"),
+    [
+        (True, {}, "fixed"),
+        (True, {"index": "default"}, "default"),
+        (False, {}, "default"),
+    ],
+)
+async def test_a_first_job_cancelled_before_a_file_leaves_the_choice_open(
+    presets_core, tmp_path, scanned, asked, built
+):
+    _app, client, _embedder, gate, entered = presets_core
+    folder = str(course(tmp_path))
+    rag = app_transport[-1]
+    gate.clear()
+    if not scanned:  # held behind another subject's job, so it never starts
+        held = await client.post("/api/subjects/other/index", json={"path": folder})
+        await asyncio.wait_for(entered.wait(), 60)
+    first = await client.post("/api/subjects/demo/index", json={"path": folder, "index": "fixed"})
+    assert first.status_code == 202, first.text
+    job_id = first.json()["id"]
+    if scanned:
+        await asyncio.wait_for(entered.wait(), 60)  # the scan is recorded before /index
+        rag.cancelled = True
+    assert (await client.post(f"/api/jobs/{job_id}/cancel", json={})).status_code < 300
+    gate.set()
+    assert (await wait_job(client, job_id))["state"] == "cancelled"
+    rag.cancelled = False
+    if not scanned:
+        await wait_job(client, held.json()["id"])
+    assert _indexes(tmp_path, "demo") == ([("fixed", 0)] if scanned else [])
+
+    job = await indexed(client, "demo", **asked)
+
+    assert job["state"] == "succeeded", job
+    assert _indexes(tmp_path, "demo") == [(built, 1)]
