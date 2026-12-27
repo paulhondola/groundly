@@ -7,12 +7,11 @@ from groundly_contracts.rag import RagPageRequest, RelativeFile
 
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.grounding.domain import (
-    REPRESENTATION,
     Confirmation,
     Evidence,
     Files,
-    FileState,
     Unconfirmed,
+    file_state,
 )
 from groundly_server.modules.grounding.ports import CourseFiles, MapStore, PassagePages
 from groundly_server.modules.retrieval import citation_uri
@@ -43,14 +42,15 @@ class Revalidator:
 
     async def revalidate(self, subject: str) -> None:
         by_file: dict[tuple[str, str], list[Unconfirmed]] = {}
-        for waiting in await self._store.unconfirmed(subject):
+        index, unconfirmed = await self._store.unconfirmed(subject)
+        for waiting in unconfirmed:
             by_file.setdefault((waiting.source, waiting.relative_path), []).append(waiting)
         for (source, relative_path), snapshots in by_file.items():
             try:
                 response = await self._pages.page(
                     RagPageRequest(
                         subject=subject,
-                        representation=REPRESENTATION,
+                        representation=index,
                         source=source,
                         relative_path=relative_path,
                     )
@@ -72,13 +72,15 @@ class Revalidator:
 
 def file_states(subject: str, materials: list[Material]) -> Files:
     return {
-        (m.source, m.relative_path): FileState(
-            m.sha256,
-            m.available,
-            m.status == "indexed",
-            unread_cause(subject, m.status, m.changed, m.error)
-            if m.available and not m.searchable
-            else None,
+        (m.source, m.relative_path): file_state(
+            subject,
+            sha256=m.sha256,
+            available=m.available,
+            status=m.status,
+            # A material keeps no revision of an outdated outcome, only that there is one.
+            outcome_sha256="" if m.changed else None if m.status is None else m.sha256,
+            error=m.error,
+            unread_cause=unread_cause,
         )
         for m in materials
     }

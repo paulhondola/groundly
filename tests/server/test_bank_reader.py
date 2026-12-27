@@ -79,6 +79,7 @@ async def test_the_overview_lists_topics_in_map_order_with_their_questions(datab
     maps, questions = SqlMapStore(database), SqlQuestionStore(database)
     await maps.replace(
         "os",
+        "default",
         [
             _topic("One", _topic("A"), _topic("B")),
             _topic("Two", sources=(_passage("t2", "b.pdf"),)),
@@ -90,6 +91,7 @@ async def test_the_overview_lists_topics_in_map_order_with_their_questions(datab
     two = tree[1]
     await questions.add(
         "os",
+        "default",
         a.id,
         [
             _checked(0, "q1", _passage("h1")),
@@ -102,7 +104,7 @@ async def test_the_overview_lists_topics_in_map_order_with_their_questions(datab
             ),
         ],
     )
-    await questions.add("os", two.id, [_checked(0, "q3", _passage("h3", "b.pdf"))])
+    await questions.add("os", "default", two.id, [_checked(0, "q3", _passage("h3", "b.pdf"))])
     _change(database, "b.pdf", sha256="s2")
 
     overview = await _reader(database).overview("os")
@@ -124,12 +126,12 @@ async def test_the_overview_lists_topics_in_map_order_with_their_questions(datab
 async def test_a_question_comes_in_full(database):
     maps, questions = SqlMapStore(database), SqlQuestionStore(database)
     cited = [_passage("h1"), _passage("h2", "b.pdf", page=None), _passage("h3", "c.pdf")]
-    await maps.replace("os", [_topic("One", sources=tuple(cited))], ())
+    await maps.replace("os", "default", [_topic("One", sources=tuple(cited))], ())
     topic = (await maps.read("os"))[0].id
     options = (Option("x", True), Option("y", False), Option("z", True))
     draft = _checked(0, "Pick", *cited, kind="multiple", options=options, code="  if x:\n    y")
     open_ = _checked(1, "Explain", cited[0], kind="open", options=(), reference_answer="Because.")
-    accepted, _ = await questions.add("os", topic, [draft, open_])
+    accepted, _ = await questions.add("os", "default", topic, [draft, open_])
     first, second = (i for _, i in accepted)
     _change(database, "b.pdf", sha256="s2")  # its file changed
     _change(database, "c.pdf", available=False)  # its file was not found by the last scan

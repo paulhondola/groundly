@@ -4,6 +4,7 @@ import asyncio
 import os
 import shutil
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -11,6 +12,7 @@ import pytest
 import zstandard as zstd
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.presets import PRESETS
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.modules.jobs import Job
@@ -759,3 +761,34 @@ async def test_a_faulty_rules_file_is_the_jobs_cause(core, tmp_path):
     assert job["error"] == (
         f"{folder.resolve() / '.groundly' / 'ignore'}, line 1: it holds // — write a single /"
     )
+
+
+async def test_the_title_comes_from_rag(tmp_path, cached_models):
+    default = next(preset for preset in PRESETS if preset.name == "default")
+    rag_app = create_rag(
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extra_presets=[replace(default, title="A title of RAG's own")],
+    )
+    rag_client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(rag_app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        await indexed(client, "demo", path=str(notes(tmp_path)))
+    with sqlite3.connect(tmp_path / "home" / "subjects" / "demo" / "subject.db") as c:
+        assert c.execute("SELECT name, title, active FROM indexes").fetchall() == [
+            ("default", "A title of RAG's own", 1)
+        ]

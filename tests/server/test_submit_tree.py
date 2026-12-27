@@ -10,7 +10,7 @@ from collections import defaultdict
 import pytest
 from groundly_contracts.api import SubtopicRef, TopicRef
 from groundly_contracts.rag import RagBatchSearchResponse, RagHit, RelativeFile
-from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.subject_db import SubjectDatabase, indexes_table
 from groundly_server.modules.grounding import (
     GetTopic,
     GetTopics,
@@ -40,6 +40,9 @@ from groundly_server.modules.grounding.domain import (
 from groundly_server.modules.subjects import Manifest, Material, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
+from sqlalchemy import update
+
+from tests.server.material_rows import replace_by_line, use_by_line
 
 SHA, NEW = "a" * 64, "b" * 64
 
@@ -103,7 +106,7 @@ class Demo:
 
     async def file(self, sha=SHA, available=True, path="a.pdf", status="indexed"):
         material = Material("course", path, sha, 1, 1, status, available, 1, 1, None, "now")
-        await self.files.save("os", [material])
+        await self.files.save("os", "default", [material])
 
     async def submit(self, *tree, subject="os", first_map=False):
         handler = SubmitTreeHandler(self.catalog, self.search, self.maps, self.admissions)
@@ -122,11 +125,11 @@ class Demo:
         """Another submission's map, committed without the gate."""
         passage = Passage(_handle(title), "course", "a.pdf", SHA, 1, None, title, 2.0)
         planned = PlannedTopic(None, title, title, (passage,), ())
-        await self.maps.replace("os", [planned], shape(await self.maps.read("os")))
+        await self.maps.replace("os", "default", [planned], shape(await self.maps.read("os")))
 
     async def store_map(self, *topics):
         """A map committed without the gate; every topic cites the one passage."""
-        await self.maps.replace("os", list(topics), shape(await self.maps.read("os")))
+        await self.maps.replace("os", "default", list(topics), shape(await self.maps.read("os")))
         return await self.maps.read("os")
 
     async def ask(self, topic_id, stem="Why?"):
@@ -134,7 +137,9 @@ class Demo:
         question = QuestionDraft(
             "single", stem, None, (Option("yes", True), Option("no", False)), None, ("h",)
         )
-        await self.questions.add("os", topic_id, [Checked(0, question, (_PASSAGE,), None, True)])
+        await self.questions.add(
+            "os", "default", topic_id, [Checked(0, question, (_PASSAGE,), None, True)]
+        )
 
 
 _PASSAGE = Passage(_handle("shared"), "course", "a.pdf", SHA, 1, None, "shared", 2.0)
@@ -327,7 +332,7 @@ async def test_a_link_follows_only_current_evidence_to_its_confirmed_page(demo):
 
     await demo.file(sha=NEW)
     assert await source() == ("changed", 1, "", True)
-    (waiting,) = await demo.maps.unconfirmed("os")
+    _, (waiting,) = await demo.maps.unconfirmed("os")
     await demo.maps.confirm("os", [Confirmation(waiting.handle, NEW, 5, "n5")])
     assert await source() == ("current", 5, "page=5", True)
     await demo.file(sha=NEW, available=False)
@@ -546,3 +551,51 @@ async def test_a_subject_replaced_during_the_search_gets_no_map(demo, mapped):
     assert [t.title for t in await demo.topics()] == (["Kept"] if mapped else [])
     # The next submission is for the subject that is there now.
     assert (await demo.submit(_draft("Processes"))).accepted
+
+
+def _sql(demo, work):
+    with SubjectDatabase(demo.home).engine("os").begin() as conn:
+        work(conn)
+
+
+def _stored(demo, query):
+    with sqlite3.connect(demo.home / "subjects" / "os" / "subject.db") as conn:
+        return conn.execute(query).fetchall()
+
+
+async def test_a_gate_keeps_the_index_it_started_with(demo):
+    _sql(demo, use_by_line)
+
+    async def the_course_takes_another_index():
+        # only the name changes; by-line's outcomes stay as they were
+        _sql(demo, lambda conn: conn.execute(update(indexes_table).values(name="default")))
+
+    demo.search.during = the_course_takes_another_index
+    assert (await demo.submit(_draft("Processes"))).accepted
+    (request,) = demo.search.requests
+    assert (request.representation, request.leave_out) == ("by-line", [])
+    assert _stored(demo, "SELECT DISTINCT representation FROM evidence") == [("by-line",)]
+
+
+async def test_an_index_replaced_during_the_check_stores_nothing(demo):
+    _sql(demo, use_by_line)
+
+    async def replaced():
+        _sql(demo, replace_by_line)
+
+    demo.search.during = replaced
+    result = await demo.submit(_draft("Processes"))
+    assert not result.accepted
+    assert _stored(demo, "SELECT * FROM topics") == _stored(demo, "SELECT * FROM evidence") == []
+
+
+async def test_a_waiting_file_that_fails_meanwhile_counts(demo):
+    await demo.file(path="b.pdf", status=None)
+    demo.search.score = 0.5
+
+    async def fails():
+        await demo.file(path="b.pdf", status="failed")
+
+    demo.search.during = fails
+    (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
+    assert rejection.reason == "index_incomplete"

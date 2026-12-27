@@ -102,7 +102,13 @@ def fixed_rag(tmp_path):
 
 async def _answers(rag, gate, **extra):
     """[[handle, score], ...] per query, for the request the gate sends."""
-    body = {"subject": "s", "queries": list(QUERIES), **GATES[gate], **extra}
+    body = {
+        "subject": "s",
+        "representation": "default",
+        "queries": list(QUERIES),
+        **GATES[gate],
+        **extra,
+    }
     r = await rag.post("/search/batch", json=body)
     assert r.status_code == 200, r.text
     return [[[h["handle"], h["score"]] for h in hits] for hits in r.json()["results"]]
@@ -149,7 +155,13 @@ async def test_the_order_of_the_channels_in_a_request_changes_nothing(tmp_path, 
     "change", [{"channels": ["dense", "nope"]}, {"fusion": "nope"}], ids=["channel", "method"]
 )
 async def test_an_unknown_channel_or_method_is_refused(tmp_path, change):
-    body = {"subject": "s", "queries": list(QUERIES), **GATES["topic"], **change}
+    body = {
+        "subject": "s",
+        "representation": "default",
+        "queries": list(QUERIES),
+        **GATES["topic"],
+        **change,
+    }
     r = await fixed_rag(tmp_path).post("/search/batch", json=body)
     # A string, unlike the list pydantic answers with for a field it refuses.
     assert r.status_code == 422 and isinstance(r.json()["detail"], str), r.text
@@ -195,7 +207,10 @@ async def test_each_value_of_that_default_changes_an_ordinary_search(
     async def ordinary():
         found = []
         for query in QUERIES:
-            r = await rag.post("/search", json={"subject": "s", "query": query, **options})
+            r = await rag.post(
+                "/search",
+                json={"subject": "s", "representation": "default", "query": query, **options},
+            )
             assert r.status_code == 200, r.text
             found.append([hit["handle"] for hit in r.json()["hits"]])
         return found
@@ -230,7 +245,14 @@ async def test_broken_passages_leave_every_search_answering(tmp_path, broken):
         headers={"Authorization": "Bearer t"},
     ) as rag:
         for name in METHODS:
-            body = {"subject": "s", "query": "zephyr", "k": 10, "explain": True, "profile": name}
+            body = {
+                "subject": "s",
+                "representation": "default",
+                "query": "zephyr",
+                "k": 10,
+                "explain": True,
+                "profile": name,
+            }
             r = await rag.post("/search", json=body)
             assert r.status_code == 200, r.text
             places = {
@@ -239,7 +261,7 @@ async def test_broken_passages_leave_every_search_answering(tmp_path, broken):
             assert len(places) == 10 and places.pop("00.md") is None
             assert sorted(places.values()) == list(range(1, 10))
         for gate in GATES.values():
-            body = {"subject": "s", "queries": ["zephyr"], **gate}
+            body = {"subject": "s", "representation": "default", "queries": ["zephyr"], **gate}
             r = await rag.post("/search/batch", json=body)
             assert r.status_code == 200 and r.json()["results"][0], r.text
 
@@ -249,7 +271,14 @@ async def test_an_ordinary_search_under_score_sum_orders_differently(tmp_path):
     for query in QUERIES:
         found = {}
         for name in ("rrf", "score-sum"):
-            body = {"subject": "s", "query": query, "k": 20, "rerank": False, "profile": name}
+            body = {
+                "subject": "s",
+                "representation": "default",
+                "query": query,
+                "k": 20,
+                "rerank": False,
+                "profile": name,
+            }
             r = await rag.post("/search", json=body)
             assert r.status_code == 200, r.text
             found[name] = [hit["handle"] for hit in r.json()["hits"]]
@@ -257,7 +286,7 @@ async def test_an_ordinary_search_under_score_sum_orders_differently(tmp_path):
 
 
 async def test_the_refusal_names_both_methods(tmp_path):
-    body = {"subject": "s", "query": "zephyr", "profile": "nope"}
+    body = {"subject": "s", "representation": "default", "query": "zephyr", "profile": "nope"}
     r = await fixed_rag(tmp_path).post("/search", json=body)
     assert r.status_code == 422, r.text
     assert r.json()["detail"] == "unknown profile \u2014 use one of: rrf, score-sum"

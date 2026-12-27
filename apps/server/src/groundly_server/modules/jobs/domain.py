@@ -48,6 +48,18 @@ class RetryRefused(RuntimeError):
         super().__init__(f"job {queued_id} is already queued for {subject} — {after}")
 
 
+class UnknownPreset(ValueError):
+    def __init__(self, asked: str, offered: list[str]) -> None:
+        super().__init__(f"there is no index `{asked}` — use one of: {', '.join(offered)}")
+
+
+class SecondIndexUnsupported(RuntimeError):
+    def __init__(self, subject: str, existing: str) -> None:
+        super().__init__(
+            f"the index of {subject} is `{existing}`, and a second one isn't supported yet"
+        )
+
+
 class ReplaceRetryRefused(RuntimeError):
     def __init__(self, job_id: int, subject: str) -> None:
         super().__init__(

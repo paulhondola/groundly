@@ -11,6 +11,7 @@ from groundly_contracts.rag import (
     RagFileOutcome,
     RagHeadingsRequest,
     RagIndexDone,
+    RagIndexedResponse,
     RagIndexRequest,
     RagPageRequest,
     RagPassagesRequest,
@@ -61,6 +62,7 @@ def _answering(status: int, body: dict) -> HttpRag:
 def _batch(queries, k, leave_out=()) -> RagBatchSearchRequest:
     """A batch search, with the settings every batch request has to name."""
     return RagBatchSearchRequest(
+        representation="default",
         subject="s",
         queries=queries,
         k=k,
@@ -79,7 +81,7 @@ async def test_a_reply_that_breaks_the_contract_is_refused():
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     with pytest.raises(RagFailed, match="validation"):
-        await rag.search(RagSearchRequest(subject="s", query="q"))
+        await rag.search(RagSearchRequest(representation="default", subject="s", query="q"))
 
 
 async def test_the_files_to_leave_out_reach_the_service():
@@ -93,7 +95,9 @@ async def test_the_files_to_leave_out_reach_the_service():
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     files = [RelativeFile(source="src", relative_path="a.md")]
-    await rag.search(RagSearchRequest(subject="s", query="q", leave_out=files))
+    await rag.search(
+        RagSearchRequest(representation="default", subject="s", query="q", leave_out=files)
+    )
     await rag.search_batch(_batch(["q"], 1, files))
     assert received == [[{"source": "src", "relative_path": "a.md"}]] * 2
 
@@ -148,18 +152,25 @@ async def test_the_adapter_round_trips_against_the_rag_app(tmp_path, cached_mode
     )
     sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
     request = RagIndexRequest(
+        representation="default",
         subject="s",
         operation="op-00001",
         files=[RagFile(source="src", path=str(pdf), relative_path="m.pdf", sha256=sha)],
     )
-    assert await rag.indexed("s") == []
+    assert await rag.indexed("s", "default") == RagIndexedResponse(title="Standard", files=[])
     outcome, done = [event async for event in rag.index(request)]
     assert isinstance(outcome, RagFileOutcome) and outcome.status == "indexed"
     assert outcome.sha256 == sha
-    assert [(f.relative_path, f.sha256) for f in await rag.indexed("s")] == [("m.pdf", sha)]
+    assert [(f.relative_path, f.sha256) for f in (await rag.indexed("s", "default")).files] == [
+        ("m.pdf", sha)
+    ]
     assert done == RagIndexDone(done=True, cancelled=False)
     await rag.cancel("op-00001")  # a finished operation is no longer known: not an error
-    hits = (await rag.search(RagSearchRequest(subject="s", query="page fault not resident"))).hits
+    hits = (
+        await rag.search(
+            RagSearchRequest(representation="default", subject="s", query="page fault not resident")
+        )
+    ).hits
     assert (hits[0].source, hits[0].relative_path, hits[0].page) == ("src", "m.pdf", 1)
     assert await rag.health()
 
@@ -170,7 +181,7 @@ async def test_an_unreachable_service_is_a_named_error():
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     with pytest.raises(RagUnavailable, match="isn't answering"):
-        await rag.search(RagSearchRequest(subject="s", query="q"))
+        await rag.search(RagSearchRequest(representation="default", subject="s", query="q"))
 
 
 async def test_drop_names_a_subject_being_indexed_and_validates_the_reply():
@@ -216,7 +227,7 @@ async def test_core_names_a_stream_that_ends_early():
         )
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
-    request = RagIndexRequest(subject="s", operation="op-00001", files=[])
+    request = RagIndexRequest(representation="default", subject="s", operation="op-00001", files=[])
     events = []
     with pytest.raises(RagFailed, match="the RAG service stopped before finishing the run"):
         async for event in rag.index(request):
@@ -229,7 +240,7 @@ async def test_a_stream_line_that_breaks_the_contract_is_refused():
         return httpx.Response(200, content='{"done": true, "cancelled": "maybe"}\n')
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
-    request = RagIndexRequest(subject="s", operation="op-00001", files=[])
+    request = RagIndexRequest(representation="default", subject="s", operation="op-00001", files=[])
     with pytest.raises(RagFailed, match="validation"):
         [event async for event in rag.index(request)]
 
@@ -239,7 +250,7 @@ async def test_index_names_the_cause_of_a_refused_run():
         return httpx.Response(409, json={"detail": "operation op-00001 is already running"})
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
-    request = RagIndexRequest(subject="s", operation="op-00001", files=[])
+    request = RagIndexRequest(representation="default", subject="s", operation="op-00001", files=[])
     with pytest.raises(RagFailed, match="operation op-00001 is already running"):
         [event async for event in rag.index(request)]
 
@@ -250,7 +261,7 @@ async def test_a_line_after_the_done_line_is_refused():
         return httpx.Response(200, content=_OUTCOME + done + _OUTCOME)
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
-    request = RagIndexRequest(subject="s", operation="op-00001", files=[])
+    request = RagIndexRequest(representation="default", subject="s", operation="op-00001", files=[])
     events = []
     with pytest.raises(RagFailed, match="the RAG service sent more after the end of the run"):
         async for event in rag.index(request):
@@ -265,7 +276,7 @@ async def test_index_signals_acceptance_once_the_headers_arrive():
         return httpx.Response(200, content=_OUTCOME + '{"done": true, "cancelled": false}\n')
 
     transport = httpx.MockTransport(handler)
-    request = RagIndexRequest(subject="s", operation="op-00001", files=[])
+    request = RagIndexRequest(representation="default", subject="s", operation="op-00001", files=[])
     accepted = asyncio.Event()
     rag = _rag(httpx.AsyncClient(transport=transport, base_url="http://rag"))
     async for _ in rag.index(request, accepted):
@@ -288,10 +299,14 @@ async def test_a_subject_with_no_index_is_named_so_not_as_missing(tmp_path):
         headers={"Authorization": "Bearer t"},
     )
     with pytest.raises(IndexNotBuilt, match="no usable index yet — index it with"):
-        await _rag(client).search(RagSearchRequest(subject="s", query="q"))
+        await _rag(client).search(
+            RagSearchRequest(representation="default", subject="s", query="q")
+        )
     with pytest.raises(IndexNotBuilt, match="no usable index yet — index it with"):
         await _rag(client).page(
-            RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=1)
+            RagPageRequest(
+                representation="default", subject="s", source="src", relative_path="a.pdf", page=1
+            )
         )
 
 
@@ -301,7 +316,11 @@ async def test_page_validates_against_the_contract_and_round_trips(tmp_path, cac
 
     bad = _rag(httpx.AsyncClient(transport=httpx.MockTransport(bad_reply), base_url="http://rag"))
     with pytest.raises(RagFailed, match="validation"):
-        await bad.page(RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=1))
+        await bad.page(
+            RagPageRequest(
+                representation="default", subject="s", source="src", relative_path="a.pdf", page=1
+            )
+        )
 
     pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
     app = create_app(
@@ -320,12 +339,17 @@ async def test_page_validates_against_the_contract_and_round_trips(tmp_path, cac
     )
     sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
     request = RagIndexRequest(
+        representation="default",
         subject="s",
         operation="op-00002",
         files=[RagFile(source="src", path=str(pdf), relative_path="m.pdf", sha256=sha)],
     )
     [event async for event in rag.index(request)]
-    res = await rag.page(RagPageRequest(subject="s", source="src", relative_path="m.pdf", page=1))
+    res = await rag.page(
+        RagPageRequest(
+            representation="default", subject="s", source="src", relative_path="m.pdf", page=1
+        )
+    )
     assert res.chunks and all(c.page == 1 and c.sha256 == sha for c in res.chunks)
 
 
@@ -380,6 +404,7 @@ async def test_http_rag_search_surfaces_model_errors_with_exact_cause(
         )
     )
     request = RagIndexRequest(
+        representation="default",
         subject="s",
         operation="op-00003",
         files=[RagFile(source="src", path=str(note), relative_path="note.md", sha256=sha)],
@@ -390,7 +415,9 @@ async def test_http_rag_search_surfaces_model_errors_with_exact_cause(
     else:
         rer.exc = exc
     with pytest.raises(RagFailed) as exc_info:
-        await rag.search(RagSearchRequest(subject="s", query="circular wait"))
+        await rag.search(
+            RagSearchRequest(representation="default", subject="s", query="circular wait")
+        )
     assert str(exc_info.value) == expected_message
 
 
@@ -426,7 +453,13 @@ async def test_core_refuses_inconsistent_page_replies(page, chunks):
     ) as client:
         with pytest.raises(RagFailed, match="page|revision"):
             await _rag(client).page(
-                RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=page)
+                RagPageRequest(
+                    representation="default",
+                    subject="s",
+                    source="src",
+                    relative_path="a.pdf",
+                    page=page,
+                )
             )
 
 
@@ -472,10 +505,14 @@ async def test_search_rejects_bad_evidence_without_echoing_text(change, error):
         transport=httpx.MockTransport(handler), base_url="http://rag"
     ) as client:
         with pytest.raises(RagFailed, match=error) as exc:
-            await _rag(client).search(RagSearchRequest(subject="s", query="q", explain=True))
+            await _rag(client).search(
+                RagSearchRequest(representation="default", subject="s", query="q", explain=True)
+            )
         assert hit["text"] not in str(exc.value)
         with pytest.raises(RagFailed, match="more hits|validation"):
-            await _rag(client).search(RagSearchRequest(subject="s", query="q", k=1))
+            await _rag(client).search(
+                RagSearchRequest(representation="default", subject="s", query="q", k=1)
+            )
 
 
 async def test_drop_must_confirm_the_requested_subject():
@@ -504,7 +541,7 @@ async def test_search_uses_search_timeout_and_reports_timeout_as_rag_failed():
             "a model may still be downloading, see `groundly models`"
         ),
     ) as info:
-        await rag.search(RagSearchRequest(subject="s", query="q"))
+        await rag.search(RagSearchRequest(representation="default", subject="s", query="q"))
     assert not isinstance(info.value, RagUnavailable)
     assert seen_timeouts == [
         {
@@ -521,10 +558,11 @@ async def test_inspection_cannot_return_two_revisions_of_the_same_file():
         return httpx.Response(
             200,
             json={
+                "title": "Standard",
                 "files": [
                     {"source": "src", "relative_path": "a.pdf", "sha256": digit * 64}
                     for digit in "ab"
-                ]
+                ],
             },
         )
 
@@ -532,7 +570,7 @@ async def test_inspection_cannot_return_two_revisions_of_the_same_file():
         transport=httpx.MockTransport(handler), base_url="http://rag"
     ) as client:
         with pytest.raises(RagFailed, match="duplicate"):
-            await _rag(client).indexed("demo")
+            await _rag(client).indexed("demo", "default")
 
 
 async def test_http_rag_labels_each_use_and_holds_index_until_stream_ends():
@@ -544,7 +582,7 @@ async def test_http_rag_labels_each_use_and_holds_index_until_stream_ends():
         if request.url.path == "/index":
             return httpx.Response(200, content=_OUTCOME + '{"done": true, "cancelled": false}\n')
         if request.url.path == "/indexed":
-            return httpx.Response(200, json={"files": []})
+            return httpx.Response(200, json={"title": "Standard", "files": []})
         if request.url.path == "/index/op-00001/cancel":
             return httpx.Response(200, json={"found": True})
         if request.url.path == "/search":
@@ -576,14 +614,24 @@ async def test_http_rag_labels_each_use_and_holds_index_until_stream_ends():
         transport=httpx.MockTransport(handler), base_url="http://rag"
     ) as client:
         rag = HttpRag(RecordingWorker(client))
-        await rag.indexed("demo")
+        await rag.indexed("demo", "default")
         seen_during_stream: list[int] = []
-        req = RagIndexRequest(subject="demo", operation="op-00001", files=[])
+        req = RagIndexRequest(
+            representation="default", subject="demo", operation="op-00001", files=[]
+        )
         async for _event in rag.index(req):
             seen_during_stream.append(len(events_log))
         await rag.cancel("op-00001")
-        await rag.search(RagSearchRequest(subject="demo", query="q"))
-        await rag.page(RagPageRequest(subject="demo", source="src", relative_path="a.pdf", page=1))
+        await rag.search(RagSearchRequest(representation="default", subject="demo", query="q"))
+        await rag.page(
+            RagPageRequest(
+                representation="default",
+                subject="demo",
+                source="src",
+                relative_path="a.pdf",
+                page=1,
+            )
+        )
         await rag.drop("demo")
         assert await rag.health() is False
 
@@ -778,6 +826,7 @@ async def test_batch_search_round_trips_against_the_rag_app(tmp_path, cached_mod
         )
     )
     request = RagIndexRequest(
+        representation="default",
         subject="s",
         operation="op-00004",
         files=[RagFile(source="src", path=str(note), relative_path="note.md", sha256=sha)],
@@ -785,7 +834,10 @@ async def test_batch_search_round_trips_against_the_rag_app(tmp_path, cached_mod
     [event async for event in rag.index(request)]
     queries = ["circular wait", "deadlock"]
     batch = await rag.search_batch(_batch(queries, 3))
-    single = [await rag.search(RagSearchRequest(subject="s", query=q, k=3)) for q in queries]
+    single = [
+        await rag.search(RagSearchRequest(representation="default", subject="s", query=q, k=3))
+        for q in queries
+    ]
     assert batch.results == [r.hits for r in single] and batch.results[0]
 
 
@@ -812,7 +864,9 @@ async def test_headings_reply_that_breaks_the_request_is_refused(files, error):
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     with pytest.raises(RagFailed, match=error) as exc:
-        await rag.headings(RagHeadingsRequest(subject="s", source="src", prefix="week_1"))
+        await rag.headings(
+            RagHeadingsRequest(representation="default", subject="s", source="src", prefix="week_1")
+        )
     assert "private heading" not in str(exc.value) and "week" not in str(exc.value)
 
 
@@ -834,10 +888,13 @@ async def test_headings_round_trip_against_the_rag_app(tmp_path, cached_models):
             headers={"Authorization": "Bearer t"},
         )
     )
-    request = RagHeadingsRequest(subject="s", source="src", prefix="a #1 100%")
+    request = RagHeadingsRequest(
+        representation="default", subject="s", source="src", prefix="a #1 100%"
+    )
     with pytest.raises(IndexNotBuilt, match="no usable index yet"):
         await rag.headings(request)
     index = RagIndexRequest(
+        representation="default",
         subject="s",
         operation="op-00004",
         files=[RagFile(source="src", path=str(note), relative_path="a #1 100%/n.md", sha256=sha)],
@@ -873,7 +930,9 @@ async def test_passages_reply_that_breaks_the_request_is_refused(passages, error
         return httpx.Response(200, json={"passages": passages})
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
-    request = RagPassagesRequest(subject="s", handles=["a" * 16, "c" * 16])
+    request = RagPassagesRequest(
+        representation="default", subject="s", handles=["a" * 16, "c" * 16]
+    )
     with pytest.raises(RagFailed, match=error) as exc:
         await rag.passages(request)
     assert "private passage" not in str(exc.value)
@@ -898,17 +957,26 @@ async def test_passages_round_trip_against_the_rag_app(tmp_path, cached_models):
         )
     )
     with pytest.raises(IndexNotBuilt, match="no usable index yet"):
-        await rag.passages(RagPassagesRequest(subject="s", handles=["0" * 16]))
+        await rag.passages(
+            RagPassagesRequest(representation="default", subject="s", handles=["0" * 16])
+        )
     index = RagIndexRequest(
+        representation="default",
         subject="s",
         operation="op-00005",
         files=[RagFile(source="src", path=str(note), relative_path="n.md", sha256=sha)],
     )
     [event async for event in rag.index(index)]
     [chunk] = (
-        await rag.page(RagPageRequest(subject="s", source="src", relative_path="n.md"))
+        await rag.page(
+            RagPageRequest(
+                representation="default", subject="s", source="src", relative_path="n.md"
+            )
+        )
     ).chunks
-    asked = RagPassagesRequest(subject="s", handles=[chunk.handle, "0" * 16])
+    asked = RagPassagesRequest(
+        representation="default", subject="s", handles=[chunk.handle, "0" * 16]
+    )
     [passage] = (await rag.passages(asked)).passages
     assert (passage.handle, passage.sha256, passage.text) == (chunk.handle, sha, chunk.text)
     assert "circular wait" in passage.text
@@ -924,7 +992,11 @@ _EXPORTED = {
     "representation": "default",
     "kind": "classic-rag",
 }
-_BUILT = {"cancelled": False, "files": [{"source": "lec", "relative_path": "a.pdf", "chunks": 2}]}
+_BUILT = {
+    "title": "Standard",
+    "cancelled": False,
+    "files": [{"source": "lec", "relative_path": "a.pdf", "chunks": 2}],
+}
 _PASSAGE = {
     "handle": "0" * 16,
     "source": "lec",
@@ -1011,12 +1083,12 @@ async def test_a_transfer_reply_that_does_not_answer_its_request_is_refused(call
 
 async def test_a_refused_profile_is_told_apart_from_a_failed_service():
     said = "unknown profile \u2014 use one of: rrf"
-    named = RagSearchRequest(subject="s", query="q", profile="nope")
+    named = RagSearchRequest(representation="default", subject="s", query="q", profile="nope")
     with pytest.raises(UnknownProfile) as refused:
         await _answering(422, {"detail": said}).search(named)
     assert str(refused.value) == said
 
-    unnamed = RagSearchRequest(subject="s", query="q")
+    unnamed = RagSearchRequest(representation="default", subject="s", query="q")
     with pytest.raises(RagFailed, match="unknown profile"):
         await _answering(422, {"detail": said}).search(unnamed)
     with pytest.raises(RagFailed, match="unknown profile"):
@@ -1029,12 +1101,18 @@ async def test_a_refused_profile_is_told_apart_from_a_failed_service():
 async def test_a_reply_under_another_profile_is_refused():
     rag = _answering(200, {"hits": [], "settings": _SETTINGS})
     with pytest.raises(RagFailed, match="the RAG service used another profile than requested"):
-        await rag.search(RagSearchRequest(subject="s", query="q", profile="other"))
-    named = await rag.search(RagSearchRequest(subject="s", query="q", profile="rrf"))
-    unnamed = await rag.search(RagSearchRequest(subject="s", query="q"))
+        await rag.search(
+            RagSearchRequest(representation="default", subject="s", query="q", profile="other")
+        )
+    named = await rag.search(
+        RagSearchRequest(representation="default", subject="s", query="q", profile="rrf")
+    )
+    unnamed = await rag.search(RagSearchRequest(representation="default", subject="s", query="q"))
     assert named.settings.profile == unnamed.settings.profile == "rrf"
 
 
 async def test_a_reply_without_its_settings_is_refused():
     with pytest.raises(RagFailed, match="validation"):
-        await _answering(200, {"hits": []}).search(RagSearchRequest(subject="s", query="q"))
+        await _answering(200, {"hits": []}).search(
+            RagSearchRequest(representation="default", subject="s", query="q")
+        )

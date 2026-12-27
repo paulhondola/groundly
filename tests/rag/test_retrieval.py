@@ -1,4 +1,5 @@
 import math
+from types import SimpleNamespace
 
 import pytest
 import sqlite_vec
@@ -18,9 +19,11 @@ from groundly_rag.embedding.embeddings import ModelOutputError
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.fusion import METHODS
 from groundly_rag.index_store import IndexStore
+from groundly_rag.models.catalog import catalog
+from groundly_rag.models.store import ModelStore
 from groundly_rag.pins import EMBEDDING_DIM
 from groundly_rag.profiles import CHANNEL_K, RERANK_POOL
-from groundly_rag.reranker import OverlapReranker
+from groundly_rag.reranker import BgeReranker, OverlapReranker
 from groundly_rag.retrieval import search, search_many
 from groundly_rag.spool import stage_vectors
 
@@ -737,25 +740,34 @@ def test_a_batch_encodes_once_and_reranks_once(tmp_path):
     assert encoded == [_QUERIES] and rer.calls == 1
 
 
-def test_a_batch_is_reranked_eight_queries_at_a_time(tmp_path):
+def test_topics_are_ranked_six_at_a_time(tmp_path):
     store, emb = _three_topics(tmp_path)
-    queries = [f"{_QUERIES[i % 3]} {i}" for i in range(20)]
+    queries = [f"{_QUERIES[i % 3]} {i}" for i in range(13)]
     calls: list[list[tuple[str, str]]] = []
 
-    def score(pairs):
-        calls.append(pairs)
+    def score(pairs, batch_size):
+        assert ranking._scoring.locked()
         return [float(len(text) % 7) for _, text in pairs]
 
-    rer = _CountingReranker(score)
+    ranking = BgeReranker(ModelStore(tmp_path, catalog(mlx=False), []))
+    ranking._model = SimpleNamespace(compute_score=score)  # nothing to load
+
+    def between(pairs):
+        # Another search can take the reranker's lock between two groups.
+        assert not ranking._scoring.locked()
+        calls.append(pairs)
+        return ranking.compute_score(pairs)
+
+    rer = _CountingReranker(between)
     batch = search_many(
         store, emb, rer, queries, 12, channels=_NAMES, depth=CHANNEL_K, fusion="rrf", rerank=True
     )
     assert [{q for q, _ in pairs} for pairs in calls] == [
-        set(queries[:8]),
-        set(queries[8:16]),
-        set(queries[16:]),
+        set(queries[:6]),
+        set(queries[6:12]),
+        set(queries[12:]),
     ]
-    assert [len(pairs) for pairs in calls] == [8 * 12, 8 * 12, 4 * 12]
+    assert [len(pairs) for pairs in calls] == [6 * 12, 6 * 12, 12]
     assert batch == [search(store, emb, rer, q, 12) for q in queries]
 
 

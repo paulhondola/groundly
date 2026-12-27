@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import json
 import unicodedata
 
@@ -213,7 +214,6 @@ FAULTS = {
     "revision-control": (put("pin", "revision", "a\nb"), "revision"),
     "representation-empty": (put("representation", ""), "representation"),
     "representation-long": (put("representation", "x" * 101), "representation"),
-    "representation-other": (put("representation", "mineru"), "mineru"),
     "kind-control": (put("representation_kind", "a\tb"), "representation_kind"),
     "kind-other": (put("representation_kind", "graph"), "graph"),
     "sha-short": (put("files", 0, "sha256", "a" * 63), "sha256"),
@@ -397,3 +397,20 @@ def test_a_long_value_is_cut_and_the_cause_stays(change, cause):
         sharing.read_manifest(json.dumps(data).encode())
     message = str(refused.value)
     assert cause in message and len(message) < 600, message[:600]
+
+
+@pytest.mark.parametrize("name", ["../x", "", ".", "a/b", "é", "-a", "a" * 65, "x" * 300, 3, None])
+def test_a_malformed_index_name_is_refused(name):
+    raw = sharing.manifest_bytes(dataclasses.replace(manifest(), representation=name))
+    with pytest.raises(sharing.InvalidBundle, match="representation"):
+        sharing.read_manifest(raw)
+
+
+@pytest.mark.parametrize("name", ["by-line", "Default", "a" * 64])
+def test_any_well_formed_index_name_is_read(name):
+    named = dataclasses.replace(manifest(), representation=name)
+    read = sharing.read_manifest(sharing.manifest_bytes(named))
+    assert (read.representation, read.format) == (name, 1)
+    bare = dataclasses.replace(manifest(("materials",)), representation=name)
+    with pytest.raises(sharing.InvalidBundle, match="without the index part"):
+        sharing.read_manifest(sharing.manifest_bytes(bare))

@@ -7,17 +7,16 @@ from sqlalchemy import Connection, Table, and_, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.subject_db import (
-    CURRENT_OUTCOME,
-    OUTCOME,
+    current_outcome_of,
     evidence_confirmations_table,
     evidence_table,
     index_outcomes_table,
     materials_table,
+    outcome_of,
     question_evidence_table,
     topic_evidence_table,
 )
 from groundly_server.modules.grounding.domain import (
-    REPRESENTATION,
     Evidence,
     Files,
     FileState,
@@ -25,6 +24,7 @@ from groundly_server.modules.grounding.domain import (
     Passage,
     PassageMismatch,
     evidence_state,
+    file_state,
     usable,
 )
 from groundly_server.modules.subjects import unread_cause
@@ -63,8 +63,8 @@ def check_stored(conn: Connection, passages: list[Passage]) -> None:
             raise PassageMismatch()
 
 
-def read_files(conn: Connection, subject: str) -> Files:
-    """Every file as `conn`'s transaction sees it."""
+def read_files(conn: Connection, subject: str, index: str) -> Files:
+    """Every file as `conn`'s transaction sees it, with what `index` did with it."""
     outcome = index_outcomes_table.c
     rows = conn.execute(
         select(
@@ -75,29 +75,32 @@ def read_files(conn: Connection, subject: str) -> Files:
             outcome.sha256.label("outcome_sha256"),
             outcome.status,
             outcome.error,
-        ).select_from(materials_table.outerjoin(index_outcomes_table, OUTCOME))
+        ).select_from(materials_table.outerjoin(index_outcomes_table, outcome_of(index)))
     )
-    files = {}
-    for row in rows:
-        status = row.status if row.outcome_sha256 == row.sha256 else None
-        changed = status is None and row.status is not None
-        cause = None
-        if row.available and status != "indexed":
-            cause = unread_cause(subject, status, changed, row.error)
-        files[row.source, row.relative_path] = FileState(
-            row.sha256, row.available, status == "indexed", cause
+    return {
+        (row.source, row.relative_path): file_state(
+            subject,
+            sha256=row.sha256,
+            available=row.available,
+            status=row.status,
+            outcome_sha256=row.outcome_sha256,
+            error=row.error,
+            unread_cause=unread_cause,
         )
-    return files
+        for row in rows
+    }
 
 
-def check_files(conn: Connection, subject: str, passages: list[Passage]) -> None:
-    files = read_files(conn, subject)
+def check_files(conn: Connection, subject: str, index: str, passages: list[Passage]) -> None:
+    files = read_files(conn, subject, index)
     for p in passages:
         if not usable(p, files):
             raise MaterialChanged(p.relative_path)
 
 
-def store_evidence(conn: Connection, passages: list[Passage], profile: str) -> dict[str, int]:
+def store_evidence(
+    conn: Connection, passages: list[Passage], profile: str, index: str
+) -> dict[str, int]:
     """Each passage's row id by handle. A snapshot already stored is reused as it is."""
     now = datetime.now(UTC).isoformat()
     for p in passages:
@@ -111,7 +114,7 @@ def store_evidence(conn: Connection, passages: list[Passage], profile: str) -> d
                 page=p.page,
                 heading_path=p.heading_path,
                 text=p.text,
-                representation=REPRESENTATION,
+                representation=index,
                 profile=profile,
                 created_at=now,
             )
@@ -133,7 +136,7 @@ def drop_unused_evidence(conn: Connection) -> None:
 
 
 def evidence_by_owner(
-    conn: Connection, link: Table, owner: str, only: Collection[int] | None = None
+    conn: Connection, link: Table, owner: str, index: str, only: Collection[int] | None = None
 ) -> dict[int, list[Evidence]]:
     """Each topic's or question's passages in citation order, as they read today. `link` is the
     table that cites them, `owner` its column naming who does, and `only` limits it to those ids.
@@ -160,7 +163,7 @@ def evidence_by_owner(
             link.join(evidence_table)
             .outerjoin(evidence_confirmations_table)
             .outerjoin(materials_table, SAME_FILE)
-            .outerjoin(index_outcomes_table, CURRENT_OUTCOME)
+            .outerjoin(index_outcomes_table, current_outcome_of(index))
         )
         .order_by(owner_column, link.c.position)
     )

@@ -6,6 +6,7 @@ import json
 import sqlite3
 import tempfile
 from collections.abc import Iterable, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from groundly_rag.embedder import Encoded
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.models.paths import is_link
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
+from groundly_rag.presets import BuiltWith, recorded, same
 from groundly_rag.spool import (
     SPOOL_SCHEMA_VERSION,
     deserialize_dense_blob,
@@ -37,6 +39,9 @@ from groundly_rag.spool import (
 SCHEMA_VERSION = 8
 _DELETE_BATCH_SIZE = 256
 _STAGE_READ_BATCH_SIZE = 64
+# index.db's `application_id`, the clean mark: no passage was deleted since the file was created
+# or last rewritten whole. An index with any other value is rewritten at its next cleanup.
+CLEAN = 0x47524E32
 
 # What a query needs to match: an index built with other values must be rebuilt.
 _IDENTITY = {"embedding_model": EMBEDDING_MODEL, "hf_revision": HF_REVISION, "dim": EMBEDDING_DIM}
@@ -94,22 +99,23 @@ def passage_handle(
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
-def _matches_identity(manifest: Path) -> bool:
+def _read_manifest(manifest: Path) -> dict[str, Any] | None:
+    """The representation's manifest, None when it has none."""
     try:
-        recorded = json.loads(manifest.read_text(encoding="utf-8"))
+        found = json.loads(manifest.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return False
+        return None
     except (OSError, ValueError) as exc:
         raise RepresentationMismatch("cannot read the representation manifest") from exc
     if (
-        not isinstance(recorded, dict)
-        or recorded.get("id") != manifest.parent.name
-        or recorded.get("kind") != "classic-rag"
+        not isinstance(found, dict)
+        or found.get("id") != manifest.parent.name
+        or found.get("kind") != "classic-rag"
     ):
         raise RepresentationMismatch(
             f"the manifest does not identify the classic-rag representation {manifest.parent.name}"
         )
-    return all(recorded.get(k) == v for k, v in _IDENTITY.items())
+    return found
 
 
 class IndexStore:
@@ -119,11 +125,15 @@ class IndexStore:
         *,
         read_only: bool = False,
         channels: tuple[Channel, ...] = CHANNELS,
+        built_with: BuiltWith | None = None,
     ) -> None:
         """`read_only` creates nothing, not even a folder: a missing or empty index.db raises
         IndexMissing, so a search racing a drop never brings the index back, and an outdated one
         raises IndexOutdated. A writable open rebuilds an outdated index from empty: it is
-        derived data, and the run that opened it is the one that fills it again."""
+        derived data, and the run that opened it is the one that fills it again. A writable open
+        given `built_with` also rebuilds an index built with other settings, which stays
+        searchable until then. The attribute `built_with` is what the manifest recorded, or what
+        a rebuild here wrote into it."""
         self._channels = channels
         manifest = path.parent / "manifest.json"
         # SQLite may open its own sibling files even for read-only access.
@@ -131,7 +141,9 @@ class IndexStore:
         for entry in (path.parent, manifest, path, *sidecars):
             if entry.is_symlink():
                 raise RepresentationMismatch(f"the representation entry {entry.name} is a symlink")
-        compatible = _matches_identity(manifest)
+        found = _read_manifest(manifest)
+        compatible = found is not None and all(found.get(k) == v for k, v in _IDENTITY.items())
+        self.built_with = recorded(found or {})
         if read_only:
             try:
                 conn = sqlite3.connect(
@@ -154,7 +166,8 @@ class IndexStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         conn = self._connect(path)
         version = self._version(conn, path)
-        if version and (version < SCHEMA_VERSION or not compatible):
+        outdated = built_with is not None and not same(self.built_with, built_with)
+        if version and (version < SCHEMA_VERSION or not compatible or outdated):
             conn.close()
             for stale in (path, *sidecars, manifest):
                 stale.unlink(missing_ok=True)
@@ -162,13 +175,22 @@ class IndexStore:
             version = self._version(conn, path)
         if version == 0:
             with conn:
+                # Before any content, so that no later step can mark a file that had a deletion.
+                conn.execute(f"PRAGMA application_id = {CLEAN}")
                 for ddl in _DDL:
                     conn.execute(ddl)
                 for channel in channels:
                     for ddl in channel.ddl:
                         conn.execute(ddl)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            identity = {"id": path.parent.name, "kind": "classic-rag", **_IDENTITY}
+            identity: dict[str, object] = {
+                "id": path.parent.name,
+                "kind": "classic-rag",
+                **_IDENTITY,
+            }
+            if built_with is not None:
+                identity["built_with"] = asdict(built_with)
+                self.built_with = built_with
             # Publish the complete identity at once, including when rebuilding a lost database.
             try:
                 with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
@@ -192,6 +214,8 @@ class IndexStore:
     def _connect(path: Path) -> sqlite3.Connection:
         conn = sqlite3.connect(path, check_same_thread=False)
         conn.execute("PRAGMA journal_mode=WAL")
+        # Wipes what a deletion frees. Stale copies elsewhere go only with `scrub`'s rewrite.
+        conn.execute("PRAGMA secure_delete=ON")
         return conn
 
     @staticmethod
@@ -228,6 +252,8 @@ class IndexStore:
                 channel.delete(self._conn, ids)
             placeholders = ",".join("?" for _ in ids)
             self._conn.execute(f"DELETE FROM chunks WHERE id IN ({placeholders})", ids)
+            # After the delete, so inside its transaction.
+            self._conn.execute("PRAGMA application_id = 0")
 
     def replace_file(
         self,
@@ -274,8 +300,8 @@ class IndexStore:
                     channel.write(self._conn, cur.lastrowid, chunk.text, enc)
 
     def remove_files(self, files: Iterable[tuple[str, str]]) -> None:
-        """Forget the (source, relative path) files, in one transaction. Afterwards no table
-        holds their words, also for a file whose passages were already deleted."""
+        """Forget the (source, relative path) files, in one transaction, also a file whose
+        passages were already deleted. Their words may stay in the file until `scrub`."""
         keys = list(files)
         if not keys:
             return
@@ -283,8 +309,25 @@ class IndexStore:
             for key in keys:
                 self._delete_file_chunks(key)
                 self._conn.execute("DELETE FROM files WHERE source = ? AND relative_path = ?", key)
-            # A deleted passage's words stay in the full-text index until its segments merge.
+            # Merges the full-text segments, which drops most of a deleted passage's words;
+            # `scrub` rebuilds the index, which leaves none.
             self._conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('optimize')")
+
+    def scrub(self) -> None:
+        """After a removal, leave its text in none of the index's files: an index that is not
+        marked clean gets its full-text index rebuilt from the passages and its file rewritten,
+        then the log is emptied, which a reader that only reads never does. Raises when a step
+        fails or a reader holds the log, and then leaves the mark as it was."""
+        clean = self._conn.execute("PRAGMA application_id").fetchone()[0] == CLEAN
+        if not clean:
+            with self._conn:
+                self._conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
+            self._conn.execute("VACUUM")
+        if self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            raise sqlite3.OperationalError("the log is in use")
+        # Last: being cut off anywhere above leaves the index to be rewritten again.
+        if not clean:
+            self._conn.execute(f"PRAGMA application_id = {CLEAN}")
 
     def replace_staged(self, file: RagFile, path: Path) -> None:
         """Atomically swap one file's chunks and all channel entries from a closed SQLite spool."""

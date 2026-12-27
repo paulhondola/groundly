@@ -23,6 +23,12 @@ SourceName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
 SubjectName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
 
 
+# The index a new course gets; the only name Core knows.
+DEFAULT_INDEX = "default"
+# A preset's name, which is its index's folder.
+IndexName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$", max_length=64)]
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -39,7 +45,7 @@ class RagFile(_Strict):
 
 class RagIndexRequest(_Strict):
     subject: str
-    representation: str = "default"
+    representation: IndexName
     operation: str = Field(pattern=r"^[A-Za-z0-9-]{8,64}$")
     files: list[RagFile]
 
@@ -82,7 +88,7 @@ class RelativeFile(_Strict):
 
 class RagSearchRequest(_Strict):
     subject: str
-    representation: str = "default"
+    representation: IndexName
     query: str
     k: int = Field(8, ge=1, le=50)
     explain: bool = False
@@ -122,7 +128,7 @@ class RagSearchResponse(_Strict):
 
 class RagBatchSearchRequest(_Strict):
     subject: str
-    representation: str = "default"
+    representation: IndexName
     queries: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=150)
     k: int = Field(ge=1, le=50)
     # The caller's search settings: none has a default, so RAG never chooses one for a gate.
@@ -141,7 +147,7 @@ class RagBatchSearchResponse(_Strict):
 
 class RagPageRequest(_Strict):
     subject: str
-    representation: str = "default"
+    representation: IndexName
     source: SourceName
     relative_path: RelativePath
     page: int | None = Field(None, ge=1)
@@ -165,7 +171,7 @@ class RagHeadingsRequest(_Strict):
     """`prefix` names a folder or file in the source; None means all of the source."""
 
     subject: str
-    representation: str = "default"
+    representation: IndexName
     source: SourceName
     prefix: RelativePath | None = None
 
@@ -189,7 +195,7 @@ class RagHeadingsResponse(_Strict):
 
 class RagPassagesRequest(_Strict):
     subject: str
-    representation: str = "default"
+    representation: IndexName
     handles: list[Handle] = Field(min_length=1, max_length=250)
 
 
@@ -213,7 +219,7 @@ class RagPassagesResponse(_Strict):
 
 class RagIndexedRequest(_Strict):
     subject: str
-    representation: str = "default"
+    representation: IndexName
 
 
 class RagIndexedFile(_Strict):
@@ -226,7 +232,7 @@ class RagTransferExportRequest(_Strict):
     """`folder` is under the home's `transfers/`. Only the passages of `files` are written."""
 
     subject: str
-    representation: str
+    representation: IndexName
     folder: str
     files: list[RagIndexedFile]
 
@@ -257,7 +263,7 @@ class RagTransferBuildRequest(_Strict):
     operation: str = Field(pattern=r"^[A-Za-z0-9-]{8,64}$")
     home: str
     subject: str
-    representation: str
+    representation: IndexName
     folder: str
     files: list[RagIndexedFile]
     model: str
@@ -267,8 +273,10 @@ class RagTransferBuildRequest(_Strict):
 
 
 class RagTransferBuild(_Strict):
-    """`files` follows the request's order; a cancelled build has none."""
+    """`files` follows the request's order; a cancelled build has none. `title` is the
+    preset's."""
 
+    title: str
     cancelled: bool
     files: list[RagBuiltFile]
 
@@ -276,13 +284,12 @@ class RagTransferBuild(_Strict):
 class RagStagedPassagesRequest(_Strict):
     home: str
     subject: str
-    representation: str
+    representation: IndexName
     handles: list[Handle] = Field(max_length=500)
 
 
 class RagCachePruneRequest(_Strict):
     subject: str
-    representation: str = "default"
     current: list[RagIndexedFile]
     removed: list[RelativeFile]
 
@@ -317,9 +324,21 @@ class RagCacheClearResponse(_Strict):
 class RagIndexedResponse(_Strict):
     """Every file the representation holds, with the revision its chunks come from. Empty when
     the representation has no usable index: missing, or built by an incompatible schema or
-    embedding model."""
+    embedding model, or with other settings than its preset now has. `title` is the preset's."""
 
+    title: str
     files: list[RagIndexedFile]
+
+
+class RagPreset(_Strict):
+    name: IndexName
+    title: str
+
+
+class RagPresetList(_Strict):
+    """The presets this service offers."""
+
+    items: list[RagPreset]
 
 
 class RagDropResponse(_Strict):

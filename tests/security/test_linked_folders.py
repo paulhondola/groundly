@@ -137,10 +137,10 @@ async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
     indexer = SourceIndexer(
         SubjectCatalog(registry, InMemorySubjectStore()), rag, RecordingRevalidator()
     )
-    await indexer.run("os", None)
+    await indexer.run("os", "default", None)
     corpus.rename(tmp_path / "moved")
     corpus.symlink_to(private)
-    run = await indexer.run("os", None)
+    run = await indexer.run("os", "default", None)
     sent = [f.relative_path for r in rag.requests for f in r.files]
     assert sent == ["notes.md"]  # private.md never reached the RAG service
     [refused] = run.result.files
@@ -165,8 +165,10 @@ async def test_index_never_opens_a_redirected_representation(tmp_path, linked_pa
     link.symlink_to(outside, target_is_directory=True)
     rag = _rag(home)
     with pytest.raises(RagFailed, match="symlink"):
-        await rag.indexed("demo")
-    request = RagIndexRequest(subject="demo", operation="op-00001", files=[])
+        await rag.indexed("demo", "default")
+    request = RagIndexRequest(
+        representation="default", subject="demo", operation="op-00001", files=[]
+    )
     with pytest.raises(RagFailed, match="symlink"):
         [event async for event in rag.index(request)]
     assert manifest.read_text() == "[]"
@@ -245,6 +247,7 @@ async def test_replace_then_restore_during_parse(tmp_path):
     )
     body = {
         "subject": "demo",
+        "representation": "default",
         "operation": "op-swap0001",
         "files": [
             {

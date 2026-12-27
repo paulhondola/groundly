@@ -67,6 +67,8 @@ def main() -> None:
                     embedder_idle=embedder_idle,
                     reranker_idle=reranker_idle,
                     models=models,
+                    # For benchmarks: also offer the presets students don't get.
+                    all_presets=os.environ.get("GROUNDLY_RAG_ALL_PRESETS") == "1",
                 ),
                 log_level="warning",
                 log_config=None,

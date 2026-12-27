@@ -1,15 +1,17 @@
 """The topic map in subject.db. Evidence rows are written once and never updated: what happens to
 a file afterwards is recorded beside them."""
 
-from sqlalchemy import Connection, delete, literal, or_, select, update
+from groundly_contracts.rag import DEFAULT_INDEX
+from sqlalchemy import Connection, Select, delete, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
-    CURRENT_OUTCOME,
     SubjectDatabase,
+    current_outcome_of,
     evidence_confirmations_table,
     evidence_table,
+    index_name,
     index_outcomes_table,
     materials_table,
     topic_evidence_table,
@@ -60,7 +62,12 @@ class SqlMapStore:
         return await run_unit_of_work(work)
 
     async def replace(
-        self, subject: str, topics: list[PlannedTopic], expected: MapShape, first_map: bool = False
+        self,
+        subject: str,
+        index: str,
+        topics: list[PlannedTopic],
+        expected: MapShape,
+        first_map: bool = False,
     ) -> None:
         engine = self._database.engine(subject)
 
@@ -69,46 +76,22 @@ class SqlMapStore:
                 # The write lock comes before anything is read, so what is checked here still
                 # holds at the commit.
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
-                _replace(conn, subject, topics, expected, first_map)
+                _replace(conn, subject, index, topics, expected, first_map)
                 check()
 
         await run_unit_of_work(work)
 
-    async def unconfirmed(self, subject: str) -> list[Unconfirmed]:
+    async def unconfirmed(self, subject: str) -> tuple[str, list[Unconfirmed]]:
         if not self._database.exists(subject):
-            return []
+            return DEFAULT_INDEX, []
         engine = self._database.engine(subject)
-        query = (
-            select(
-                _evidence.handle,
-                _evidence.source,
-                _evidence.relative_path,
-                _materials.sha256,
-                _evidence.page,
-                _evidence.text,
-            )
-            .select_from(
-                evidence_table.join(materials_table, SAME_FILE)
-                .join(index_outcomes_table, CURRENT_OUTCOME)
-                .outerjoin(evidence_confirmations_table)
-            )
-            .where(
-                _materials.available,
-                index_outcomes_table.c.status == "indexed",
-                _materials.sha256 != _evidence.sha256,
-                # no confirmation, one at another revision, or one made before handles were kept
-                or_(
-                    _confirmed.sha256.is_(None),
-                    _confirmed.sha256 != _materials.sha256,
-                    _confirmed.handle.is_(None),
-                ),
-            )
-            .order_by(_evidence.id)
-        )
 
-        def work(_check) -> list[Unconfirmed]:
-            with engine.connect() as conn:
-                return [Unconfirmed(*row) for row in conn.execute(query)]
+        def work(_check) -> tuple[str, list[Unconfirmed]]:
+            with engine.begin() as conn:
+                conn.exec_driver_sql("BEGIN")  # the name and the snapshots are of one moment
+                index = index_name(conn)
+                query = _unconfirmed_in(index)
+                return index, [Unconfirmed(*row) for row in conn.execute(query)]
 
         return await run_unit_of_work(work)
 
@@ -138,8 +121,38 @@ class SqlMapStore:
         await run_unit_of_work(work)
 
 
+def _unconfirmed_in(index: str) -> Select:
+    return (
+        select(
+            _evidence.handle,
+            _evidence.source,
+            _evidence.relative_path,
+            _materials.sha256,
+            _evidence.page,
+            _evidence.text,
+        )
+        .select_from(
+            evidence_table.join(materials_table, SAME_FILE)
+            .join(index_outcomes_table, current_outcome_of(index))
+            .outerjoin(evidence_confirmations_table)
+        )
+        .where(
+            _materials.available,
+            index_outcomes_table.c.status == "indexed",
+            _materials.sha256 != _evidence.sha256,
+            # no confirmation, one at another revision, or one made before handles were kept
+            or_(
+                _confirmed.sha256.is_(None),
+                _confirmed.sha256 != _materials.sha256,
+                _confirmed.handle.is_(None),
+            ),
+        )
+        .order_by(_evidence.id)
+    )
+
+
 def read_map(conn: Connection) -> list[Topic]:
-    sources = evidence_by_owner(conn, topic_evidence_table, "topic_id")
+    sources = evidence_by_owner(conn, topic_evidence_table, "topic_id", index_name(conn))
     children: dict[int | None, list] = {}
     for row in conn.execute(select(topics_table).order_by(_topics.position)):
         children.setdefault(row.parent_id, []).append(row)
@@ -178,6 +191,7 @@ def _loses_questions(stored: list[Topic], topics: list[PlannedTopic]) -> bool:
 def _replace(
     conn: Connection,
     subject: str,
+    index: str,
     topics: list[PlannedTopic],
     expected: MapShape,
     first_map: bool,
@@ -189,8 +203,8 @@ def _replace(
         raise MapChanged()
     passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}
     check_stored(conn, list(passages.values()))
-    check_files(conn, subject, list(passages.values()))
-    evidence_ids = store_evidence(conn, list(passages.values()), PROFILE)
+    check_files(conn, subject, index, list(passages.values()))
+    evidence_ids = store_evidence(conn, list(passages.values()), PROFILE, index)
 
     conn.execute(delete(topic_evidence_table))
     kept: list[int] = []

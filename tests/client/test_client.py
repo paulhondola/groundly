@@ -74,11 +74,13 @@ def test_index_sends_the_resolved_folder_and_name_and_takes_202_as_success(tmp_p
     assert (job.id, job.state, job.linked) == (3, "queued", "labs")
     client.index("os")
     client.index("os", tmp_path / "corpus", copy=True)
+    client.index("os", index="by-line")
     folder = str((tmp_path / "corpus").resolve())
     assert sent == [
-        {"path": folder, "name": "labs", "copy": False},
-        {"path": None, "name": None, "copy": False},
-        {"path": folder, "name": None, "copy": True},
+        {"path": folder, "name": "labs", "copy": False, "index": None},
+        {"path": None, "name": None, "copy": False, "index": None},
+        {"path": folder, "name": None, "copy": True, "index": None},
+        {"path": None, "name": None, "copy": False, "index": "by-line"},
     ]
 
 
@@ -137,6 +139,7 @@ def test_subject_calls_use_their_routes():
         "/api/subjects/os/title": info,
         "/api/subjects/os/remove": {"subject": "os"},
         "/api/subjects/os/outline": {"subject": "os", "title": "OS", "sources": []},
+        "/api/subjects/os/indexes": {"items": []},
     }
 
     def answer(request):
@@ -149,11 +152,13 @@ def test_subject_calls_use_their_routes():
     assert client.title("os", "OS").name == "os"
     assert client.remove("os").subject == "os"
     assert client.outline("os").subject == "os"
+    assert client.indexes("os").items == []
     assert sent == [
         ("GET", "/api/subjects", None),
         ("POST", "/api/subjects/os/title", {"title": "OS"}),
         ("POST", "/api/subjects/os/remove", {}),
         ("GET", "/api/subjects/os/outline", None),
+        ("GET", "/api/subjects/os/indexes", None),
     ]
 
 
@@ -534,3 +539,17 @@ def test_the_import_calls_send_the_path_and_the_choices(tmp_path, monkeypatch):
         ("/api/import/info", {"path": path, "name": "apd2"}),
         ("/api/import", {"path": path, "name": None, "replace": True}),
     ]
+
+
+@pytest.mark.parametrize(("index", "seconds"), [("fixed", 180), (None, 60)])
+def test_naming_an_index_waits_long_enough_for_the_rag_service_to_start(index, seconds):
+    seen: list[dict] = []
+
+    def timeout(request):
+        seen.append(request.extensions["timeout"])
+        raise httpx.ReadTimeout("slow", request=request)
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(timeout))
+    with pytest.raises(GroundlyError, match=f"did not answer within {seconds} s"):
+        client.index("demo", index=index)
+    assert [t["read"] for t in seen] == [seconds]

@@ -21,7 +21,7 @@ from groundly_rag.reranker import Reranker, validate_scores
 
 # Queries scored per reranker call. The scoring lock is free between groups, so other searches
 # take their turn instead of waiting for a whole batch.
-RERANK_GROUP = 8
+RERANK_GROUP = 6
 
 
 def encode_query(embedder: Embedder, query: str) -> EncodedQuery:

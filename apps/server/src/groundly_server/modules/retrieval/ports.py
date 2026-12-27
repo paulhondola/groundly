@@ -9,7 +9,7 @@ from groundly_contracts.rag import (
     RagSearchResponse,
 )
 
-from groundly_server.modules.subjects import Material
+from groundly_server.modules.subjects import CourseFiles, Material
 
 
 class UnknownMaterial(LookupError):
@@ -27,7 +27,11 @@ class NotSearchable(RuntimeError):
 class MaterialCatalog(Protocol):
     def exists(self, subject: str) -> bool: ...
 
-    async def materials(self, subject: str) -> list[Material]: ...
+    async def course(self, subject: str) -> CourseFiles:
+        """The course's index and its files, read together."""
+        ...
+
+    async def materials(self, subject: str, index: str) -> list[Material]: ...
 
     async def source_availability(self, subject: str) -> dict[str, bool]: ...
 

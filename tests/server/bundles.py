@@ -15,7 +15,6 @@ from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
 from groundly_server.modules.sharing import (
     DATA_ENTRIES,
     PARTS,
-    REPRESENTATION,
     REPRESENTATION_KIND,
     BundleFile,
     BundleManifest,
@@ -153,7 +152,7 @@ def sound_bundle(tmp_path: Path, **changes) -> Path:
             Entry(name, hashlib.sha256(data[name]).hexdigest(), len(data[name])) for name in entries
         ),
         pin=Pin(EMBEDDING_MODEL, HF_REVISION, EMBEDDING_DIM) if "index" in parts else None,
-        representation=REPRESENTATION if "index" in parts else None,
+        representation="default" if "index" in parts else None,
         representation_kind=REPRESENTATION_KIND if "index" in parts else None,
         passages=len(TEXTS) if "index" in parts else 0,
         topics=2 if "map" in parts else 0,

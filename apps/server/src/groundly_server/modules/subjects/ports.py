@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import BinaryIO, Protocol
 
 from groundly_server.modules.subjects.domain import (
+    CourseFiles,
+    CourseIndex,
     Manifest,
     Material,
     Source,
@@ -23,19 +25,51 @@ class MaterialFiles(Protocol):
 
 
 class SubjectStore(Protocol):
-    async def materials(self, subject: str) -> list[Material]:
-        """Every recorded material; empty for a subject with no subject.db."""
+    async def course(self, subject: str) -> CourseFiles:
+        """The course's index and `materials` of it, in one transaction. A subject with no
+        subject.db has the default index and no file, and none is created."""
         ...
 
-    async def save(self, subject: str, materials: list[Material]) -> None:
-        """Create the db on first use; upsert on (source, relative_path), in one unit of work."""
+    async def course_index(self, subject: str) -> CourseIndex | None:
+        """The active index, else the recorded one; a subject with no subject.db has none, and
+        none is created."""
+        ...
+
+    async def indexes(self, subject: str) -> list[tuple[CourseIndex, list[Material]]]:
+        """Every recorded index, the active one first, each with `materials` of it, all in one
+        transaction; none for a subject with no subject.db, and none is created."""
+        ...
+
+    async def materials(self, subject: str, index: str) -> list[Material]:
+        """Every recorded material, with what `index` did with it; empty for a subject with no
+        subject.db."""
+        ...
+
+    async def save(self, subject: str, index: str, materials: list[Material]) -> None:
+        """Create the db on first use; upsert on (source, relative_path), and each status as an
+        outcome of `index`, in one unit of work. The first file `index` read makes it active, if
+        it is recorded."""
         ...
 
     async def record_scan(
-        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
+        self,
+        subject: str,
+        index: str,
+        title: str,
+        materials: list[Material],
+        held: Collection[tuple[str, str, str]],
     ) -> None:
-        """One transaction: `save`, then delete every `indexed` outcome of the subject, of any
-        source, whose (source, relative path, the outcome's own sha256) isn't in `held`."""
+        """One transaction: upsert as `save` does, delete every `indexed` outcome of `index`, of
+        any source, whose (source, relative path, the outcome's own sha256) isn't in `held`, and,
+        when one of `materials` is available, record `index` under `title`. While no index is
+        active, that removes every other index with its outcomes."""
+        ...
+
+    async def record_import(
+        self, subject: str, index: str, title: str, materials: list[Material]
+    ) -> None:
+        """One transaction: upsert as `save` does, record `index` under `title`, also with no
+        material, and activate it as `save` does."""
         ...
 
     def at(self, home: Path) -> "SubjectStore":

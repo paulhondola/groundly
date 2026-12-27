@@ -116,7 +116,7 @@ So both rank 6 topics at a time. The table of cutoffs above is the same with 6 a
 
 *`index-presets`.* One definition serves statuses, counts, evidence, both gates, export, plain indexing and the CLI: the active index, else the recorded one, else `default`. An operation reads the name together with the state of the files and keeps it to its last check, also under the write lock of a gate.
 
-- **Recorded.** An index job works on the index it was requested with, from start to end, and touches only that index's outcomes. Its scan records the index in the same transaction. While no index is active, this replaces any other recorded index and its outcomes, which are only failed or skipped files. A job that ends before its scan, or finds nothing to record, records no index. An import that brings a file or a map records the index its bundle names.
+- **Recorded.** An index job works on the index it was requested with, from start to end, and touches only that index's outcomes. Its scan records the index in the same transaction. While no index is active, this replaces any other recorded index and its outcomes, which are only failed or skipped files. A job that ends before its scan, or finds nothing to record, records no index. A scan that finds no file, and only marks files missing, has found nothing to record. An import that brings a file or a map with at least one topic records the index its bundle names.
 - **Active.** A recorded index is active once the course holds an outcome `indexed` of it, at any revision, or any stored evidence. One test decides this where a first outcome is stored, at the end of an import and in the upgrade. No later build changes the active index. So stored evidence always means that there is an active index.
 - **No index.** A course without a recorded index, or that isn't listed, reads as an empty list of indexes. The read creates no file.
 
@@ -305,7 +305,7 @@ It is matched exactly, character for character.
 
 **Gates and benchmarks**
 
-14. `index-presets`: Both gate benchmarks take a preset and pass their existing limits on `default` and on `fixed`. They run on the final chunker, after the last update from `main`, and before the commit that offers `fixed`. If a limit fails, no limit is changed, `fixed` stays for benchmarks only, and the delivery stops and tells Paul. `docs/v2/baseline.md` gets the counts per course, and the raw results of items 14 and 15 are copied to `bench/results` of the main checkout.
+14. `index-presets`: Both gate benchmarks take a preset and pass their existing limits on `default` and on `fixed`. They run on the final chunker, after the last update from `main` that changes code they run, and before the commit that offers `fixed`. If such an update comes after the offer, the offer is withdrawn until they pass again. If a limit fails, no limit is changed, `fixed` stays for benchmarks only, and the delivery stops and tells Paul. `docs/v2/baseline.md` gets the counts per course, and the raw results of items 14 and 15 are copied to `bench/results` of the main checkout.
 15. `index-presets`: The 50 APD queries run on both presets, each in a home of its own. `docs/v2/baseline.md` gets the retrieval scores, build time and size of each, with the settings read from the index's own manifest, the models and the hardware. Build times are compared only between equal cache states. `default`'s order of results hasn't changed.
 
 **Bundles**

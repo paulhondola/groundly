@@ -11,6 +11,7 @@ from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagUnavailable
 from groundly_server.modules.subjects import (
     UNREADABLE,
+    CourseFiles,
     InvalidSubjectName,
     ListSubjects,
     Manifest,
@@ -119,10 +120,28 @@ def test_the_outline_shows_waiting_files_and_drops_deleted_ones():
     assert [(c.name, c.status) for c in root.children] == [("new.md", "waiting")]
 
 
+async def test_every_recorded_index_is_read_with_its_own_files(tmp_path):
+    database = SubjectDatabase(tmp_path)
+    store = SqlSubjectStore(database)
+    assert await store.indexes("demo") == [] and not database.exists("demo")
+    FileRegistry(tmp_path).write_manifest(Manifest("demo", None, "t"))
+    seen = replace(material("corpus", "a.md"), status=None)
+    await store.record_scan("demo", "default", "Standard", [seen], set())
+    await store.save("demo", "default", [material("corpus", "a.md")])
+    with database.engine("demo").begin() as conn:  # a second one, which no request makes yet
+        conn.exec_driver_sql("INSERT INTO indexes VALUES ('fixed', 'Fixed-size', 'u', 0)")
+    found = await store.indexes("demo")
+    assert [(i.name, i.title, i.active) for i, _ in found] == [
+        ("default", "Standard", True),
+        ("fixed", "Fixed-size", False),
+    ]
+    assert [[m.status for m in files] for _, files in found] == [["indexed"], [None]]
+
+
 async def _course(tmp_path, materials):
     registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
     subject(registry, tmp_path)
-    await store.save("demo", materials)
+    await store.save("demo", "default", materials)
     (found,) = (
         await ListSubjectsHandler(registry, store, _NoMaps()).handle(ListSubjects())
     ).subjects
@@ -170,7 +189,7 @@ async def test_a_broken_subject_is_named_and_the_others_are_listed(tmp_path):
     subject(registry, tmp_path, "demo")
     subject(registry, tmp_path, "zbroken")
     (tmp_path / "home/subjects/zbroken/sources.toml").write_text("[[sources]\n")
-    await store.save("demo", [material("corpus", "a.md")])
+    await store.save("demo", "default", [material("corpus", "a.md")])
     result = await ListSubjectsHandler(registry, store, _NoMaps()).handle(ListSubjects())
     assert [(s.name, s.materials) for s in result.subjects] == [("demo", 1)]
     assert [(s.name, s.available) for s in result.subjects[0].sources] == [("corpus", True)]
@@ -258,7 +277,7 @@ async def test_a_subject_whose_manifest_is_refused_can_still_be_removed(tmp_path
 async def test_the_outline_names_the_subject_and_its_title(tmp_path):
     registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
     subject(registry, tmp_path)
-    await store.save("demo", [material("corpus", "Labs/a.md")])
+    await store.save("demo", "default", [material("corpus", "Labs/a.md")])
     outline = await OutlineHandler(registry, store).handle(Outline("demo"))
     assert (outline.subject, outline.title) == ("demo", None)
     assert outline.sources[0].children[0].children[0].name == "a.md"
@@ -320,7 +339,7 @@ def _only_other_is_broken(result, error=UNREADABLE):
 async def test_a_damaged_database_costs_only_its_own_course(tmp_path, caplog, part):
     registry = _two(tmp_path)
     database = SubjectDatabase(tmp_path / "home")
-    await SqlSubjectStore(database).save("other", [material("corpus", "secret-name.md")])
+    await SqlSubjectStore(database).save("other", "default", [material("corpus", "secret-name.md")])
     database.engine("other").dispose()
     path = tmp_path / "home/subjects/other/subject.db"
     with sqlite3.connect(path) as conn:
@@ -350,12 +369,12 @@ async def test_a_course_removed_during_the_list_is_left_out(tmp_path):
             super().__init__()
             self.fail = fail
 
-        async def materials(self, name):
+        async def course(self, name):
             if name == "other":
                 shutil.rmtree(tmp_path / "home/subjects/other")
                 if self.fail:
                     raise OSError("gone")
-            return []
+            return CourseFiles("default", [])
 
     for fail in (False, True):
         subject(registry, tmp_path, "other")
@@ -422,10 +441,10 @@ async def test_a_value_error_without_a_name_keeps_its_text_out_of_the_reply(tmp_
     registry = _two(tmp_path)
 
     class Failing(InMemorySubjectStore):
-        async def materials(self, name):
+        async def course(self, name):
             if name == "other":
                 raise ValueError("SELECT secret FROM materials")
-            return []
+            return CourseFiles("default", [])
 
     _only_other_is_broken(await _listed(registry, Failing()))
 
@@ -439,6 +458,7 @@ async def test_the_outline_names_failed_files_with_their_cause(tmp_path):
     )
     await store.save(
         "demo",
+        "default",
         [
             replace(material("alabs", "x.pdf", status="failed"), error="no text"),
             replace(material("corpus", "b.pdf", status="failed"), error="broken"),
@@ -464,6 +484,7 @@ async def test_a_deleted_failed_file_leaves_the_outline_and_one_on_an_unplugged_
     shutil.rmtree(tmp_path / "corpus")  # the source is unplugged: its files stay as scanned
     await store.save(
         "demo",
+        "default",
         [
             material("corpus", "gone.pdf", status="failed", available=False),
             material("corpus", "there.pdf", status="failed"),

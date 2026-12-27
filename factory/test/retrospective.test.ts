@@ -30,8 +30,8 @@ test("the merged phase can retire without losing its retrospective or affecting 
   git(dir, "init", "--bare", "origin");
   git(primary, "remote", "add", "origin", join(dir, "origin"));
   git(primary, "push", "origin", "main");
-  const a = ensureWorkspace(primary, "6a", join(dir, "worktrees"));
-  const b = ensureWorkspace(primary, "6b", join(dir, "worktrees"));
+  const a = ensureWorkspace(primary, "feat/6a", join(dir, "worktrees"));
+  const b = ensureWorkspace(primary, "feat/6b", join(dir, "worktrees"));
   const url = "https://github.com/example/groundly/pull/42";
   const revision = git(a.root, "rev-parse", "HEAD");
   const run: Run = {
@@ -95,7 +95,7 @@ test("the merged phase can retire without losing its retrospective or affecting 
   removePhaseWorkspace(primary, "6a");
   assert.equal(existsSync(a.root), false);
   assert.equal(existsSync(b.root), true);
-  assert.throws(() => ensureWorkspace(primary, "6a", join(dir, "worktrees")), /is complete/);
+  assert.throws(() => ensureWorkspace(primary, "feat/6a", join(dir, "worktrees")), /is complete/);
   assert.deepEqual(resolveRetrospective(primary, url), { kind: "archive", archive: archived });
   assert.equal(git(primary, "show", `${archived.report.commit}:${report}`), "# Report");
 });
@@ -116,7 +116,7 @@ test("a delivery whose PR was merged before ready still resolves, takes over the
   git(dir, "init", "--bare", "origin");
   git(primary, "remote", "add", "origin", join(dir, "origin"));
   git(primary, "push", "origin", "main");
-  const ws = ensureWorkspace(primary, "7", join(dir, "worktrees"));
+  const ws = ensureWorkspace(primary, "feat/7", join(dir, "worktrees"));
   const url = "https://github.com/example/groundly/pull/69";
   const revision = git(ws.root, "rev-parse", "HEAD");
   const run: Run = {
@@ -167,7 +167,7 @@ test("a ready run whose PR is merged resolves as finished", (t) => {
   git(dir, "init", "--bare", "origin");
   git(primary, "remote", "add", "origin", join(dir, "origin"));
   git(primary, "push", "origin", "main");
-  const ws = ensureWorkspace(primary, "7", join(dir, "worktrees"));
+  const ws = ensureWorkspace(primary, "feat/7", join(dir, "worktrees"));
   const url = "https://github.com/example/groundly/pull/69";
   const revision = git(ws.root, "rev-parse", "HEAD");
   const run: Run = {

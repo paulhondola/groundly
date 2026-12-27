@@ -1,5 +1,4 @@
 from groundly_server.modules.grounding.domain.evidence import (
-    REPRESENTATION,
     Confirmation,
     Evidence,
     EvidenceState,
@@ -10,6 +9,7 @@ from groundly_server.modules.grounding.domain.evidence import (
     PassageMismatch,
     Unconfirmed,
     evidence_state,
+    file_state,
     usable,
 )
 from groundly_server.modules.grounding.domain.questions import (
@@ -95,7 +95,6 @@ __all__ = [
     "QUESTION_FUSION",
     "QUESTION_POOL",
     "QUESTION_PROFILE",
-    "REPRESENTATION",
     "Checked",
     "Confirmation",
     "Evidence",
@@ -126,6 +125,7 @@ __all__ = [
     "clean",
     "clean_question",
     "evidence_state",
+    "file_state",
     "outdated",
     "plan",
     "queries",

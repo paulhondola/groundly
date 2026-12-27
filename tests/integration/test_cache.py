@@ -20,6 +20,7 @@ from groundly_server.settings import Settings
 from typer.testing import CliRunner
 
 from tests.conftest import running, wait_job
+from tests.presets import StubDefault
 from tests.worker import FixedWorker, no_agents
 
 STUB_WORKER = [sys.executable, str(Path(__file__).parents[1] / "rag" / "stub_worker.py")]
@@ -139,7 +140,7 @@ async def test_clear_all_races_index_start(tmp_path, cached_models, stub_chunker
         embedder=HashEmbedder(),
         reranker=OverlapReranker(),
         extractor_argv=STUB_WORKER,
-        chunker=stub_chunker,
+        extra_presets=[StubDefault(stub_chunker)],
     )
     rag_client = httpx.AsyncClient(
         transport=GatedRag(rag_app),
@@ -348,7 +349,7 @@ async def test_cache_clear_removal_race(tmp_path, cached_models, stub_chunker):
         embedder=HashEmbedder(),
         reranker=OverlapReranker(),
         extractor_argv=STUB_WORKER,
-        chunker=stub_chunker,
+        extra_presets=[StubDefault(stub_chunker)],
     )
     rag_client = httpx.AsyncClient(
         transport=SlowDropRag(rag_app),
@@ -409,7 +410,7 @@ async def test_cache_list_and_clear_load_no_models(tmp_path, cached_models, stub
         embedder=NoLoadEmbedder(),
         reranker=OverlapReranker(),
         extractor_argv=STUB_WORKER,
-        chunker=stub_chunker,
+        extra_presets=[StubDefault(stub_chunker)],
     )
     rag_client = httpx.AsyncClient(
         transport=httpx.ASGITransport(rag_app),

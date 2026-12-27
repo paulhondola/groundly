@@ -53,6 +53,7 @@ async def _demo(tmp_path, *paths, statuses=None, **unavailable):
     await w.link("demo", tmp_path / "corpus")
     await w.store.save(
         "demo",
+        "default",
         [
             Material(
                 "corpus",
@@ -86,7 +87,9 @@ async def test_an_outline_path_reaches_rag_as_source_and_prefix(tmp_path, path, 
     for relative_path in ("Lectures/01.pdf", "a #1 100%.md"):
         w.rag.add(relative_path)
     result = await _headings(w, path)
-    assert w.rag.requests == [RagHeadingsRequest(subject="demo", source="corpus", prefix=prefix)]
+    assert w.rag.requests == [
+        RagHeadingsRequest(representation="default", subject="demo", source="corpus", prefix=prefix)
+    ]
     assert result.files and all(f.path.startswith(path) for f in result.files)
     assert all(f.path.startswith("corpus/") for f in result.files)
     assert result.files[0].headings[0].heading_path == "1 Processes"
@@ -207,8 +210,10 @@ async def test_headings_of_a_file_that_changed_meanwhile_are_not_returned(tmp_pa
     answer = w.rag.headings
 
     async def scanned_meanwhile(request):
-        row = next(m for m in await w.store.materials("demo") if m.relative_path == "a.md")
-        await w.store.save("demo", [replace(row, **change)])
+        row = next(
+            m for m in await w.store.materials("demo", "default") if m.relative_path == "a.md"
+        )
+        await w.store.save("demo", "default", [replace(row, **change)])
         return await answer(request)
 
     w.rag.headings = scanned_meanwhile

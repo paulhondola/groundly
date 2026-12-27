@@ -12,6 +12,7 @@ import pytest
 from groundly_contracts.rag import RagIndexedFile, RagTransferBuildRequest, RagTransferExport
 from groundly_rag import transfer
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
+from groundly_rag.presets import PRESETS
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import MapCounts, UnexportableEvidence
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlTransferStore
@@ -31,6 +32,7 @@ from groundly_server.modules.sharing.application import (
     GetExportInfoHandler,
 )
 from groundly_server.modules.subjects import (
+    CourseFiles,
     Manifest,
     Material,
     Source,
@@ -96,8 +98,8 @@ class _Course:
     def sources(self, subject: str) -> list[Source]:
         return [Source("course", self.folder)]
 
-    async def materials(self, subject: str) -> list[Material]:
-        return list(self.rows)
+    async def course(self, subject: str) -> CourseFiles:
+        return CourseFiles("default", list(self.rows))
 
     def transfer(self, prefix: str) -> Path:
         self._made += 1
@@ -174,9 +176,9 @@ async def test_a_damaged_manifest_name_reaches_no_path_of_the_export(tmp_path, d
         def manifest(self, subject: str) -> Manifest | None:
             return Manifest(damaged, "Algorithms", "t")
 
-        async def materials(self, subject: str) -> list[Material]:
+        async def course(self, subject: str) -> CourseFiles:
             assert subject == "apd"
-            return list(self.rows)
+            return await super().course(subject)
 
     exported = await _export(Damaged(tmp_path))
     assert exported.file_name == "apd.groundly"
@@ -474,7 +476,7 @@ async def test_the_sound_bundle_is_sound(tmp_path):
     database = SubjectDatabase(tmp_path / "home")
     files = {(SOURCE, PATH): SHA}
     counts = await BankTransfer(SqlTransferStore(database), SqlBankStore(database)).load(
-        staged_home, "apd", tmp_path / "data", manifest.parts, files
+        staged_home, "apd", tmp_path / "data", manifest.parts, files, "default"
     )
     assert counts == MapCounts(manifest.topics, manifest.questions)
     built = transfer.build_index(
@@ -494,6 +496,7 @@ async def test_the_sound_bundle_is_sound(tmp_path):
             kind="classic-rag",
         ),
         threading.Event(),
+        PRESETS[0],
     )
     assert [f.chunks for f in built.files] == [manifest.passages]
     assert (tmp_path / "data/materials" / SOURCE / PATH).read_bytes() == FILE
@@ -507,3 +510,19 @@ async def test_the_bundle_is_gathered_under_the_admission(tmp_path):
         course.job = ("apd", 3, "queued")  # queued by whoever holds the admission
     with pytest.raises(SubjectBusy):
         await export
+
+
+async def test_an_export_asks_for_the_courses_index(tmp_path):
+    asked = []
+
+    class ByLine(_Course):
+        async def course(self, subject: str) -> CourseFiles:
+            return CourseFiles("by-line", list(self.rows))
+
+        async def export_passages(self, request) -> RagTransferExport:
+            asked.append(request.representation)
+            return await super().export_passages(request)
+
+    exported = await _export(ByLine(tmp_path))
+    assert asked == ["by-line"]
+    assert read_manifest(_entries(exported.path)["bundle.json"]).representation == "by-line"

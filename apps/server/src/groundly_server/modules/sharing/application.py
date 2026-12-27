@@ -33,7 +33,6 @@ from groundly_server.modules.grounding import UnexportableEvidence
 from groundly_server.modules.jobs import Job, JobFailed
 from groundly_server.modules.sharing.domain import (
     DATA_ENTRIES,
-    REPRESENTATION,
     BundleFile,
     BundleManifest,
     Entry,
@@ -138,7 +137,8 @@ class _Export:
             subject = own_spelling(subject, manifest.name)
             if (active := self._admissions.active(subject)) is not None:
                 raise SubjectBusy(*active)
-            rows = await self._subjects.materials(subject)
+            course = await self._subjects.course(subject)
+            rows = course.materials
             materials = sorted(
                 (m for m in rows if m.searchable), key=lambda m: (m.source, m.relative_path)
             )
@@ -148,7 +148,7 @@ class _Export:
             )
             folder = self._subjects.transfer("export")
             try:
-                reply = await self._export_passages(subject, folder, files, parts)
+                reply = await self._export_passages(subject, course.index, folder, files, parts)
                 counts = None
                 if "map" in parts:
                     try:
@@ -183,14 +183,19 @@ class _Export:
         return folder, bundle, roots, coverage(rows)
 
     async def _export_passages(
-        self, subject: str, folder: Path, files: Sequence[BundleFile], parts: Sequence[str]
+        self,
+        subject: str,
+        index: str,
+        folder: Path,
+        files: Sequence[BundleFile],
+        parts: Sequence[str],
     ) -> RagTransferExport | None:
         if "index" not in parts:
             return None
         reply = await self._passages.export_passages(
             RagTransferExportRequest(
                 subject=subject,
-                representation=REPRESENTATION,
+                representation=index,
                 folder=str(folder),
                 files=[
                     RagIndexedFile(source=f.source, relative_path=f.relative_path, sha256=f.sha256)
@@ -486,7 +491,9 @@ class RunImportJobHandler:
         topics = questions = 0
         if "map" in manifest.parts:
             _check(cmd.cancel)
-            counts = await self._map.load(home, subject, data, manifest.parts, files)
+            counts = await self._map.load(
+                home, subject, data, manifest.parts, files, manifest.representation
+            )
             topics, questions = counts.topics, counts.questions
         _same(topics, manifest.topics, "topics")
         _same(questions, manifest.questions, "questions")
@@ -495,15 +502,18 @@ class RunImportJobHandler:
             await self._record(cmd, manifest, None)
             return
         _check(cmd.cancel)
-        chunks = await self._index(cmd, home, manifest)
+        title, chunks = await self._index(cmd, home, manifest)
         _same(sum(chunks.values()), manifest.passages, "passages")
         await self._record(cmd, manifest, chunks)
         _check(cmd.cancel)
         rows = _materials(manifest, staged, chunks)
-        await self._subjects.stage_materials(home, subject, rows)
+        assert manifest.representation is not None  # read_manifest, with the index part
+        await self._subjects.stage_materials(
+            home, subject, manifest.representation, title, rows, mapped=topics > 0
+        )
         if "map" in manifest.parts:
             _check(cmd.cancel)
-            await self._check_citations(cmd, home, files)
+            await self._check_citations(cmd, home, manifest.representation, files)
 
     async def _extract(
         self, cmd: RunImportJob, manifest: BundleManifest, data: Path, materials: Path
@@ -529,15 +539,16 @@ class RunImportJobHandler:
 
     async def _index(
         self, cmd: RunImportJob, home: Path, manifest: BundleManifest
-    ) -> dict[tuple[str, str], int]:
-        """The passages built for each listed file."""
+    ) -> tuple[str, dict[tuple[str, str], int]]:
+        """The preset's title, and the passages built for each listed file."""
         pin = manifest.pin
         assert pin is not None and manifest.representation_kind is not None  # read_manifest
+        assert manifest.representation is not None  # read_manifest
         request = RagTransferBuildRequest(
             operation=uuid4().hex,
             home=str(home),
             subject=cmd.subject,
-            representation=REPRESENTATION,
+            representation=manifest.representation,
             folder=str(home / "bundle"),
             files=[
                 RagIndexedFile(source=f.source, relative_path=f.relative_path, sha256=f.sha256)
@@ -552,7 +563,7 @@ class RunImportJobHandler:
         _check(cmd.cancel)  # a cancel can reach RAG too late to show in its reply
         if built.cancelled:
             raise JobFailed("the index build was stopped before it finished")
-        return {(f.source, f.relative_path): f.chunks for f in built.files}
+        return built.title, {(f.source, f.relative_path): f.chunks for f in built.files}
 
     async def _stop_build(self, operation: str) -> None:
         # A cancel that fails is not the job's failure: the build is waited for either way.
@@ -600,7 +611,7 @@ class RunImportJobHandler:
             )
 
     async def _check_citations(
-        self, cmd: RunImportJob, home: Path, files: dict[tuple[str, str], str]
+        self, cmd: RunImportJob, home: Path, index: str, files: dict[tuple[str, str], str]
     ) -> None:
         """Every current citation names a passage of the built index, with its text and page."""
         async for batch in self._map.citations(home, cmd.subject, files):
@@ -609,7 +620,7 @@ class RunImportJobHandler:
                 RagStagedPassagesRequest(
                     home=str(home),
                     subject=cmd.subject,
-                    representation=REPRESENTATION,
+                    representation=index,
                     handles=list(dict.fromkeys(c.handle for c in batch)),
                 )
             )

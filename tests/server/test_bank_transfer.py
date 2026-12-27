@@ -74,9 +74,9 @@ def _transfer(database):
 
 
 async def _move_materials(database, staged):
-    materials = await SqlSubjectStore(database).materials("os")
+    materials = await SqlSubjectStore(database).materials("os", "default")
     copies = [dataclasses.replace(m, id=None) for m in materials]
-    await SqlSubjectStore(SubjectDatabase(staged._home)).save("os", copies)
+    await SqlSubjectStore(SubjectDatabase(staged._home)).save("os", "default", copies)
 
 
 def _passage(n, path="a.pdf", page=1):
@@ -101,6 +101,7 @@ async def _fill(database):
     shared = _passage(1)
     await maps.replace(
         "os",
+        "default",
         [
             _topic(
                 "A",
@@ -114,12 +115,16 @@ async def _fill(database):
     a, b = await maps.read("os")
     a1, a2 = a.subtopics
     three = (Option("x", True), Option("y", True), Option("z", False))
-    await bank.add("os", a1.id, [_checked("One?", shared, _passage(6), code="  x = 1")])
+    await bank.add("os", "default", a1.id, [_checked("One?", shared, _passage(6), code="  x = 1")])
     await bank.add(
-        "os", a2.id, [_checked("Two?", _passage(7, "b.pdf"), kind="multiple", options=three)]
+        "os",
+        "default",
+        a2.id,
+        [_checked("Two?", _passage(7, "b.pdf"), kind="multiple", options=three)],
     )
     await bank.add(
         "os",
+        "default",
         b.id,
         [_checked("Three?", _passage(5), kind="open", options=(), reference_answer="So.")],
     )
@@ -147,7 +152,9 @@ async def test_a_dump_loads_back_equal(database, staged, tmp_path):
     assert counts == MapCounts(4, 3)
 
     await _move_materials(database, staged)
-    loaded = await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, FILES)
+    loaded = await _transfer(staged).load(
+        tmp_path / "staged", "os", tmp_path / "data", BOTH, FILES, "default"
+    )
     assert loaded == counts
     assert await _read(staged) == await _read(database)
     await _transfer(staged).dump("os", tmp_path / "again", BOTH)
@@ -169,6 +176,7 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
     await bank.remove("os", [last_question])
     await maps.replace(
         "os",
+        "default",
         [
             _topic(
                 "A",
@@ -185,12 +193,15 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
     assert last_topic > max(t.id for t in (topics[0], *topics[0].subtopics))
 
     await _transfer(database).dump("os", tmp_path / "data", BOTH)
-    await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, FILES)
+    await _transfer(staged).load(
+        tmp_path / "staged", "os", tmp_path / "data", BOTH, FILES, "default"
+    )
 
     await _move_materials(database, staged)
     kept = await SqlMapStore(staged).read("os")
     await SqlMapStore(staged).replace(
         "os",
+        "default",
         [
             _topic(
                 "A",
@@ -204,7 +215,9 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
     )
     new = (await SqlMapStore(staged).read("os"))[1]
     assert new.id > last_topic
-    accepted, _ = await SqlQuestionStore(staged).add("os", new.id, [_checked("N?", _passage(1))])
+    accepted, _ = await SqlQuestionStore(staged).add(
+        "os", "default", new.id, [_checked("N?", _passage(1))]
+    )
     assert accepted[0][1] > last_question
 
 
@@ -218,7 +231,9 @@ async def test_an_empty_map_loads_back(tmp_path, staged, has_database):
     assert await transfer.dump("os", tmp_path / "data", BOTH) == MapCounts(0, 0)
     assert database.exists("os") is has_database
     assert set(_bytes(tmp_path / "data").values()) == {b""}
-    loaded = await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, {})
+    loaded = await _transfer(staged).load(
+        tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default"
+    )
     assert loaded == MapCounts(0, 0)
     assert await SqlMapStore(staged).read("os") == []
 
@@ -241,7 +256,7 @@ async def test_a_part_is_written_and_read_only_when_named(database, staged, tmp_
     text = (tmp_path / "data/map/evidence.jsonl").read_text()
     assert _handle(1) in text and _handle(6) not in text
     loaded = await _transfer(staged).load(
-        tmp_path / "staged", "os", tmp_path / "data", ("map",), FILES
+        tmp_path / "staged", "os", tmp_path / "data", ("map",), FILES, "default"
     )
     assert loaded == MapCounts(4, 0)
     assert await _transfer(staged).question_count("os") == 0
@@ -504,7 +519,9 @@ CAUSES = {
 async def test_the_hand_built_data_is_sound(staged, tmp_path):
     """Every fault below is one change to this."""
     _write(tmp_path / "data", _good())
-    loaded = await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, {})
+    loaded = await _transfer(staged).load(
+        tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default"
+    )
     assert loaded == MapCounts(1, 1)
 
 
@@ -522,7 +539,9 @@ async def test_a_fault_refuses_the_whole_load(staged, tmp_path, monkeypatch, fau
 
     monkeypatch.setattr(json, "loads", loads)
     with pytest.raises(InvalidMapData) as refused:
-        await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, {})
+        await _transfer(staged).load(
+            tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default"
+        )
     message = str(refused.value)
     assert ".jsonl, line " in message
     causes = CAUSES[fault]
@@ -538,7 +557,9 @@ async def test_the_refusal_names_the_file_and_line(staged, tmp_path):
     _add("map/topics", _topic_line(2, title="x" * 201))(data)
     _write(tmp_path / "data", data)
     with pytest.raises(InvalidMapData, match=r"map/topics\.jsonl, line 3: the title is 201"):
-        await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, {})
+        await _transfer(staged).load(
+            tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default"
+        )
 
 
 async def test_a_load_does_not_keep_the_lines_it_has_read(staged, tmp_path):
@@ -563,7 +584,7 @@ async def test_a_load_does_not_keep_the_lines_it_has_read(staged, tmp_path):
     tracemalloc.start()
     try:
         loaded = await _transfer(staged).load(
-            tmp_path / "staged", "os", tmp_path / "data", BOTH, {}
+            tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default"
         )
         _, peak = tracemalloc.get_traced_memory()
     finally:
@@ -577,7 +598,7 @@ async def test_a_child_may_have_a_lower_id_than_its_parent(staged, tmp_path):
     data["map/topics"] = [{"highest_id": 9}, _topic_line(1, 2), _topic_line(2)]
     data["questions/questions"][1]["topic_id"] = 1
     _write(tmp_path / "data", data)
-    await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, {})
+    await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default")
     (big,) = await SqlMapStore(staged).read("os")
     assert (big.id, [t.id for t in big.subtopics]) == (2, [1])
 
@@ -589,7 +610,7 @@ async def test_evidence_for_an_unlisted_file_loads_and_reads_as_removed(database
     _write(tmp_path / "data", data)
     await _move_materials(database, staged)
     transfer = _transfer(staged)
-    await transfer.load(tmp_path / "staged", "os", tmp_path / "data", BOTH, FILES)
+    await transfer.load(tmp_path / "staged", "os", tmp_path / "data", BOTH, FILES, "default")
     (topic,) = await SqlMapStore(staged).read("os")
     assert [s.state for s in topic.sources] == ["current", "removed"]
     found = [b async for b in transfer.citations(tmp_path / "staged", "os", FILES)]

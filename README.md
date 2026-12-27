@@ -34,11 +34,11 @@ old-exams/**/*.pdf
 !old-exams/sample.pdf
 ```
 
-Then run `uv run groundly index <course>`. A file the rules leave out is treated like a deleted one: the job lists it as `missing`, and search and page reads no longer return its text. A rule Groundly can't read fails the run, which names the file and line and changes nothing.
+Then run `uv run groundly index <course>`. A file the rules leave out is treated like a deleted one: the job that first leaves it out lists it as `ignored`, and search and page reads no longer return its text. A rule Groundly can't read fails the run, which names the file and line and changes nothing.
 
 Ignoring a file doesn't remove the passages the topic map or the questions already cite. They stay visible there, and a bundle that holds the map or the questions carries them. With `index --copy`, write the rules in the original folder, because each copy replaces the copied ones.
 
-Search results and the course list count the files that are **waiting**: the last run found them, but their current text isn't indexed, because they are new or changed, or the run stopped before reaching them. Search leaves them out until you run `uv run groundly index <course>` with their folder connected. Failed files, whose text couldn't be read, are counted separately.
+Search results and the course list count the files that are **waiting**: the last run found them, but their current text isn't indexed, because they are new or changed, or the run stopped before reaching them. Search leaves them out until you run `uv run groundly index <course>` with their folder connected. Failed files, whose text couldn't be read, are counted separately. `uv run groundly indexes <course>` lists the course's index with these counts.
 
 ## Python development
 

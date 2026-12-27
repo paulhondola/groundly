@@ -1114,7 +1114,8 @@
               "skipped",
               "unchanged",
               "missing",
-              "returned"
+              "returned",
+              "ignored"
             ],
             "title": "Status",
             "type": "string"
@@ -1383,11 +1384,22 @@
       },
       "IndexBody": {
         "additionalProperties": false,
-        "description": "With a path, link that folder (if new) and index it; without, re-index every source.\nWith `copy`, the folder is copied into the subject instead of linked.",
+        "description": "With a path, link that folder (if new) and index it; without, re-index every source.\nWith `copy`, the folder is copied into the subject instead of linked. `index` names the\nindex to build; without it, the subject's own.",
         "properties": {
           "copy": {
             "title": "Copy",
             "type": "boolean"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index"
           },
           "name": {
             "anyOf": [
@@ -1413,6 +1425,63 @@
           }
         },
         "title": "IndexBody",
+        "type": "object"
+      },
+      "IndexInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "searchable": {
+            "title": "Searchable",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "waiting": {
+            "title": "Waiting",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "active",
+          "searchable",
+          "waiting",
+          "failed"
+        ],
+        "title": "IndexInfo",
+        "type": "object"
+      },
+      "IndexList": {
+        "additionalProperties": false,
+        "description": "A course's indexes; empty for a course without one.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IndexInfo"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "IndexList",
         "type": "object"
       },
       "JobCounts": {
@@ -4600,6 +4669,45 @@
           }
         },
         "summary": "Index"
+      }
+    },
+    "/api/subjects/{subject}/indexes": {
+      "get": {
+        "operationId": "indexes_api_subjects__subject__indexes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Indexes"
       }
     },
     "/api/subjects/{subject}/outline": {

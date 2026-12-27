@@ -5,40 +5,72 @@ from dataclasses import replace
 from pathlib import Path
 
 from groundly_contracts.api import FileOutcome
+from groundly_contracts.rag import DEFAULT_INDEX
 from groundly_server.modules.jobs import FINISHED, Job
-from groundly_server.modules.subjects import Material
+from groundly_server.modules.subjects import CourseFiles, CourseIndex, Material
 
 
 class InMemorySubjectStore:
-    """Outcomes are kept apart from rows, as the real store keeps them. `rows` holds each
-    material as it reads."""
+    """Outcomes are kept apart from rows, by index, as the real store keeps them. `indexes` names
+    a subject's index, and `rows` holds each material as it reads in it."""
 
     def __init__(self) -> None:
         self.rows: dict[str, dict[tuple[str, str], Material]] = {}
-        self._outcomes: dict[tuple[str, str, str], Material] = {}
+        self.indexes: dict[str, str] = {}
+        self._outcomes: dict[tuple[str, str, str, str], Material] = {}
 
     def at(self, home: Path) -> "InMemorySubjectStore":
         return self
 
-    async def materials(self, subject: str) -> list[Material]:
+    def _index(self, subject: str) -> str:
+        return self.indexes.get(subject, DEFAULT_INDEX)
+
+    async def course(self, subject: str) -> CourseFiles:
+        index = self._index(subject)
+        return CourseFiles(index, await InMemorySubjectStore.materials(self, subject, index))
+
+    async def course_index(self, subject: str) -> CourseIndex | None:
+        name = self.indexes.get(subject)
+        return None if name is None else CourseIndex(name, name, True)
+
+    async def indexes(self, subject: str) -> list[tuple[CourseIndex, list[Material]]]:
+        found = await InMemorySubjectStore.course_index(self, subject)
+        if found is None:
+            return []
+        return [(found, await InMemorySubjectStore.materials(self, subject, found.name))]
+
+    async def materials(self, subject: str, index: str) -> list[Material]:
         return sorted(
-            self.rows.get(subject, {}).values(), key=lambda m: (m.source, m.relative_path)
+            (self._read(subject, index, m) for m in self.rows.get(subject, {}).values()),
+            key=lambda m: (m.source, m.relative_path),
         )
 
-    async def save(self, subject: str, materials: list[Material]) -> None:
+    async def save(self, subject: str, index: str, materials: list[Material]) -> None:
         for m in materials:
-            key = (m.source, m.relative_path)
             if m.status is not None:
-                self._outcomes[subject, *key] = replace(m)
+                self._outcomes[subject, index, m.source, m.relative_path] = replace(m)
             self._put(subject, m)
 
-    async def record_scan(
-        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
+    async def record_import(
+        self, subject: str, index: str, title: str, materials: list[Material]
     ) -> None:
-        await InMemorySubjectStore.save(self, subject, materials)
+        self.indexes[subject] = index
+        await InMemorySubjectStore.save(self, subject, index, materials)
+
+    async def record_scan(
+        self,
+        subject: str,
+        index: str,
+        title: str,
+        materials: list[Material],
+        held: Collection[tuple[str, str, str]],
+    ) -> None:
+        if any(m.available for m in materials):
+            self.indexes[subject] = index
+        await InMemorySubjectStore.save(self, subject, index, materials)
         for key, outcome in list(self._outcomes.items()):
             if (
-                key[0] == subject
+                key[:2] == (subject, index)
                 and outcome.status == "indexed"
                 and (outcome.source, outcome.relative_path, outcome.sha256) not in held
             ):
@@ -47,9 +79,13 @@ class InMemorySubjectStore:
             self._put(subject, m)
 
     def _put(self, subject: str, m: Material) -> None:
-        outcome = self._outcomes.get((subject, m.source, m.relative_path))
+        read = self._read(subject, self._index(subject), m)
+        self.rows.setdefault(subject, {})[m.source, m.relative_path] = read
+
+    def _read(self, subject: str, index: str, m: Material) -> Material:
+        outcome = self._outcomes.get((subject, index, m.source, m.relative_path))
         current = outcome if outcome is not None and outcome.sha256 == m.sha256 else None
-        self.rows.setdefault(subject, {})[m.source, m.relative_path] = replace(
+        return replace(
             m,
             status=current.status if current else None,
             pages=current.pages if current else None,

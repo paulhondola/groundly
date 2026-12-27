@@ -1,4 +1,5 @@
 import { branch, git, isAncestor, requireCondition } from "./git.ts";
+import { BRANCH_KINDS } from "./workspace.ts";
 
 // Every database version the Python code declares at a revision, by file.
 function versions(root: string, revision: string): Map<string, number> {
@@ -31,7 +32,8 @@ export function requireRenumbered(root: string, ours: string, target: string): v
 // Open phase branches, here or on GitHub, that changed a database this branch changed too.
 export function openPhaseClashes(root: string): { branch: string; path: string }[] {
   const own = branch(root);
-  return git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/v2-phase-*", "refs/remotes/origin/v2-phase-*")
+  const patterns = ["v2-phase-*", ...BRANCH_KINDS].flatMap((name) => [`refs/heads/${name}`, `refs/remotes/origin/${name}`]);
+  return git(root, "for-each-ref", "--format=%(refname:short)", ...patterns)
     .split("\n").filter((name) => name && name.replace(/^origin\//, "") !== own && !isAncestor(root, name, "origin/main"))
     .flatMap((name) => schemaClashes(root, "HEAD", name).map((path) => ({ branch: name, path })));
 }

@@ -60,3 +60,85 @@ Measured on 25 December 2026 on the same machine, macOS 27.3, with `bench/accept
 | 100 files left out | 572.3 |
 
 The ratio is 1.010, within the bound of 1.10. Against `main` before the phase (`d89539b5`), on one home upgraded in place, the 50 queries returned the same passages in the same order, with the same scores.
+
+## v2: two presets (`index-presets`)
+
+Measured on 27 December 2026 on the same machine, macOS 27.3, on AC power, on commit `3c869e26`, with the offer of `fixed` withdrawn. They are the third measurement: the two before, on `c5ea2a63` and `b3b9f1a3`, were made before review fixes to the RAG service and indexing. In all three, each preset decides every part of both gates, and ranks the 50 queries, the same. Not comparable with the v1 rows above.
+
+| Preset | Settings in the index's own `manifest.json` |
+|---|---|
+| `default` | chunker `structural`, version 1, size 512, overlap 64 |
+| `fixed` | chunker `fixed`, version 1, size 512, overlap 64 |
+
+Models: `BAAI/bge-m3` at `5617a9f61b028005a4858fdac845db406aefb181`, `BAAI/bge-reranker-v2-m3` at `953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e`; files read by docling.
+
+### Both gates
+
+`bench.topic_gate` and `bench.question_gate` with `--preset`, one run each, all four within the existing limits.
+
+| Count | `default`, apd | `default`, passc | `fixed`, apd | `fixed`, passc | Limit |
+|---|---|---|---|---|---|
+| Topics passed | 79 of 80 | 47 of 47 | 79 of 80 | 47 of 47 | 79; 47 |
+| Real questions accepted | 68 of 70 | 10 of 10 | 68 of 70 | 10 of 10 | 78 of 80 together |
+| New questions accepted | 20 of 20 | none | 20 of 20 | none | 19 |
+| Wrong citations accepted | 8 of 350 | none | 8 of 350 | none | 18 |
+| Longest search wait (s) | 3.1 (17 searches) | not timed | 3.9 (16 searches) | not timed | 5.0 |
+
+The other course's topics, proposed for a course, were rejected as a tree on both presets: apd's in passc 77 of 80 topics rejected on `default` and 79 on `fixed`, passc's in apd 46 of 47 and 47 of 47. The topic gate's 80 apd topics took 29.1 s cold on `default` and 36.7 s on `fixed`.
+
+`default` decides as it did before the card (`bf63f2c7`): 233 of 233 topic gate decisions, which include the hits of the 50 apd queries in order, and 688 of 688 question gate decisions are equal.
+
+### 50 queries on apd
+
+`bench.retrieval.run --preset`, `k=8`, reranked, each preset in a temporary home of its own, so both builds started with an empty extraction cache. One run each.
+
+| Metric | `default` | `fixed` |
+|---|---|---|
+| `hit_exact@8` | 0.960 | 0.940 |
+| `hit_within1@8` | 1.000 | 0.980 |
+| `mrr_within1@8` | 0.840 | 0.852 |
+| Build time, 200 files (s) | 233.7 | 225.0 |
+| Size of `index.db` (bytes) | 19,763,200 | 14,721,024 |
+| `search` p50 / p95 (ms) | 541 / 798 | 603 / 810 |
+| Peak RSS (MB) | 4,434 | 4,134 |
+
+`index.db` of passc: 6,209,536 bytes on `default` and 6,139,904 on `fixed`.
+
+Peak RSS of the three runs was 4,074, 4,554 and 4,434 MB on `default` and 4,192, 4,143 and 4,134 MB on `fixed`: single runs vary too much to rank the presets by memory.
+
+### What missing headings cost
+
+One topic map of apd built with `fixed`, made by the real Claude from the page on 27 December 2026, on commit `dd7570d2`. The topic gate accepted it with the first run of the 2 allowed.
+
+| Count | Value |
+|---|---|
+| Topics (top-level, subtopics) | 84 (14, 70) |
+| Topics that cite a file with pages | 84 |
+| Topics that cite a file without pages | 31, each of them also a file with pages |
+| Topics that cite a note | at least 20 |
+| Citations of PDF files, of notes, of `.c` files | 335, 38, 11 |
+
+A note is a Markdown file. Files without pages are notes and source code. The files with pages are PDFs and images. All 384 citations were current. The 20 is deduced, not counted: the 11 citations of `.c` files can be all that at most 11 of the 31 topics cite without pages.
+
+Distinct headings in the index, counted per file:
+
+| Kind | `default` | `fixed` |
+|---|---|---|
+| Files with pages | 644 | 605 |
+| Files without pages | 184 | 48 |
+
+Every heading `fixed` holds is one `default` holds too.
+
+The cost: on files without pages `fixed` keeps 48 of the 184 headings `default` has. The map was still accepted. Whether it is coarser than a map made on `default` was not measured: there was one run and no map on `default`.
+
+### What adding `fixed` cost
+
+Lines added and removed (`git show --numstat`).
+
+| Commit | Source | Tests | Benchmarks |
+|---|---|---|---|
+| `6a8c246b`, registers `fixed` | +8 −1, `presets.py` | +15 −11 | none |
+| `a48ec8df`, offers it | +0 −1, `presets.py` | +8 −9 | none |
+| `22348579`, the chunker itself in 5a | +212 −64, `chunking.py` | +175 −1 | +81 −0 |
+
+Of the 212 lines of 5a, the class `FixedChunker` is 113; the rest moved helpers it shares with the structural chunker out of that class. Between the registry and `6a8c246b`, `771d98b0` gave a window the heading of its first text: +9 −1 in `chunking.py`, +106 −2 in tests.

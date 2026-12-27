@@ -1,5 +1,6 @@
 from groundly_server.modules.subjects.application import (
     LinkResult,
+    ListIndexes,
     ListSubjects,
     OpenMaterial,
     Outline,
@@ -9,6 +10,8 @@ from groundly_server.modules.subjects.application import (
 from groundly_server.modules.subjects.domain import (
     UNREADABLE,
     CopyFromElsewhere,
+    CourseFiles,
+    CourseIndex,
     Coverage,
     FolderNotAbsolute,
     FolderNotFound,
@@ -48,6 +51,8 @@ from groundly_server.modules.subjects.ports import MaterialUnreadable
 __all__ = [
     "UNREADABLE",
     "CopyFromElsewhere",
+    "CourseFiles",
+    "CourseIndex",
     "Coverage",
     "FolderNotAbsolute",
     "FolderNotFound",
@@ -57,6 +62,7 @@ __all__ = [
     "InvalidSubjectName",
     "LeftoverSubjectData",
     "LinkResult",
+    "ListIndexes",
     "ListSubjects",
     "Manifest",
     "Material",

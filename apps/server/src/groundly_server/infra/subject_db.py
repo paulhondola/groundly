@@ -6,10 +6,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from groundly_contracts.paths import UNSHOWN_CAUSE, without_path
+from groundly_contracts.rag import DEFAULT_INDEX
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    ColumnElement,
     Connection,
     Engine,
     Float,
@@ -21,13 +23,15 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     and_,
+    or_,
     select,
+    update,
 )
 
 from groundly_server.infra.db import sqlite_engine
-from groundly_server.modules.subjects import StoreTooNew, SubjectNotFound
+from groundly_server.modules.subjects import CourseIndex, StoreTooNew, SubjectNotFound
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 metadata = MetaData()
 subject_table = Table(
@@ -65,14 +69,37 @@ index_outcomes_table = Table(
     Column("indexed_at", Text, nullable=False),
     CheckConstraint("status IN ('indexed','failed','skipped')", name="outcome_status"),
 )
-REPRESENTATION = "default"
+
+
 # Join conditions. The representation belongs in ON: in a WHERE it would drop materials that
 # have no outcome.
-OUTCOME = and_(
-    index_outcomes_table.c.material_id == materials_table.c.id,
-    index_outcomes_table.c.representation == REPRESENTATION,
+def outcome_of(index: str) -> ColumnElement[bool]:
+    return and_(
+        index_outcomes_table.c.material_id == materials_table.c.id,
+        index_outcomes_table.c.representation == index,
+    )
+
+
+def current_outcome_of(index: str) -> ColumnElement[bool]:
+    """The outcome of the file's present revision."""
+    return and_(outcome_of(index), index_outcomes_table.c.sha256 == materials_table.c.sha256)
+
+
+# The course's indexes. A recorded index is one with a row; at most one is active.
+indexes_table = Table(
+    "indexes",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("title", Text, nullable=False),
+    Column("created_at", Text, nullable=False),
+    Column("active", Boolean, nullable=False),
 )
-CURRENT_OUTCOME = and_(OUTCOME, index_outcomes_table.c.sha256 == materials_table.c.sha256)
+Index(
+    "ix_indexes_active",
+    indexes_table.c.active,
+    unique=True,
+    sqlite_where=indexes_table.c.active,
+)
 topics_table = Table(
     "topics",
     metadata,
@@ -162,6 +189,41 @@ def created_at(conn: Connection) -> str:
     return conn.execute(select(subject_table.c.created_at)).scalar_one()
 
 
+def course_index(conn: Connection) -> CourseIndex | None:
+    """The active index, else the recorded one."""
+    columns = indexes_table.c
+    row = conn.execute(
+        select(columns.name, columns.title, columns.active).order_by(columns.active.desc()).limit(1)
+    ).first()
+    return None if row is None else CourseIndex(row.name, row.title, row.active)
+
+
+def index_name(conn: Connection) -> str:
+    """The name of the course's index, which every course has, also before it is recorded."""
+    found = course_index(conn)
+    return DEFAULT_INDEX if found is None else found.name
+
+
+def activate(conn: Connection, index: str) -> None:
+    """Makes the recorded `index` active once the course holds an `indexed` outcome of it, at any
+    revision, or any stored evidence. An active index is never changed. Nothing else decides
+    activity."""
+    others = indexes_table.alias()
+    indexed = select(index_outcomes_table.c.material_id).where(
+        index_outcomes_table.c.representation == index,
+        index_outcomes_table.c.status == "indexed",
+    )
+    conn.execute(
+        update(indexes_table)
+        .where(
+            indexes_table.c.name == index,
+            ~select(others.c.name).where(others.c.active).exists(),
+            or_(indexed.exists(), select(evidence_table.c.id).exists()),
+        )
+        .values(active=True)
+    )
+
+
 def _split_materials(conn: Connection) -> None:
     """Each row of `materials_old` keeps its id, and its result becomes its outcome at the
     row's revision. An earlier build stored causes as they were raised: one that holds a path
@@ -174,7 +236,7 @@ def _split_materials(conn: Connection) -> None:
         "INSERT INTO index_outcomes "
         "(material_id, representation, sha256, status, pages, chunks, error, indexed_at) "
         "SELECT id, ?, sha256, status, pages, chunks, error, indexed_at FROM materials_old",
-        (REPRESENTATION,),
+        (DEFAULT_INDEX,),
     )
     causes = conn.exec_driver_sql(
         "SELECT id, error FROM materials_old WHERE error IS NOT NULL"
@@ -222,13 +284,23 @@ class SubjectDatabase:
                         "ALTER TABLE evidence_confirmations ADD COLUMN handle TEXT"
                     )
                 # Renamed, not altered: SQLite can't drop a column that a check names.
-                if version > 0:
+                if 0 < version < 5:
                     conn.exec_driver_sql("ALTER TABLE materials RENAME TO materials_old")
                 metadata.create_all(conn)  # adds only the missing tables, with their indexes
                 if version == 3:
                     question_evidence_index.create(conn)
-                if version > 0:
+                if 0 < version < 5:
                     _split_materials(conn)
+                if version > 0:  # every earlier file was built with the one index there was
+                    conn.execute(
+                        indexes_table.insert().values(
+                            name=DEFAULT_INDEX,
+                            title="Standard",
+                            created_at=created_at(conn),
+                            active=False,
+                        )
+                    )
+                    activate(conn, DEFAULT_INDEX)
                 if version == 0:
                     conn.execute(
                         subject_table.insert().values(

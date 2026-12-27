@@ -99,6 +99,7 @@ from groundly_server.modules.jobs.ports import (
     IndexExecutor,
     JobEvents,
     JobStore,
+    PresetList,
     RunExecutor,
     SubjectGate,
 )
@@ -184,6 +185,7 @@ from groundly_server.modules.sharing.application import (
 )
 from groundly_server.modules.subjects import (
     LeftoverSubjectData,
+    ListIndexes,
     ListSubjects,
     OpenMaterial,
     Outline,
@@ -200,6 +202,7 @@ from groundly_server.modules.subjects.adapters import (
     SqlSubjectStore,
 )
 from groundly_server.modules.subjects.application import (
+    ListIndexesHandler,
     ListSubjectsHandler,
     OpenMaterialHandler,
     OutlineHandler,
@@ -270,6 +273,7 @@ class DispatchingExecutor:
     async def run(
         self,
         subject: str,
+        index: str,
         sources: list[str] | None,
         on_outcome: OnOutcome | None = None,
         cancel: asyncio.Event | None = None,
@@ -280,6 +284,7 @@ class DispatchingExecutor:
             return await mediator.send(
                 RunIndexJob(
                     subject,
+                    index,
                     None if sources is None else tuple(sources),
                     on_outcome,
                     cancel,
@@ -410,7 +415,7 @@ class CoreSubjectFacts:
         return self._catalog.created(subject)
 
     async def indexed(self, subject: str) -> bool:
-        return any(m.searchable for m in await self._catalog.materials(subject))
+        return any(m.searchable for m in (await self._catalog.course(subject)).materials)
 
     async def mapped(self, subject: str) -> bool:
         # ponytail: reads the whole map (150 topics at most); add a count if listing is slow
@@ -635,6 +640,7 @@ class CoreProvider(Provider):
             ModelAdmin,
             CacheAdmin,
             sharing.Passages,
+            PresetList,
         ]
     )
     def rag(self) -> HttpRag:
@@ -658,6 +664,7 @@ def _register(m: Mediator) -> None:
     m.register(GetAgentOptions, GetAgentOptionsHandler)
     m.register(GetRunLog, GetRunLogHandler)
     m.register(ListSubjects, ListSubjectsHandler)
+    m.register(ListIndexes, ListIndexesHandler)
     m.register(SetTitle, SetTitleHandler)
     m.register(RemoveSubject, RemoveSubjectHandler)
     m.register(Outline, OutlineHandler)
