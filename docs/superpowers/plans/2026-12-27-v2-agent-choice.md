@@ -123,14 +123,14 @@ Run with `/deliver`.
 **Behavior:**
 - After `new_session`: the model if the request has one, then the effort if it has one, then the mode `default`, last, because a change of model may change the mode. The config id of the model and the effort is the one of the option found by category in the newest list the agent sent: the session's, then each answer's. The answer to the model must hold exactly the asked `current_value` before the effort is looked up in it, so that a model replaced by one without efforts fails by the model's name.
 - No prompt is sent unless the answer to the mode has all of these: the mode is `default`, and, where asked for, the model's and the effort's `current_value` is exactly what was asked. "No error" is no confirmation: the adapter resolves names loosely.
-- A choice the agent has no option for, refuses with invalid params (-32602) or doesn't confirm fails the run: `<label> no longer offers <model's label> — choose another`, for the effort `<label> no longer offers the effort <effort> — choose another`. `<label>` is the profile's. Any other error keeps the cause a refused request has today: `_known`'s sentence, else "the agent refused a request". The mode keeps today's sentences, and is judged first.
+- A choice the agent has no option for, refuses or doesn't confirm fails the run: `<label> no longer offers <model's label> — choose another`, for the effort `<label> no longer offers the effort <effort> — choose another`. `<label>` is the profile's. A refusal that `_known` can name, such as a missing sign-in, keeps that sentence, whatever its code. The mode keeps today's sentences, and is judged first.
 - With neither asked for, the agent gets the mode only, as today.
 
 - [ ] **Step 1: Write the failing tests** in `test_session.py`, on `Fake(tmp_path, models=[...])` with `default`, `opus` (efforts `low`, `high`) and `haiku` (none):
   - `test_a_choice_is_set_before_the_prompt`: model Opus and effort `high`. `seen()["config"] == [["model", "opus"], ["effort", "high"], ["mode", "default"]]`, one prompt, completed. The same with `grouped`.
   - `test_an_effort_alone_is_set_on_the_agents_model`: the fake's `default` with efforts; `config == [["effort", "high"], ["mode", "default"]]`.
   - `test_the_defaults_set_nothing`: `config == [["mode", "default"]]`.
-  - `test_a_choice_the_agent_does_not_take_sends_no_prompt`, parametrized: the model has `error` with code -32602; it has `becomes`; it `becomes` a model without efforts while an effort is asked for, which names the model; it isn't offered; the agent offers no models; the effort is refused; the model has no efforts. Each fails with its sentence, `seen()["prompts"] == []` and no sandbox is left.
+  - `test_a_choice_the_agent_does_not_take_sends_no_prompt`, parametrized: the model has `error` with code -32602, or -32603; it has `becomes`; it `becomes` a model without efforts while an effort is asked for, which names the model; it isn't offered; the agent offers no models; the effort is refused; the model has no efforts. Each fails with its sentence, `seen()["prompts"] == []` and no sandbox is left.
   - `test_a_choice_refused_for_the_sign_in_says_so`: `error` with code -32000 gives `SIGNED_OUT`.
   - `test_a_mode_lost_to_the_model_sends_no_prompt`: `mode_takes` false with a model gives `_NO_MODE`.
 - [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_session.py -q -k "choice or effort or defaults or mode_lost"`. `test_the_defaults_set_nothing` fails only on the missing record.
@@ -157,7 +157,7 @@ Run with `/deliver`.
 - The sign-in check where the launch has one (Linux), through the same `Checks`.
 - The launch with the same `argv`, `env`, `read`, `write`, `hosts` and `deny` as a run's. No socket is forwarded, so nothing answers behind the relay's address.
 - `initialize`, then `new_session` with the sandbox's folder, no MCP server, no system prompt and the profile's `session_meta`, so that the agent's isolation options are the run's. Never a prompt. A permission request gets "cancelled", and updates are ignored.
-- The efforts of the default model come from the session's own list. Then each offered model is set in turn, and its efforts come from the answer. A model refused with invalid params (-32602), or that the answer doesn't confirm by its exact id, is left out: a run couldn't start with it either. Any other error, such as a missing sign-in, a rate limit or no network, ends the reading with `cause_of`'s sentence: a partial list would make the page drop a choice that is still offered.
+- The efforts of the default model come from the session's own list. Then each offered model is set in turn, and its efforts come from the answer. A model that is refused, or that the answer doesn't confirm by its exact id, is left out: a run couldn't start with it either. The adapter answers a listed model that the account may not use with a general error, so one such model must not cost the others. Two things end the reading with `cause_of`'s sentence instead, because a partial list would make the page drop a choice that is still offered: a refusal that `_known` can name, and every offered model being refused, as without a network.
 - The sandbox is deleted, however the reading ended.
 - An agent that answers another protocol version is refused from then on, as after a run.
 
@@ -169,17 +169,17 @@ Run with `/deliver`.
 
 - [ ] **Step 1: Write the failing tests** in `test_options.py`:
   - `test_a_reading_lists_each_model_with_its_efforts`: `default` (efforts `default`, `low`), `opus` (`default`, `low`, `high`), `haiku` (none). The answer has the efforts `[low]`, and models Opus with `low`, `high` and Haiku with none. No entry is `default`. Also with `grouped`.
-  - `test_a_reading_gets_no_token_no_tool_and_no_prompt`: what was received. `seen()["mcp_servers"] == []`, `prompts == []`, `system_prompt` None, the fake's `session_meta` is replaced with `claude_profile().session_meta`, as `test_session.py::test_the_session_options_reach_the_agent` does, and `meta` holds exactly those options; the one launch the sandbox got holds neither token in its JSON; `core.headers == []`. Afterwards `sandboxes() == []`, the agent's process is gone and its folder too.
+  - `test_a_reading_gets_no_token_no_tool_and_no_prompt`: what was received. `seen()["mcp_servers"] == []`, `prompts == []`, `system_prompt` None, the fake's `session_meta` is replaced with `claude_profile().session_meta`, as `test_session.py::test_the_session_options_reach_the_agent` does, and `meta` holds exactly those options; the one launch the sandbox got holds neither token in its JSON (the harness's sandbox token `"s"` becomes `sandbox-token-SECRET` wherever it stands, or this can't be told); `core.headers == []`. Afterwards `sandboxes() == []`, the agent's process is gone and its folder too.
   - `test_a_reading_opens_what_a_run_opens`: the launch of a reading and of a run with the same `deny` are equal.
   - `test_what_an_agent_writes_is_cut`: a name `"<b>x</b>" + "y" * 10_000` gives its first 100 characters, a name of one lone half `"\ud800"` a replacement, a blank name the id; an id of 101 characters is left out; 60 models give 50, and `seen()["config"]` holds 50.
-  - `test_a_model_the_agent_does_not_take_is_left_out`: one with `error` -32602, one with `becomes`.
-  - `test_another_error_ends_the_reading`: a model with `error` -32000 gives 502 with `SIGNED_OUT` and no list; one with code -32603 gives 502 with "the agent refused a request".
+  - `test_a_model_the_agent_does_not_take_is_left_out`: one with `error` -32602, one with -32603, one with `becomes`; the others are listed.
+  - `test_another_error_ends_the_reading`: one model of three with `error` -32000 gives 502 with `SIGNED_OUT` and no list; all three with code -32603 give 502 with "the agent refused a request".
   - `test_an_agent_without_models_gives_an_empty_list`.
   - `test_two_readings_of_one_agent_take_turns`: two requests at once; `launched` never holds two live sandboxes.
   - `test_a_slow_reading_ends_at_its_limit_and_leaves_nothing`: `options_limit=0.5` with an agent that never answers (`argv` a sleeping Python). 504 with the sentence, then `sandboxes()` becomes empty within 5 seconds. A second case holds the sandbox's launch until after the 504: that sandbox is deleted too.
   - `test_a_stop_ends_a_reading`: leaving `bridge(...)` during such a reading takes under 5 seconds and leaves no process.
   - `test_a_reading_refuses_an_agent_of_another_version`: `protocol_version=1` gives 502 with the update sentence, and `/providers` lists it as unavailable.
-  - `test_an_error_in_a_reading_keeps_the_agents_words_out`: a model refused with -32603 and a message, and an agent that prints text that isn't ACP; no reply, log line or span holds `SECRET-AGENT-TEXT` or a model's name.
+  - `test_an_error_in_a_reading_keeps_the_agents_words_out`: every model refused with -32603 and a message, and an agent that prints text that isn't ACP; no reply, log line or span holds `SECRET-AGENT-TEXT` or a model's name.
   - `test_the_install_key_changes_with_the_version`: rewrite the version in the adapter's `package.json`, as `test_a_refused_adapter_is_offered_again_once_its_version_changes` does. The key differs, and holds no path.
   - `test_signin.py::test_a_reading_checks_the_sign_in_first`: a signed-out stand-in gives 503 with `SIGNED_OUT` and no launch.
 - [ ] **Step 2: Watch them fail** with 404: `uv run --locked pytest tests/bridge/test_options.py -q`.
@@ -245,14 +245,14 @@ Run with `/deliver`.
 **Interfaces:**
 - Consumes: the routes of Task 4, `read` and `write` of `W/lib/storage.ts`, `errorCode` of `W/lib/api/errors.ts`.
 - Produces in `choice.svelte.ts`: `type Pick = { id: string; label: string }`, `type Choice = { agent: string | null; model: Pick | null; effort: Pick | null }`, one shared `$state` behind `chosen(): Choice` and `choose(next: Choice): void`, and `lostChoice(): string | null` with `lose(words: string)`. Stored as JSON under `groundly:agent`. Text that can't be read as a `Choice` counts as none.
-- Produces in `queries.ts`: `optionsQuery(agent: string, open: boolean)`, key `["agent-options", { agent }]`, data `{ options: AgentOptions | null; cause: string | null }`. The read never throws, so a failed one keeps its cause on screen. `enabled: open`, no refetch on focus or reconnect, no interval. `refreshOptions(client, agent)` asks with `refresh=true` and sets the same data.
+- Produces in `queries.ts`: `optionsQuery(agent: string, open: boolean)`, key `["agent-options", { agent }]`, data `{ options: AgentOptions | null; cause: string | null }`. The read never throws, so a failed one keeps its cause on screen. `enabled: open`, `staleTime` 0, no refetch on focus or reconnect, no interval. A `choice_not_offered` invalidates it, so an open panel shows the new list. `refreshOptions(client, agent)` asks with `refresh=true` and sets the same data.
 - The key is an object in its second place on purpose: `startRun`'s `onError` invalidates every key whose second part is the course's name.
 
 **Behavior of the choice:**
 - One choice for all courses and chores, shared by every picker on the page and by the next visit. Nothing chosen: the first available agent, else the first listed, with its defaults.
 - A stored agent that Core no longer lists is lost. One that is listed but can't run stays chosen: its cause shows, and no start button.
 - Once a list is read, a stored model it lacks, or an effort its model lacks, is lost. Core's `choice_not_offered` at a click means the same, for when no picker was opened.
-- Losing: the choice becomes the agent's default, stored at once, and the place says, with `role="alert"`, "{words} is no longer offered. The agent's default is chosen." `{words}` are those of the lost choice, such as "Claude · Opus · High". It goes with the next choice or start. Nothing starts by itself. Core's own sentence isn't shown beside it. A refusal loses the choice only if it is still the one that click sent: a choice made while the click waited stays.
+- Losing: the choice becomes the agent's default, stored at once, and the place says, with `role="alert"`, "{words} is no longer offered. The agent's default is chosen." `{words}` are those of the lost choice, such as "Claude · Opus · High". It goes with the next choice or start. Nothing starts by itself. Core's own sentence isn't shown beside it. A refusal loses the choice only if it is still the one that click sent: a choice made while the click waited stays, and Core's sentence then shows as any failed start does.
 - An unread list loses nothing, at a click either: Core's cause shows as any failed start does.
 
 **Behavior of the picker:**
@@ -276,17 +276,17 @@ Run with `/deliver`.
 - [ ] **Step 1: Check the path with the real Claude, before any page work.** At most 2 runs, one needed. Readings send no prompt and don't count.
   - *Prepare:* a folder in your scratchpad with an empty `home`, a `course` of three short Markdown files you write yourself on one subject, such as deadlocks, and the models: `mkdir -p <home> && cp -cR ~/.cache/groundly-tests/models <home>/models`. Start Core in the background with `GROUNDLY_HOME=<home>` and a free `GROUNDLY_PORT`: `uv run --locked python -m groundly_server`. Keep its process id. Index the course over HTTP and wait for the job.
   - *Do:* `GET /api/runs/agents/claude/options`. Then post a run `{"flow": "map", "model": "sonnet", "effort": "low"}` with the header `Origin: http://127.0.0.1:<port>`, and wait for it. If the list has other ids, take a model that isn't the default.
-  - *Look for:* the list has several models, each with efforts, no `default`, and the labels Claude Code shows. The second `GET` answers in under a second. The run succeeds with a stored map, and its job has the model, its label and the effort. `<home>/logs`, `traces.db` and `jobs.db` hold no token, and the first two no label. No `claude` process and no sandbox folder of these two is left.
+  - *Look for:* the list has several models, each with efforts, no `default`, and the labels Claude Code shows. The second `GET` answers in under a second. The run succeeds with a stored map, and its job has the model, its label and the effort. `<home>/logs` and `traces.db` hold no label of a model. No `claude` process and no sandbox folder of these two is left.
   - *After:* stop only the Core you started. Put the list, the seconds of both reads and the job's `run` in the task's note. If the adapter doesn't confirm a model it lists, stop and return `blocked` with what it answered.
 - [ ] **Step 2: Write the failing tests** in `test_agent_picker.py`, on `run_site` with the fake's models:
   - `test_a_choice_starts_the_run`: open, Opus, High, start. The request's body and the agent's `seen["config"]` have both.
   - `test_opening_a_course_reads_no_options`: no request ends in `/options` until a picker opens.
   - `test_the_choice_is_kept_and_shared`: after a reload, and on another course's button, "Claude · Opus · High" shows (the label is the fake's).
-  - `test_a_model_no_longer_offered_is_named`: once by opening the picker and once by a click with no picker opened. The alert names it, the button reads "Default", no job exists, and the next click starts a run without a model.
+  - `test_a_model_no_longer_offered_is_named`: once by opening the picker, once by a click with no picker opened, and once by a click with the panel open, whose select then lacks it. The alert names it, the button reads "Default", no job exists, and the next click starts a run without a model.
   - `test_an_unread_list_keeps_the_default_working`: the options route answers 503 with a cause; the cause shows, a stored model stays chosen, and after choosing the default a run starts.
   - `test_the_efforts_follow_the_model`: another model with the same effort keeps it, one without efforts hides the select and sends none.
   - `test_while_the_list_is_read_the_default_starts`: Opus is stored and the options route is held. The default is chosen, and a run starts without a model.
-  - `test_a_choice_made_while_a_click_waits_stays`: the start with Opus is held, Haiku is chosen, and the start is then refused with `choice_not_offered`. Haiku stays chosen.
+  - `test_a_choice_made_while_a_click_waits_stays`: the start with Opus is held, Haiku is chosen, and the start is then refused with `choice_not_offered`. Haiku stays chosen, and Core's sentence shows.
   - `test_refresh_finds_a_new_adapter`: the agent is unavailable with a command, then available; Refresh brings the start button without a reload, and the focus stays.
   - `test_every_place_says_why_no_run_can_start`: the map, a topic without questions, a topic with questions, Practice and a result; each shows the cause and the picker, which lists the agent with cause and command.
   - `test_the_picker_works_by_keyboard`: opened, chosen and closed with keys alone, `aria-expanded` right each time, the panel's group and selects found by name. Escape in the topic panel, wide and at 390 px as a sheet, closes the picker only.
