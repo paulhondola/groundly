@@ -44,11 +44,13 @@ If a card turns out too big for one PR, a part becomes a new card once Paul agre
 
 ## Open the workspace
 
-The ID is the key of the card or component. For an idea, choose a stable lowercase slug.
+The ID is the key of the card or component. For an idea, choose a stable lowercase slug that names what is being built, without a `v2` prefix or a phase number.
 
-**In a project thread,** the session already has a worktree of its own and can't write to any other. Run `node factory/src/cli.ts workspace <phase-id> --here` there. It puts that worktree on the phase's branch, new from the current `origin/main` or the existing one, and brings an existing plan along from the worktree that had it. It refuses if a delivery has started there, or someone is still writing. Acquire the claim below right after it. Then, if the branch lacks the current `origin/main`, merge it before anything else. If someone holds the old worktree's claim, ask Paul whether that session has stopped before you recover the claim there. Tell Paul which old worktree is left over. One thread holds one phase, so another phase needs another thread.
+New work also needs a kind, one of `feat`, `fix`, `bug`, `docs`, `design`, `web`, `ci`, `test` or `chore`. The branch is `<kind>/<phase-id>`, such as `feat/model-choice`. A component's spec is `docs`. A card or an idea takes the kind that fits its main change, usually `feat`. Work that already has a branch keeps it, an old `v2-phase-<id>` one included, and is opened by its ID alone.
 
-In any other session, run `node factory/src/cli.ts workspace <phase-id>` from the trusted repository. It creates or reopens the phase worktree and prints its absolute root and branch. Use that root for every command and agent from this point. If an existing phase branch predates these factory commands, invoke the absolute trusted `factoryCli` path from the workspace output with that root as cwd. Carry both paths into the next session. When direct reopening would load an older skill, explicitly resume using the current skill from the trusted checkout that provided the CLI. If you can't launch a session or scope an agent to that checkout, give Paul the exact path and `/phase <id>` to resume from it. Verify the Git root and branch before writes. An existing phase in a legacy checkout stays there unless explicitly moved with its work preserved.
+**In a project thread,** the session already has a worktree of its own and can't write to any other. Run `node factory/src/cli.ts workspace <kind>/<phase-id> --here` there. It puts that worktree on the phase's branch, new from the current `origin/main` or the existing one, and brings an existing plan along from the worktree that had it. It refuses if a delivery has started there, or someone is still writing. Acquire the claim below right after it. Then, if the branch lacks the current `origin/main`, merge it before anything else. If someone holds the old worktree's claim, ask Paul whether that session has stopped before you recover the claim there. Tell Paul which old worktree is left over. The folder keeps the name it was opened with, so refer to the work by its branch. One thread holds one phase, so another phase needs another thread.
+
+In any other session, run `node factory/src/cli.ts workspace <kind>/<phase-id>` from the trusted repository. It creates or reopens the phase worktree, a new one in a folder named after the ID, and prints its absolute root and branch. Use that root for every command and agent from this point. If an existing phase branch predates these factory commands, invoke the absolute trusted `factoryCli` path from the workspace output with that root as cwd. Carry both paths into the next session. When direct reopening would load an older skill, explicitly resume using the current skill from the trusted checkout that provided the CLI. If you can't launch a session or scope an agent to that checkout, give Paul the exact path and `/phase <id>` to resume from it. Verify the Git root and branch before writes. An existing phase in a legacy checkout stays there unless explicitly moved with its work preserved.
 
 Acquire `node factory/src/cli.ts claim acquire phase <session-label>` in the workspace. Keep its token local to the orchestrator and pass it in `GROUNDLY_FACTORY_CLAIM` for guarded commands. Use the actual host session ID when available, or a unique label. If resuming with a recovered token, pass it to the same acquire command to reuse the claim. If claimed already, use the recovery instructions in [the factory README](../../../factory/README.md). Once the claim is yours, set the card to `In progress`. If there is already a spec or plan, resume from its current stage. This session produces documents only. Product code starts with delivery.
 
@@ -78,7 +80,7 @@ Done when each doubt is answered, or Paul accepts it as a risk to name in the sp
 
 ## 4. Spec
 
-In the phase worktree, write the spec: `docs/superpowers/specs/YYYY-MM-DD-v2-<key>-design.md` for a component or an only card, and `YYYY-MM-DD-v2-phase-<id>-design.md` for an idea. Use the shape of the previous phase's spec: intent and scope, approaches considered, the design, and acceptance criteria that can each be checked.
+In the phase worktree, write the spec: `docs/superpowers/specs/YYYY-MM-DD-<id>-design.md`, with the ID of the component, only card or idea. Older specs have `v2-` in their names and keep it. Use the shape of the previous phase's spec: intent and scope, approaches considered, the design, and acceptance criteria that can each be checked.
 
 Split the acceptance list in two, so the phase builds only what its main job needs:
 
@@ -105,6 +107,7 @@ If the spec was approved without a **Must** and **Later** split, propose one fir
 
 Use the `superpowers:writing-plans` skill, with these differences because `/deliver` will run the plan:
 
+- Its file is `docs/superpowers/plans/YYYY-MM-DD-<id>.md`, without a `v2-` prefix.
 - A card's plan names it in the header, with its issue's URL: ``**Card:** `<key>`, [#<number>](<issue URL>)``. "A spec that covers several cards" in `.claude/skills/review/protocol.md` says which items of the spec count for it. No task builds another card's item, and what the spec says happens until other cards land is built and tested like any criterion.
 - One task of a card's plan takes its key out of the table of remaining work in section 7 of the architecture spec, adds the card to the matching "Merged from" table and settles its parity rows, in one commit.
 - Each `### Task N: Title` goes to a new agent that sees only the plan, the spec, the commits and short notes. State everything it needs.

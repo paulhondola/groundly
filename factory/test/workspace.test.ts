@@ -27,17 +27,17 @@ test("phases share Git objects while keeping drafts and run directories separate
   writeFileSync(join(root, "draft"), "primary");
   const home = join(root, "worktree home");
   const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-  const command = () => promisify(execFile)(process.execPath, [cli, "workspace", "6b", "--home", home], { cwd: root });
+  const command = () => promisify(execFile)(process.execPath, [cli, "workspace", "feat/6b", "--home", home], { cwd: root });
   const [first, second] = await Promise.all([command(), command()]);
   const a = JSON.parse(first.stdout);
   assert.deepEqual(a, JSON.parse(second.stdout));
-  assert.equal(a.branch, "v2-phase-6b");
+  assert.equal(a.branch, "feat/6b");
   assert.equal(a.root, realpathSync(join(home, "6b")));
   const stalled = new DatabaseSync(join(commonGitDir(root), "groundly-delivery", "phase-locks", "6b.sqlite"));
   stalled.exec("BEGIN IMMEDIATE");
   const b = (() => {
     try {
-      return ensureWorkspace(root, "6c", home);
+      return ensureWorkspace(root, "feat/6c", home);
     } finally {
       stalled.close();
     }
@@ -137,7 +137,7 @@ fs.writeFileSync(${JSON.stringify(hook)}, "#!/bin/sh\\n# lefthook\\n", { mode: 0
 `, { mode: 0o755 });
   process.env.PATH = `${bin}:${oldPath}`;
   const home = join(dir, "worktrees");
-  const ws = ensureWorkspace(root, "8", home);
+  const ws = ensureWorkspace(root, "feat/8", home);
   assert.equal(readFileSync(hook, "utf8").includes("lefthook"), true);
   // Once installed, reopening succeeds without calling lefthook again.
   rmSync(join(bin, "lefthook"));
@@ -158,8 +158,41 @@ test("a phase opens under the main checkout's .claude/worktrees, from any worktr
   git(root, "init", "--bare", "origin");
   git(root, "remote", "add", "origin", join(root, "origin"));
   git(root, "push", "origin", "main");
-  const a = ensureWorkspace(root, "8", defaultWorkspaceHome(root));
+  const a = ensureWorkspace(root, "feat/8", defaultWorkspaceHome(root));
   assert.equal(a.root, realpathSync(join(root, ".claude", "worktrees", "8")));
-  const b = ensureWorkspace(a.root, "9", defaultWorkspaceHome(a.root));
+  const b = ensureWorkspace(a.root, "docs/9", defaultWorkspaceHome(a.root));
   assert.equal(b.root, realpathSync(join(root, ".claude", "worktrees", "9")));
+});
+
+test("a phase on an old v2-phase branch keeps it, also halfway through a delivery", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "factory old names "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, "init", "-b", "main");
+  git(root, "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-m", "base");
+  git(root, "init", "--bare", "origin");
+  git(root, "remote", "add", "origin", join(root, "origin"));
+  git(root, "push", "origin", "main");
+  const home = join(root, "home");
+  // A worktree nobody registered, on an old branch and in a folder with a generated name.
+  const old = join(root, "vigilant-gould");
+  git(root, "worktree", "add", "-b", "v2-phase-model-choice", old);
+  const opened = ensureWorkspace(root, "model-choice", home);
+  assert.equal(opened.root, realpathSync(old));
+  const plan = "docs/superpowers/plans/2026-12-27-v2-model-choice.md";
+  mkdirSync(join(old, plan, ".."), { recursive: true });
+  writeFileSync(join(old, plan), "### Task 1: Task\n\n- [ ] Work\n");
+  git(old, "add", ".");
+  git(old, "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "-m", "Plan");
+  bindWorkspacePlan(opened.root, plan);
+  writeFileSync(join(stateDirectory(old), "run.json"), "{}");
+  for (const name of ["model-choice", "feat/model-choice"]) {
+    assert.deepEqual(ensureWorkspace(root, name, home), { ...opened, plan });
+  }
+  assert.doesNotThrow(() => validateWorkspacePlan(opened.root, plan));
+
+  // Two branches for one phase: the script doesn't guess.
+  git(root, "branch", "docs/agents");
+  git(root, "branch", "feat/agents");
+  assert.throws(() => ensureWorkspace(root, "agents", home), /several branches: docs\/agents, feat\/agents/);
+  assert.equal(ensureWorkspace(root, "docs/agents", home).branch, "docs/agents");
 });

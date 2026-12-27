@@ -49,7 +49,7 @@ async function main(args: string[]): Promise<unknown> {
     if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
       return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? defaultWorkspaceHome(root)), factoryCli };
     }
-    throw new Error("Usage: workspace <phase> [--home <absolute-path> | --here] | workspace current | workspace plan <path> <checked-commit> | workspace rename <phase> | workspace remove <phase>");
+    throw new Error("Usage: workspace [<kind>/]<phase> [--home <absolute-path> | --here] | workspace current | workspace plan <path> <checked-commit> | workspace rename <phase> | workspace remove <phase>");
   }
   if (name === "claim") {
     if (value === "release" && args.length === 2) {

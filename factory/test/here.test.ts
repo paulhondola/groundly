@@ -31,7 +31,7 @@ function fixture(t: TestContext) {
   const thread = join(base, "thread");
   git(main, "worktree", "add", "-b", "claude/thread", thread);
   const planned = () => {
-    const old = ensureWorkspace(main, "8", join(base, "home"));
+    const old = ensureWorkspace(main, "feat/8", join(base, "home"));
     mkdirSync(join(old.root, PLAN, ".."), { recursive: true });
     writeFileSync(join(old.root, PLAN), "### Task 1: Task\n\n- [ ] Work\n");
     git(old.root, "add", ".");
@@ -45,19 +45,23 @@ function fixture(t: TestContext) {
 test("a new phase starts on its own branch in the thread's worktree", (t) => {
   const { base, main, thread } = fixture(t);
   assert.throws(() => openHere(main, "8"), /main checkout/);
-  assert.throws(() => openHere(thread, "../8"), /Use a phase ID/);
+  assert.throws(() => openHere(thread, "../8"), /Start the branch name with one of/);
+  assert.throws(() => openHere(thread, "claude/8"), /Start the branch name with one of/);
+  assert.throws(() => openHere(thread, "feat/a/b"), /Use a phase ID/);
+  assert.throws(() => openHere(thread, "8"), /Phase 8 is new/);
+  assert.equal(git(thread, "branch", "--show-current"), "claude/thread");
   // Main moves on GitHub after the thread opened.
   const other = join(base, "other");
   git(base, "clone", "-b", "main", join(base, "origin"), other);
   git(other, "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "newer");
   git(other, "push", "origin", "main");
   const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-  const opened = JSON.parse(execFileSync(process.execPath, [cli, "workspace", "8", "--here"], { cwd: thread, encoding: "utf8" }));
+  const opened = JSON.parse(execFileSync(process.execPath, [cli, "workspace", "feat/8", "--here"], { cwd: thread, encoding: "utf8" }));
   assert.equal(opened.root, thread);
   assert.equal(git(thread, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD"));
-  assert.equal(git(thread, "branch", "--show-current"), "v2-phase-8");
+  assert.equal(git(thread, "branch", "--show-current"), "feat/8");
   assert.deepEqual(openHere(thread, "8").branch, opened.branch);
-  assert.throws(() => openHere(thread, "9"), /already belongs to phase 8/);
+  assert.throws(() => openHere(thread, "feat/9"), /already belongs to phase 8/);
 });
 
 test("an approved plan moves to the thread, and only the thread's session can deliver it", (t) => {
@@ -87,7 +91,7 @@ test("a plan someone is working on doesn't move, and nothing changes", (t) => {
   const old = planned();
   const refused = (reason: RegExp) => {
     assert.throws(() => openHere(thread, "8"), reason);
-    assert.equal(git(old.root, "branch", "--show-current"), "v2-phase-8");
+    assert.equal(git(old.root, "branch", "--show-current"), "feat/8");
     assert.equal(git(thread, "branch", "--show-current"), "claude/thread");
     assert.equal(phaseWorkspace(old.root)?.plan, PLAN);
     assert.equal(phaseWorkspace(thread), null);
