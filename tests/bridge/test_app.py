@@ -234,6 +234,7 @@ async def test_every_route_needs_the_token(tmp_path):
         for method, path in [
             ("GET", "/health"),
             ("GET", "/providers"),
+            ("POST", "/providers/fake/options"),
             ("POST", "/runs"),
             ("GET", "/runs/1/events"),
             ("POST", "/runs/1/stop"),

@@ -115,6 +115,16 @@ class NoAgent(RuntimeError):
         self.install_command = install_command
 
 
+class ChoiceNotOffered(ValueError):
+    """The student's agent, model or effort isn't one Groundly offers."""
+
+    code = "choice_not_offered"
+
+
+class OptionsUnread(RuntimeError):
+    """An agent's models could not be read; the message is the cause."""
+
+
 class UnknownRunTopic(LookupError):
     def __init__(self, subject: str, topic_id: int) -> None:
         super().__init__(f"topic {topic_id} is not in {subject}'s map")

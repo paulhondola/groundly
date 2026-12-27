@@ -6,6 +6,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { runWords } from "#lib/events/stream.js";
   import {
+    agentWords,
     countWords,
     FINISHED,
     type JobInfo,
@@ -34,6 +35,7 @@
   const summary = $derived(detail.data?.run?.summary);
   const empty = $derived(storedNothing(run));
   const counts = $derived(run.run ? countWords(run.run, run.state) : null);
+  const who = $derived(run.run ? agentWords(run.run) : null);
 
   // A refused stop belongs to the state it was asked in, and goes when the run moves on.
   const stamp = $derived(`${run.id}:${live}`);
@@ -74,6 +76,7 @@
       <p class="font-medium">
         {run.state === "queued" ? "Waiting" : run.state === "running" ? "Working" : "Stopping"}
       </p>
+      {#if who}<p class="text-muted-foreground">{who}</p>{/if}
       {#if run.state === "running" && step}
         <p class="text-muted-foreground">{runWords(step.tool, step.state)}</p>
       {/if}
@@ -91,6 +94,7 @@
                 ? "Groundly stopped before this finished."
                 : run.error}
       </p>
+      {#if who}<p class="text-muted-foreground">{who}</p>{/if}
       {#if counts}<p>{counts}</p>{/if}
       {#if summary}
         <div class="text-muted-foreground">

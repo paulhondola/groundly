@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from dishka import AnyOf, AsyncContainer, Provider, Scope, provide
-from groundly_contracts.acp import Flow, ToolState
+from groundly_contracts.acp import Flow, Option, ToolState
 from groundly_contracts.api import JobEvent, RunEvent
 from groundly_telemetry import TraceReader
 from mediary import Mediator
@@ -138,6 +138,7 @@ from groundly_server.modules.retrieval.application import (
 )
 from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
 from groundly_server.modules.runs import (
+    GetAgentOptions,
     GetRunLog,
     GetRunScope,
     ListAgents,
@@ -146,9 +147,11 @@ from groundly_server.modules.runs import (
     RunSummarized,
 )
 from groundly_server.modules.runs.application import (
+    GetAgentOptionsHandler,
     GetRunLogHandler,
     GetRunScopeHandler,
     ListAgentsHandler,
+    OptionLists,
     RequestRunHandler,
     RunLog,
     RunScopeBehavior,
@@ -309,6 +312,11 @@ class DispatchingRunExecutor:
                     job.subject,
                     cast(Flow, job.flow),
                     job.topic_id,
+                    cast(str, job.agent),  # a run's job names one
+                    None
+                    if job.model is None
+                    else Option(id=job.model, label=job.model_label or job.model),
+                    job.effort,
                     cancel,
                 )
             )
@@ -386,7 +394,7 @@ class ForwardSummary:
 
 class CoreSubjectFacts:
     """What a run and the subject list ask about a subject, read from the modules that know. It
-    takes no admission: a run request already holds the subject's."""
+    takes no admission: a run request may already hold the subject's."""
 
     def __init__(
         self,
@@ -404,6 +412,9 @@ class CoreSubjectFacts:
 
     def exists(self, subject: str) -> bool:
         return self._catalog.exists(subject)
+
+    def created(self, subject: str) -> str | None:
+        return self._catalog.created(subject)
 
     async def indexed(self, subject: str) -> bool:
         return any(m.searchable for m in (await self._catalog.course(subject)).materials)
@@ -649,6 +660,7 @@ class CoreProvider(Provider):
 
     process_memory = provide(SystemProcessMemory, provides=ProcessMemory)
     run_tokens = provide(RunTokens)
+    option_lists = provide(OptionLists)
 
 
 def _register(m: Mediator) -> None:
@@ -657,6 +669,7 @@ def _register(m: Mediator) -> None:
     m.register(RequestRun, RequestRunHandler)
     m.register(StartRun, StartRunHandler)
     m.register(ListAgents, ListAgentsHandler)
+    m.register(GetAgentOptions, GetAgentOptionsHandler)
     m.register(GetRunLog, GetRunLogHandler)
     m.register(ListSubjects, ListSubjectsHandler)
     m.register(ListIndexes, ListIndexesHandler)

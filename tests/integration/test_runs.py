@@ -21,7 +21,7 @@ from groundly_server.infra.bridge import HttpBridge
 from groundly_server.infra.workers import BridgeUnavailable, SandboxUnavailable
 from groundly_server.modules.jobs import application as jobs_application
 from groundly_server.modules.jobs.application import JobRunner
-from groundly_server.modules.runs import RunScope
+from groundly_server.modules.runs import OptionsUnread, RunScope
 from groundly_server.modules.runs.application import RunTokens
 from groundly_server.modules.runs.ports import RunSpec
 from groundly_server.settings import Settings
@@ -698,6 +698,41 @@ async def test_a_service_that_cannot_start_ends_the_run_and_keeps_the_logs_path(
         (event,) = [event async for event in run.events()]
     assert event.cause is not None and len(event.cause) <= 200
     assert event.cause.endswith("/tmp/logs/bridge.log")
+
+
+@pytest.mark.parametrize(
+    ("answer", "error", "cause"),
+    [
+        (
+            httpx.Response(502, json={"detail": "Claude is not signed in"}),
+            OptionsUnread,
+            "Claude is not signed in",
+        ),
+        (httpx.Response(503, json={"detail": "x" * 300}), OptionsUnread, "x" * 200),
+        (httpx.Response(500, text="boom"), BridgeUnavailable, "isn't answering"),
+        (httpx.Response(422, json={"detail": [{"msg": "no"}]}), BridgeUnavailable, "answering"),
+        (httpx.Response(200, text="not json"), BridgeUnavailable, "isn't answering"),
+        (httpx.ConnectError("refused"), BridgeUnavailable, "isn't answering"),
+    ],
+)
+async def test_a_bridge_that_cannot_read_options(answer, error, cause):
+    posted: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        posted.append(request)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    with pytest.raises(error, match=cause) as raised:
+        await _bridge_of(handler).options("claude", ("/home/g",))
+    assert len(str(raised.value)) <= 200
+    (request,) = posted
+    assert (request.method, str(request.url)) == ("POST", "http://svc/providers/claude/options")
+    assert json.loads(request.content) == {
+        "sandbox": {"url": "http://svc", "token": "s"},
+        "deny": ["/home/g"],
+    }
 
 
 FULL = "this topic already has 10 or more usable questions"
