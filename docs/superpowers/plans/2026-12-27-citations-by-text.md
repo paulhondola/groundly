@@ -16,7 +16,7 @@ Run with `/deliver`.
 
 **Rule files changed:** `.claude/rules/grounding-and-privacy.md`
 
-**Shared code:** `apps/server/src/groundly_server/container.py` `CoreProvider` with `agent-choice`; `citations-by-text` lands second. `granite-engine` has no plan yet. It is expected to change `services/rag/src/groundly_rag/app.py` and `presets.py`, where this card adds one route and removes another.
+**Shared code:** `apps/server/src/groundly_server/container.py` `CoreProvider`, section 7 of the architecture spec and `docs/v2/architecture-map.md` with `agent-choice`; `citations-by-text` lands second · `services/rag/src/groundly_rag/app.py` `create_app`, `tests/integration/test_index_presets.py`, section 7 and the map with `granite-engine`; `granite-engine` lands second
 
 **Approved runs:** Task 9: Write questions, at most 2 runs
 
@@ -44,7 +44,7 @@ Run with `/deliver`.
 2. A citation's text holds characters with a meaning in patterns, such as `a[i]*(b+c)`, or only whitespace. It is matched as written, or not found, and never raises (Task 1).
 3. RAG fails on one file of a lookup. The other files' citations are still stored, and the next completed run looks for the rest (Task 4).
 4. Two sources hold a file with the same relative path. A citation of one is never confirmed from the other (Task 4).
-5. An import is cancelled between two files of its citation check. It ends as cancelled and places nothing (Task 5).
+5. An import is cancelled between two files of its citation check. It ends as cancelled and places nothing (Task 4).
 
 ## File map
 
@@ -73,7 +73,7 @@ Run with `/deliver`.
 | 11 | 4 | `test_a_containing_passage_is_cited_as_itself`, `test_two_citations_in_one_passage_show_its_handle` |
 | 12 | 1, 2 | `test_every_presets_pages_rebuild_exactly`, `test_spans_that_do_not_fit_fall_back`, `test_a_window_with_line_breaks_at_both_ends_fits`, `test_a_text_moves_across_the_edge_between_two_parts`; Task 4's `test_more_than_500_citations_are_all_answered` |
 | 13 | 7 | `bench.retrieval.citations` |
-| 17 | 5 | `test_a_text_not_on_its_page_is_refused_and_a_long_path_is_cut`, `test_a_refused_answer_places_nothing`, `test_a_bundle_of_9a_imports_with_its_confirmations` |
+| 17 | 4, 5 | `test_a_text_not_on_its_page_is_refused_and_a_long_path_is_cut`, `test_a_refused_answer_places_nothing`, `test_a_bundle_of_9a_imports_with_its_confirmations` |
 | 38 | 4, 5 | `test_a_rebuilt_index_drops_the_handles_of_its_earlier_passages`, `test_a_course_with_rebuilt_settings_round_trips` |
 | 39 | 4 | `test_one_run_repairs_a_changed_citation_without_an_edit` |
 | 40 | 4 | `test_a_stopped_run_leaves_every_handle`, `test_a_late_answer_stores_nothing`, `test_a_gate_stores_no_handle_for_a_file_indexed_again` |
@@ -120,7 +120,7 @@ def find(passages: Sequence[StoredPassage], citations: Sequence[RagCitation]) ->
 - [ ] **Step 1: Write the failing tests** in `tests/rag/test_citations.py`. Build passages with the real chunkers and `OfflineTokenizer`, not by hand, except for the misfits.
   - `test_every_presets_pages_rebuild_exactly`: for every entry of `PRESETS`, and for the same chunker classes with sizes small enough to split blocks (`size=8, overlap=0`, `10/2` and `30/5`), over seeded random pages, numbered and not: `rebuild(...)[0] == "\n".join(block.text for block in page.blocks)`, and each passage's text stands at its place.
   - `test_a_window_with_line_breaks_at_both_ends_fits`: a `FixedChunker` window whose text starts and ends with the break between two blocks is on a page that rebuilds.
-  - `test_spans_that_do_not_fit_fall_back`: `rebuild` is None for: no spans; a span ending at 2**63 − 1; a gap inside a block; a missing block number; a span of another page; a passage that doesn't read what stands at its place; no page number and no `char_start`. For each, `find` still finds a text of 100 characters or more inside a passage, and a shorter one only when it is a passage's whole text, also for a current citation.
+  - `test_spans_that_do_not_fit_fall_back`: `rebuild` is None for: no spans; a span ending at 2**63 − 1; a gap inside a block; a missing block number; a span of another page; a passage that doesn't read what stands at its place; a file without page numbers whose span has a page. For each, `find` still finds a text of 100 characters or more inside a passage, and a shorter one only when it is a passage's whole text, also for a current citation.
   - `test_a_short_text_must_fill_its_lines`: `x = 1` is found in `"  x = 1  \n"` and not in `"max = 1"`. It is found when it is the whole text of a passage cut from the middle of a line. Texts of 99 and 100 characters inside a longer line: only the second is found.
   - `test_a_current_citation_keeps_its_page`: with the text also on an earlier page, only the named page is searched. A short text that stands only mid-line on that page is found there. A current citation whose page lacks the text is None, although another page has it.
   - `test_another_citation_tries_its_page_first_then_the_others_in_order`.
@@ -264,7 +264,7 @@ class RagCitationsResponse(_Strict):
   - `tests/contracts/test_http_rag.py`: `test_find_citations_returns_the_places_in_order`, and `test_a_refused_citation_answer`, parametrized, each raising `RagFailed` whose message holds no text of the reply: another number of places than asked; a passage of another source, of another path, of another revision; a passage whose page differs from the place's; a passage that doesn't contain the citation's text; a place on another page than a current citation's. A 404 raises `IndexNotBuilt`, a timeout `RagFailed`.
 - [ ] **Step 2: Watch them fail.** The names don't exist.
 - [ ] **Step 3: Implement.** `POST /citations`, run in the thread pool, takes the home from `transfer_folder(home, req.home, direct=True)` when one is given and otherwise the service's own, and opens the index read only with `_open_readonly`, as `_staged_passages` does. It calls `file_passages`, then `find`. `find_citations` posts with a 60-second timeout and checks every point of the test above before it returns anything.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/rag/test_citations.py tests/rag/test_app.py tests/rag/test_presets.py tests/rag/test_index_store.py tests/contracts`. All pass.
+- [ ] **Step 4: Run** `uv run --locked pytest tests/rag/test_citations.py tests/rag/test_app.py tests/rag/test_presets.py tests/rag/test_index_store.py tests/contracts/test_http_rag.py tests/contracts/test_dtos.py`. All pass.
 - [ ] **Step 5: Commit** `feat: ask the RAG service where citations' texts stand`.
 
 ---
@@ -381,6 +381,8 @@ class CitationCheck(Protocol): async def check_import(...)   # as above
   - `test_a_rebuilt_index_drops_the_handles_of_its_earlier_passages`: a second Core on the same home, whose test preset has the same name with other settings, runs once over unchanged files. No citation shows a handle that `/passages` doesn't know, and one whose whole text a new passage holds shows that passage's. Before the run ends, none shows an earlier handle of a file already rebuilt.
   - `test_one_run_repairs_a_changed_citation_without_an_edit`: delete the confirmations and handles of an edited course by SQL, as a course from before this card has none, then one plain run.
   - `test_a_stopped_run_leaves_every_handle`: over unchanged files, a run that is cancelled and one that fails, plain and with `--copy`.
+  - In `tests/server/test_import.py`: `test_a_text_not_on_its_page_is_refused_and_a_long_path_is_cut`: with a path of 1,000 characters, the message is the one of step 8, cut in the path and not in the cause, and nothing is placed. `test_a_refused_answer_places_nothing` (`RagFailed`). `test_a_cancel_between_two_files_places_nothing`: `check` raises at the second request, and the job ends cancelled with its staging folder gone.
+  - In `tests/security/test_bundle_import.py`, the three faults "citation differs", "citation on another page" and "confirmed on another page" expect the message of step 8.
   - In `test_topic_map.py`, `test_evidence_follows_its_file` patches `HttpRag.find_citations` instead of `page`, and `test_an_old_confirmation_gets_its_handle_at_the_next_run` starts from a citation without a handle row.
 - [ ] **Step 5: Watch them fail.**
 - [ ] **Step 6: Implement the storage.** The upgrade, in the one transaction there is:
@@ -390,14 +392,14 @@ class CitationCheck(Protocol): async def check_import(...)   # as above
   4. Last, where the column exists, `ALTER TABLE evidence_confirmations DROP COLUMN handle`. The code already needs SQLite 3.35 for `RETURNING`.
 
   `store_evidence` adds, for every passage, a handle row for the index it used, under the condition that the file's outcome is `indexed` at the passage's revision with the passage's `indexed_at`. It replaces the row a reused snapshot has. If the condition fails, it leaves what is there.
-- [ ] **Step 7: Implement the lookup.** `CitationStore.store` opens with `BEGIN IMMEDIATE`, stores nothing unless the file is available and its outcome is the one in `file`, and then handles each answer by the citation's key:
+- [ ] **Step 7: Implement the lookup.** `CitationStore.store` opens with `BEGIN IMMEDIATE`, stores nothing unless the file is available, its present revision is `file.sha256`, and its outcome in that index is `indexed` at that revision with `file.indexed_at`. A scan that finds an edit keeps the old outcome, so the outcome alone doesn't show it. Then it takes each answer by the citation's key:
   - Not found: delete the handle row.
   - The citation is current by now, on another page than the answer's: change nothing.
   - Otherwise, if it isn't current, write the confirmation (revision and page). Then write the handle row with the file's `indexed_at`, or delete it when the answer has no handle.
 
   Both methods of `CitationLookup` share one private loop: files, then pages of 500, then `find_citations`, then `store`. `SourceIndexer.run` calls `revalidate(subject, index)` with the run's own index where it calls it today. Both submit handlers put `outcome_times(course.materials)`, read before RAG is asked, on their passages.
-- [ ] **Step 8: Connect the import.** `RunImportJobHandler` takes a `CitationCheck`. After `stage_materials`, `_check_citations` calls it with `lambda: _check(cmd.cancel)` and turns `CitationNotFound` into the refusal of Task 5. `BankTransfer.citations`, `MapData.citations`, `Citation`, `evidence_after` and the port method `staged_passages` go. The unused `files` argument of `MapData.load` goes. A confirmation always travels, as `{"sha256", "page", "handle": null}`, and `_load` accepts any value for that `handle` and ignores it. In `container.py`, one `CitationLookup` provides `EvidenceRevalidator` and `CitationCheck`, and `HttpRag` provides `CitationSearch` in place of `PassagePages`.
-- [ ] **Step 9: Run** `uv run --locked pytest tests/server tests/architecture tests/security/test_bundle_import.py tests/security/test_linked_folders.py tests/integration/test_citations.py tests/integration/test_topic_map.py tests/integration/test_questions.py tests/integration/test_index_presets.py tests/integration/test_import_http.py tests/integration/test_current_files.py`. All pass.
+- [ ] **Step 8: Connect the import.** `RunImportJobHandler` takes a `CitationCheck`. After `stage_materials`, `_check_citations` calls it with `lambda: _check(cmd.cancel)` and turns `CitationNotFound` into `InvalidBundle(f"a citation of {quoted(f'{source}/{relative_path}')} holds a text the bundle's index doesn't have on the page it names")`, with `quoted` from `S/modules/sharing/domain.py`. `BankTransfer.citations`, `MapData.citations`, `Citation`, `evidence_after` and the port method `staged_passages` go. The unused `files` argument of `MapData.load` goes. In `tests/rag/test_presets.py`, the message of `test_both_presets_are_pinned` names what a changed preset still needs: "a changed preset needs bundles that say which settings built their index first". A confirmation always travels, as `{"sha256", "page", "handle": null}`, and `_load` accepts any value for that `handle` and ignores it. In `container.py`, one `CitationLookup` provides `EvidenceRevalidator` and `CitationCheck`, and `HttpRag` provides `CitationSearch` in place of `PassagePages`.
+- [ ] **Step 9: Run** `uv run --locked pytest tests/server/test_{subject_db,subjects_store,subject_catalog,subject_commands,citation_store,citation_lookup,map_store,question_store,bank_transfer,bank_reader,submit_tree,submit_questions,topic_gate,question_gate,handlers,scan,import,export,practice_tests,practice_reviews,practice_results}.py tests/architecture/test_{progress_ownership,storage_ownership,sharing_ownership,module_api,import_contracts,core_imports,ci_table}.py tests/rag/test_presets.py tests/security/test_bundle_import.py tests/security/test_linked_folders.py tests/integration/test_citations.py tests/integration/test_topic_map.py tests/integration/test_questions.py tests/integration/test_index_presets.py tests/integration/test_import_http.py tests/integration/test_current_files.py`. All pass.
 - [ ] **Step 10: Commit** `feat: keep a citation while its text is in the file`.
 
 ---
@@ -405,7 +407,7 @@ class CitationCheck(Protocol): async def check_import(...)   # as above
 ### Task 5: Bundles without handles
 
 **Files:**
-- Modify: `S/modules/grounding/application/transfer.py`, `S/modules/sharing/application.py`, `R/app.py`, `S/infra/rag.py`, `C/rag.py`
+- Modify: `S/modules/grounding/application/transfer.py`, `R/app.py`, `S/infra/rag.py`, `C/rag.py`
 - Test: `tests/server/{test_bank_transfer,test_import}.py`, `tests/integration/{test_citations,test_index_presets,test_import_http}.py`, `tests/security/test_bundle_import.py`, `tests/contracts/test_http_rag.py`, `tests/rag/{test_transfer,test_app,test_presets}.py`
 
 **Interfaces:**
@@ -414,12 +416,11 @@ class CitationCheck(Protocol): async def check_import(...)   # as above
 
 - [ ] **Step 1: Write the failing tests.**
   - `test_bank_transfer.py`: `test_every_loaded_citation_gets_a_fresh_key`: 16 lowercase hex characters, none of the bundle's, different in two loads of one bundle, and each topic and question still cites the right passages. `test_a_confirmation_travels_without_a_handle`: a dump writes null, also for a citation without a handle, and a load takes null, a handle and any other value.
-  - `test_import.py`: `test_a_text_not_on_its_page_is_refused_and_a_long_path_is_cut`: the message starts with `a citation of ` and `quoted("<source>/<path>")`, and ends with `holds a text the bundle's index doesn't have on the page it names`, so the cause stays in sight after a path of 1,000 characters. `test_a_refused_answer_places_nothing`. `test_a_cancel_between_two_files_places_nothing`: `check` raises at the second request, and the job ends cancelled with its staging folder gone.
-  - `test_bundle_import.py`: the two faults about a citation's text and page expect the new cause. `test_a_bundle_that_takes_real_handles_blocks_nothing`: a bundle whose citations carry the handles of the course's real passages, with other text on outdated revisions, imports. Then a map and a question that cite those passages are accepted, and `topic` shows each exactly as `search` and `get_page` give it: text, page, heading, source, path and handle. The same for a file that is added to the course only after the import. After an edit that changes their text, they read "changed".
+  - `test_bundle_import.py`: `test_a_bundle_that_takes_real_handles_blocks_nothing`: a bundle whose citations carry the handles of the course's real passages, with other text on outdated revisions, imports. Then a map and a question that cite those passages are accepted, and `topic` shows each exactly as `search` and `get_page` give it: text, page, heading, source, path and handle. The same for a file that is added to the course only after the import. After an edit that changes their text, they read "changed".
   - `test_citations.py`, for `default` and `fixed`: `test_an_edited_course_survives_two_round_trips`: edited after its map was made, with a citation that is current without a handle and one with a short text from the middle of a line. Export, import, export, import: every citation that was current is current on the same page, no confirmation in either bundle has a handle, and a question citing handles from `topic` is accepted. `test_a_course_with_rebuilt_settings_round_trips`: after the rebuild of Task 4's test, the export imports. `test_two_identical_passages_of_a_page_are_stored`: one topic and one question that each cite two identical passages of one page.
   - `test_a_bundle_of_9a_imports_with_its_confirmations` in `test_import_http.py`: a bundle whose confirmation lines hold handles, as an export wrote them before this card. Take the exact line shape from `git show 0f060565:apps/server/src/groundly_server/modules/grounding/adapters/transfer.py`. The moved citation is current on its confirmed page.
 - [ ] **Step 2: Watch them fail.** Those that Task 4 already makes pass are named in the task's note.
-- [ ] **Step 3: Implement.** `_load` stores each evidence line under `secrets.token_hex(8)` and keeps the bundle's key only in its own map from key to row. The checks for a key that is listed twice or that nothing cites stay. Write the refusal. Remove the old route, its DTO, its client method and their tests, after moving what `test_staged_passages_are_looked_up_by_handle` proves about staged homes to `/citations`, if Task 2 doesn't already prove it.
+- [ ] **Step 3: Implement.** `_load` stores each evidence line under `secrets.token_hex(8)` and keeps the bundle's key only in its own map from key to row. The checks for a key that is listed twice or that nothing cites stay. Remove the old route, its DTO, its client method and their tests, after moving what `test_staged_passages_are_looked_up_by_handle` proves about staged homes to `/citations`, if Task 2 doesn't already prove it.
 - [ ] **Step 4: Run** the test files above and `tests/server/test_export.py`. All pass.
 - [ ] **Step 5: Commit** `feat: check a bundle's citations by their text`.
 
@@ -428,14 +429,15 @@ class CitationCheck(Protocol): async def check_import(...)   # as above
 ### Task 6: What the agent and the student read
 
 **Files:**
-- Modify: `S/hosts/mcp.py` (`topic`), `C/skills/groundly-questions/SKILL.md`, `apps/cli/src/groundly_cli/app.py` (`--index`), `.claude/rules/grounding-and-privacy.md`
+- Modify: `S/hosts/mcp.py` (`topic`), `C/api.py` (`TopicPassage`), `C/skills/groundly-questions/SKILL.md`, `apps/cli/src/groundly_cli/app.py` (`--index`), `.claude/rules/grounding-and-privacy.md`
 - Test: `tests/cli/{test_skill,test_cli}.py`, `tests/integration/test_topic_map.py`, and the test that pins the tool surface if it holds descriptions
 
-- [ ] **Step 1: Write the failing tests.** `test_a_passage_without_a_handle_is_explained_once` in `tests/integration/test_topic_map.py`: the description of `topic` and the packaged skill, whitespace folded, both hold this sentence: "No single passage of the index holds the text of a passage whose `handle` is null: `search` for it and cite the hit that holds the part you use." `test_the_help_states_both_limits` expects, for the second limit: "an edit to a file marks a citation changed only when its own window was edited".
+- [ ] **Step 1: Write the failing tests.** `test_a_passage_without_a_handle_is_explained_once` in `tests/integration/test_topic_map.py`: the description of `topic` and the packaged skill, whitespace folded, both hold this sentence: "When a passage has a `uri` but its `handle` is null, no single passage of the index holds its text: `search` for it and cite the hit that holds the part you use." A passage without a `uri` is a changed or removed one, or its file isn't indexed now, so this cause isn't true of it. `test_the_help_states_both_limits` expects, for the second limit: "an edit to a file marks a citation changed only when its own window was edited".
 - [ ] **Step 2: Watch them fail.**
 - [ ] **Step 3: Write the texts.**
-  - `topic`: the sentence replaces "A passage whose `handle` is null isn't in the index as stored: don't cite it."
-  - The skill: the sentence replaces the bullet "A passage whose `handle` is null can't be cited. …" in step 7.
+  - `topic`: the sentence replaces "A passage whose `handle` is null isn't in the index as stored: don't cite it.", followed by "One without a `uri` can't be cited as its file is now."
+  - The skill: the sentence replaces the bullet "A passage whose `handle` is null can't be cited. …" in step 7. The bullet before it already covers a null `uri`.
+  - `TopicPassage` in `C/api.py`, whose docstring is in the tool's output schema: "`handle` is what `submit_questions` cites, or None when no passage of the index is known to hold this text now."
   - `--index`: "… so a map made from them is coarser, and an edit to a file marks a citation changed only when its own window was edited."
   - The rule file, under Evidence: "A changed source marks evidence historical until revalidated, which needs the exact same text in the new revision, however the index splits it, and never edits the snapshot; removing a representation never removes verified material." Under Privacy, in the line on import from 9a: "checks structure and that the text of every current citation stands on the page it names in the bundled index".
 - [ ] **Step 4: Check that nothing else moved:** `uv run --locked pytest tests/architecture/test_openapi_drift.py` passes, and `git diff --stat origin/main...HEAD -- apps/ui apps/server/src/groundly_server/static packages/client` is empty.
@@ -483,5 +485,5 @@ Item 13. A later change to `R/citations.py`, `R/chunking.py`, `R/presets.py` or 
 - [ ] **Step 2: Edit and index again.** Insert lines near the start of several `.c` files and notes, and change one cited passage. Run `groundly index apd`. *Look for:* through `topic`, every citation whose text is still in its file is current, the changed one reads "changed", each non-null handle is one `get_page` shows, and the link of a moved citation opens the page that has the text. Count how many current citations have no handle.
 - [ ] **Step 3: A stop in the middle.** Edit again, start `groundly index apd` and run `groundly stop` while it works. Start and index once more. *Look for:* the same state as in step 2, and no error in `<home>/logs`.
 - [ ] **Step 4: Export and import.** Export `apd` and import it under another name in the same home. *Look for:* the same citations current, on the same pages.
-- [ ] **Step 5: The real Claude** (item 45). At most 2 runs, one needed. Choose a leaf topic that has current passages without a handle. If none has only such passages, edit the files its other passages come from until it does. Press Write questions on the page. *Look for:* the run ends with at least one accepted question. In `traces.db` the run called `search` after `topic`. The stored questions cite passages that `topic` shows as current. If the run cites nothing without a handle because the topic also had others, say so in the note.
+- [ ] **Step 5: The real Claude** (item 45). At most 2 runs, one needed. Choose a leaf topic that has current passages without a handle. If none has only such passages, edit the files its other passages come from until it does. Press Write questions on the page. *Look for:* the run ends with at least one accepted question. In `traces.db` the run called `search` after `topic`. Each stored question has `source_changed` false in `topic`, and every snapshot it cites in `subject.db` is a passage the index holds now, by its text and page. If the run cites nothing without a handle because the topic also had others, say so in the note.
 - [ ] **Step 6: Clean up.** Stop the server you started, delete the temporary home and the scratch copy, and remove `bench/reference` from this worktree if a task here copied it. Put in the note what each step showed, in counts, and how many runs of Claude it used.
