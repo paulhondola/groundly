@@ -5,6 +5,7 @@ from typing import BinaryIO, Protocol
 
 from groundly_server.modules.subjects.domain import (
     CourseFiles,
+    CourseIndex,
     Manifest,
     Material,
     Source,
@@ -27,6 +28,11 @@ class SubjectStore(Protocol):
     async def course(self, subject: str) -> CourseFiles:
         """The course's index and `materials` of it, in one transaction. A subject with no
         subject.db has the default index and no file, and none is created."""
+        ...
+
+    async def course_index(self, subject: str) -> CourseIndex | None:
+        """The active index, else the recorded one; a subject with no subject.db has none, and
+        none is created."""
         ...
 
     async def materials(self, subject: str, index: str) -> list[Material]:

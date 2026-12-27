@@ -1356,11 +1356,22 @@
       },
       "IndexBody": {
         "additionalProperties": false,
-        "description": "With a path, link that folder (if new) and index it; without, re-index every source.\nWith `copy`, the folder is copied into the subject instead of linked.",
+        "description": "With a path, link that folder (if new) and index it; without, re-index every source.\nWith `copy`, the folder is copied into the subject instead of linked. `index` names the\nindex to build; without it, the subject's own.",
         "properties": {
           "copy": {
             "title": "Copy",
             "type": "boolean"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index"
           },
           "name": {
             "anyOf": [

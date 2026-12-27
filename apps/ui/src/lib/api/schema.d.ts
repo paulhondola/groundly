@@ -1122,11 +1122,14 @@ export interface components {
     /**
      * IndexBody
      * @description With a path, link that folder (if new) and index it; without, re-index every source.
-     *     With `copy`, the folder is copied into the subject instead of linked.
+     *     With `copy`, the folder is copied into the subject instead of linked. `index` names the
+     *     index to build; without it, the subject's own.
      */
     IndexBody: {
       /** Copy */
       copy?: boolean;
+      /** Index */
+      index?: string | null;
       /** Name */
       name?: string | null;
       /** Path */

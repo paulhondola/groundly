@@ -7,7 +7,7 @@ from pathlib import Path
 from groundly_contracts.api import FileOutcome
 from groundly_contracts.rag import DEFAULT_INDEX
 from groundly_server.modules.jobs import FINISHED, Job
-from groundly_server.modules.subjects import CourseFiles, Material
+from groundly_server.modules.subjects import CourseFiles, CourseIndex, Material
 
 
 class InMemorySubjectStore:
@@ -28,6 +28,10 @@ class InMemorySubjectStore:
     async def course(self, subject: str) -> CourseFiles:
         index = self._index(subject)
         return CourseFiles(index, await InMemorySubjectStore.materials(self, subject, index))
+
+    async def course_index(self, subject: str) -> CourseIndex | None:
+        name = self.indexes.get(subject)
+        return None if name is None else CourseIndex(name, name, True)
 
     async def materials(self, subject: str, index: str) -> list[Material]:
         return sorted(

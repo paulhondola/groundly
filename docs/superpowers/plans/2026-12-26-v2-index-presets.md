@@ -407,7 +407,7 @@ async def test_the_title_comes_from_rag(...): ...              # after a run the
 - Produces: `async def choose_index(runner, subjects, subject: str, asked: str | None) -> str` in `S/modules/jobs/application.py`, called only under the course's admission
 - Produces: `UnknownPreset` (422) and `SecondIndexUnsupported` (409) in `S/modules/jobs/domain.py`
 
-- [ ] **Step 1: Write the failing tests.** `test_index_presets.py` runs Core in process as the `core` fixture does, with `create_rag(..., extra_presets=[BY_LINE])`.
+- [x] **Step 1: Write the failing tests.** `test_index_presets.py` runs Core in process as the `core` fixture does, with `create_rag(..., extra_presets=[BY_LINE])`.
 
 ```python
 # tests/server/test_job_runner.py
@@ -455,9 +455,9 @@ async def test_a_course_with_another_index_answers_everywhere(...): ...
     # evidence records "by-line"
 ```
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_job_runner.py tests/integration/test_index_presets.py -q --continue-on-collection-errors`. Expected: no argument `index`.
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/server/test_job_runner.py tests/integration/test_index_presets.py -q --continue-on-collection-errors`. Expected: no argument `index`.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - `EnqueueIndexHandler` asks `presets()` first and only when an index is named, before it takes the admission. The refusal reads ``there is no index `nope` — use one of: default``. Any name that isn't on the list gets it, a badly formed or empty one too: only `None` means that no index was named.
   - `choose_index` reads `pending_index`, then `course_index`, in that order: a job that ends in between has then been seen. With a name asked for, it raises `SecondIndexUnsupported` when a pending or an active index has another name, and otherwise returns the asked one. Without: the active, else the pending, else the recorded, else `DEFAULT_INDEX`. `EnqueueIndexHandler` calls it under the admission, before a folder is linked. `RetryJobHandler` calls it there with its own job's index, and only for `kind == "index"`: a retried import keeps its own refusals. Its place among the other refusals is right after `refuse_busy`.
   - `SecondIndexUnsupported(subject, existing)` reads ``the index of apd is `fixed`, and a second one isn't supported yet``.
@@ -465,7 +465,7 @@ async def test_a_course_with_another_index_answers_everywhere(...): ...
   - `_enqueue` joins an index request by merging sources and mirrors, never the index. `_mirror(job)` becomes `(job.params or {}).get("mirror") or {}`, because the key is now there with `None`, and `_enqueue` merges through it.
   - The route passes `body.index`. The page's empty request still compiles, because the OpenAPI default is null. Export the API and its types.
 
-- [ ] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_run_handlers.py tests/server/test_run_lane.py tests/server/test_events.py tests/server/test_import.py tests/integration/test_jobs_http.py tests/integration/test_import_http.py tests/integration/test_core_paths.py tests/client/test_client.py tests/architecture/test_openapi_drift.py -q`. Expected: all pass, `S/static` unchanged.
+- [x] **Step 4: Run and commit.** The files of step 2 and `uv run --locked pytest tests/server/test_run_handlers.py tests/server/test_run_lane.py tests/server/test_events.py tests/server/test_import.py tests/integration/test_jobs_http.py tests/integration/test_import_http.py tests/integration/test_core_paths.py tests/client/test_client.py tests/architecture/test_openapi_drift.py -q`. Expected: all pass, `S/static` unchanged.
 
 ---
 

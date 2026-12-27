@@ -109,6 +109,15 @@ class Material:
 
 
 @dataclass(frozen=True)
+class CourseIndex:
+    """A course's index: the active one, else the recorded one."""
+
+    name: str
+    title: str
+    active: bool
+
+
+@dataclass(frozen=True)
 class CourseFiles:
     """The course's index and each file as that index last did it, read together."""
 

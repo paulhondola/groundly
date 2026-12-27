@@ -99,6 +99,7 @@ from groundly_server.modules.jobs.ports import (
     IndexExecutor,
     JobEvents,
     JobStore,
+    PresetList,
     RunExecutor,
     SubjectGate,
 )
@@ -626,6 +627,7 @@ class CoreProvider(Provider):
             ModelAdmin,
             CacheAdmin,
             sharing.Passages,
+            PresetList,
         ]
     )
     def rag(self) -> HttpRag:

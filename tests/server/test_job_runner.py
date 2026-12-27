@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 from groundly_contracts.api import FileOutcome, IndexResult
+from groundly_contracts.rag import RagPreset
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagUnavailable
 from groundly_server.modules.indexing import IndexRun
 from groundly_server.modules.jobs import (
@@ -26,18 +28,21 @@ from groundly_server.modules.jobs import (
     ReplaceRetryRefused,
     RetryJob,
     RetryRefused,
+    SecondIndexUnsupported,
     StaleCopyRetry,
 )
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.subjects import (
     CopyFromElsewhere,
+    CourseIndex,
     LinkResult,
     Manifest,
+    Material,
     SubjectBusy,
     SubjectExists,
     SubjectNotFound,
 )
-from groundly_server.modules.subjects.adapters import FileRegistry
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog
 from groundly_telemetry import setup_tracing, shutdown_tracing
 from mediary import Mediator
@@ -49,6 +54,7 @@ from tests.server.fakes import InMemoryJobStore, InMemorySubjectStore
 @dataclass
 class Call:
     subject: str
+    index: str
     sources: list[str] | None
     on_outcome: object
     cancel: asyncio.Event | None
@@ -67,7 +73,7 @@ class ScriptedExecutor:
     async def run(
         self, subject, index, sources, on_outcome=None, cancel=None, mirror=None
     ) -> IndexRun:
-        call = Call(subject, sources, on_outcome, cancel, asyncio.Event(), mirror)
+        call = Call(subject, index, sources, on_outcome, cancel, asyncio.Event(), mirror)
         self.calls.append(call)
         self.entered.put_nowait(call)
         return await self.steps[len(self.calls) - 1](call)
@@ -123,6 +129,14 @@ def blocked(gate: asyncio.Event, stopped: bool = False):
     return step
 
 
+class _Presets:
+    async def presets(self):
+        return [
+            RagPreset(name="default", title="Default"),
+            RagPreset(name="by-line", title="By line"),
+        ]
+
+
 class _AnyFolder:
     """A CopyCheck that refuses no folder."""
 
@@ -157,14 +171,14 @@ async def make(*steps, store: InMemoryJobStore | None = None, importer=None):
 async def test_one_running_one_queued_and_a_third_request_joins_the_queue():
     gate = asyncio.Event()
     runner, store, executor = await make(blocked(gate), done())
-    running = await runner.enqueue_index("os", ["a"])
+    running = await runner.enqueue_index("os", ["a"], "default")
     await executor.next_call()
     assert (await store.get(running.id)).state == "running"
     assert runner.active("os") == ("os", running.id, "running")
 
-    queued = await runner.enqueue_index("os", ["b"])
+    queued = await runner.enqueue_index("os", ["b"], "default")
     assert queued.id != running.id and queued.state == "queued"
-    joined = await runner.enqueue_index("os", None)
+    joined = await runner.enqueue_index("os", None, "default")
     assert joined.id == queued.id and joined.sources is None
     assert (await store.get(queued.id)).sources is None
     assert len(store.jobs) == 2
@@ -180,10 +194,10 @@ async def test_one_running_one_queued_and_a_third_request_joins_the_queue():
 async def test_queued_requests_merge_their_sources():
     gate = asyncio.Event()
     runner, store, executor = await make(blocked(gate), done())
-    await runner.enqueue_index("os", None)
+    await runner.enqueue_index("os", None, "default")
     await executor.next_call()
-    queued = await runner.enqueue_index("os", ["b", "a"])
-    assert (await runner.enqueue_index("os", ["c", "a"])).sources == ["a", "b", "c"]
+    queued = await runner.enqueue_index("os", ["b", "a"], "default")
+    assert (await runner.enqueue_index("os", ["c", "a"], "default")).sources == ["a", "b", "c"]
     assert runner.active("db") is None
     gate.set()
     await finished(store, queued.id)
@@ -201,7 +215,7 @@ async def test_cancel_after_a_commit_keeps_it_and_records_cancelled():
         return result(call.subject, stopped=True)
 
     runner, store, _ = await make(step)
-    job = await runner.enqueue_index("os", None)
+    job = await runner.enqueue_index("os", None, "default")
     await asyncio.wait_for(committed.wait(), 2)
     assert (await runner.cancel(job.id)).state == "cancelling"
     assert runner.active("os") == ("os", job.id, "cancelling")
@@ -216,7 +230,7 @@ async def test_cancel_losing_to_completion_records_succeeded():
         return result(call.subject, stopped=False)
 
     runner, store, executor = await make(step)
-    job = await runner.enqueue_index("os", None)
+    job = await runner.enqueue_index("os", None, "default")
     await executor.next_call()
     await runner.cancel(job.id)
     assert (await finished(store, job.id)).state == "succeeded"
@@ -226,9 +240,9 @@ async def test_cancel_losing_to_completion_records_succeeded():
 async def test_cancel_is_idempotent_and_never_touches_a_finished_job():
     gate = asyncio.Event()
     runner, store, executor = await make(blocked(gate, stopped=True), done())
-    running = await runner.enqueue_index("os", None)
+    running = await runner.enqueue_index("os", None, "default")
     call = await executor.next_call()
-    queued = await runner.enqueue_index("os", ["a"])
+    queued = await runner.enqueue_index("os", ["a"], "default")
 
     assert (await runner.cancel(queued.id)).state == "cancelled"
     assert (await runner.cancel(queued.id)).state == "cancelled"
@@ -237,7 +251,7 @@ async def test_cancel_is_idempotent_and_never_touches_a_finished_job():
     assert (await runner.cancel(running.id)).state == "cancelling"
     assert call.cancel.is_set()
     # A request after a cancel opens a new queued job; the cancelled one never runs.
-    fresh = await runner.enqueue_index("os", ["b"])
+    fresh = await runner.enqueue_index("os", ["b"], "default")
     assert fresh.id not in (running.id, queued.id)
 
     gate.set()
@@ -275,7 +289,7 @@ async def test_unfinished_jobs_at_start_become_interrupted_and_do_not_run():
     assert (await store.get(succeeded.id)) == succeeded
     assert runner.active("os") is None
 
-    fresh = await runner.enqueue_index("os", None)
+    fresh = await runner.enqueue_index("os", None, "default")
     await finished(store, fresh.id)
     assert [c.subject for c in executor.calls] == ["os"]
     await runner.shutdown()
@@ -293,9 +307,9 @@ async def test_shutdown_interrupts_without_waiting_for_the_current_file():
         return result(call.subject)
 
     runner, store, executor = await make(stubborn)
-    running = await runner.enqueue_index("os", None)
+    running = await runner.enqueue_index("os", None, "default")
     await executor.next_call()
-    queued = await runner.enqueue_index("db", None)
+    queued = await runner.enqueue_index("db", None, "default")
 
     began = time.monotonic()
     await runner.shutdown()
@@ -315,14 +329,14 @@ async def test_shutdown_interrupts_without_waiting_for_the_current_file():
 async def test_retry_links_rescans_and_is_refused_behind_a_queued_job():
     gate = asyncio.Event()
     runner, store, executor = await make(raising(RagUnavailable()), blocked(gate), done())
-    failed = await runner.enqueue_index("os", ["a"])
+    failed = await runner.enqueue_index("os", ["a"], "default")
     assert (await finished(store, failed.id)).state == "failed"
 
     retry = await runner.retry(failed.id)
     assert (retry.retry_of, retry.sources, retry.subject) == (failed.id, ["a"], "os")
     await executor.next_call()
     await executor.next_call()
-    queued = await runner.enqueue_index("os", None)
+    queued = await runner.enqueue_index("os", None, "default")
     with pytest.raises(RetryRefused, match=f"job {queued.id} is already queued for os"):
         await runner.retry(failed.id)
     with pytest.raises(NotRetryable):
@@ -347,9 +361,9 @@ async def test_retry_links_rescans_and_is_refused_behind_a_queued_job():
 
 async def test_a_rag_failure_fails_the_job_with_its_cause():
     runner, store, _ = await make(raising(RagUnavailable()), raising(ValueError("boom")), done())
-    rag = await runner.enqueue_index("os", None)
-    odd = await runner.enqueue_index("db", None)
-    ok = await runner.enqueue_index("ml", None)
+    rag = await runner.enqueue_index("os", None, "default")
+    odd = await runner.enqueue_index("db", None, "default")
+    ok = await runner.enqueue_index("ml", None, "default")
     got = await finished(store, rag.id)
     assert (got.state, got.error) == ("failed", str(RagUnavailable()))
     got = await finished(store, odd.id)
@@ -364,7 +378,7 @@ async def test_an_unexpected_index_error_keeps_only_its_kind(caplog):
         "INSERT INTO chunks VALUES (?)", ("CANARY-NAME.pdf",), sqlite3.OperationalError("locked")
     )
     runner, store, _ = await make(raising(broken))
-    job = await runner.enqueue_index("os", None)
+    job = await runner.enqueue_index("os", None, "default")
     got = await finished(store, job.id)
     await runner.shutdown()
     assert got.error == "unexpected error (OperationalError)"
@@ -380,7 +394,7 @@ async def test_one_files_failure_never_aborts_the_job():
         return result(call.subject)
 
     runner, store, _ = await make(step)
-    job = await runner.enqueue_index("os", None)
+    job = await runner.enqueue_index("os", None, "default")
     assert (await finished(store, job.id)).state == "succeeded"
     items = await store.items(job.id)
     assert [(o.relative_path, o.status) for o in items] == [
@@ -402,7 +416,7 @@ async def test_active_never_reports_a_finished_job():
 
     store = Peeking()
     runner, _, _ = await make(done(), store=store)
-    job = await runner.enqueue_index("os", None)
+    job = await runner.enqueue_index("os", None, "default")
     await finished(store, job.id)
     assert seen == [None]
     await runner.shutdown()
@@ -419,7 +433,7 @@ async def test_active_sees_a_job_while_the_worker_starts_it():
 
     store = Peeking()
     runner, _, _ = await make(done(), store=store)
-    job = await runner.enqueue_index("os", None)
+    job = await runner.enqueue_index("os", None, "default")
     await finished(store, job.id)
     assert seen == [("os", job.id, "running")]
     await runner.shutdown()
@@ -427,11 +441,11 @@ async def test_active_sees_a_job_while_the_worker_starts_it():
 
 async def test_requests_after_shutdown_are_refused_by_name():
     runner, store, _ = await make(raising(RagUnavailable()))
-    failed = await runner.enqueue_index("os", None)
+    failed = await runner.enqueue_index("os", None, "default")
     await finished(store, failed.id)
     await runner.shutdown()
     with pytest.raises(CoreStopping, match="Groundly is stopping"):
-        await runner.enqueue_index("db", None)
+        await runner.enqueue_index("db", None, "default")
     with pytest.raises(CoreStopping):
         await runner.retry(failed.id)
     assert [j.id for j in await store.recent()] == [failed.id]
@@ -478,7 +492,7 @@ async def test_a_start_that_cannot_be_recorded_leaves_the_job_queued_and_runnabl
     store = Flaky()
     gate = asyncio.Event()
     runner, _, executor = await make(blocked(gate), done(), store=store)
-    first = await runner.enqueue_index("os", None)
+    first = await runner.enqueue_index("os", None, "default")
     for _ in range(100):
         if failures:
             break
@@ -486,8 +500,8 @@ async def test_a_start_that_cannot_be_recorded_leaves_the_job_queued_and_runnabl
     # jobs.db and the runner agree: still queued, so a request joins it and remove refuses.
     assert (await store.get(first.id)).state == "queued"
     assert runner.active("os") == ("os", first.id, "queued")
-    assert (await runner.enqueue_index("os", ["a"])).id == first.id
-    second = await runner.enqueue_index("db", None)
+    assert (await runner.enqueue_index("os", ["a"], "default")).id == first.id
+    second = await runner.enqueue_index("db", None, "default")
     await executor.next_call()
     gate.set()
     assert (await finished(store, first.id)).state == "succeeded"
@@ -516,7 +530,7 @@ async def test_a_job_cannot_be_admitted_while_its_subject_is_removed(tmp_path):
     await dropping.wait()
     subjects = SubjectCatalog(registry, InMemorySubjectStore())
     enqueue = asyncio.create_task(
-        EnqueueIndexHandler(runner, subjects, _AnyFolder()).handle(EnqueueIndex("os"))
+        EnqueueIndexHandler(runner, subjects, _AnyFolder(), _Presets()).handle(EnqueueIndex("os"))
     )
     await asyncio.sleep(0.05)
     assert not enqueue.done()  # it waits for the removal instead of racing it
@@ -533,7 +547,7 @@ async def test_retry_is_refused_once_the_subject_is_gone(tmp_path):
 
     registry = FileRegistry(tmp_path / "home")
     runner, store, _ = await make(raising(RagUnavailable()))
-    failed = await runner.enqueue_index("os", None)
+    failed = await runner.enqueue_index("os", None, "default")
     await finished(store, failed.id)
     with pytest.raises(SubjectNotFound):
         subjects = SubjectCatalog(registry, InMemorySubjectStore())
@@ -558,7 +572,7 @@ async def test_a_job_that_cannot_be_read_at_start_stays_queued_and_runs_later(mo
 
     store = Flaky()
     runner, _, _ = await make(done(), store=store)
-    first = await runner.enqueue_index("os", None)
+    first = await runner.enqueue_index("os", None, "default")
     assert (await finished(store, first.id)).state == "succeeded"
     assert failures == [first.id]
     await runner.shutdown()
@@ -570,9 +584,9 @@ async def test_running_and_queued_reflect_queue_activity():
     assert runner.running() is None
     assert runner.queued() == 0
 
-    first = await runner.enqueue_index("os", None)
+    first = await runner.enqueue_index("os", None, "default")
     await executor.next_call()
-    second = await runner.enqueue_index("db", None)
+    second = await runner.enqueue_index("db", None, "default")
     assert runner.running() == (first.id, "os")
     assert runner.queued() == 1
 
@@ -595,7 +609,7 @@ async def test_shutdown_propagating_cancelled_error_clears_current_and_marks_spa
             raise AssertionError("unreachable")
 
         runner, store, executor = await make(cancelling_step)
-        job = await runner.enqueue_index("os", None)
+        job = await runner.enqueue_index("os", None, "default")
         await executor.next_call()
         assert runner._current is not None
 
@@ -647,10 +661,10 @@ async def test_clear_cache_and_job_start_serialize_via_admission(tmp_path):
         ClearCacheHandler(SlowCacheAdmin(), subjects, runner).handle(ClearCache(subject="os"))
     )
     await clearing.wait()
-    job_os = await runner.enqueue_index("os", None)
+    job_os = await runner.enqueue_index("os", None, "default")
     await asyncio.sleep(0.05)
     assert executor.calls == []  # _run is waiting on admission("os")
-    job_db = await runner.enqueue_index("db", None)  # JobRunner._lock is free
+    job_db = await runner.enqueue_index("db", None, "default")  # JobRunner._lock is free
     assert job_db.state == "queued"
 
     release_clear.set()
@@ -697,9 +711,9 @@ async def test_an_import_is_never_merged():
         return False
 
     runner, store, executor = await make(blocked(gate), importer=ScriptedImporter(step))
-    await runner.enqueue_index("db", None)
+    await runner.enqueue_index("db", None, "default")
     await executor.next_call()
-    queued = await runner.enqueue_index("os", None)
+    queued = await runner.enqueue_index("os", None, "default")
     with pytest.raises(SubjectBusy, match=f"os has job {queued.id} queued"):
         await runner.enqueue_import("os", "/b", False)
     waiting = await runner.enqueue_import("ml", "/b", False)
@@ -728,10 +742,10 @@ async def test_an_index_request_is_refused_while_an_import_is_queued_or_running(
     importer = ScriptedImporter(step)
     runner, store, _ = await make(raising(RagUnavailable()), blocked(gate), importer=importer)
     subjects = SubjectCatalog(registry, InMemorySubjectStore())
-    enqueue = EnqueueIndexHandler(runner, subjects, _AnyFolder())
-    old = await runner.enqueue_index("os", None)
+    enqueue = EnqueueIndexHandler(runner, subjects, _AnyFolder(), _Presets())
+    old = await runner.enqueue_index("os", None, "default")
     await finished(store, old.id)
-    await runner.enqueue_index("db", None)  # holds the lane, so the imports stay queued
+    await runner.enqueue_index("db", None, "default")  # holds the lane, so the imports stay queued
 
     async def refused(subject: str, job_id: int, state: str) -> None:
         for command in (EnqueueIndex(subject), EnqueueIndex(subject, folder=str(folder))):
@@ -765,13 +779,16 @@ async def test_an_index_request_is_refused_while_an_import_is_queued_or_running(
 async def test_index_requests_still_merge_and_so_do_their_folders():
     gate = asyncio.Event()
     runner, store, executor = await make(blocked(gate), done())
-    await runner.enqueue_index("os", None)
+    await runner.enqueue_index("os", None, "default")
     await executor.next_call()
-    queued = await runner.enqueue_index("os", ["a"], mirror={"a": "/x"})
-    await runner.enqueue_index("os", ["b"], mirror={"b": "/y"})
-    await runner.enqueue_index("os", ["c"])
-    await runner.enqueue_index("os", ["a"], mirror={"a": "/z"})
-    assert (await store.get(queued.id)).params == {"mirror": {"a": "/z", "b": "/y"}}
+    queued = await runner.enqueue_index("os", ["a"], "default", mirror={"a": "/x"})
+    await runner.enqueue_index("os", ["b"], "default", mirror={"b": "/y"})
+    await runner.enqueue_index("os", ["c"], "default")
+    await runner.enqueue_index("os", ["a"], "default", mirror={"a": "/z"})
+    assert (await store.get(queued.id)).params == {
+        "index": "default",
+        "mirror": {"a": "/z", "b": "/y"},
+    }
     gate.set()
     await finished(store, queued.id)
     assert executor.calls[0].mirror is None
@@ -786,7 +803,7 @@ async def test_a_retry_keeps_the_kind_and_the_parameters():
     importer = ScriptedImporter(broken)
     runner, store, executor = await make(raising(RagUnavailable()), done(), importer=importer)
     for job in (
-        await runner.enqueue_index("os", ["a"], mirror={"a": "/x"}),
+        await runner.enqueue_index("os", ["a"], "default", mirror={"a": "/x"}),
         await runner.enqueue_import("db", "/b", True),
     ):
         await finished(store, job.id)
@@ -882,8 +899,8 @@ async def test_an_import_retry_for_a_busy_subject_is_refused_as_busy(tmp_path):
     handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
     failed = await runner.enqueue_import("os", "/b", False)
     await finished(store, failed.id)
-    await runner.enqueue_index("db", None)
-    queued = await runner.enqueue_index("os", None)
+    await runner.enqueue_index("db", None, "default")
+    queued = await runner.enqueue_index("os", None, "default")
     with pytest.raises(SubjectBusy, match=f"job {queued.id} queued"):
         await runner.retry(failed.id)
     with pytest.raises(SubjectBusy):
@@ -942,13 +959,13 @@ async def test_a_subject_is_busy_under_any_spelling_and_is_named_as_it_exists(st
     gate = asyncio.Event()
     runner, store, executor = await make(blocked(gate), blocked(gate), importer=ScriptedImporter())
     if state == "queued":
-        await runner.enqueue_index("db", None)  # holds the lane
-    job = await runner.enqueue_index("apd", None)
+        await runner.enqueue_index("db", None, "default")  # holds the lane
+    job = await runner.enqueue_index("apd", None, "default")
     if state == "running":
         await executor.next_call()
     before = len(store.jobs)
     for request in (
-        runner.enqueue_index("APD", None),
+        runner.enqueue_index("APD", None, "default"),
         runner.enqueue_import("APD", "/b", True),
     ):
         with pytest.raises(SubjectBusy, match=f"^apd has job {job.id} {state}"):
@@ -976,11 +993,11 @@ async def test_two_first_imports_differing_only_in_case_do_not_both_run():
 async def test_a_cancelled_queued_job_frees_every_spelling():
     gate = asyncio.Event()
     runner, store, _ = await make(blocked(gate), done())
-    await runner.enqueue_index("db", None)
-    queued = await runner.enqueue_index("apd", None)
+    await runner.enqueue_index("db", None, "default")
+    queued = await runner.enqueue_index("apd", None, "default")
     await runner.cancel(queued.id)
     assert runner.active("APD") is None
-    again = await runner.enqueue_index("APD", None)
+    again = await runner.enqueue_index("APD", None, "default")
     gate.set()
     assert (await finished(store, again.id)).state == "succeeded"
     await runner.shutdown()
@@ -1025,7 +1042,9 @@ class _Copies:
         subjects = SubjectCatalog(self.registry, InMemorySubjectStore())
         command = EnqueueIndex("os", folder=str(folder), name=name, copy=True)
         return (
-            await EnqueueIndexHandler(runner or self.runner, subjects, _AnyFolder()).handle(command)
+            await EnqueueIndexHandler(
+                runner or self.runner, subjects, _AnyFolder(), _Presets()
+            ).handle(command)
         ).job
 
     async def run(self, folder, name=None):
@@ -1063,7 +1082,7 @@ async def test_a_queued_copy_is_refreshed_from_its_own_folder_only(tmp_path):
     gate = asyncio.Event()
     runner, store, _ = await make(blocked(gate), done())
     copies = _Copies(tmp_path, runner, store)
-    await runner.enqueue_index("db", None)  # holds the lane
+    await runner.enqueue_index("db", None, "default")  # holds the lane
     queued = await copies.copy(copies.a)
     await copies.refused(copies.b)
     assert (await copies.copy(copies.a)).id == queued.id
@@ -1125,6 +1144,9 @@ class CaseTellingGate:
     def exists(self, subject: str) -> bool:
         return subject in self.manifests
 
+    async def course_index(self, subject: str) -> CourseIndex | None:
+        return None
+
     def link(self, subject, folder, name, copy=False) -> LinkResult:
         return LinkResult("lectures", created=False)
 
@@ -1138,10 +1160,10 @@ async def test_a_copy_origin_counts_no_job_of_a_subject_spelled_in_another_case(
     runner, store, _ = await make(done(), done(), done())
     for subject, folder in (("apd", mine), ("APD", other)):
         job = await runner.enqueue_index(
-            subject, ["lectures"], mirror={"lectures": str(folder.resolve())}
+            subject, ["lectures"], "default", mirror={"lectures": str(folder.resolve())}
         )
         await finished(store, job.id)
-    enqueue = EnqueueIndexHandler(runner, CaseTellingGate("apd", "APD"), _AnyFolder())
+    enqueue = EnqueueIndexHandler(runner, CaseTellingGate("apd", "APD"), _AnyFolder(), _Presets())
     with pytest.raises(CopyFromElsewhere):
         await enqueue.handle(EnqueueIndex("apd", folder=str(other), copy=True))
     refreshed = await enqueue.handle(EnqueueIndex("apd", folder=str(mine), copy=True))
@@ -1162,7 +1184,9 @@ async def _retry_rig(tmp_path, *steps):
     handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
 
     async def copied(folder: str, source: str = "lectures") -> Job:
-        job = await runner.enqueue_index("os", [source], mirror={source: str(tmp_path / folder)})
+        job = await runner.enqueue_index(
+            "os", [source], "default", mirror={source: str(tmp_path / folder)}
+        )
         return await finished(store, job.id)
 
     return registry, runner, store, handler, copied
@@ -1212,12 +1236,12 @@ async def test_an_honest_retry_of_a_copy_job_still_runs(tmp_path):
 async def test_a_retry_behind_a_queued_job_without_its_folder_says_to_retry_later():
     gate = asyncio.Event()
     runner, store, executor = await make(raising(RagUnavailable()), blocked(gate), done())
-    failed = await runner.enqueue_index("os", ["a"], mirror={"a": "/x"})
+    failed = await runner.enqueue_index("os", ["a"], "default", mirror={"a": "/x"})
     await finished(store, failed.id)
-    running = await runner.enqueue_index("os", None)
+    running = await runner.enqueue_index("os", None, "default")
     for _ in range(2):
         await executor.next_call()
-    queued = await runner.enqueue_index("os", None)
+    queued = await runner.enqueue_index("os", None, "default")
     with pytest.raises(RetryRefused) as refused:
         await runner.retry(failed.id)
     assert str(refused.value) == (
@@ -1238,11 +1262,363 @@ async def test_a_damaged_manifest_name_neither_breaks_nor_miscounts_a_copys_orig
     mine = tmp_path / "mine"
     mine.mkdir()
     runner, store, _ = await make(done(), done())
-    job = await runner.enqueue_index("apd", ["lectures"], mirror={"lectures": str(mine.resolve())})
+    job = await runner.enqueue_index(
+        "apd", ["lectures"], "default", mirror={"lectures": str(mine.resolve())}
+    )
     await finished(store, job.id)
     gate = CaseTellingGate("apd")
     gate.manifests["apd"] = Manifest(damaged, None, "")
-    enqueue = EnqueueIndexHandler(runner, gate, _AnyFolder())
+    enqueue = EnqueueIndexHandler(runner, gate, _AnyFolder(), _Presets())
     refreshed = await enqueue.handle(EnqueueIndex("apd", folder=str(mine), copy=True))
     await finished(store, refreshed.job.id)
+    await runner.shutdown()
+
+
+# A course has one index: what each request takes, and what is refused.
+
+SECOND = "the index of apd is `by-line`, and a second one isn't supported yet"
+
+
+class _Course:
+    """The subject apd, in a real subject.db, and a folder to link."""
+
+    def __init__(self, tmp_path):
+        self.home = tmp_path / "home"
+        self.registry = FileRegistry(self.home)
+        self.registry.write_manifest(Manifest("apd", None, "t"))
+        self.store = SqlSubjectStore(SubjectDatabase(self.home))
+        self.subjects = SubjectCatalog(self.registry, self.store)
+        self.folder, self.other = tmp_path / "notes", tmp_path / "labs"
+        self.folder.mkdir()
+        self.other.mkdir()
+        (self.folder / "a.md").write_text("a")
+
+    async def record(self, index: str, active: bool = False) -> None:
+        file = Material("notes", "a.md", "s1", 1, 1, None, True, None, 0, None, None)
+        await self.store.record_scan("apd", index, index, [file], set())
+        if active:
+            read = Material("notes", "a.md", "s1", 1, 1, "indexed", True, 1, 1, None, "t")
+            await self.store.save("apd", index, [read])
+
+    def indexes(self) -> list[tuple[str, int]]:
+        path = self.home / "subjects/apd/subject.db"
+        if not path.exists():
+            return []
+        with sqlite3.connect(path) as c:
+            return c.execute("SELECT name, active FROM indexes").fetchall()
+
+    def sources(self) -> bytes | None:
+        path = self.home / "subjects/apd/sources.toml"
+        return path.read_bytes() if path.exists() else None
+
+    def requests(self, runner, store):
+        from groundly_server.modules.jobs.application import (
+            EnqueueIndexHandler,
+            RetryJobHandler,
+        )
+
+        return (
+            EnqueueIndexHandler(runner, self.subjects, _AnyFolder(), _Presets()),
+            RetryJobHandler(runner, store, self.subjects),
+        )
+
+
+@pytest.mark.parametrize("held", ["queued", "running", "cancelling", "active"])
+@pytest.mark.parametrize("how", ["named", "retry"])
+async def test_another_index_is_refused(tmp_path, held, how):
+    course, gate = _Course(tmp_path), asyncio.Event()
+    first = [raising(RagUnavailable())] if how == "retry" else []
+    runner, store, executor = await make(*first, blocked(gate), done())
+    enqueue, retry = course.requests(runner, store)
+    if how == "retry":
+        old = await runner.enqueue_index("apd", None, "default")
+        await finished(store, old.id)
+        await executor.next_call()
+    if held == "active":
+        await course.record("by-line", active=True)
+    else:
+        if held == "queued":
+            await runner.enqueue_index("db", None, "default")  # holds the lane
+            await executor.next_call()
+        job = await runner.enqueue_index("apd", None, "by-line")
+        if held != "queued":
+            await executor.next_call()
+        if held == "cancelling":
+            assert (await runner.cancel(job.id)).state == "cancelling"
+    before = course.sources(), len(store.jobs), course.indexes()
+
+    if how == "retry":
+        with pytest.raises(SecondIndexUnsupported) as refused:
+            await retry.handle(RetryJob(old.id))
+        assert str(refused.value) == SECOND
+    else:
+        for copy in (False, True):
+            with pytest.raises(SecondIndexUnsupported) as refused:
+                await enqueue.handle(
+                    EnqueueIndex("apd", folder=str(course.folder), copy=copy, index="default")
+                )
+            assert str(refused.value) == SECOND
+    assert (course.sources(), len(store.jobs), course.indexes()) == before
+    assert not (course.home / "subjects/apd/materials").exists()
+    gate.set()
+    await runner.shutdown()
+
+
+async def test_another_index_is_refused_beside_a_working_run(tmp_path):
+    from tests.server.test_run_lane import make as make_lanes
+    from tests.server.test_run_lane import write
+
+    course = _Course(tmp_path)
+    runner, store, _, runs = await make_lanes()
+    enqueue, _retry = course.requests(runner, store)
+    await write(runner, "apd")
+    await runs.next()
+    await enqueue.handle(EnqueueIndex("apd", folder=str(course.folder), index="by-line"))
+    before = course.sources(), len(store.jobs)
+    with pytest.raises(SecondIndexUnsupported):
+        await enqueue.handle(EnqueueIndex("apd", folder=str(course.other), index="default"))
+    assert (course.sources(), len(store.jobs)) == before
+    await runner.shutdown()
+
+
+async def test_the_courses_own_index_by_name_is_a_plain_request(tmp_path):
+    course = _Course(tmp_path)
+    await course.record("by-line", active=True)
+    runner, store, executor = await make(done())
+    enqueue, _retry = course.requests(runner, store)
+    job = (await enqueue.handle(EnqueueIndex("apd", index="by-line"))).job
+    assert (await finished(store, job.id)).state == "succeeded"
+    assert executor.calls[0].index == "by-line"
+    await runner.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("state", "index"),
+    [
+        ("active", "by-line"),
+        ("unfinished", "by-line"),
+        ("recorded", "by-line"),
+        ("nothing", "default"),
+    ],
+)
+async def test_which_index_a_plain_request_takes(tmp_path, state, index):
+    course, gate = _Course(tmp_path), asyncio.Event()
+    if state in ("active", "recorded"):
+        await course.record("by-line", active=state == "active")
+    runner, store, executor = await make(blocked(gate), done())
+    enqueue, _retry = course.requests(runner, store)
+    if state == "unfinished":
+        await runner.enqueue_index("apd", None, "by-line")
+        await executor.next_call()
+    job = (await enqueue.handle(EnqueueIndex("apd"))).job
+    assert job.params == {"index": index, "mirror": None}
+    gate.set()
+    await finished(store, job.id)
+    assert {call.index for call in executor.calls} == {index}
+    await runner.shutdown()
+
+
+async def test_an_import_or_a_run_names_no_index():
+    from tests.server.test_run_lane import make as make_lanes
+    from tests.server.test_run_lane import write
+
+    runner, _, _, runs = await make_lanes()
+    await write(runner, "os")
+    await runs.next()
+    await runner.enqueue_import("db", "/b", False)
+    assert await runner.pending_index("os") is None
+    assert await runner.pending_index("db") is None
+    await runner.shutdown()
+
+
+async def test_a_plain_request_joins_the_index_just_asked_for(tmp_path):
+    course, gate = _Course(tmp_path), asyncio.Event()
+    runner, store, executor = await make(blocked(gate), done())
+    enqueue, _retry = course.requests(runner, store)
+    await runner.enqueue_index("db", None, "default")  # holds the lane
+    await executor.next_call()
+    named = await enqueue.handle(EnqueueIndex("apd", folder=str(course.folder), index="by-line"))
+    plain = await enqueue.handle(EnqueueIndex("apd"))
+    assert plain.job.id == named.job.id and len(store.jobs) == 2
+    assert plain.job.params == {"index": "by-line", "mirror": None}
+    gate.set()
+    await finished(store, named.job.id)
+    assert executor.calls[1].index == "by-line"
+    await runner.shutdown()
+
+
+async def test_a_joined_job_keeps_its_index_and_takes_the_folder(tmp_path):
+    course, gate = _Course(tmp_path), asyncio.Event()
+    runner, store, executor = await make(blocked(gate), done())
+    enqueue, _retry = course.requests(runner, store)
+    await runner.enqueue_index("db", None, "default")  # holds the lane
+    await executor.next_call()
+    queued = (await enqueue.handle(EnqueueIndex("apd", index="by-line"))).job
+    copying = EnqueueIndex("apd", folder=str(course.folder), copy=True)
+    joined = (await enqueue.handle(copying)).job
+    mirrored = {"index": "by-line", "mirror": {"notes": str(course.folder.resolve())}}
+    assert joined.id == queued.id and joined.params == mirrored
+    assert (await enqueue.handle(EnqueueIndex("apd"))).job.params == mirrored
+    gate.set()
+    await finished(store, queued.id)
+    await runner.shutdown()
+
+
+async def test_a_retry_keeps_its_index(tmp_path):
+    course = _Course(tmp_path)
+    runner, store, executor = await make(raising(RagUnavailable()), done())
+    _enqueue, retry = course.requests(runner, store)
+    old = await runner.enqueue_index("apd", None, "by-line")
+    await finished(store, old.id)
+    again = await retry.handle(RetryJob(old.id))
+    assert again.params == {"index": "by-line", "mirror": None}
+    await finished(store, again.id)
+    assert [c.index for c in executor.calls] == ["by-line"] * 2
+    await runner.shutdown()
+
+
+@pytest.mark.parametrize("params", [None, {"mirror": {"notes": "/x"}}])
+async def test_a_stored_job_without_an_index_is_default(params):
+    store = InMemoryJobStore()
+    old = Job("index", "apd", None, created_at="t", params=params, state="failed")
+    await store.add(old)
+    runner, store, executor = await make(done(), store=store)
+    again = await runner.retry(old.id)
+    assert again.params == {"index": "default", "mirror": (params or {}).get("mirror")}
+    await finished(store, again.id)
+    assert executor.calls[0].index == "default"
+    await runner.shutdown()
+
+
+async def test_a_copy_after_a_plain_run_finds_its_origin(tmp_path):
+    course = _Course(tmp_path)
+    runner, store, _ = await make(done(), done(), done())
+    enqueue, _retry = course.requests(runner, store)
+    for command in (
+        EnqueueIndex("apd", folder=str(course.folder), copy=True),
+        EnqueueIndex("apd"),  # stored with "mirror": None
+        EnqueueIndex("apd", folder=str(course.folder), copy=True),
+    ):
+        await finished(store, (await enqueue.handle(command)).job.id)
+    await runner.shutdown()
+
+
+@pytest.mark.parametrize("state", ["queued", "running"])
+async def test_an_ended_job_no_longer_names_an_index(tmp_path, state):
+    course, gate = _Course(tmp_path), asyncio.Event()
+    runner, store, executor = await make(blocked(gate, stopped=True), done())
+    enqueue, _retry = course.requests(runner, store)
+    if state == "queued":
+        await runner.enqueue_index("db", None, "default")  # holds the lane
+        await executor.next_call()
+    job = await runner.enqueue_index("apd", None, "by-line")
+    if state == "running":
+        await executor.next_call()
+    await runner.cancel(job.id)
+    if state == "running":
+        gate.set()
+        assert (await finished(store, job.id)).state == "cancelled"
+    accepted = (await enqueue.handle(EnqueueIndex("apd", index="default"))).job
+    gate.set()
+    await finished(store, accepted.id)
+    await runner.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("replace", "refusal"), [(False, SubjectExists), (True, ReplaceRetryRefused)]
+)
+async def test_a_retried_import_keeps_its_refusal(tmp_path, replace, refusal):
+    async def broken(_cancel):
+        raise JobFailed("no")
+
+    course = _Course(tmp_path)
+    await course.record("by-line", active=True)
+    runner, store, _ = await make(importer=ScriptedImporter(broken))
+    _enqueue, retry = course.requests(runner, store)
+    job = await runner.enqueue_import("apd", "/b", replace)
+    await finished(store, job.id)
+    with pytest.raises(refusal):
+        await retry.handle(RetryJob(job.id))
+    await runner.shutdown()
+
+
+async def test_two_first_requests_at_once_leave_one_index(tmp_path):
+    course, gate = _Course(tmp_path), asyncio.Event()
+    runner, store, _ = await make(blocked(gate))
+    enqueue, _retry = course.requests(runner, store)
+    outcomes = await asyncio.gather(
+        enqueue.handle(EnqueueIndex("apd", folder=str(course.folder), index="by-line")),
+        enqueue.handle(EnqueueIndex("apd", folder=str(course.other), index="default")),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(o, SecondIndexUnsupported) for o in outcomes) == 1
+    assert len(store.jobs) == 1 and len(course.registry.sources("apd")) == 1
+    gate.set()
+    await runner.shutdown()
+
+
+NAMED, OTHER, PLAIN = ("named", "by-line"), ("named", "default"), ("plain",)
+CANCEL, SCAN, FILE, END, RETRY = ("cancel",), ("scan",), ("file",), ("end",), ("retry",)
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        # cancelled before the scan: the other index is free again
+        [NAMED, OTHER, CANCEL, END, OTHER, FILE, END, NAMED, RETRY],
+        # cancelled after the scan, before a file: the choice is still open
+        [NAMED, SCAN, CANCEL, END, OTHER, SCAN, END, RETRY, FILE, END, OTHER],
+        [PLAIN, FILE, NAMED, PLAIN, END, NAMED, END, NAMED],
+        [NAMED, SCAN, PLAIN, OTHER, FILE, END, OTHER, END, OTHER, PLAIN, END],
+    ],
+    ids=["cancel-before-scan", "cancel-after-scan", "first-file", "queued"],
+)
+async def test_no_order_of_requests_leaves_two_indexes(tmp_path, order):
+    course, actions = _Course(tmp_path), asyncio.Queue()
+
+    async def step(call: Call) -> IndexRun:
+        while True:
+            (kind,), handled = await actions.get()
+            if kind != "end":
+                await course.record(call.index, active=kind == "file")
+            handled.set()
+            if kind == "end":
+                return result(call.subject, call.cancel.is_set())
+
+    runner, store, _ = await make(*[step] * 8)
+    enqueue, retry = course.requests(runner, store)
+
+    def snapshot():
+        return course.sources(), len(store.jobs), course.indexes()
+
+    async def working() -> int:
+        for _ in range(100):  # the lane starts the next job by itself
+            if (running := runner.running()) is not None:
+                return running[0]
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"no job is running: {store.jobs}")
+
+    for op in order:
+        before = snapshot()
+        try:
+            if op[0] == "named":
+                await enqueue.handle(EnqueueIndex("apd", folder=str(course.folder), index=op[1]))
+            elif op == PLAIN:
+                await enqueue.handle(EnqueueIndex("apd", folder=str(course.folder)))
+            elif op == RETRY:
+                await retry.handle(RetryJob(1))
+            elif op == CANCEL:
+                await runner.cancel(await working())
+            else:
+                running = await working()
+                handled = asyncio.Event()
+                actions.put_nowait((op, handled))
+                await asyncio.wait_for(handled.wait(), 2)
+                if op == END:
+                    await finished(store, running)
+        except SecondIndexUnsupported:
+            assert snapshot() == before, op
+        unfinished = {j.params["index"] for j in await store.unfinished()}
+        active = {name for name, is_active in course.indexes() if is_active}
+        assert len(course.indexes()) <= 1 and len(unfinished | active) <= 1, op
     await runner.shutdown()

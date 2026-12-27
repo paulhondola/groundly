@@ -24,6 +24,7 @@ from mediary.cqrs import Command, Query, command, query
 from groundly_server.infra.threads import run_to_end
 from groundly_server.modules.subjects.domain import (
     CourseFiles,
+    CourseIndex,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
@@ -260,6 +261,11 @@ class SubjectCatalog:
 
     async def materials(self, subject: str, index: str) -> list[Material]:
         return await self._store.materials(subject, index)
+
+    async def course_index(self, subject: str) -> CourseIndex | None:
+        if not self.exists(subject):  # a folder that isn't listed may still hold a subject.db
+            return None
+        return await self._store.course_index(subject)
 
     async def save(self, subject: str, index: str, materials: list[Material]) -> None:
         await self._store.save(subject, index, materials)

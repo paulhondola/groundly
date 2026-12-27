@@ -1341,7 +1341,8 @@ async def test_a_copy_request_queues_a_job_that_remembers_the_folder(core, tmp_p
     assert r.json()["sources"] == ["course"] and "params" not in r.json()
     store = await app.state.dishka_container.get(JobStore)
     job = await store.get(r.json()["id"])
-    assert job is not None and job.params == {"mirror": {"course": str(folder.resolve())}}
+    mirror = {"course": str(folder.resolve())}
+    assert job is not None and job.params == {"index": "default", "mirror": mirror}
     await wait_job(client, r.json()["id"])
 
 

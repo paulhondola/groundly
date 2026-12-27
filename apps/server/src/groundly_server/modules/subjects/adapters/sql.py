@@ -13,13 +13,14 @@ from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
     activate,
+    course_index,
     index_name,
     index_outcomes_table,
     indexes_table,
     materials_table,
     outcome_of,
 )
-from groundly_server.modules.subjects.domain import CourseFiles, Material
+from groundly_server.modules.subjects.domain import CourseFiles, CourseIndex, Material
 
 _materials = materials_table.c
 _outcomes = index_outcomes_table.c
@@ -61,6 +62,17 @@ class SqlSubjectStore:
                 conn.exec_driver_sql("BEGIN")  # the name and the files come from one snapshot
                 index = index_name(conn)
                 return CourseFiles(index, _read(conn, index))
+
+        return await run_unit_of_work(work)
+
+    async def course_index(self, subject: str) -> CourseIndex | None:
+        if not self._database.exists(subject):
+            return None
+        engine = self._database.engine(subject)
+
+        def work(_check) -> CourseIndex | None:
+            with engine.connect() as conn:
+                return course_index(conn)
 
         return await run_unit_of_work(work)
 

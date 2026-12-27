@@ -2,7 +2,6 @@
 onto these tables. It holds what cannot be rebuilt from the sources, so an earlier file is
 upgraded in place, never rebuilt."""
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,7 +29,7 @@ from sqlalchemy import (
 )
 
 from groundly_server.infra.db import sqlite_engine
-from groundly_server.modules.subjects import StoreTooNew, SubjectNotFound
+from groundly_server.modules.subjects import CourseIndex, StoreTooNew, SubjectNotFound
 
 SCHEMA_VERSION = 6
 
@@ -188,13 +187,6 @@ question_evidence_index = Index(
 def created_at(conn: Connection) -> str:
     """When the subject's database was created: it changes if the subject is removed and made again."""
     return conn.execute(select(subject_table.c.created_at)).scalar_one()
-
-
-@dataclass(frozen=True)
-class CourseIndex:
-    name: str
-    title: str
-    active: bool
 
 
 def course_index(conn: Connection) -> CourseIndex | None:

@@ -25,7 +25,9 @@ from groundly_server.modules.jobs.domain import (
     RunNotRetryable,
     RunOutcome,
     RunQueueFull,
+    SecondIndexUnsupported,
     StaleCopyRetry,
+    UnknownPreset,
     merge_sources,
 )
 
@@ -54,6 +56,8 @@ __all__ = [
     "RunNotRetryable",
     "RunOutcome",
     "RunQueueFull",
+    "SecondIndexUnsupported",
     "StaleCopyRetry",
+    "UnknownPreset",
     "merge_sources",
 ]

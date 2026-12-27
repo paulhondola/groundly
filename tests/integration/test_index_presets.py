@@ -1,0 +1,218 @@
+"""A request names an index: Core takes RAG's offered presets and builds and reads the named one."""
+
+import asyncio
+import sqlite3
+
+import httpx
+import pytest
+from fastmcp import Client
+from groundly_rag.app import create_app as create_rag
+from groundly_rag.embedder import HashEmbedder
+from groundly_rag.reranker import OverlapReranker
+from groundly_server.app import build_app
+from groundly_server.infra.workers import RagStartFailed, RagUnavailable
+from groundly_server.settings import Settings
+
+from tests.conftest import indexed, running, wait_job
+from tests.presets import BY_LINE
+from tests.worker import FixedWorker, no_agents
+
+# The stub reranker scores 1.0 only when one passage, here one line, holds every word asked for.
+LINES = (
+    "zebrafish quorum ledger harmonica lantern drifts across the harbour at dusk",
+    "a page fault occurs when the missing page is not resident in memory",
+)
+
+
+class Recorder(HashEmbedder):
+    def __init__(self) -> None:
+        super().__init__()
+        self.encoded: list[list[str]] = []
+
+    def encode(self, texts):
+        self.encoded.append(list(texts))
+        return super().encode(texts)
+
+
+class GatedRag(httpx.AsyncBaseTransport):
+    """The RAG app, with every /index run held until `gate` is set."""
+
+    def __init__(self, app, gate: asyncio.Event) -> None:
+        self._inner = httpx.ASGITransport(app)
+        self._gate = gate
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/index":
+            await self._gate.wait()
+        return await self._inner.handle_async_request(request)
+
+
+@pytest.fixture
+async def presets_core(tmp_path, cached_models):
+    embedder, gate = Recorder(), asyncio.Event()
+    gate.set()
+    rag_app = create_rag(
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=embedder,
+        reranker=OverlapReranker(),
+        extra_presets=[BY_LINE],
+    )
+    rag_client = httpx.AsyncClient(
+        transport=GatedRag(rag_app, gate),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    worker = FixedWorker(rag_client)
+    app = build_app(Settings(home=tmp_path / "home", port=8765), worker, *no_agents())
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        try:
+            yield app, client, embedder, gate
+        finally:
+            gate.set()
+
+
+def course(tmp_path, name="notes"):
+    folder = tmp_path / name
+    folder.mkdir()
+    (folder / "notes.md").write_text("# Notes\n\n" + "\n".join(LINES) + "\n")
+    return folder
+
+
+async def nothing_was_made(client, tmp_path) -> None:
+    assert not (tmp_path / "home" / "subjects").exists()
+    assert (await client.get("/api/jobs")).json()["jobs"] == []
+
+
+async def test_a_third_chunker_is_built_and_searched_through_core(presets_core, tmp_path):
+    _app, client, embedder, _gate = presets_core
+    job = await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
+    assert job["state"] == "succeeded", job
+    assert [(i["relative_path"], i["status"]) for i in job["items"]] == [("notes.md", "indexed")]
+    assert job["files"] == {"read": 1, "failed": 0}
+    found = await client.get("/api/subjects/demo/search", params={"q": "page fault resident"})
+    hit = found.json()["hits"][0]
+    assert hit["text"] == LINES[1]
+    assert ["Notes", *LINES] in embedder.encoded  # the call made while splitting
+
+
+@pytest.mark.parametrize("asked", ["nope", "../x", "fixed size", ""])
+async def test_an_unoffered_name_is_refused_before_anything_changes(presets_core, tmp_path, asked):
+    _app, client, _embedder, _gate = presets_core
+    body = {"path": str(course(tmp_path)), "index": asked}
+    r = await client.post("/api/subjects/demo/index", json=body)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == f"there is no index `{asked}` — use one of: default, by-line"
+    await nothing_was_made(client, tmp_path)
+
+
+@pytest.mark.parametrize("start_failed", [False, True])
+async def test_a_rag_that_cannot_start_refuses_a_named_index(
+    presets_core, tmp_path, monkeypatch, start_failed
+):
+    _app, client, _embedder, _gate = presets_core
+    cause = RagUnavailable()
+    if start_failed:
+        cause = RagStartFailed("the port is taken", tmp_path / "rag.log")
+
+    def unavailable(self, work):
+        raise cause
+
+    monkeypatch.setattr(FixedWorker, "use", unavailable)
+    body = {"path": str(course(tmp_path)), "index": "by-line"}
+    r = await client.post("/api/subjects/demo/index", json=body)
+    assert (r.status_code, r.json()["detail"]) == (503, str(cause))
+    await nothing_was_made(client, tmp_path)
+
+
+async def test_a_leftover_folder_keeps_its_refusal(presets_core, tmp_path):
+    _app, client, _embedder, _gate = presets_core
+    folder = str(course(tmp_path))
+    assert (await indexed(client, "demo", path=folder))["state"] == "succeeded"
+    (tmp_path / "home" / "subjects" / "demo" / "manifest.json").unlink()
+    body = {"path": folder, "index": "by-line"}  # its subject.db names another index
+    r = await client.post("/api/subjects/demo/index", json=body)
+    assert r.status_code == 409, r.text
+    assert "by-line" not in r.json()["detail"] and "second" not in r.json()["detail"]
+
+
+async def test_a_plain_request_starts_no_service(presets_core, tmp_path, monkeypatch):
+    _app, client, _embedder, gate = presets_core
+    folder = str(course(tmp_path))
+    gate.clear()  # an earlier job holds the lane
+    held = await client.post("/api/subjects/first/index", json={"path": folder})
+    for _ in range(500):
+        if (await client.get(f"/api/jobs/{held.json()['id']}")).json()["state"] == "running":
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.2)  # the held job has made every call it makes before /index
+    used, use = [], FixedWorker.use
+
+    def recording(self, work):
+        used.append(work)
+        return use(self, work)
+
+    monkeypatch.setattr(FixedWorker, "use", recording)
+    r = await client.post("/api/subjects/demo/index", json={"path": folder})
+    assert r.status_code == 202 and used == []
+    named = await client.post("/api/subjects/demo/index", json={"index": "default"})
+    assert named.status_code == 202 and used  # naming one does ask RAG
+    gate.set()
+    await wait_job(client, r.json()["id"])
+
+
+def _topic(line: str) -> dict:
+    words = line.split()
+    return {"title": " ".join(words[:3]), "summary": " ".join(words[:10])}
+
+
+async def _call(mcp, name, **args):
+    return (await mcp.call_tool(name, {"subject": "demo", **args})).structured_content
+
+
+async def test_a_course_with_another_index_answers_everywhere(presets_core, tmp_path):
+    app, client, _embedder, _gate = presets_core
+    job = await indexed(client, "demo", path=str(course(tmp_path)), index="by-line")
+    assert job["state"] == "succeeded", job
+
+    found = await client.get("/api/subjects/demo/search", params={"q": "zebrafish quorum"})
+    hit = found.json()["hits"][0]
+    assert hit["text"] == LINES[0]
+    page = await client.get("/api/page", params={"uri": hit["uri"]})
+    assert [c["text"] for c in page.json()["chunks"]] == ["Notes", *LINES]  # one passage per line
+    outline = await client.get("/api/subjects/demo/outline")
+    assert outline.status_code == 200 and "notes.md" in outline.text
+
+    async with Client(app.state.mcp) as mcp:
+        assert (await _call(mcp, "search", query="zebrafish quorum"))["hits"]
+        assert await mcp.call_tool("get_page", {"uri": hit["uri"]})
+        mapped = await _call(mcp, "submit_tree", tree=[_topic(LINES[0])])
+        assert mapped["accepted"], mapped
+        topic_id = mapped["topics"][0]["id"]
+        read = await _call(mcp, "topic", topic_id=topic_id)
+        passage = read["sources"][0]
+        assert passage["text"] == LINES[0]
+        question = {
+            "kind": "open",
+            "stem": " ".join(LINES[0].split()[:10]),
+            "reference_answer": "at dusk",
+            "handles": [passage["handle"]],
+        }
+        written = await _call(mcp, "submit_questions", topic_id=topic_id, questions=[question])
+        assert written["rejected"] == [] and len(written["accepted"]) == 1, written
+        (node,) = (await _call(mcp, "outline"))["topics"]
+        assert node["question_count"] == 1
+
+    tree = (await client.get("/api/subjects/demo/tree")).json()
+    assert [s["state"] for s in tree["topics"][0]["sources"]] == ["current"]
+    with sqlite3.connect(tmp_path / "home" / "subjects" / "demo" / "subject.db") as c:
+        assert c.execute("SELECT DISTINCT representation FROM evidence").fetchall() == [
+            ("by-line",)
+        ]
+        assert c.execute("SELECT name, active FROM indexes").fetchall() == [("by-line", 1)]

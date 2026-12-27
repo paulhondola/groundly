@@ -74,11 +74,13 @@ def test_index_sends_the_resolved_folder_and_name_and_takes_202_as_success(tmp_p
     assert (job.id, job.state, job.linked) == (3, "queued", "labs")
     client.index("os")
     client.index("os", tmp_path / "corpus", copy=True)
+    client.index("os", index="by-line")
     folder = str((tmp_path / "corpus").resolve())
     assert sent == [
-        {"path": folder, "name": "labs", "copy": False},
-        {"path": None, "name": None, "copy": False},
-        {"path": folder, "name": None, "copy": True},
+        {"path": folder, "name": "labs", "copy": False, "index": None},
+        {"path": None, "name": None, "copy": False, "index": None},
+        {"path": folder, "name": None, "copy": True, "index": None},
+        {"path": None, "name": None, "copy": False, "index": "by-line"},
     ]
 
 
