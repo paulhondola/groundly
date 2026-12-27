@@ -18,16 +18,16 @@ import pytest
 import sqlalchemy
 from groundly_contracts.rag import (
     RagBuiltFile,
-    RagPassage,
-    RagPassagesResponse,
+    RagCitationPlace,
     RagTransferBuild,
 )
 from groundly_server.container import DispatchingImporter
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagFailed
-from groundly_server.modules.grounding import Citation, MapCounts
+from groundly_server.modules.grounding import MapCounts
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlTransferStore
-from groundly_server.modules.grounding.application import BankTransfer
+from groundly_server.modules.grounding.application import BankTransfer, CitationLookup
+from groundly_server.modules.grounding.domain import LookupFile, Wanted
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.sharing import (
@@ -65,7 +65,6 @@ from tests.server.bundles import (
     SOURCE,
     TEXTS,
     CaseTellingRegistry,
-    _handle,
     sound_bundle,
     write_bundle,
 )
@@ -88,21 +87,9 @@ class _Rig:
         self.enqueued: list[tuple] = []
         self.counts = MapCounts(2, 1)
         self.existing_questions = 0
-        self.passages = {
-            _handle(n): RagPassage(
-                handle=_handle(n),
-                source=SOURCE,
-                relative_path=PATH,
-                sha256=SHA,
-                page=n + 1,
-                heading_path="Unit 1",
-                text=text,
-            )
-            for n, text in enumerate(TEXTS)
-        }
-        self.cited = [
-            Citation(_handle(n), SOURCE, PATH, SHA, t, n + 1) for n, t in enumerate(TEXTS)
-        ]
+        # what the lookup asks about, and whether the built index holds a text there
+        self.cited_files = [LookupFile(SOURCE, PATH, SHA, "t")]
+        self.holds = True
         self.chunks = len(TEXTS)
         self.builds: list = []
         self.cancelled_operations: list[str] = []
@@ -148,14 +135,22 @@ class _Rig:
         await self.catalog.place(staged_home, subject, replace)
 
     # MapData
-    async def load(self, staged_home, subject, folder, parts, files, index):
+    async def load(self, staged_home, subject, folder, parts, index):
         self._step("load")
-        self.loaded = (subject, tuple(parts), dict(files))
+        self.loaded = (subject, tuple(parts))
         return self.counts
 
-    async def citations(self, staged_home, subject, files):
+    # CitationCheck: the real lookup over a store that wants one current citation of each file
+    async def check_import(self, staged_home, subject, index, check):
+        lookup = CitationLookup(_Citations(self), self)
+        await lookup.check_import(staged_home, subject, index, check)
+
+    async def find_citations(self, request):
         self._step("citations")
-        yield self.cited
+        return [
+            RagCitationPlace(page=c.page, passage=None) if self.holds else None
+            for c in request.citations
+        ]
 
     async def question_count(self, subject):
         return self.existing_questions
@@ -171,11 +166,6 @@ class _Rig:
                 RagBuiltFile(source=f.source, relative_path=f.relative_path, chunks=self.chunks)
                 for f in request.files
             ],
-        )
-
-    async def staged_passages(self, request):
-        return RagPassagesResponse(
-            passages=[self.passages[h] for h in request.handles if h in self.passages]
         )
 
     async def cancel(self, operation):
@@ -204,6 +194,23 @@ class _Rig:
         self.zip.extract(path, manifest, data, materials, stop)
 
 
+class _Citations:
+    def __init__(self, rig: _Rig) -> None:
+        self.rig = rig
+
+    def at(self, home):
+        return self
+
+    async def files(self, subject, index):
+        return self.rig.cited_files
+
+    async def wanted(self, subject, index, file, after, limit):
+        return [] if after else [Wanted(1, "key", 1, TEXTS[0], True)]
+
+    async def store(self, subject, index, file, answers):
+        pass
+
+
 class _Bundles:
     """The bundle port over the rig, whose own `manifest` is the subjects'."""
 
@@ -213,7 +220,7 @@ class _Bundles:
 
 
 def _job(rig: _Rig) -> RunImportJobHandler:
-    return RunImportJobHandler(rig, rig, rig, rig, _Bundles(rig))
+    return RunImportJobHandler(rig, rig, rig, rig, _Bundles(rig), rig)
 
 
 async def _run(rig: _Rig, path: Path, subject="apd", replace=False, cancel=None, outcomes=None):
@@ -439,33 +446,40 @@ async def test_counts_that_differ_from_the_manifest_refuse_the_import(tmp_path, 
     assert not _placed(rig) and rig.staging() == []
 
 
-@pytest.mark.parametrize("fault", ["missing", "text", "file", "revision", "page"])
-async def test_a_current_citation_whose_passage_is_missing_or_differs_refuses_the_import(
-    tmp_path, fault
-):
+async def test_a_text_not_on_its_page_is_refused_and_a_long_path_is_cut(tmp_path):
     rig = _Rig(tmp_path)
-    held = rig.passages[_handle(1)]
-    if fault == "missing":
-        del rig.passages[_handle(1)]
-    else:
-        change = {
-            "text": {"text": "other words"},
-            "file": {"relative_path": "unit2/other.pdf"},
-            "revision": {"sha256": "0" * 64},
-            "page": {"page": 3},
-        }[fault]
-        rig.passages[_handle(1)] = held.model_copy(update=change)
-    with pytest.raises(InvalidBundle, match="cit"):
+    path = "a" * 1000 + ".pdf"
+    rig.cited_files = [LookupFile(SOURCE, path, SHA, "t")]
+    rig.holds = False
+    with pytest.raises(InvalidBundle) as refused:
+        await _run(rig, sound_bundle(tmp_path))
+    message = str(refused.value)
+    assert message.startswith(f"a citation of '{SOURCE}/aaa")
+    assert message.endswith("... holds a text the bundle's index doesn't have on the page it names")
+    assert len(message) < 400
+    assert not _placed(rig) and rig.staging() == []
+
+
+async def test_a_refused_answer_places_nothing(tmp_path):
+    rig = _Rig(tmp_path)
+
+    def fail():
+        raise RagFailed("the RAG service moved a current citation")
+
+    rig.hooks["citations"] = fail
+    with pytest.raises(RagFailed, match="moved a current citation"):
         await _run(rig, sound_bundle(tmp_path))
     assert not _placed(rig) and rig.staging() == []
 
 
-async def test_evidence_of_an_older_revision_is_not_looked_up(tmp_path):
+async def test_a_cancel_between_two_files_places_nothing(tmp_path):
     rig = _Rig(tmp_path)
-    rig.cited = rig.cited[:1]  # grounding gives only the current citations
-    del rig.passages[_handle(1)]
-    await _run(rig, sound_bundle(tmp_path))
-    assert _placed(rig)
+    rig.cited_files = [LookupFile(SOURCE, name, SHA, "t") for name in ("a.pdf", "b.pdf")]
+    cancel = asyncio.Event()
+    rig.hooks["citations"] = cancel.set  # during the first file's request
+    assert await _run(rig, sound_bundle(tmp_path), cancel=cancel) is True
+    assert rig.log.count("citations") == 1
+    assert not _placed(rig) and rig.staging() == []
 
 
 STEPS = ["extract", "stage", "load", "build", "rows", "citations", "place"]
@@ -614,7 +628,7 @@ async def test_an_imported_subject_is_marked_and_owns_copies(tmp_path):
     ]
     (build,) = rig.builds
     assert (build.subject, build.representation, build.kind) == ("apd2", "default", "classic-rag")
-    assert rig.loaded[0] == "apd2" and rig.loaded[2] == {(SOURCE, PATH): SHA}
+    assert rig.loaded[0] == "apd2"
 
 
 class _Container:
@@ -831,7 +845,7 @@ async def test_a_map_whose_index_lists_no_file_is_active(tmp_path):
     real_map = BankTransfer(SqlTransferStore(database), SqlBankStore(database))
     parts = ("index", "map", "questions")
     path = sound_bundle(tmp_path, parts=parts, files=(), passages=0, representation="by-line")
-    job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig))
+    job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig), rig)
     await job.handle(RunImportJob("apd", str(path), False, None, asyncio.Event()))
     assert _indexes(rig) == [("by-line", "Rig's own", 1)]
 
@@ -844,7 +858,7 @@ async def test_materials_without_an_index_record_none(tmp_path):
 
 async def test_an_empty_map_and_no_file_record_none(tmp_path):
     rig = _Rig(tmp_path)
-    rig.counts, rig.cited = MapCounts(0, 0), []
+    rig.counts, rig.cited_files = MapCounts(0, 0), []
     path = sound_bundle(
         tmp_path, parts=("index", "map"), files=(), passages=0, topics=0, questions=0
     )

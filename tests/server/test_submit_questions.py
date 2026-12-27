@@ -159,7 +159,7 @@ class Demo:
 
     async def file(self, path, sha=SHA, available=True, status="indexed", error=None):
         material = Material("course", path, sha, 1, 1, status, available, 1, 1, error, "now")
-        await self.files.save("os", "default", [material])
+        await self.files.record_import("os", "default", "Standard", [material])
 
     async def leaf(self, title="Leaf", *subtopics):
         planned = PlannedTopic(None, title, "about it", (_passage("p1"),), subtopics)
@@ -205,6 +205,14 @@ def _q(stem, *handles, kind="single", **fields):
         **fields,
     }
     return QuestionDraft(kind, stem, handles=handles or (H1,), **values)
+
+
+async def test_an_accepted_question_stores_the_handle_it_cited(demo):
+    topic = await demo.leaf()
+    assert (await demo.submit(topic, _q("Why?", H2))).accepted
+    with sqlite3.connect(demo.home / "subjects" / "os" / "subject.db") as conn:
+        stored = conn.execute("SELECT handle, indexed_at FROM evidence_handles").fetchall()
+    assert (H2, "now") in stored
 
 
 def test_the_public_reasons_are_the_domains():

@@ -474,9 +474,8 @@ async def test_the_sound_bundle_is_sound(tmp_path):
         manifest = read_manifest(bundle.read("bundle.json"))
         bundle.extractall(tmp_path / "data")
     database = SubjectDatabase(tmp_path / "home")
-    files = {(SOURCE, PATH): SHA}
     counts = await BankTransfer(SqlTransferStore(database), SqlBankStore(database)).load(
-        staged_home, "apd", tmp_path / "data", manifest.parts, files, "default"
+        staged_home, "apd", tmp_path / "data", manifest.parts, "default"
     )
     assert counts == MapCounts(manifest.topics, manifest.questions)
     built = transfer.build_index(

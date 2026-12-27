@@ -122,10 +122,7 @@ async def _answers_everywhere(client, home, index="default") -> None:
 
 
 def test_both_presets_are_pinned():
-    pinned = (
-        "a changed preset needs `citations-by-text` first: without it a rebuild turns saved "
-        "citations to changed"
-    )
+    pinned = "a changed preset needs bundles that say which settings built their index first"
     default, fixed = PRESETS
     for preset, expected, chunker_type in (
         (default, ("default", "Standard", DEFAULT, True), StructuralChunker),

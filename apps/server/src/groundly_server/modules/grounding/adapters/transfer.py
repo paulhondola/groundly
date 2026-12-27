@@ -45,7 +45,6 @@ _EVIDENCE_ROWS = (
         *(_evidence[name] for name in _EVIDENCE_FIELDS),
         _confirmed.sha256.label("confirmed_sha256"),
         _confirmed.page.label("confirmed_page"),
-        _confirmed.handle.label("confirmed_handle"),
     )
     .select_from(evidence_table.outerjoin(evidence_confirmations_table))
     .order_by(_evidence.id)
@@ -53,15 +52,12 @@ _EVIDENCE_ROWS = (
 
 
 def _evidence_row(found: Any) -> Row:
-    # A confirmation stored without a handle names no passage, so it does not travel.
+    # A handle belongs to this computer's index, so none travels. The empty field stays for the
+    # format.
     confirmation = (
         None
-        if found.confirmed_handle is None
-        else {
-            "sha256": found.confirmed_sha256,
-            "page": found.confirmed_page,
-            "handle": found.confirmed_handle,
-        }
+        if found.confirmed_sha256 is None
+        else {"sha256": found.confirmed_sha256, "page": found.confirmed_page, "handle": None}
     )
     return {name: getattr(found, name) for name in _EVIDENCE_FIELDS} | {
         "confirmation": confirmation
@@ -148,7 +144,11 @@ class _Writer:
         ).lastrowid
         if confirmation := row["confirmation"]:
             self._conn.execute(
-                insert(evidence_confirmations_table).values(evidence_id=stored, **confirmation)
+                insert(evidence_confirmations_table).values(
+                    evidence_id=stored,
+                    sha256=confirmation["sha256"],
+                    page=confirmation["page"],
+                )
             )
         return stored
 
@@ -205,13 +205,3 @@ class SqlTransferStore:
                 return work(_Writer(conn, index))
 
         return await run_to_end(write)
-
-    async def evidence_after(self, subject: str, after: int, limit: int) -> list[tuple[int, Row]]:
-        engine = self._database.engine(subject)
-
-        def read() -> list[tuple[int, Row]]:
-            with engine.connect() as conn:
-                query = _EVIDENCE_ROWS.where(_evidence.id > after).limit(limit)
-                return [(row.id, _evidence_row(row)) for row in conn.execute(query)]
-
-        return await run_to_end(read)

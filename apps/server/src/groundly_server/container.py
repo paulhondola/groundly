@@ -35,6 +35,7 @@ from groundly_server.modules.grounding import (
 )
 from groundly_server.modules.grounding.adapters import (
     SqlBankStore,
+    SqlCitationStore,
     SqlMapStore,
     SqlQuestionStore,
     SqlTransferStore,
@@ -42,11 +43,11 @@ from groundly_server.modules.grounding.adapters import (
 from groundly_server.modules.grounding.application import (
     BankReader,
     BankTransfer,
+    CitationLookup,
     GetTopicHandler,
     GetTopicsHandler,
     GetTreeHandler,
     RemoveQuestionsHandler,
-    Revalidator,
     SubmitQuestionsHandler,
     SubmitTreeHandler,
 )
@@ -54,10 +55,11 @@ from groundly_server.modules.grounding.ports import (
     Admissions,
     BankFiles,
     BankStore,
+    CitationSearch,
+    CitationStore,
     CourseFiles,
     MapStore,
     PassageLookup,
-    PassagePages,
     PassageSearch,
     QuestionStore,
 )
@@ -526,6 +528,10 @@ class CoreProvider(Provider):
     def bank_store(self, database: SubjectDatabase) -> BankStore:
         return SqlBankStore(database)
 
+    @provide
+    def citation_store(self, database: SubjectDatabase) -> CitationStore:
+        return SqlCitationStore(database)
+
     question_bank = provide(BankReader, provides=practice.QuestionBank)
     bundles = provide(ZipBundles, provides=sharing.Bundles)
 
@@ -559,7 +565,9 @@ class CoreProvider(Provider):
     )
 
     # APP scope: its dependencies are file and HTTP adapters holding no live connection.
-    revalidator = provide(Revalidator, provides=EvidenceRevalidator)
+    citation_lookup = provide(
+        CitationLookup, provides=AnyOf[EvidenceRevalidator, sharing.CitationCheck]
+    )
     source_indexer = provide(SourceIndexer, provides=AnyOf[SourceIndexer, CopyCheck])
     index_executor = provide(DispatchingExecutor, provides=IndexExecutor)
     import_executor = provide(DispatchingImporter, provides=ImportExecutor)
@@ -624,7 +632,7 @@ class CoreProvider(Provider):
             RagSearcher,
             PassageSearch,
             PassageLookup,
-            PassagePages,
+            CitationSearch,
             RagAdmin,
             ModelAdmin,
             CacheAdmin,

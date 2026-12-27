@@ -97,13 +97,13 @@ class InMemorySubjectStore:
 
 
 class RecordingRevalidator:
-    """Notes each subject it was asked to recheck."""
+    """Notes each subject and index it was asked to recheck."""
 
     def __init__(self) -> None:
-        self.calls: list[str] = []
+        self.calls: list[tuple[str, str]] = []
 
-    async def revalidate(self, subject: str) -> None:
-        self.calls.append(subject)
+    async def revalidate(self, subject: str, index: str) -> None:
+        self.calls.append((subject, index))
 
 
 class InMemoryJobStore:

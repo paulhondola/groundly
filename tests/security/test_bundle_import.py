@@ -155,9 +155,9 @@ FAULTS = {
     "third level": (_third_level, "a subtopic cannot have subtopics of its own"),
     "question on a parent": (_question_on_a_parent, "topic 1 is not a topic without subtopics"),
     "structural check": (_two_correct, "a single question needs exactly one correct option"),
-    "citation differs": (_citation_differs, "index does not hold with that text"),
-    "citation on another page": (_page_differs, "with that text on that page"),
-    "confirmed on another page": (lambda path: _moved(path, 2), "with that text on that page"),
+    "citation differs": (_citation_differs, "holds a text the bundle's index doesn't have"),
+    "citation on another page": (_page_differs, "doesn't have on the page it names"),
+    "confirmed on another page": (lambda path: _moved(path, 2), "on the page it names"),
     "embedding revision": (_other_revision, f"at revision {'0' * 40}"),
 }
 

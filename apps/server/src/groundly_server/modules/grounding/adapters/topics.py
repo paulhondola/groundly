@@ -1,24 +1,17 @@
 """The topic map in subject.db. Evidence rows are written once and never updated: what happens to
 a file afterwards is recorded beside them."""
 
-from groundly_contracts.rag import DEFAULT_INDEX
-from sqlalchemy import Connection, Select, delete, literal, or_, select, update
+from sqlalchemy import Connection, delete, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
-    current_outcome_of,
-    evidence_confirmations_table,
-    evidence_table,
     index_name,
-    index_outcomes_table,
-    materials_table,
     topic_evidence_table,
     topics_table,
 )
 from groundly_server.modules.grounding.adapters.evidence import (
-    SAME_FILE,
     check_files,
     check_stored,
     drop_unused_evidence,
@@ -28,22 +21,16 @@ from groundly_server.modules.grounding.adapters.evidence import (
 from groundly_server.modules.grounding.adapters.questions import read_questions
 from groundly_server.modules.grounding.domain import (
     PROFILE,
-    Confirmation,
     MapChanged,
     MapExists,
     MapShape,
     PlannedTopic,
     Topic,
-    Unconfirmed,
     lost_questions,
     shape,
 )
 
 _topics = topics_table.c
-_evidence = evidence_table.c
-_materials = materials_table.c
-_links = topic_evidence_table.c
-_confirmed = evidence_confirmations_table.c
 
 
 class SqlMapStore:
@@ -81,75 +68,6 @@ class SqlMapStore:
                 check()
 
         await run_unit_of_work(work)
-
-    async def unconfirmed(self, subject: str) -> tuple[str, list[Unconfirmed]]:
-        if not self._database.exists(subject):
-            return DEFAULT_INDEX, []
-        engine = self._database.engine(subject)
-
-        def work(_check) -> tuple[str, list[Unconfirmed]]:
-            with engine.begin() as conn:
-                conn.exec_driver_sql("BEGIN")  # the name and the snapshots are of one moment
-                index = index_name(conn)
-                query = _unconfirmed_in(index)
-                return index, [Unconfirmed(*row) for row in conn.execute(query)]
-
-        return await run_unit_of_work(work)
-
-    async def confirm(self, subject: str, confirmations: list[Confirmation]) -> None:
-        if not confirmations or not self._database.exists(subject):
-            return
-        engine = self._database.engine(subject)
-
-        def work(check) -> None:
-            with engine.begin() as conn:
-                for c in confirmations:
-                    # By handle, never row id: a map stored since `unconfirmed` may have dropped
-                    # the snapshot and given its row id to another one.
-                    snapshot = select(
-                        _evidence.id, literal(c.sha256), literal(c.page), literal(c.new_handle)
-                    ).where(_evidence.handle == c.handle)
-                    conn.execute(
-                        insert(evidence_confirmations_table)
-                        .from_select(["evidence_id", "sha256", "page", "handle"], snapshot)
-                        .on_conflict_do_update(
-                            index_elements=["evidence_id"],
-                            set_={"sha256": c.sha256, "page": c.page, "handle": c.new_handle},
-                        )
-                    )
-                check()
-
-        await run_unit_of_work(work)
-
-
-def _unconfirmed_in(index: str) -> Select:
-    return (
-        select(
-            _evidence.handle,
-            _evidence.source,
-            _evidence.relative_path,
-            _materials.sha256,
-            _evidence.page,
-            _evidence.text,
-        )
-        .select_from(
-            evidence_table.join(materials_table, SAME_FILE)
-            .join(index_outcomes_table, current_outcome_of(index))
-            .outerjoin(evidence_confirmations_table)
-        )
-        .where(
-            _materials.available,
-            index_outcomes_table.c.status == "indexed",
-            _materials.sha256 != _evidence.sha256,
-            # no confirmation, one at another revision, or one made before handles were kept
-            or_(
-                _confirmed.sha256.is_(None),
-                _confirmed.sha256 != _materials.sha256,
-                _confirmed.handle.is_(None),
-            ),
-        )
-        .order_by(_evidence.id)
-    )
 
 
 def read_map(conn: Connection) -> list[Topic]:

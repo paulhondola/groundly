@@ -8,21 +8,22 @@ from typing import Any, Literal, Protocol, TypeAlias, TypeVar
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagBatchSearchResponse,
-    RagPageRequest,
-    RagPageResponse,
+    RagCitationPlace,
+    RagCitationsRequest,
     RagPassagesRequest,
     RagPassagesResponse,
 )
 
 from groundly_server.modules.grounding.domain import (
     Checked,
-    Confirmation,
     Fault,
+    Found,
+    LookupFile,
     MapShape,
     PlannedTopic,
     StoredQuestion,
     Topic,
-    Unconfirmed,
+    Wanted,
 )
 from groundly_server.modules.subjects import CourseFiles as Course
 from groundly_server.modules.subjects import Material, Source
@@ -67,9 +68,9 @@ class PassageLookup(Protocol):
         ...
 
 
-class PassagePages(Protocol):
-    async def page(self, request: RagPageRequest) -> RagPageResponse:
-        """A file's indexed passages in order; all of them when the request names no page."""
+class CitationSearch(Protocol):
+    async def find_citations(self, request: RagCitationsRequest) -> list[RagCitationPlace | None]:
+        """In the request's order; None where the text isn't in that revision."""
         ...
 
 
@@ -101,12 +102,30 @@ class MapStore(Protocol):
         MapExists when any map is stored, whatever `expected` says."""
         ...
 
-    async def unconfirmed(self, subject: str) -> tuple[str, list[Unconfirmed]]:
-        """The course's index, and the snapshots to look for in it in their file's present
-        revision, whether a topic or a question cites them."""
+
+class CitationStore(Protocol):
+    """Which citations have no handle that counts, and what a lookup stores of them."""
+
+    def at(self, home: Path) -> "CitationStore":
+        """A twin on another home's subject.db."""
         ...
 
-    async def confirm(self, subject: str, confirmations: list[Confirmation]) -> None: ...
+    async def files(self, subject: str, index: str) -> list[LookupFile]:
+        """The searchable files of `index` with such a citation."""
+        ...
+
+    async def wanted(
+        self, subject: str, index: str, file: LookupFile, after: int, limit: int
+    ) -> list[Wanted]:
+        """Up to `limit` of them in `file` with ids above `after`, in id order."""
+        ...
+
+    async def store(
+        self, subject: str, index: str, file: LookupFile, answers: Sequence[Found]
+    ) -> None:
+        """All in one transaction, and nothing unless the file is still searchable through the
+        outcome `file` names."""
+        ...
 
 
 class QuestionStore(Protocol):
@@ -185,8 +204,4 @@ class TransferStore(Protocol):
         self, subject: str, work: Callable[[TransferWriter], _T], index: str | None
     ) -> _T:
         """Commits what `work` wrote, or nothing when it raises. Evidence records `index`."""
-        ...
-
-    async def evidence_after(self, subject: str, after: int, limit: int) -> list[tuple[int, Row]]:
-        """Up to `limit` evidence rows with their row ids above `after`, in id order."""
         ...

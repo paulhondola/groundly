@@ -18,6 +18,7 @@ from groundly_server.modules.grounding.application.evidence import (
     files_waiting,
     known_subject,
     leave_out,
+    outcome_times,
 )
 from groundly_server.modules.grounding.domain import (
     MAX_QUESTIONS,
@@ -140,13 +141,21 @@ class SubmitQuestionsHandler:
         wanted = list(dict.fromkeys(h for _, q in sound for h in q.handles if _HANDLE.fullmatch(h)))
         found: dict[str, Passage] = {}
         before = course.materials
+        times = outcome_times(before)
         if wanted:
             response = await self._lookup.passages(
                 RagPassagesRequest(subject=subject, representation=course.index, handles=wanted)
             )
             found = {
                 p.handle: Passage(
-                    p.handle, p.source, p.relative_path, p.sha256, p.page, p.heading_path, p.text
+                    p.handle,
+                    p.source,
+                    p.relative_path,
+                    p.sha256,
+                    p.page,
+                    p.heading_path,
+                    p.text,
+                    indexed_at=times.get((p.source, p.relative_path)),
                 )
                 for p in response.passages
             }

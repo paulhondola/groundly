@@ -32,7 +32,6 @@ from groundly_server.modules.grounding.application import (
 )
 from groundly_server.modules.grounding.domain import (
     Checked,
-    Confirmation,
     Passage,
     PlannedTopic,
     shape,
@@ -42,7 +41,7 @@ from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectSt
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 from sqlalchemy import update
 
-from tests.server.material_rows import replace_by_line, use_by_line
+from tests.server.material_rows import confirm, replace_by_line, use_by_line
 
 SHA, NEW = "a" * 64, "b" * 64
 
@@ -96,6 +95,7 @@ class Demo:
         self.home, self.folder = home, folder
         self.registry = FileRegistry(home)
         database = SubjectDatabase(home)
+        self.database = database
         self.files = SqlSubjectStore(database)
         self.catalog = SubjectCatalog(self.registry, self.files)
         self.maps = SqlMapStore(database)
@@ -106,7 +106,7 @@ class Demo:
 
     async def file(self, sha=SHA, available=True, path="a.pdf", status="indexed"):
         material = Material("course", path, sha, 1, 1, status, available, 1, 1, None, "now")
-        await self.files.save("os", "default", [material])
+        await self.files.record_import("os", "default", "Standard", [material])
 
     async def submit(self, *tree, subject="os", first_map=False):
         handler = SubmitTreeHandler(self.catalog, self.search, self.maps, self.admissions)
@@ -142,7 +142,9 @@ class Demo:
         )
 
 
-_PASSAGE = Passage(_handle("shared"), "course", "a.pdf", SHA, 1, None, "shared", 2.0)
+_PASSAGE = Passage(
+    _handle("shared"), "course", "a.pdf", SHA, 1, None, "shared", 2.0, indexed_at="now"
+)
 
 
 def _planned(id, title, summary=None, *subtopics):
@@ -332,8 +334,8 @@ async def test_a_link_follows_only_current_evidence_to_its_confirmed_page(demo):
 
     await demo.file(sha=NEW)
     assert await source() == ("changed", 1, "", True)
-    _, (waiting,) = await demo.maps.unconfirmed("os")
-    await demo.maps.confirm("os", [Confirmation(waiting.handle, NEW, 5, "n5")])
+    key = _handle("Processes\nabout Processes")
+    await confirm(demo.database, {key: (5, "n5")})
     assert await source() == ("current", 5, "page=5", True)
     await demo.file(sha=NEW, available=False)
     assert await source() == ("removed", 1, "", False)

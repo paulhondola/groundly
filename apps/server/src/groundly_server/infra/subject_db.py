@@ -31,7 +31,7 @@ from sqlalchemy import (
 from groundly_server.infra.db import sqlite_engine
 from groundly_server.modules.subjects import CourseIndex, StoreTooNew, SubjectNotFound
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 metadata = MetaData()
 subject_table = Table(
@@ -131,7 +131,18 @@ evidence_confirmations_table = Table(
     Column("evidence_id", Integer, ForeignKey("evidence.id", ondelete="CASCADE"), primary_key=True),
     Column("sha256", Text, nullable=False),
     Column("page", Integer),
-    Column("handle", Text),  # the passage's handle in the confirmed revision; null from schema 2
+)
+# The handle a citation's passage has in one index. It counts only while the file's outcome there
+# is the one written at `indexed_at`, so no scan has to delete it.
+evidence_handles_table = Table(
+    "evidence_handles",
+    metadata,
+    Column("evidence_id", Integer, ForeignKey("evidence.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "representation", Text, ForeignKey("indexes.name", ondelete="CASCADE"), primary_key=True
+    ),
+    Column("handle", Text, nullable=False),
+    Column("indexed_at", Text, nullable=False),
 )
 topic_evidence_table = Table(
     "topic_evidence",
@@ -250,6 +261,32 @@ def _split_materials(conn: Connection) -> None:
     conn.exec_driver_sql("DROP TABLE materials_old")
 
 
+def _file_handles(conn: Connection) -> None:
+    """Files the handles shown before there was a table for them under the course's index, at
+    each file's present revision, and drops the confirmations' own column."""
+    columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(evidence_confirmations)")}
+    confirmed = (
+        "WHEN c.sha256 = m.sha256 AND c.handle IS NOT NULL THEN c.handle"
+        if "handle" in columns  # schemas 1 and 2 kept none
+        else ""
+    )
+    if (index := course_index(conn)) is not None:
+        conn.exec_driver_sql(
+            "INSERT INTO evidence_handles (evidence_id, representation, handle, indexed_at) "
+            "SELECT id, ?, handle, indexed_at FROM ("
+            f"SELECT e.id AS id, CASE {confirmed} WHEN e.sha256 = m.sha256 THEN e.handle END "
+            "AS handle, o.indexed_at AS indexed_at FROM evidence e "
+            "JOIN materials m ON m.source = e.source AND m.relative_path = e.relative_path "
+            "JOIN index_outcomes o ON o.material_id = m.id AND o.representation = ? "
+            "AND o.sha256 = m.sha256 AND o.status = 'indexed' "
+            "LEFT JOIN evidence_confirmations c ON c.evidence_id = e.id "
+            "WHERE m.available) WHERE handle IS NOT NULL",
+            (index.name, index.name),
+        )
+    if "handle" in columns:
+        conn.exec_driver_sql("ALTER TABLE evidence_confirmations DROP COLUMN handle")
+
+
 class SubjectDatabase:
     def __init__(self, home: Path) -> None:
         self._home = home
@@ -279,10 +316,6 @@ class SubjectDatabase:
             if version > SCHEMA_VERSION:
                 raise StoreTooNew(path.name, version)
             if version < SCHEMA_VERSION:
-                if version == 2:  # create_all leaves an existing table as it is
-                    conn.exec_driver_sql(
-                        "ALTER TABLE evidence_confirmations ADD COLUMN handle TEXT"
-                    )
                 # Renamed, not altered: SQLite can't drop a column that a check names.
                 if 0 < version < 5:
                     conn.exec_driver_sql("ALTER TABLE materials RENAME TO materials_old")
@@ -291,7 +324,7 @@ class SubjectDatabase:
                     question_evidence_index.create(conn)
                 if 0 < version < 5:
                     _split_materials(conn)
-                if version > 0:  # every earlier file was built with the one index there was
+                if 0 < version < 6:  # every file without indexes was built with the one there was
                     conn.execute(
                         indexes_table.insert().values(
                             name=DEFAULT_INDEX,
@@ -301,6 +334,8 @@ class SubjectDatabase:
                         )
                     )
                     activate(conn, DEFAULT_INDEX)
+                if version > 0:
+                    _file_handles(conn)
                 if version == 0:
                     conn.execute(
                         subject_table.insert().values(
