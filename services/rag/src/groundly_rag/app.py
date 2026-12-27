@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from groundly_contracts.api import CacheWarning, ModelList, SearchSettings
+from groundly_contracts.paths import without_path
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagBatchSearchResponse,
@@ -60,7 +61,7 @@ from groundly_rag.channels import CHANNELS
 from groundly_rag.chunking import Chunker, load_tokenizer
 from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
-from groundly_rag.engines import ENGINES, Engine
+from groundly_rag.engines import ENGINES, CannotBuild, Engine
 from groundly_rag.extraction.extract import SubprocessExtractor
 from groundly_rag.extraction_cache import (
     CacheUnavailableError,
@@ -165,6 +166,22 @@ def create_app(
         if preset.offered or all_presets
     }
     engines = {**ENGINES, **{engine.name: engine for engine in extra_engines}}
+
+    def _engine(preset: Preset) -> Engine | None:
+        """What reads this preset's PDFs and images in place of Docling."""
+        named = preset.built_with.engine
+        return None if named == "docling" else engines[named]
+
+    def _refuse_unbuildable(engine: Engine) -> None:
+        if cause := engine.cannot_run():
+            raise CannotBuild(cause)
+        if engine.model is not None:
+            try:
+                model_store.path(engine.model)
+            except ModelMissing as exc:
+                unsafe = f"{engine.title}'s model couldn't be loaded"
+                raise CannotBuild(without_path(str(exc), unsafe)) from exc
+
     model_store = models if models is not None else default_store(home)
     own_embedder = embedder is None
     own_reranker = reranker is None
@@ -268,8 +285,7 @@ def create_app(
     @app.post("/index")
     async def index(req: RagIndexRequest) -> StreamingResponse:
         preset = find(presets, req.representation)
-        named = preset.built_with.engine
-        engine = None if named == "docling" else engines[named]
+        engine = _engine(preset)
         path = _index_path(home, req.subject, req.representation)
         if is_link(home / "staging"):
             raise HTTPException(409, "the staging path contains a symlink or junction")
@@ -286,7 +302,7 @@ def create_app(
         def _prepare() -> tuple[Path | None, Path | None, Chunker, IndexStore]:
             docling_path = model_store.path("docling") if own_extractor else None
             engine_model = None
-            if own_extractor and engine is not None and engine.model is not None:
+            if engine is not None and engine.model is not None:
                 engine_model = model_store.path(engine.model)
             tokenizer = load_tokenizer(docling_path) if docling_path else OfflineTokenizer()
             chunker = preset.build(tokenizer, emb)
@@ -454,6 +470,9 @@ def create_app(
         """A missing or outdated index, or one built with other settings, holds nothing usable:
         every file must be indexed."""
         preset = find(presets, req.representation)
+        # Core asks this before a job changes anything, so the refusal belongs here.
+        if (engine := _engine(preset)) is not None:
+            _refuse_unbuildable(engine)
         path = _index_path(home, req.subject, req.representation)
         try:
             store = _open(path, read_only=True)
@@ -544,6 +563,10 @@ def create_app(
 
     @app.exception_handler(NotOffered)
     async def not_offered(request: Request, exc: NotOffered) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.exception_handler(CannotBuild)
+    async def cannot_build(request: Request, exc: CannotBuild) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
     @app.post("/transfer/export")
@@ -725,7 +748,8 @@ def create_app(
     def _install(req: RagInstallRequest) -> ModelList:
         nonlocal active_installs
         if req.purpose == "all":
-            needed = list(model_store.specs)
+            # An optional model is fetched only when it is asked for by name.
+            needed = [name for name, spec in model_store.specs.items() if not spec.engine_title]
         else:
             needed = []
             if own_embedder:

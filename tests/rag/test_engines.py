@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -14,9 +15,10 @@ from groundly_contracts.rag import RagFile
 from groundly_rag import pipeline
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
-from groundly_rag.engines import Engine, model_revisions
+from groundly_rag.engines import CannotBuild, Engine, has_nvidia_gpu, model_revisions
 from groundly_rag.extraction.extract import SubprocessExtractor
 from groundly_rag.models.catalog import catalog
+from groundly_rag.models.store import ModelStore
 from groundly_rag.pins import (
     DOCLING_LAYOUT_MODEL,
     DOCLING_LAYOUT_REVISION,
@@ -71,7 +73,9 @@ def course(tmp_path, monkeypatch, docling_models) -> list[dict]:
     return [_file(tmp_path, name) for name in names]
 
 
-def _client(tmp_path: Path, engine: Engine = THROWAWAY) -> httpx.AsyncClient:
+def _client(
+    tmp_path: Path, engine: Engine = THROWAWAY, models: ModelStore | None = None
+) -> httpx.AsyncClient:
     app = create_app(
         token="t",
         home=tmp_path / "home",
@@ -80,6 +84,7 @@ def _client(tmp_path: Path, engine: Engine = THROWAWAY) -> httpx.AsyncClient:
         extractor_argv=[sys.executable, str(WORKER)],
         extra_presets=[THROWAWAY_PRESET],
         extra_engines=[engine],
+        models=models,
     )
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
@@ -179,10 +184,37 @@ async def test_an_engines_own_version_changes_its_key_and_rebuilds_nothing(tmp_p
         assert await _index(client, pdf, "throwaway", "op-00003") == (0, 1)
 
 
-async def test_an_engines_model_is_part_of_its_key(tmp_path, course):
+async def test_an_engines_model_is_part_of_its_key(tmp_path, course, cached_models):
     pdf = course[:1]
     async with _client(tmp_path) as client:
         assert await _index(client, pdf, "throwaway", "op-00001") == (0, 1)
-    async with _client(tmp_path, replace(THROWAWAY, model="docling")) as client:
+    modelled = replace(THROWAWAY, model="docling")
+    async with _client(tmp_path, modelled, cached_models) as client:
         assert await _index(client, pdf, "throwaway", "op-00002") == (0, 1)
         assert await _index(client, pdf, "throwaway", "op-00003") == (1, 0)
+
+
+def test_the_gpu_is_asked_in_a_child_and_never_on_a_mac(monkeypatch):
+    started: list[list[str]] = []
+    codes = [0, 1]
+
+    def run(argv, *, timeout, **_):
+        started.append(argv)
+        assert timeout == 45
+        if not codes:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return subprocess.CompletedProcess(argv, codes.pop(0))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert has_nvidia_gpu() is False and started == []
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert [has_nvidia_gpu(), has_nvidia_gpu()] == [True, False]
+    ask = "import sys, torch; sys.exit(not torch.cuda.is_available())"
+    assert started == [[sys.executable, "-c", ask]] * 2
+    with pytest.raises(CannotBuild) as refused:
+        has_nvidia_gpu()
+    assert str(refused.value) == (
+        "Groundly couldn't check for an NVIDIA GPU within 45 seconds — try again"
+    )

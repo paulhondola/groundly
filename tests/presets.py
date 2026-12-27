@@ -2,6 +2,7 @@
 
 from groundly_rag.chunking import Chunker, Passage, SourceSpan, StructuralChunker
 from groundly_rag.engines import Engine
+from groundly_rag.models.catalog import ModelFile, ModelSpec
 from groundly_rag.presets import PRESETS, BuiltWith, Preset
 
 
@@ -54,4 +55,11 @@ THROWAWAY_PRESET = Preset(
     "Throwaway",
     BuiltWith("structural", 1, {"size": 512, "overlap": 64}, "throwaway"),
     lambda tokenizer, _embedder: StructuralChunker(tokenizer, size=512, overlap=64),
+)
+# The throwaway engine's optional model, for the tests that give the engine one.
+THROWAWAY_MODEL = ModelSpec(
+    name="throwaway",
+    files=(ModelFile("test/throwaway", "000000000001", "file.bin", 1, "0" * 64, "file.bin"),),
+    finish=lambda _source, _out: None,
+    engine_title="Throwaway",
 )

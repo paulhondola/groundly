@@ -34,6 +34,8 @@ class ModelSpec:
     finish: Callable[[Path, Path], None]  # (downloaded, out): write exactly what runtime reads
     form: str = ""  # "mlx", "torch", or "" when it is the same everywhere
     scratch: int = 0  # bytes the conversion writes: half the weights' size on MLX, else 0
+    # Set for an engine's optional model, which only a request by name installs.
+    engine_title: str = ""
 
     @property
     def revision(self) -> str:

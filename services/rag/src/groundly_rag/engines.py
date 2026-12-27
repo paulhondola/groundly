@@ -3,6 +3,8 @@ index. A preset names its engine; the reading itself happens in the extraction c
 
 Imports no model library: an engine's `read_pages` imports its own when it is called."""
 
+import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
@@ -23,6 +25,33 @@ class Engine:
 
 
 ENGINES: dict[str, Engine] = {}
+
+
+class CannotBuild(Exception):
+    """An index job is refused because the preset's engine can't run here; str() is the cause."""
+
+
+def has_nvidia_gpu() -> bool:
+    """Asked of torch in a short child, which alone imports it, and never on a Mac."""
+    if sys.platform == "darwin":
+        return False
+    ask = "import sys, torch; sys.exit(not torch.cuda.is_available())"
+    try:
+        return (
+            subprocess.run(
+                [sys.executable, "-c", ask],
+                timeout=45,  # Core waits 60 seconds for the reply this is asked in
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            ).returncode
+            == 0
+        )
+    except subprocess.TimeoutExpired:
+        raise CannotBuild(
+            "Groundly couldn't check for an NVIDIA GPU within 45 seconds — try again"
+        ) from None
 
 
 def model_revisions(engine: Engine, specs: Mapping[str, ModelSpec]) -> dict[str, str]:
