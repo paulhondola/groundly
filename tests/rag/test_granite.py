@@ -476,11 +476,15 @@ async def test_granite_reads_a_generated_file(
 
     course = tmp_path / "course"
     course.mkdir()
+    # the second page is blank: Granite invents a text for such a page when it is asked
     _page([(HEADING, 34), (PARAGRAPH, 20)]).save(
-        course / "a.pdf", save_all=True, append_images=[_page([], CELLS)], resolution=100
+        course / "a.pdf",
+        save_all=True,
+        append_images=[_page([]), _page([], CELLS)],
+        resolution=100,
     )
     _page([(NOTE, 20)]).save(course / "b.png")
-    assert len(pypdfium2.PdfDocument(course / "a.pdf")) == 2
+    assert len(pypdfium2.PdfDocument(course / "a.pdf")) == 3
     files = [
         {
             "source": "lec",
@@ -520,7 +524,7 @@ async def test_granite_reads_a_generated_file(
             *outcomes, done = [json.loads(line) for line in reply.text.splitlines()]
             assert done == {"done": True, "cancelled": False}
             assert [(o["status"], o["pages"]) for o in outcomes] == [
-                ("indexed", 2),
+                ("indexed", 3),
                 ("indexed", 1),
             ], outcomes
             reply = await client.post("/search", json={**named, "query": "page table"})
@@ -530,10 +534,10 @@ async def test_granite_reads_a_generated_file(
     for hit in hits:
         at = (hit["relative_path"], hit["page"])
         held[at] = f"{held.get(at, '')} {hit['heading_path'] or ''} {hit['text']}".casefold()
-    assert set(held) == {("a.pdf", 1), ("a.pdf", 2), ("b.png", 1)}
+    assert set(held) == {("a.pdf", 1), ("a.pdf", 3), ("b.png", 1)}
     for at, words in (
         (("a.pdf", 1), ("paging", "page table", "running process")),
-        (("a.pdf", 2), ("policy", "optimal", "twelve")),
+        (("a.pdf", 3), ("policy", "optimal", "twelve")),
         (("b.png", 1), ("semaphore", "threads")),
     ):
         assert all(word in held[at] for word in words), (at, held[at])

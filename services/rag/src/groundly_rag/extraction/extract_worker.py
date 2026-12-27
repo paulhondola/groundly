@@ -51,6 +51,9 @@ EXIT_PAGE_FAILED = 6
 # ~100 MP (10000×10000), far above any course image: bounds decompression-bomb memory
 # before docling rasterizes an image.
 MAX_IMAGE_PIXELS = 100_000_000
+# Docling renders a PDF page at 1.5 times the engines' scale of 2 and shrinks it to that. A page
+# that is one color at this size is one color in every picture made of it.
+BLANK_CHECK_SCALE = 3.0
 # the timeout restarts on every page, so only a page ceiling bounds a file's total time
 MAX_PAGES = 2000
 # CPU threads for docling's models — RapidOCR dominates a scanned page. One worker runs at a
@@ -272,6 +275,50 @@ def _count_pages(path: Path) -> list[int]:
         document.close()
     _refuse_over(total, _max_pages_cap())
     return list(range(1, total + 1))
+
+
+def _is_blank(path: Path, pdf: Any, n: int) -> bool:
+    """Whether every pixel of page `n` has the same color: of the image as it is (`pdf` is None),
+    or of the PDF page as PDFium draws it, annotations included and form fields not, as Docling
+    does for an engine."""
+    try:
+        if pdf is None:
+            from PIL import Image
+
+            with Image.open(path) as image:
+                # Pillow can't count the colors of 16-bit grey
+                found = image.convert("I") if image.mode.startswith("I;16") else image
+                return found.getcolors(1) is not None
+        page = pdf[n - 1]
+        try:
+            return page.render(scale=BLANK_CHECK_SCALE).to_pil().getcolors(1) is not None
+        finally:
+            page.close()
+    except Exception:  # noqa: BLE001 - the engine meets the same page and names what is wrong
+        return False
+
+
+def _engine_pages(
+    read_pages: "PageReader", path: Path, pages: list[int], ocr_lang: str | None
+) -> "Iterator[tuple[int, DoclingDocument]]":
+    """An engine's pages. A model writes text for a blank page too, so a page of one color is
+    empty and the engine isn't asked for it. To keep the order, the engine is asked page by page."""
+    from docling_core.types.doc import DoclingDocument
+
+    pdf = None
+    if path.suffix.lower() not in IMAGE_SUFFIXES:
+        from pypdfium2 import PdfDocument
+
+        pdf = PdfDocument(path)
+    try:
+        for n in pages:
+            if _is_blank(path, pdf, n):
+                yield n, DoclingDocument(name="page")
+            else:
+                yield from read_pages(path, [n], ocr_lang)
+    finally:
+        if pdf is not None:
+            pdf.close()
 
 
 def _docling_batches(
@@ -832,7 +879,8 @@ class Reader:
     read_pages: PageReader
     suffixes: frozenset[str] = PAGED_SUFFIXES
     # The worker counts the pages and asks for exactly those, so the page ceiling holds and a
-    # page that never comes back is noticed.
+    # page that never comes back is noticed. It asks page by page, leaving out the blank ones, so
+    # such a reader keeps its model loaded between calls.
     counted: bool = False
 
 
@@ -1011,8 +1059,13 @@ def _handle_document(
                     filter_by_page=True,
                 )
             else:
+                found = (
+                    _engine_pages(entry.read_pages, read_path, wanted, ocr_lang)
+                    if entry.counted and wanted is not None
+                    else entry.read_pages(read_path, wanted, ocr_lang)
+                )
                 page_stream = _iter_paged_document_pages(
-                    entry.read_pages(read_path, wanted, ocr_lang),
+                    found,
                     expected_pages=wanted,
                     require_start_at_one=wanted is None,
                 )

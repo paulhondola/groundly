@@ -1,4 +1,6 @@
-"""Presets only tests have."""
+"""Presets only tests have, and PDFs written by hand so that a test says what each page draws."""
+
+from pathlib import Path
 
 from groundly_rag.chunking import Chunker, Passage, SourceSpan, StructuralChunker
 from groundly_rag.engines import Engine
@@ -63,3 +65,49 @@ THROWAWAY_MODEL = ModelSpec(
     finish=lambda _source, _out: None,
     engine_title="Throwaway",
 )
+
+
+# a PDF content stream that draws a small black square
+MARK = "10 10 5 5 re f"
+
+
+def write_pdf(
+    path: Path,
+    pages: list[str],
+    size: tuple[int, int] = (100, 100),
+    annotations: dict[int, str] | None = None,
+) -> Path:
+    """One page per content stream. `annotations` gives a page, by number, an annotation that
+    draws the given stream."""
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", ""]
+
+    def add(body: str) -> int:
+        objects.append(body)
+        return len(objects)
+
+    def stream(content: str, head: str = "") -> int:
+        return add(f"<< {head}/Length {len(content)} >>\nstream\n{content}\nendstream")
+
+    width, height = size
+    box = f"[0 0 {width} {height}]"
+    kids = []
+    for number, content in enumerate(pages, 1):
+        extra = ""
+        if drawn := (annotations or {}).get(number):
+            look = stream(drawn, f"/Type /XObject /Subtype /Form /BBox {box} ")
+            note = add(f"<< /Type /Annot /Subtype /Stamp /Rect {box} /AP << /N {look} 0 R >> >>")
+            extra = f" /Annots [{note} 0 R]"
+        page = f"<< /Type /Page /Parent 2 0 R /MediaBox {box} /Contents {stream(content)} 0 R"
+        kids.append(f"{add(page + extra + ' >>')} 0 R")
+    objects[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
+    body = b"%PDF-1.7\n"
+    offsets = []
+    for number, content in enumerate(objects, 1):
+        offsets.append(len(body))
+        body += f"{number} 0 obj\n{content}\nendobj\n".encode()
+    count = len(objects) + 1
+    table = f"xref\n0 {count}\n0000000000 65535 f \n"
+    table += "".join(f"{offset:010d} 00000 n \n" for offset in offsets)
+    table += f"trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{len(body)}\n%%EOF\n"
+    path.write_bytes(body + table.encode())
+    return path

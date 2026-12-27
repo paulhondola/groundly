@@ -8,7 +8,6 @@ from functools import partial
 from pathlib import Path
 
 import httpx
-import pypdfium2
 import pytest
 from groundly_rag import app as rag_app
 from groundly_rag.app import create_app
@@ -19,20 +18,15 @@ from groundly_rag.pins import IngestionSettings
 from groundly_rag.reranker import OverlapReranker
 from PIL import Image
 
-from tests.presets import THROWAWAY, THROWAWAY_PRESET
+from tests.presets import MARK, THROWAWAY, THROWAWAY_PRESET, write_pdf
 
 WORKER = Path(__file__).with_name("engine_worker.py")
+NO_TEXT = "no readable text — OCR found nothing to extract"
 
 
 def _pdf(folder: Path, behavior: str) -> Path:
-    """A PDF of three blank pages. Each name has a size of its own, so the bytes differ."""
-    path = folder / f"{behavior}.pdf"
-    document = pypdfium2.PdfDocument.new()
-    for _ in range(3):
-        document.new_page(100 + len(behavior), 100)
-    document.save(path)
-    document.close()
-    return path
+    """A PDF of three marked pages. Each name has a size of its own, so the bytes differ."""
+    return write_pdf(folder / f"{behavior}.pdf", [MARK] * 3, (100 + len(behavior), 100))
 
 
 def _file(path: Path, relative: str | None = None) -> dict:
@@ -48,7 +42,7 @@ async def client(tmp_path):
         home=tmp_path / "home",
         embedder=HashEmbedder(),
         reranker=OverlapReranker(),
-        extractor_argv=[sys.executable, str(WORKER)],
+        extractor_argv=[sys.executable, str(WORKER), str(tmp_path / "asked")],
         extra_presets=[THROWAWAY_PRESET],
         extra_engines=[THROWAWAY],
     )
@@ -72,6 +66,12 @@ async def _index(client, *files: dict, operation: str = "op-00001") -> list[dict
     *outcomes, done = [json.loads(line) for line in reply.text.splitlines()]
     assert done == {"done": True, "cancelled": False}
     return outcomes
+
+
+def _asked(folder: Path) -> list[int]:
+    """The pages the engine was asked for, in order."""
+    record = folder / "asked"
+    return [int(n) for n in record.read_text().split()] if record.exists() else []
 
 
 async def _hits(client, query: str = "throwaway") -> list[tuple[str, int | None, str]]:
@@ -102,6 +102,7 @@ async def test_a_page_without_text_is_empty_and_the_next_keeps_its_number(client
     assert (outcome["status"], outcome["pages"]) == ("indexed", 3), outcome
     found = {(page, text) for _, page, text in await _hits(client)}
     assert found == {(1, "throwaway alpha"), (3, "throwaway charlie")}
+    assert _asked(tmp_path) == [1, 2, 3]
 
 
 @pytest.mark.parametrize(
@@ -173,6 +174,99 @@ async def test_a_pdf_that_cant_be_opened_says_what_pdfium_said(client, tmp_path)
         assert str(tmp_path) not in outcome["error"]
 
 
+# a fill larger than any page here: every pixel is red
+RED = "1 0 0 rg -10 -10 300 300 re f"
+
+
+async def test_a_page_of_one_color_is_empty_and_the_engine_isnt_asked(client, tmp_path):
+    path = write_pdf(tmp_path / "ok.pdf", [MARK, "", MARK, RED, MARK])
+    [outcome] = await _index(client, _file(path))
+    assert (outcome["status"], outcome["pages"]) == ("indexed", 5), outcome
+    assert _asked(tmp_path) == [1, 3, 5]
+    found = {(page, text) for _, page, text in await _hits(client)}
+    assert found == {(1, "throwaway alpha"), (3, "throwaway charlie"), (5, "throwaway bravo")}
+
+
+@pytest.mark.parametrize(
+    ("content", "annotation"),
+    [
+        ("0.99 G 0 w 10 50 m 90 50 l S", None),  # a hairline, almost white
+        ("50 50 0.1 0.1 re f", None),  # a speck
+        ("0.996 g -10 -10 300 300 re f 1 g 40 40 1 1 re f", None),  # white on almost white
+        ("", MARK),  # only an annotation draws it
+    ],
+    ids=["hairline", "speck", "faint", "annotation"],
+)
+async def test_a_page_with_one_small_mark_goes_to_the_engine(client, tmp_path, content, annotation):
+    annotations = {1: annotation} if annotation else None
+    path = write_pdf(tmp_path / "ok.pdf", [content], (595, 842), annotations)
+    [outcome] = await _index(client, _file(path))
+    assert outcome["status"] == "indexed", outcome
+    assert _asked(tmp_path) == [1]
+
+
+async def test_a_page_the_check_cant_open_goes_to_the_engine(client, tmp_path):
+    path = write_pdf(tmp_path / "ok.pdf", [MARK, MARK])
+    # the second page's object is no page any more, at the same length, so PDFium can't load it
+    body = path.read_bytes()
+    at = body.rindex(b"/Type /Page ")
+    path.write_bytes(body[:at] + b"/Type /Nope " + body[at + 12 :])
+    await _index(client, _file(path))
+    assert _asked(tmp_path) == [1, 2]
+
+
+def _image(folder: Path, mode: str, color, other=None) -> Path:
+    path = folder / "scan.png"
+    image = Image.new(mode, (20, 20), color)
+    if other is not None:
+        image.putpixel((13, 7), other)
+    image.save(path)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("mode", "color"),
+    [
+        ("RGB", (255, 255, 255)),
+        ("L", 90),
+        ("RGBA", (0, 0, 0, 0)),
+        ("P", 3),
+        ("1", 1),
+        ("I;16", 4000),
+    ],
+)
+async def test_an_image_of_one_color_is_empty_and_the_engine_isnt_asked(
+    client, tmp_path, mode, color
+):
+    [outcome] = await _index(client, _file(_image(tmp_path, mode, color)))
+    assert (outcome["status"], outcome["error"]) == ("failed", NO_TEXT)
+    assert _asked(tmp_path) == []
+    assert await _hits(client) == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "color", "other"),
+    [
+        ("RGB", (255, 255, 255), (255, 255, 254)),
+        ("RGBA", (0, 0, 0, 0), (0, 0, 0, 1)),  # only the alpha channel differs
+        ("I;16", 4000, 4001),
+    ],
+)
+async def test_an_image_with_one_differing_pixel_goes_to_the_engine(
+    client, tmp_path, mode, color, other
+):
+    [outcome] = await _index(client, _file(_image(tmp_path, mode, color, other)))
+    assert outcome["status"] == "indexed", outcome
+    assert _asked(tmp_path) == [1]
+
+
+async def test_a_file_of_blank_pages_has_no_text(client, tmp_path):
+    [outcome] = await _index(client, _file(write_pdf(tmp_path / "ok.pdf", ["", "", ""])))
+    assert (outcome["status"], outcome["error"]) == ("failed", NO_TEXT)
+    assert _asked(tmp_path) == []
+    assert await _hits(client) == []
+
+
 async def test_an_engine_meets_the_page_limit(client, tmp_path, monkeypatch):
     monkeypatch.setattr(extract, "IngestionSettings", partial(IngestionSettings, max_pages=2))
     [outcome] = await _index(client, _file(_pdf(tmp_path, "ok")))
@@ -185,6 +279,7 @@ async def test_an_engine_meets_the_page_limit(client, tmp_path, monkeypatch):
 async def test_an_engine_reads_an_images_first_frame(client, tmp_path):
     path = tmp_path / "scan.tif"
     frame = Image.new("RGB", (20, 20))
+    frame.putpixel((0, 0), (255, 255, 255))
     frame.save(path, save_all=True, append_images=[frame.copy()])
     [outcome] = await _index(client, _file(path))
     assert (outcome["status"], outcome["pages"]) == ("indexed", 1), outcome

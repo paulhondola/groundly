@@ -1,8 +1,10 @@
 """Stands in for the extraction child: the real line protocol, and one more engine's reader.
 
-A PDF's own name says how that reader behaves; any other name reads like `ok`."""
+A PDF's own name says how that reader behaves; any other name reads like `ok`. Given a file as
+its argument, it writes there the number of every page the reader is asked for."""
 
 import os
+import sys
 from pathlib import Path
 
 from docling_core.types.doc import BoundingBox, DocItemLabel, DoclingDocument, ProvenanceItem, Size
@@ -20,7 +22,12 @@ CAUSES = {
 def read_pages(path: Path, pages: list[int] | None, ocr_lang: str | None):
     assert pages is not None, "the worker counts the pages of an engine's file"
     behavior = path.stem
-    for n in pages[:-1] if behavior == "short" else pages:
+    for n in pages:
+        if sys.argv[1:]:
+            with open(sys.argv[1], "a") as asked:
+                asked.write(f"{n}\n")
+        if behavior == "short" and n == 3:
+            continue
         if n == 2:
             if behavior in CAUSES:
                 raise PageFailed(n, CAUSES[behavior])

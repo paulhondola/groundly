@@ -11,7 +11,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import httpx
-import pypdfium2
 import pytest
 from fastmcp import Client
 from groundly_rag.app import create_app as create_rag
@@ -26,7 +25,14 @@ from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
 from tests.integration.test_import_http import _export, _hits, _imported, _post, _transfers, _tree
-from tests.presets import BY_LINE, THROWAWAY, THROWAWAY_MODEL, THROWAWAY_PRESET
+from tests.presets import (
+    BY_LINE,
+    MARK,
+    THROWAWAY,
+    THROWAWAY_MODEL,
+    THROWAWAY_PRESET,
+    write_pdf,
+)
 from tests.server.bundles import sound_bundle
 from tests.worker import FixedWorker, no_agents
 
@@ -166,10 +172,7 @@ async def test_a_third_engine_is_built_and_searched_through_core(tmp_path, cache
     )
     folder = tmp_path / "slides"
     folder.mkdir()
-    document = pypdfium2.PdfDocument.new()
-    document.new_page(100, 100)
-    document.save(folder / "ok.pdf")
-    document.close()
+    write_pdf(folder / "ok.pdf", [MARK])
     async with (
         running(app),
         httpx.AsyncClient(
