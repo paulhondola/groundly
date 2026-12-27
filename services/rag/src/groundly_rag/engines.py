@@ -8,6 +8,8 @@ import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from groundly_rag.embedding.mlx_xlmr import mlx_available
+from groundly_rag.extraction import granite
 from groundly_rag.extraction.extract_worker import PageReader
 from groundly_rag.models.catalog import ModelSpec
 
@@ -22,9 +24,6 @@ class Engine:
     # What else changes the output.
     settings: Callable[[], Mapping[str, str | int | float]] = dict
     cannot_run: Callable[[], str | None] = lambda: None  # why not on this computer
-
-
-ENGINES: dict[str, Engine] = {}
 
 
 class CannotBuild(Exception):
@@ -59,3 +58,21 @@ def model_revisions(engine: Engine, specs: Mapping[str, ModelSpec]) -> dict[str,
     if engine.model is None:
         return {}
     return {file.repo: file.revision for file in specs[engine.model].files}
+
+
+def _granite_cannot_run() -> str | None:
+    able = mlx_available() if sys.platform == "darwin" else has_nvidia_gpu()
+    return None if able else "Granite needs a Mac with Apple Silicon and macOS 14, or an NVIDIA GPU"
+
+
+ENGINES: dict[str, Engine] = {
+    "granite": Engine(
+        "granite",
+        "Granite",
+        granite.version,
+        granite.read_pages,
+        model="granite",
+        settings=granite.settings,
+        cannot_run=_granite_cannot_run,
+    )
+}

@@ -125,10 +125,15 @@ def test_both_presets_are_pinned():
         "a changed preset needs `citations-by-text` first: without it a rebuild turns saved "
         "citations to changed"
     )
-    default, fixed = PRESETS
+    default, fixed, granite = PRESETS
     for preset, expected, chunker_type in (
         (default, ("default", "Standard", DEFAULT, True), StructuralChunker),
         (fixed, ("fixed", "Fixed-size", FIXED, True), FixedChunker),
+        (
+            granite,
+            ("granite", "Granite", replace(DEFAULT, engine="granite"), False),
+            StructuralChunker,
+        ),
     ):
         assert (preset.name, preset.title, preset.built_with, preset.offered) == expected, pinned
         chunker = preset.build(OfflineTokenizer(), HashEmbedder())
@@ -164,7 +169,7 @@ def test_what_a_manifest_records():
     assert not same(replace(DEFAULT, version=2), DEFAULT)
 
 
-def test_the_two_presets_keep_their_chunkers():
+def test_the_presets_keep_their_chunkers():
     window = {"size": 512, "overlap": 64}
     assert [(p.name, asdict(p.built_with)) for p in PRESETS] == [
         (
@@ -172,6 +177,10 @@ def test_the_two_presets_keep_their_chunkers():
             {"chunker": "structural", "version": 1, "settings": window, "engine": "docling"},
         ),
         ("fixed", {"chunker": "fixed", "version": 1, "settings": window, "engine": "docling"}),
+        (
+            "granite",
+            {"chunker": "structural", "version": 1, "settings": window, "engine": "granite"},
+        ),
     ]
 
 
@@ -205,7 +214,11 @@ async def test_the_list_holds_only_offered_presets(tmp_path):
     assert listed == {"items": offered}
     async with _client(tmp_path, extra_presets=[hidden], all_presets=True) as c:
         listed = (await c.get("/presets")).json()
-    assert listed["items"] == [*offered, {"name": "by-line", "title": "By line"}]
+    assert listed["items"] == [
+        *offered,
+        {"name": "granite", "title": "Granite"},
+        {"name": "by-line", "title": "By line"},
+    ]
 
 
 @pytest.mark.parametrize("route", ["/indexed", "/index", "/transfer/build"])

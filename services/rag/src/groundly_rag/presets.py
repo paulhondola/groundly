@@ -44,6 +44,14 @@ PRESETS: tuple[Preset, ...] = (
         BuiltWith("fixed", 1, {"size": 512, "overlap": 64}),
         lambda tokenizer, _embedder: FixedChunker(tokenizer, size=512, overlap=64),
     ),
+    # Splits as `default` does; Granite reads its PDFs and images.
+    Preset(
+        "granite",
+        "Granite",
+        BuiltWith("structural", 1, {"size": 512, "overlap": 64}, engine="granite"),
+        lambda tokenizer, _embedder: StructuralChunker(tokenizer, size=512, overlap=64),
+        offered=False,
+    ),
 )
 
 # What an index that records nothing was built with.
