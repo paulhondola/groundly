@@ -126,17 +126,17 @@ Run with `/deliver`.
 - A choice the agent has no option for, refuses or doesn't confirm fails the run: `<label> no longer offers <model's label> — choose another`, for the effort `<label> no longer offers the effort <effort> — choose another`. `<label>` is the profile's. A refusal that `_known` can name, such as a missing sign-in, keeps that sentence, whatever its code. The mode keeps today's sentences, and is judged first.
 - With neither asked for, the agent gets the mode only, as today.
 
-- [ ] **Step 1: Write the failing tests** in `test_session.py`, on `Fake(tmp_path, models=[...])` with `default`, `opus` (efforts `low`, `high`) and `haiku` (none):
+- [x] **Step 1: Write the failing tests** in `test_session.py`, on `Fake(tmp_path, models=[...])` with `default`, `opus` (efforts `low`, `high`) and `haiku` (none):
   - `test_a_choice_is_set_before_the_prompt`: model Opus and effort `high`. `seen()["config"] == [["model", "opus"], ["effort", "high"], ["mode", "default"]]`, one prompt, completed. The same with `grouped`.
   - `test_an_effort_alone_is_set_on_the_agents_model`: the fake's `default` with efforts; `config == [["effort", "high"], ["mode", "default"]]`.
   - `test_the_defaults_set_nothing`: `config == [["mode", "default"]]`.
   - `test_a_choice_the_agent_does_not_take_sends_no_prompt`, parametrized: the model has `error` with code -32602, or -32603; it has `becomes`; it `becomes` a model without efforts while an effort is asked for, which names the model; it isn't offered; the agent offers no models; the effort is refused; the model has no efforts. Each fails with its sentence, `seen()["prompts"] == []` and no sandbox is left.
   - `test_a_choice_refused_for_the_sign_in_says_so`: `error` with code -32000 gives `SIGNED_OUT`.
   - `test_a_mode_lost_to_the_model_sends_no_prompt`: `mode_takes` false with a model gives `_NO_MODE`.
-- [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_session.py -q -k "choice or effort or defaults or mode_lost"`. `test_the_defaults_set_nothing` fails only on the missing record.
-- [ ] **Step 3: Implement.** `_ask_first` becomes `_settle(connection, session_id, options)`.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/bridge -q -m "not slow"`. All pass.
-- [ ] **Step 5: Commit:** `feat(bridge): set the model and the effort before the prompt`.
+- [x] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_session.py -q -k "choice or effort or defaults or mode_lost"`. `test_the_defaults_set_nothing` fails only on the missing record.
+- [x] **Step 3: Implement.** `_ask_first` becomes `_settle(connection, session_id, options)`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/bridge -q -m "not slow"`. All pass.
+- [x] **Step 5: Commit:** `feat(bridge): set the model and the effort before the prompt`.
 
 ### Task 3: The bridge reads what an agent offers
 

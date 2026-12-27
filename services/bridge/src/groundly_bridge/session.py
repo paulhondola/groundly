@@ -2,8 +2,9 @@
 turn what it does into neutral events.
 
 What the agent writes is data. It reaches an event only as a tool name from the run's list, a
-stop reason the protocol names or the capped summary, and no trace at all. A log takes it only
-as the name of a Claude Code tool, at a violation."""
+stop reason the protocol names, the capped summary or, in a cause, the model or effort the run
+asked for, and no trace at all. A log takes it only as the name of a Claude Code tool, at a
+violation."""
 
 import asyncio
 import contextlib
@@ -88,6 +89,23 @@ def _known(code: object, data: object, checked: bool) -> str | None:
 
 def _mode(options):
     return next((o for o in options if o.config_id == "mode"), None)
+
+
+def select_option(options, category: str) -> schema.SelectSessionConfigOption | None:
+    """The first `select` option of that category."""
+    return next(
+        (
+            o
+            for o in options or []
+            if isinstance(o, schema.SelectSessionConfigOption) and o.category == category
+        ),
+        None,
+    )
+
+
+def _holds(options, category: str, value: str) -> bool:
+    option = select_option(options, category)
+    return option is not None and option.current_value == value
 
 
 def _cancelled() -> schema.RequestPermissionResponse:
@@ -371,7 +389,7 @@ class Run:
                 **self.profile.session_meta,
             )
             self._session = session.session_id
-            await self._ask_first(connection, session.session_id)
+            await self._settle(connection, session.session_id, session.config_options)
             self._emit("started")
             # Set first: updates may arrive before the reply to the prompt.
             self._prompted = True
@@ -398,16 +416,46 @@ class Run:
             return _known(exc.code, exc.data, self.checked) or "the agent refused a request"
         return _STOPPED
 
-    async def _ask_first(self, connection, session: str) -> None:
-        """The agent has to ask before each call; no prompt is sent unless it says it will."""
+    async def _settle(self, connection, session: str, options) -> None:
+        """Set the model and the effort the run asks for, then the permission mode, last because
+        a change of model may change it. The agent has to ask before each call, and no prompt is
+        sent unless it confirms all of it: "no error" confirms nothing, as an adapter may take a
+        name for another."""
+        model, effort = self.request.model, self.request.effort
+        label = self.profile.label
+        no_model = f"{label} no longer offers {model.label} — choose another" if model else ""
+        no_effort = f"{label} no longer offers the effort {effort} — choose another"
+
+        async def choose(category: str, value: str, gone: str):
+            """The options as the agent answers them."""
+            if (option := select_option(options, category)) is None:
+                raise _Fault(gone)
+            return await self._set(connection, session, option.config_id, value, gone)
+
+        if model:
+            options = await choose("model", model.id, no_model)
+            # Before the effort is looked up, so that a model replaced by one without efforts
+            # fails by the model's name.
+            if not _holds(options, "model", model.id):
+                raise _Fault(no_model)
+        if effort:
+            options = await choose("thought_level", effort, no_effort)
+        options = await self._set(connection, session, "mode", "default", _NO_MODE)
+        if getattr(_mode(options), "current_value", None) != "default":
+            raise _Fault(_NO_MODE)
+        if model and not _holds(options, "model", model.id):
+            raise _Fault(no_model)
+        if effort and not _holds(options, "thought_level", effort):
+            raise _Fault(no_effort)
+
+    async def _set(self, connection, session: str, config_id: str, value: str, refused: str):
         try:
             answer = await connection.set_config_option(
-                config_id="mode", session_id=session, value="default", type="id"
+                config_id=config_id, session_id=session, value=value, type="id"
             )
         except RequestError as exc:
-            raise _Fault(_known(exc.code, exc.data, self.checked) or _NO_MODE) from exc
-        if getattr(_mode(answer.config_options), "current_value", None) != "default":
-            raise _Fault(_NO_MODE)
+            raise _Fault(_known(exc.code, exc.data, self.checked) or refused) from exc
+        return answer.config_options
 
     # The ACP client.
 
