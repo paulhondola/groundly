@@ -243,7 +243,7 @@ flowchart TB
 | Retrieval profiles, fusion methods `rrf` and `score-sum`, scores from each channel | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) |
 | OCR extensions, experimental semantic chunker | 5d–5e |
 
-A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker, fusion; later extractor, chunker) and a registry by name in Phase 5; fusion methods are registered by name.
+A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker, fusion, chunker; later extractor) and a registry by name in Phase 5; fusion methods are registered by name, chunkers as presets.
 
 ## 7. Agent runs
 
