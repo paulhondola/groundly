@@ -479,9 +479,10 @@ async def test_a_browser_without_storage_still_picks(run_site, page):
     await select(page, "Model").select_option("opus")
     await said(page, "Fake Claude · Opus")
 
-    body, _job = await start(page)
+    body, job = await start(page)
 
     assert body["model"] == "opus"
+    await run_site.finished(job["id"])
     await page.reload()
     await said(page, "Fake Claude · Default")
 
