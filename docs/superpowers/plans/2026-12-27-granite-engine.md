@@ -276,16 +276,16 @@ class EngineUnavailable(Exception): ...                      # the computer's fa
 
   In `extract_worker.py`: `Reader(read_pages, suffixes=PAGED_SUFFIXES, counted=False)`; `EXIT_PAGE_FAILED = 6`, status `page_failed`. `SubprocessExtractor(..., engine: Engine | None = None, engine_model: Path | None = None)`; the child finds the folder in the environment variable `GROUNDLY_ENGINE_MODEL`.
 
-- [ ] **Step 1: Write the test worker.** `tests/rag/engine_worker.py` replaces the small script of Task 5 and calls the real `serve_stdio(readers={"throwaway": Reader(read_pages, counted=True)})`. Its `read_pages` builds a one-page `DoclingDocument` for each asked page and takes its behavior from the PDF's file name: `ok`, `empty-2` (page 2 has no text), `limit-2`, `silent-2` and `error-2` (raise `PageFailed` with the three causes below), `gpu-2` (raises `EngineUnavailable`), `abort-2` (`os.abort()`), `short` (leaves out the last page).
-- [ ] **Step 2: Write the failing tests,** all through `create_app` with that worker as `extractor_argv`, the throwaway engine and its preset, and generated PDFs of three pages:
+- [x] **Step 1: Write the test worker.** `tests/rag/engine_worker.py` replaces the small script of Task 5 and calls the real `serve_stdio(readers={"throwaway": Reader(read_pages, counted=True)})`. Its `read_pages` builds a one-page `DoclingDocument` for each asked page and takes its behavior from the PDF's file name: `ok`, `empty-2` (page 2 has no text), `limit-2`, `silent-2` and `error-2` (raise `PageFailed` with the three causes below), `gpu-2` (raises `EngineUnavailable`), `abort-2` (`os.abort()`), `short` (leaves out the last page).
+- [x] **Step 2: Write the failing tests,** all through `create_app` with that worker as `extractor_argv`, the throwaway engine and its preset, and generated PDFs of three pages:
   - each of `limit-2`, `silent-2`, `error-2` fails the file with a cause that starts with `page 2: ` and has no "parser failed:" before it; the extraction cache holds nothing of the file, and a search finds none of its words (item 4);
   - `empty-2` is indexed, and the words of page 3 are cited on page 3;
   - `gpu-2` and `abort-2` on a file that was indexed before as `ok`: the outcome is failed, the earlier passages are still there (item 5), and the cause names the engine. For `abort-2` it is "Throwaway stopped while reading page 2, probably because the GPU failed or ran out of memory". The next file of the same run is indexed;
   - `short` fails; a `.pdf` that isn't one fails with a cause that starts with "parser failed" and holds "PDFium: Data format error", as `tests/integration/test_file_causes.py` expects of Docling, and a password-protected one starts with "parser failed" and holds no path; a PDF of three pages with `max_pages` 2 fails with today's "too many pages" cause; an image of two frames gives one page, and one above the pixel limit gives today's cause;
   - a `.txt` in the same run is read by Docling's path in the same child.
   - In `tests/integration/test_index_presets.py`, `test_a_third_engine_is_built_and_searched_through_core` (item 9): with `extra_engines` and `extra_presets`, a job on the throwaway preset through Core succeeds and a search returns its passage with the page. The same test reads every `.py` file under `apps`, `packages`, `services/bridge` and `services/sandbox` and finds neither `throwaway` nor `granite`.
-- [ ] **Step 3: Watch them fail.**
-- [ ] **Step 4: Implement.**
+- [x] **Step 3: Watch them fail.**
+- [x] **Step 4: Implement.**
   - `_default_readers` adds `Reader(engine.read_pages, counted=True)` for each engine in `ENGINES`, imported inside the function because `R/engines.py` needs `PageReader` from this module.
   - For a `counted` reader the worker counts the pages itself, with pypdfium2 for a PDF and 1 for an image, refuses more than `_max_pages_cap()` with the message `_docling_batches` prints (move it to one function), and asks for exactly those pages. `_iter_paged_document_pages(expected_pages=...)` then refuses a missing page. So no engine has to know the ceiling.
   - The worker counts with `PdfDocument(path)` and lets its error through, so that the last line of the traceback is PDFium's.
@@ -294,7 +294,7 @@ class EngineUnavailable(Exception): ...                      # the computer's fa
   - `reading_code` in `bench/prepared.py` gains `R/extraction/failures.py`, in a commit of its own (row "Benchmarks").
   - The fallback text for a cause that holds a path, "the extraction model couldn't be loaded — run `groundly models install`", becomes "Granite's model couldn't be loaded" with the engine's title, when an engine read the file.
   - `extractor` in `tests/conftest.py` replaces `SubprocessExtractor` with `(*, argv=None, docling=None)` and would raise on a new argument: accept the new ones, and share a process only when no engine is given.
-- [ ] **Step 5: Run and commit.** `uv run --locked pytest tests/rag/test_engine_reading.py tests/rag/test_extract_session.py tests/rag/test_engine.py tests/rag/test_cause_paths.py tests/integration/test_index_presets.py -q -m "not models"`.
+- [x] **Step 5: Run and commit.** `uv run --locked pytest tests/rag/test_engine_reading.py tests/rag/test_extract_session.py tests/rag/test_engine.py tests/rag/test_cause_paths.py tests/integration/test_index_presets.py -q -m "not models"`.
 
 ---
 
