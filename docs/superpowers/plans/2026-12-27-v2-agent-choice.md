@@ -99,15 +99,15 @@ Run with `/deliver`.
 - `install` never leaves Core: `agents` builds `AgentInfo(**p.model_dump(exclude={"install"}))`.
 - The same chore with another model is still the same chore: `DuplicateRun` compares what it compares today.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_run_contracts.py::test_an_agents_options_are_bounded`: a label or an id of 101 characters, an empty one, 21 efforts and 51 models are each refused; 100, 20 and 50 pass.
   - `test_jobs_store.py::test_a_jobs_db_from_before_the_choice_keeps_its_runs`: build a file with `main`'s present columns and version, holding a finished run with agent `claude`. After `recent()` the version is the new one, the run is there with `model`, `model_label` and `effort` None, and a new run with all three round-trips. Also with one of the three columns already added and the old version.
   - `test_run_lane.py::test_a_run_keeps_its_choice`: `enqueue_run("demo", "map", None, "claude", model="opus", model_label="Opus", effort="high")` gives a stored job with all three.
   - In `test_jobs_store.py` change the pinned versions: every one that asserts 5, and the "newer" file of `test_a_newer_schema_is_refused`, to `SCHEMA_VERSION` and `SCHEMA_VERSION + 1`.
-- [ ] **Step 2: Watch the new ones fail** on the missing names: `uv run --locked pytest tests/contracts/test_run_contracts.py tests/server/test_jobs_store.py tests/server/test_run_lane.py -q`.
-- [ ] **Step 3: Implement**, then regenerate the OpenAPI file and the types.
-- [ ] **Step 4: Run** the three files and `tests/integration/test_jobs_http.py`. All pass.
-- [ ] **Step 5: Commit:** `feat(jobs): a run's job holds its model and effort`.
+- [x] **Step 2: Watch the new ones fail** on the missing names: `uv run --locked pytest tests/contracts/test_run_contracts.py tests/server/test_jobs_store.py tests/server/test_run_lane.py -q`.
+- [x] **Step 3: Implement**, then regenerate the OpenAPI file and the types.
+- [x] **Step 4: Run** the three files and `tests/integration/test_jobs_http.py`. All pass.
+- [x] **Step 5: Commit:** `feat(jobs): a run's job holds its model and effort`.
 
 ### Task 2: The bridge sets the choice before the prompt
 

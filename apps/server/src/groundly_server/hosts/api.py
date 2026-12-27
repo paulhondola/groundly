@@ -284,7 +284,7 @@ async def start_run(subject: str, body: RunRequest, mediator: FromDishka[Mediato
 async def agents(mediator: FromDishka[Mediator]) -> AgentList:
     """Which agents can run now. Starts the bridge and the sandbox when needed."""
     found = await mediator.send(ListAgents())
-    return AgentList(agents=[AgentInfo(**p.model_dump()) for p in found])
+    return AgentList(agents=[AgentInfo(**p.model_dump(exclude={"install"})) for p in found])
 
 
 @router.get("/events", response_class=_EventStream, responses={200: {"model": JobEvent | RunEvent}})
@@ -303,7 +303,16 @@ async def events(mediator: FromDishka[Mediator]) -> _EventStream:
     return _EventStream(body(), ping=PING_SECONDS, send_timeout=SEND_SECONDS)
 
 
-_RUN_FIELDS = ("flow", "topic_id", "agent", "gate_writes", "isolation")
+_RUN_FIELDS = (
+    "flow",
+    "topic_id",
+    "agent",
+    "model",
+    "model_label",
+    "effort",
+    "gate_writes",
+    "isolation",
+)
 
 
 def _job_data(job: Job, **detail: object) -> dict[str, object]:

@@ -99,6 +99,9 @@ class RunInfo(_Strict):
     flow: RunFlow
     topic_id: int | None
     agent: str
+    model: str | None = None  # None is the agent's default, as for the effort
+    model_label: str | None = None
+    effort: str | None = None
     gate_writes: GateWrites | None
     isolation: Isolation | None
 

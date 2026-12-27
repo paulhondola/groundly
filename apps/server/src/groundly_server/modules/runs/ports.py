@@ -13,7 +13,15 @@ from groundly_server.modules.runs.domain import RunScope, RunTopic
 
 class RunJobs(Protocol):
     async def enqueue_run(
-        self, subject: str, flow: str, topic_id: int | None, agent: str
+        self,
+        subject: str,
+        flow: str,
+        topic_id: int | None,
+        agent: str,
+        *,
+        model: str | None = None,
+        model_label: str | None = None,
+        effort: str | None = None,
     ) -> Job: ...
 
     def admission(self, subject: str) -> AbstractAsyncContextManager[object]: ...

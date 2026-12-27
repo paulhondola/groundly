@@ -122,6 +122,16 @@ def write(runner, subject: str, topic: int = 1):
     return runner.enqueue_run(subject, "write", topic, "claude")
 
 
+async def test_a_run_keeps_its_choice():
+    runner, store, _, _ = await make()
+    job = await runner.enqueue_run(
+        "demo", "map", None, "claude", model="opus", model_label="Opus", effort="high"
+    )
+    stored = await store.get(job.id)
+    assert (stored.model, stored.model_label, stored.effort) == ("opus", "Opus", "high")
+    await runner.shutdown()
+
+
 class FakeImports:
     """Imports that run until the test releases them."""
 

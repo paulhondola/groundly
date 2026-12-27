@@ -1390,6 +1390,8 @@ export interface components {
     RunDetail: {
       /** Agent */
       agent: string;
+      /** Effort */
+      effort?: string | null;
       /**
        * Flow
        * @enum {string}
@@ -1398,6 +1400,10 @@ export interface components {
       gate_writes: components["schemas"]["GateWrites"] | null;
       /** Isolation */
       isolation: ("held" | "foreign_tool" | "outside_scope") | null;
+      /** Model */
+      model?: string | null;
+      /** Model Label */
+      model_label?: string | null;
       /** Steps */
       steps: components["schemas"]["RunStep"][];
       /** Summary */
@@ -1425,6 +1431,8 @@ export interface components {
     RunInfo: {
       /** Agent */
       agent: string;
+      /** Effort */
+      effort?: string | null;
       /**
        * Flow
        * @enum {string}
@@ -1433,6 +1441,10 @@ export interface components {
       gate_writes: components["schemas"]["GateWrites"] | null;
       /** Isolation */
       isolation: ("held" | "foreign_tool" | "outside_scope") | null;
+      /** Model */
+      model?: string | null;
+      /** Model Label */
+      model_label?: string | null;
       /** Topic Id */
       topic_id: number | null;
     };

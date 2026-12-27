@@ -507,6 +507,9 @@ async def test_a_run_job_is_served_with_its_run_object_and_an_index_job_without(
                 flow="write",
                 topic_id=3,
                 agent="claude",
+                model="opus",
+                model_label="Opus",
+                effort="high",
                 gate_writes={"maps": 0, "questions": 2, "rejected": 1, "reviews": 0},
                 isolation="held",
             )
@@ -515,6 +518,9 @@ async def test_a_run_job_is_served_with_its_run_object_and_an_index_job_without(
             "flow": "write",
             "topic_id": 3,
             "agent": "claude",
+            "model": "opus",
+            "model_label": "Opus",
+            "effort": "high",
             "gate_writes": {"maps": 0, "questions": 2, "rejected": 1, "reviews": 0},
             "isolation": "held",
         }

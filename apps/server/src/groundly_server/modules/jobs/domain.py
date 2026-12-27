@@ -108,6 +108,9 @@ class Job:
     flow: str | None = None
     topic_id: int | None = None
     agent: str | None = None
+    model: str | None = None  # None is the agent's default, as for the effort
+    model_label: str | None = None
+    effort: str | None = None
     gate_writes: dict[str, int] | None = None
     isolation: str | None = None
     # index: {"mirror": {source: folder}} or None; import: {"path": str, "replace": bool}.

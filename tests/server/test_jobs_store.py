@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 from groundly_contracts.api import FileOutcome
-from groundly_server.modules.jobs.adapters import SqlJobStore
+from groundly_server.modules.jobs.adapters import SCHEMA_VERSION, SqlJobStore
 from groundly_server.modules.jobs.domain import Job, RunOutcome
 from groundly_server.modules.subjects import StoreTooNew
 
@@ -43,7 +43,7 @@ async def test_a_newer_schema_is_refused(tmp_path):
     path = tmp_path / "jobs.db"
     await SqlJobStore(path).recent()
     with sqlite3.connect(path) as conn:
-        conn.execute("PRAGMA user_version = 6")
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
     with pytest.raises(StoreTooNew):
         await SqlJobStore(path).recent()
 
@@ -73,7 +73,7 @@ async def test_a_schema_1_jobs_db_is_upgraded_in_place(tmp_path):
     old = await store.get(1)
     assert (old.state, old.unavailable_sources) == ("failed", None)
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert "params" in {r[1] for r in c.execute("PRAGMA table_info(jobs)")}
 
 
@@ -88,7 +88,7 @@ async def test_an_upgrade_interrupted_after_its_column_was_added_completes(tmp_p
         c.execute("PRAGMA user_version = 1")  # the crash came before the version was written
     await SqlJobStore(tmp_path / "jobs.db").get(1)
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert "params" in {r[1] for r in c.execute("PRAGMA table_info(jobs)")}
 
 
@@ -122,7 +122,7 @@ async def test_schema_2_jobs_db_is_upgraded_to_v3_with_nullable_cache_fields(tmp
     assert (old_items[0].cache.hits, old_items[0].cache.misses) == (0, 0)
     assert old_items[0].cache_warnings == []
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert "params" in {r[1] for r in c.execute("PRAGMA table_info(jobs)")}
 
 
@@ -167,7 +167,8 @@ async def test_cache_outcomes_and_warnings_persist_atomically_and_reject_malform
         await store.items(job.id)
 
 
-_ADDED = {"params", "flow", "topic_id", "agent", "gate_writes", "isolation"}
+_CHOICE = ("model", "model_label", "effort")
+_ADDED = {"params", "flow", "topic_id", "agent", "gate_writes", "isolation", *_CHOICE}
 # What each build that used a version had added to the jobs table of version 3, and a value.
 _BUILDS = {
     "3": (3, {}),
@@ -229,7 +230,7 @@ async def test_an_older_jobs_db_gets_every_missing_column_and_keeps_its_rows(tmp
     with sqlite3.connect(path) as c:
         c.row_factory = sqlite3.Row
         upgraded = dict(c.execute("SELECT * FROM jobs").fetchone())
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert [tuple(r) for r in c.execute("SELECT * FROM job_items")] == items
     assert set(upgraded) >= _ADDED
     assert upgraded == {**dict.fromkeys(_ADDED), **job}
@@ -266,6 +267,36 @@ async def test_a_run_round_trips_with_its_fields(tmp_path):
     got = await store.get(run.id)
     assert (got.state, got.error, got.finished_at) == ("failed", "why", "t3")
     assert (got.gate_writes, got.isolation) == (writes, "outside_scope")
+
+
+@pytest.mark.parametrize("added", [(), ("model",)], ids=["none", "one already added"])
+async def test_a_jobs_db_from_before_the_choice_keeps_its_runs(tmp_path, added):
+    path = tmp_path / "jobs.db"
+    with sqlite3.connect(path) as c:
+        c.execute(
+            "CREATE TABLE jobs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL,"
+            " sources JSON, state TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT,"
+            " finished_at TEXT, retry_of INTEGER, error TEXT, reason TEXT,"
+            " unavailable_sources JSON, cache_warnings JSON, flow TEXT, topic_id INTEGER,"
+            " agent TEXT, gate_writes JSON, isolation TEXT, params JSON)"
+        )
+        for column in added:
+            c.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
+        c.execute(
+            "INSERT INTO jobs (kind, subject, state, created_at, flow, agent)"
+            " VALUES ('run', 'os', 'succeeded', 't', 'map', 'claude')"
+        )
+        c.execute("PRAGMA user_version = 5")
+
+    store = SqlJobStore(path)
+    [old] = await store.recent()
+    assert (old.agent, old.model, old.model_label, old.effort) == ("claude", None, None, None)
+    with sqlite3.connect(path) as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    chosen = dict(zip(_CHOICE, ("opus", "Opus", "high"), strict=True))
+    run = await store.add(Job("run", "os", None, created_at="t", flow="map", **chosen))
+    got = await store.get(run.id)
+    assert {name: getattr(got, name) for name in _CHOICE} == chosen
 
 
 async def test_since_gives_the_jobs_from_that_time_on_newest_first(tmp_path):
