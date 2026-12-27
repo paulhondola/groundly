@@ -9,10 +9,13 @@ from a line."""
 import json
 import math
 import re
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
+import secrets
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+
+from groundly_contracts.rag import HANDLE_PATTERN
 
 from groundly_server.modules.grounding.domain import (
     MAX_SOURCES,
@@ -35,11 +38,10 @@ from groundly_server.modules.grounding.ports import (
 )
 from groundly_server.modules.subjects import InvalidSourceName, SourceName
 
-_BATCH = 500
 _MAX_LINE = 4 * 2**20
 _MAX_ID = 2**31 - 1
 _MAX_TEXT, _MAX_SHORT = 100_000, 100
-_HANDLE = re.compile(r"[0-9a-f]{16}")
+_HANDLE = re.compile(HANDLE_PATTERN)
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -61,18 +63,6 @@ class InvalidMapData(ValueError):
 class MapCounts:
     topics: int
     questions: int
-
-
-@dataclass(frozen=True)
-class Citation:
-    """A stored passage that is current, under the handle the listed revision gives it."""
-
-    handle: str
-    source: str
-    relative_path: str
-    sha256: str
-    text: str
-    page: int | None
 
 
 def _write(folder: Path, name: str, rows: Iterable[Row], highest: int = 0) -> int:
@@ -269,8 +259,9 @@ _EVIDENCE = _object(
         "text": _sized(_MAX_TEXT),
         "profile": _sized(_MAX_SHORT),
         "created_at": _sized(_MAX_SHORT),
+        # The `handle` of a confirmation is another computer's, or empty: any value, ignored.
         "confirmation": _optional(
-            _object({"sha256": _sha256, "page": _optional(_int(1)), "handle": _handle})
+            _object({"sha256": _sha256, "page": _optional(_int(1)), "handle": lambda _: None})
         ),
     }
 )
@@ -409,6 +400,8 @@ def _load(writer: TransferWriter, folder: Path, parts: Sequence[str]) -> MapCoun
                 cited.setdefault(handle, line.place())
 
     # Each handle once and only cited ones: the citations above bound the number of rows.
+    # A bundle's handles only link its lines. Each row gets a fresh key, so none takes the place
+    # of a passage this computer's index holds.
     ids: dict[str, int] = {}
     for part in ("map", "questions"):
         if part not in parts:
@@ -422,7 +415,7 @@ def _load(writer: TransferWriter, folder: Path, parts: Sequence[str]) -> MapCoun
             confirmation = row["confirmation"]
             if confirmation is not None and confirmation["sha256"] == row["sha256"]:
                 raise line.refuse("a confirmation names a revision other than the passage's own")
-            ids[row["handle"]] = writer.evidence(row)
+            ids[row["handle"]] = writer.evidence(row | {"handle": secrets.token_hex(8)})
     for handle, line in cited.items():
         if handle not in ids:
             raise line.refuse("cites a passage no evidence line holds")
@@ -440,23 +433,6 @@ def _load(writer: TransferWriter, folder: Path, parts: Sequence[str]) -> MapCoun
     return MapCounts(len(topics), len(links))
 
 
-def _citation(row: Row, files: Mapping[tuple[str, str], str]) -> Citation | None:
-    """None unless the passage is current at the listed revision."""
-    listed = files.get((row["source"], row["relative_path"]))
-    confirmation = row["confirmation"]
-    if listed is None:
-        return None
-    if listed == row["sha256"]:
-        stored = row
-    elif confirmation is not None and listed == confirmation["sha256"]:
-        stored = confirmation
-    else:
-        return None
-    return Citation(
-        stored["handle"], row["source"], row["relative_path"], listed, row["text"], stored["page"]
-    )
-
-
 class BankTransfer:
     def __init__(self, rows: TransferStore, bank: BankStore) -> None:
         self._rows = rows
@@ -471,24 +447,13 @@ class BankTransfer:
         subject: str,
         folder: Path,
         parts: Sequence[str],
-        files: Mapping[tuple[str, str], str],
         index: str | None,
     ) -> MapCounts:
-        """Evidence records `index`, the one it arrived in. Evidence for a file that isn't in
-        `files` is stored too, and reads as removed."""
+        """Evidence records `index`, the one it arrived in. Evidence for a file the bundle
+        doesn't list is stored too, and reads as removed."""
         return await self._rows.at(staged_home).load(
             subject, lambda writer: _load(writer, folder, parts), index
         )
-
-    async def citations(
-        self, staged_home: Path, subject: str, files: Mapping[tuple[str, str], str]
-    ) -> AsyncIterator[list[Citation]]:
-        store = self._rows.at(staged_home)
-        after = 0
-        while rows := await store.evidence_after(subject, after, _BATCH):
-            after = rows[-1][0]
-            if found := [c for _, row in rows if (c := _citation(row, files))]:
-                yield found
 
     async def question_count(self, subject: str) -> int:
         _, topics = await self._bank.overview(subject)

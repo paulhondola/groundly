@@ -13,6 +13,8 @@ from groundly_server.infra.subject_db import (
     topic_evidence_table,
     topics_table,
 )
+from groundly_server.modules.grounding.adapters import SqlCitationStore
+from groundly_server.modules.grounding.domain import Found
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry
 from sqlalchemy import Engine, event, insert
@@ -230,7 +232,38 @@ PRAGMA user_version = 5;
 """
 # What a file of version 5 holds beside its materials, which `_old` adds.
 ROWS_5 = SCHEMA_4[SCHEMA_4.index("INSERT INTO topics") : SCHEMA_4.index("PRAGMA user_version")]
-SCHEMAS = {1: SCHEMA_1, 2: SCHEMA_2, 3: SCHEMA_3, 4: SCHEMA_4, 5: SCHEMA_5 + ROWS_5}
+# Version 6 added the table of indexes: this one's is `fixed`, which `_old` also gives its
+# materials' outcomes.
+SCHEMA_6 = (
+    SCHEMA_5.replace("PRAGMA user_version = 5;", "")
+    + """
+CREATE TABLE indexes (
+    name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    active BOOLEAN NOT NULL,
+    PRIMARY KEY (name)
+);
+CREATE UNIQUE INDEX ix_indexes_active ON indexes (active) WHERE active;
+INSERT INTO indexes VALUES ('fixed', 'Fixed-size', 't', 1);
+PRAGMA user_version = 6;
+"""
+)
+SCHEMAS = {
+    1: SCHEMA_1,
+    2: SCHEMA_2,
+    3: SCHEMA_3,
+    4: SCHEMA_4,
+    5: SCHEMA_5 + ROWS_5,
+    6: SCHEMA_6 + ROWS_5,
+}
+EARLIER = sorted(SCHEMAS)
+
+
+def _index_of(version):
+    return "fixed" if version == 6 else "default"
+
+
 # id, source, relative_path, sha256, size, mtime_ns, status, available, pages, chunks, error,
 # indexed_at: the first is in every script above.
 MATERIALS = [
@@ -255,6 +288,7 @@ NEW_TABLES = {
     "question_evidence",
     "index_outcomes",
     "indexes",
+    "evidence_handles",
 }
 
 
@@ -277,8 +311,8 @@ def _old(tmp_path, version):
                     (i, source, path_, sha, size, mtime, there),
                 )
                 c.execute(
-                    "INSERT INTO index_outcomes VALUES (?,'default',?,?,?,?,?,?)",
-                    (i, sha, status, pages, n, error, at),
+                    "INSERT INTO index_outcomes VALUES (?,?,?,?,?,?,?,?)",
+                    (i, _index_of(version), sha, status, pages, n, error, at),
                 )
         if version >= 3:
             c.executescript(QUESTIONS)
@@ -313,11 +347,13 @@ def _others(path):
     return found
 
 
+# The outcomes of the index the file itself records; an upgraded one records only `default`.
 JOINED = """
 SELECT m.id, m.source, m.relative_path, m.sha256, m.size, m.mtime_ns, o.status, m.available,
     o.pages, o.chunks, o.error, o.indexed_at
 FROM materials m JOIN index_outcomes o
-    ON o.material_id = m.id AND o.representation = 'default' AND o.sha256 = m.sha256
+    ON o.material_id = m.id AND o.representation = (SELECT name FROM indexes)
+    AND o.sha256 = m.sha256
 ORDER BY m.id
 """
 TWO_TABLES = (
@@ -325,25 +361,50 @@ TWO_TABLES = (
 )
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+def _study(path):
+    """The map, the questions and the citations, as rows joined the way they are read."""
+    queries = [
+        "SELECT * FROM topics ORDER BY id",
+        "SELECT * FROM topic_evidence ORDER BY 1, 3",
+        "SELECT * FROM evidence ORDER BY id",
+    ]
+    return [_query(path, q) for q in queries]
+
+
+# What a citation shows of the index's passage before and after: its own key while the file is at
+# its revision, a confirmed handle at the confirmed one.
+SHOWN = """
+SELECT e.handle, h.representation, h.handle, h.indexed_at FROM evidence_handles h
+JOIN evidence e ON e.id = h.evidence_id ORDER BY 1
+"""
+
+
+@pytest.mark.parametrize("version", EARLIER)
 def test_each_earlier_version_upgrades_and_reads_back_equal(tmp_path, version):
     path = _old(tmp_path, version)
     before = _others(path)
-    outcomes = _query(path, "SELECT * FROM index_outcomes") if version == 5 else None
+    study = _study(path) if version > 1 else None
+    outcomes = _query(path, "SELECT * FROM index_outcomes") if version >= 5 else None
     SubjectDatabase(tmp_path).engine("os")
-    assert _query(path, "SELECT * FROM indexes") == [("default", "Standard", "t", 1)]
+    index = _index_of(version)
+    title = "Fixed-size" if version == 6 else "Standard"
+    assert _query(path, "SELECT * FROM indexes") == [(index, title, "t", 1)]
     if outcomes is not None:
         assert _query(path, "SELECT * FROM index_outcomes") == outcomes
     assert _state(path)[0] == subject_db.SCHEMA_VERSION
     assert NEW_TABLES <= set(_state(path)[2])
     assert _query(path, JOINED) == MATERIALS
     assert _query(path, "SELECT count(*) FROM index_outcomes") == [(len(MATERIALS),)]
+    if study is not None:
+        assert _study(path) == study
+    # the citation's file is at the revision of its passage, not of its confirmation
+    assert _query(path, SHOWN) == ([] if version == 1 else [("h1", index, "h1", "t")])
     after = _others(path)
     for table, rows in before.items():
-        if table == "evidence_confirmations" and version == 2:
-            rows = [{**row, "handle": None} for row in rows]
+        if table == "evidence_confirmations":
+            rows = [{k: v for k, v in row.items() if k != "handle"} for row in rows]
         assert after[table] == rows, table
-    for table in after.keys() - before.keys() - {"indexes"}:
+    for table in after.keys() - before.keys() - {"indexes", "evidence_handles"}:
         assert after[table] == [], table
     assert _query(path, "PRAGMA foreign_key_check") == []
     assert _query(path, "PRAGMA integrity_check") == [("ok",)]
@@ -353,9 +414,62 @@ def test_each_earlier_version_upgrades_and_reads_back_equal(tmp_path, version):
     SubjectDatabase(fresh).engine("os")
     assert _sql(path) == _sql(fresh / "subjects/os/subject.db")
     assert len(_query(path, TWO_TABLES)) == 2
+    columns = "SELECT name FROM pragma_table_info('evidence_confirmations')"
+    assert _query(path, columns) == _query(fresh / "subjects/os/subject.db", columns)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize(
+    "version, confirmed, file, outcome, shown",
+    [
+        (6, "h2", "s2", ("s2", "indexed", 1), "h2"),  # confirmed where the file is now
+        (6, "h2", "s", ("s", "indexed", 1), "h1"),  # the edit was undone and indexed again
+        (6, "h2", "s", ("s2", "indexed", 1), None),  # undone, and the index still holds the edit
+        (6, "h2", "s2", ("s2", "failed", 1), None),
+        (6, "h2", "s2", ("s2", "indexed", 0), None),  # the file wasn't found
+        (6, None, "s2", ("s2", "indexed", 1), None),  # a confirmation without a handle
+        (2, None, "s2", ("s2", "indexed", 1), None),
+    ],
+)
+def test_the_upgrade_files_only_handles_the_index_holds(
+    tmp_path, version, confirmed, file, outcome, shown
+):
+    path = _old(tmp_path, version)
+    sha, status, available = outcome
+    with sqlite3.connect(path) as c:
+        c.execute("UPDATE materials SET sha256 = ?, available = ? WHERE id = 1", (file, available))
+        if version < 5:
+            c.execute("UPDATE materials SET status = ? WHERE id = 1", (status,))
+        else:
+            c.execute(
+                "UPDATE index_outcomes SET sha256 = ?, status = ? WHERE material_id = 1",
+                (sha, status),
+            )
+            c.execute("UPDATE evidence_confirmations SET handle = ?", (confirmed,))
+    SubjectDatabase(tmp_path).engine("os")
+    assert _query(path, "SELECT handle FROM evidence_handles") == ([(shown,)] if shown else [])
+
+
+async def test_an_undone_edit_gets_a_handle_only_from_a_lookup(tmp_path):
+    """The upgrade comes between the scan that undid an edit and the next completed run."""
+    path = _old(tmp_path, 6)  # the citation was confirmed at `s2`, on page 3
+    with sqlite3.connect(path) as c:
+        c.execute("UPDATE materials SET sha256 = 's' WHERE id = 1")
+        c.execute("UPDATE index_outcomes SET sha256 = 's2' WHERE material_id = 1")
+    database = SubjectDatabase(tmp_path)
+    database.engine("os")
+    with sqlite3.connect(path) as c:  # the edit is made again, and scanned
+        c.execute("UPDATE materials SET sha256 = 's2' WHERE id = 1")
+    assert _query(path, "SELECT * FROM evidence_handles") == []
+
+    store = SqlCitationStore(database)
+    (file,) = await store.files("os", "fixed")
+    (wanted,) = await store.wanted("os", "fixed", file, 0, 500)
+    assert (wanted.page, wanted.current) == (3, True)
+    await store.store("os", "fixed", file, [Found(wanted.key, True, 3, "h3")])
+    assert _query(path, "SELECT handle FROM evidence_handles") == [("h3",)]
+
+
+@pytest.mark.parametrize("version", EARLIER)
 def test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable(tmp_path, version):
     """Each statement of the upgrade fails in turn, until the upgrade gets through them all."""
     failed_at = []
@@ -384,7 +498,8 @@ def test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable(tmp_path, vers
         SubjectDatabase(home).engine("os")
         assert _query(path, JOINED) == MATERIALS
     assert failing > 8, "the upgrade ran too few statements to have been made to fail"
-    assert any(statement.startswith("INSERT INTO indexes") for statement in failed_at)
+    halfway = "INSERT INTO evidence_handles" if version == 6 else "INSERT INTO indexes"
+    assert any(statement.startswith(halfway) for statement in failed_at)
 
 
 def _sql(path):
@@ -398,14 +513,14 @@ def _evidence_lookup(path):
         return " ".join(row[3] for row in plan)
 
 
-@pytest.mark.parametrize("version", [None, 1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", [None, *EARLIER])
 def test_deleting_evidence_never_scans_the_questions_citing_it(tmp_path, version):
     path = _old(tmp_path, version) if version else tmp_path / "subjects" / "os" / "subject.db"
     SubjectDatabase(tmp_path).engine("os")
     assert "ix_question_evidence_evidence_id" in _evidence_lookup(path)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", EARLIER)
 def test_two_processes_can_open_an_old_file_at_once(tmp_path, version):
     path = _old(tmp_path, version)
     databases = [SubjectDatabase(tmp_path), SubjectDatabase(tmp_path)]

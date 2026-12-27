@@ -9,7 +9,8 @@ from groundly_contracts.api import CacheStats, CacheWarning, FusedPlace, SearchS
 # A content revision: the sha256 of the file's bytes, lowercase hex.
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # Names one indexed passage of one revision; public as the id a question cites.
-Handle = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
+HANDLE_PATTERN: str = r"^[0-9a-f]{16}$"
+Handle = Annotated[str, Field(pattern=HANDLE_PATTERN)]
 
 
 def _relative(value: str) -> str:
@@ -228,6 +229,37 @@ class RagIndexedFile(_Strict):
     sha256: Sha256
 
 
+class RagCitation(_Strict):
+    """`current` is whether the text is known to stand on `page` in the revision asked about."""
+
+    text: str = Field(min_length=1)
+    page: int | None = Field(ge=1)
+    current: bool
+
+
+class RagCitationsRequest(_Strict):
+    """`home` is a staged home, directly under `transfers/`; None is the course's own."""
+
+    home: str | None = None
+    subject: str
+    representation: IndexName
+    file: RagIndexedFile
+    citations: list[RagCitation] = Field(max_length=500)
+
+
+class RagCitationPlace(_Strict):
+    """`passage` is None when no single passage holds the text where it was found."""
+
+    page: int | None = Field(ge=1)
+    passage: RagPassage | None
+
+
+class RagCitationsResponse(_Strict):
+    """In the request's order; None where the text isn't in that revision."""
+
+    places: list[RagCitationPlace | None]
+
+
 class RagTransferExportRequest(_Strict):
     """`folder` is under the home's `transfers/`. Only the passages of `files` are written."""
 
@@ -279,13 +311,6 @@ class RagTransferBuild(_Strict):
     title: str
     cancelled: bool
     files: list[RagBuiltFile]
-
-
-class RagStagedPassagesRequest(_Strict):
-    home: str
-    subject: str
-    representation: IndexName
-    handles: list[Handle] = Field(max_length=500)
 
 
 class RagCachePruneRequest(_Strict):

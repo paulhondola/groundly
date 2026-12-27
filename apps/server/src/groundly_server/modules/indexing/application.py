@@ -739,7 +739,7 @@ class SourceIndexer:
                 if "prune_failed" not in cache_warnings:
                     cache_warnings.append("prune_failed")
             try:
-                await self._evidence.revalidate(subject)
+                await self._evidence.revalidate(subject, index)
             except Exception as exc:  # noqa: BLE001 - the files are indexed; the next run retries
                 log.warning("evidence recheck failed for %s: %s", subject, type(exc).__name__)
 

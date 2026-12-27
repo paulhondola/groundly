@@ -1,0 +1,155 @@
+"""The lookup after a run and in an import: what RAG is asked, and what is stored of its answer."""
+
+import logging
+from pathlib import Path
+
+import pytest
+from groundly_contracts.rag import RagCitationPlace, RagPassage
+from groundly_server.infra.workers import RagFailed
+from groundly_server.modules.grounding import CitationNotFound
+from groundly_server.modules.grounding.application import CitationLookup
+from groundly_server.modules.grounding.domain import Found, LookupFile, Wanted
+
+SHA = "a" * 64
+STAGED = Path("/staged")
+
+
+def _file(path, source="course"):
+    return LookupFile(source, path, SHA, "t")
+
+
+def _wanted(n, current=False):
+    return Wanted(n, f"key-{n}", 2, f"text {n}", current)
+
+
+class Store:
+    def __init__(self, **files):
+        """By the path's stem, the citations wanted of each file."""
+        self.citations = {_file(f"{stem}.pdf"): wanted for stem, wanted in files.items()}
+        self.stored = []
+        self.homes = []
+
+    def at(self, home):
+        self.homes.append(home)
+        return self
+
+    async def files(self, subject, index):
+        return list(self.citations)
+
+    async def wanted(self, subject, index, file, after, limit):
+        return [w for w in self.citations[file] if w.id > after][:limit]
+
+    async def store(self, subject, index, file, answers):
+        self.stored.append((file.relative_path, list(answers)))
+
+
+class Rag:
+    """Answers each citation with `answer`, and fails for the paths in `failing`."""
+
+    def __init__(self, answer=lambda citation: None, failing=()):
+        self.requests = []
+        self.answer = answer
+        self.failing = failing
+
+    async def find_citations(self, request):
+        self.requests.append(request)
+        if request.file.relative_path in self.failing:
+            raise RagFailed(f"could not read course/{request.file.relative_path}")
+        return [self.answer(c) for c in request.citations]
+
+
+def _passage(text):
+    return RagPassage(
+        handle="0" * 16,
+        source="course",
+        relative_path="a.pdf",
+        sha256=SHA,
+        page=3,
+        heading_path=None,
+        text=text,
+    )
+
+
+async def test_one_request_names_one_file_at_the_stores_revision():
+    store = Store(a=[_wanted(1), _wanted(2, current=True)], b=[_wanted(3)])
+    answers = {"text 1": RagCitationPlace(page=3, passage=_passage("text 1"))}
+    answers["text 2"] = RagCitationPlace(page=2, passage=None)
+    rag = Rag(lambda c: answers.get(c.text))
+    await CitationLookup(store, rag).revalidate("os", "by-line")
+
+    first, second = rag.requests
+    assert (first.home, first.subject, first.representation) == (None, "os", "by-line")
+    assert (first.file.source, first.file.relative_path, first.file.sha256) == (
+        "course",
+        "a.pdf",
+        SHA,
+    )
+    assert second.file.relative_path == "b.pdf"
+    # texts, pages and whether they are current there, and no key
+    assert [c.model_dump() for c in first.citations] == [
+        {"text": "text 1", "page": 2, "current": False},
+        {"text": "text 2", "page": 2, "current": True},
+    ]
+    assert "key-" not in first.model_dump_json()
+    assert store.stored == [
+        (
+            "a.pdf",
+            [Found("key-1", True, 3, "0" * 16), Found("key-2", True, 2, None)],
+        ),
+        ("b.pdf", [Found("key-3", False, None, None)]),
+    ]
+
+
+async def test_more_than_500_citations_are_all_answered():
+    store = Store(a=[_wanted(n) for n in range(1, 502)])
+    rag = Rag()
+    await CitationLookup(store, rag).revalidate("os", "default")
+    assert [len(r.citations) for r in rag.requests] == [500, 1]
+    assert sum(len(answers) for _, answers in store.stored) == 501
+
+
+async def test_a_file_rag_fails_on_is_logged_by_type_and_the_next_is_asked(caplog):
+    store = Store(secret=[_wanted(n) for n in range(1, 502)], b=[_wanted(900)])
+    rag = Rag(failing=("secret.pdf",))
+    with caplog.at_level(logging.WARNING):
+        await CitationLookup(store, rag).revalidate("os", "default")
+    assert [r.file.relative_path for r in rag.requests] == ["secret.pdf", "b.pdf"]
+    assert [path for path, _ in store.stored] == ["b.pdf"]
+    assert "RagFailed" in caplog.text and "secret" not in caplog.text
+
+
+async def test_nothing_wanted_asks_nothing():
+    rag = Rag()
+    await CitationLookup(Store(), rag).revalidate("os", "default")
+    assert rag.requests == []
+
+
+async def test_an_import_is_checked_in_its_staged_home():
+    store, rag, steps = Store(a=[_wanted(1)], b=[_wanted(2)]), Rag(), []
+
+    def check():
+        steps.append(len(rag.requests))
+
+    await CitationLookup(store, rag).check_import(STAGED, "os", "default", check)
+    assert store.homes == [STAGED]
+    assert [r.home for r in rag.requests] == [str(STAGED)] * 2
+    assert steps == [0, 1]  # before every request
+    assert [path for path, _ in store.stored] == ["a.pdf", "b.pdf"]  # not current: not refused
+
+
+async def test_an_import_with_a_current_citation_that_is_not_found_is_refused():
+    store = Store(a=[_wanted(1, current=True)])
+    with pytest.raises(CitationNotFound) as refused:
+        await CitationLookup(store, Rag()).check_import(STAGED, "os", "default", lambda: None)
+    assert (refused.value.source, refused.value.relative_path) == ("course", "a.pdf")
+    assert "a.pdf" not in str(refused.value) and "course" not in str(refused.value)
+    assert store.stored == []
+
+
+async def test_an_import_lets_a_refused_answer_through():
+    store = Store(a=[_wanted(1)])
+    with pytest.raises(RagFailed):
+        await CitationLookup(store, Rag(failing=("a.pdf",))).check_import(
+            STAGED, "os", "default", lambda: None
+        )
+    assert store.stored == []

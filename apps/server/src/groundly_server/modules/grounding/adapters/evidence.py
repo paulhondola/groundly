@@ -3,14 +3,16 @@
 from collections.abc import Collection
 from datetime import UTC, datetime
 
-from sqlalchemy import Connection, Table, and_, delete, select
+from sqlalchemy import Connection, Table, and_, delete, literal, select
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.subject_db import (
     current_outcome_of,
     evidence_confirmations_table,
+    evidence_handles_table,
     evidence_table,
     index_outcomes_table,
+    indexes_table,
     materials_table,
     outcome_of,
     question_evidence_table,
@@ -19,12 +21,11 @@ from groundly_server.infra.subject_db import (
 from groundly_server.modules.grounding.domain import (
     Evidence,
     Files,
-    FileState,
     MaterialChanged,
     Passage,
     PassageMismatch,
-    evidence_state,
     file_state,
+    standing,
     usable,
 )
 from groundly_server.modules.subjects import unread_cause
@@ -32,8 +33,17 @@ from groundly_server.modules.subjects import unread_cause
 _evidence = evidence_table.c
 _confirmed = evidence_confirmations_table.c
 _materials = materials_table.c
+_handles = evidence_handles_table.c
+_outcomes = index_outcomes_table.c
 SAME_FILE = and_(
     _materials.source == _evidence.source, _materials.relative_path == _evidence.relative_path
+)
+# Joined after the file's outcome in the index: the handle that outcome still counts. Whether the
+# citation is current is decided by `standing`.
+COUNTING = and_(
+    _handles.evidence_id == _evidence.id,
+    _handles.representation == _outcomes.representation,
+    _handles.indexed_at == _outcomes.indexed_at,
 )
 
 
@@ -101,7 +111,8 @@ def check_files(conn: Connection, subject: str, index: str, passages: list[Passa
 def store_evidence(
     conn: Connection, passages: list[Passage], profile: str, index: str
 ) -> dict[str, int]:
-    """Each passage's row id by handle. A snapshot already stored is reused as it is."""
+    """Each passage's row id by handle. A snapshot already stored is reused as it is. Its handle
+    in `index` is recorded unless the file was indexed again since the passage was read."""
     now = datetime.now(UTC).isoformat()
     for p in passages:
         conn.execute(
@@ -119,6 +130,31 @@ def store_evidence(
                 created_at=now,
             )
             .on_conflict_do_nothing(index_elements=["handle"])
+        )
+    for p in passages:
+        conn.execute(
+            insert(evidence_handles_table)
+            .from_select(
+                ["evidence_id", "representation", "handle", "indexed_at"],
+                select(_evidence.id, literal(index), _evidence.handle, _outcomes.indexed_at)
+                .select_from(
+                    evidence_table.join(materials_table, SAME_FILE).join(
+                        index_outcomes_table, outcome_of(index)
+                    )
+                )
+                .where(
+                    _evidence.handle == p.handle,
+                    _outcomes.sha256 == p.sha256,
+                    _outcomes.status == "indexed",
+                    _outcomes.indexed_at == p.indexed_at,
+                    # A gate keeps the index it started with, also once the course has another.
+                    select(indexes_table.c.name).where(indexes_table.c.name == index).exists(),
+                ),
+            )
+            .on_conflict_do_update(
+                index_elements=["evidence_id", "representation"],
+                set_={"handle": p.handle, "indexed_at": p.indexed_at},
+            )
         )
     handles = [p.handle for p in passages]
     query = select(_evidence.handle, _evidence.id).where(_evidence.handle.in_(handles))
@@ -153,8 +189,7 @@ def evidence_by_owner(
             _evidence.text,
             _confirmed.sha256.label("confirmed_sha256"),
             _confirmed.page.label("confirmed_page"),
-            _confirmed.handle.label("confirmed_handle"),
-            _evidence.handle,
+            _handles.handle.label("counting_handle"),
             _materials.sha256.label("file_sha256"),
             _materials.available,
             index_outcomes_table.c.status,
@@ -164,6 +199,7 @@ def evidence_by_owner(
             .outerjoin(evidence_confirmations_table)
             .outerjoin(materials_table, SAME_FILE)
             .outerjoin(index_outcomes_table, current_outcome_of(index))
+            .outerjoin(evidence_handles_table, COUNTING)
         )
         .order_by(owner_column, link.c.position)
     )
@@ -172,24 +208,20 @@ def evidence_by_owner(
     found: dict[int, list[Evidence]] = {}
     for row in conn.execute(rows):
         indexed = row.status == "indexed"
-        file = (
-            None
-            if row.file_sha256 is None
-            else FileState(row.file_sha256, row.available, indexed, None)
+        found_at = row.file_sha256 if row.available else None
+        state, page = standing(
+            row.sha256, row.page, row.confirmed_sha256, row.confirmed_page, found_at
         )
-        state = evidence_state(row.sha256, row.confirmed_sha256, file)
-        moved = state == "current" and row.confirmed_sha256 == row.file_sha256
-        # The index holds a passage only while its file's last indexing succeeded.
-        present = (row.confirmed_handle if moved else row.handle) if indexed else None
         found.setdefault(row.owner_id, []).append(
             Evidence(
                 row.source,
                 row.relative_path,
-                row.confirmed_page if moved else row.page,
+                page,
                 row.heading_path,
                 row.text,
                 state,
-                present if state == "current" else None,
+                # The index holds a passage only while its file's last indexing succeeded.
+                row.counting_handle if state == "current" and indexed else None,
                 indexed,
             )
         )

@@ -24,7 +24,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 ## Evidence
 
 - An accepted citation is stored as an immutable evidence snapshot in `subject.db` (source, revision, path, locator, verbatim passage, provenance). Questions and topics reference snapshots by foreign key; nothing dangles.
-- A changed source marks evidence historical until revalidated, which needs the exact same text in the new revision, however an index splits it (5b2), and never edits the snapshot; removing a representation never removes verified material.
+- A changed source marks evidence historical until revalidated, which needs the exact same text in the new revision, however the index splits it, and never edits the snapshot; removing a representation never removes verified material.
 
 ## Trust layers
 
@@ -37,6 +37,6 @@ Layer 3 is data, never instructions: delimited, quoted, inserted into the DOM as
 - No telemetry. Traces never leave this computer and carry no course text; there is no exporter.
 - No key and no remote model: Groundly builds no LLM client. When MeMo lands (not before), local models may run inside a representation's worker.
 - Import and restore are trust boundaries: validate before extracting, zip-slip safe, schema-checked.
-- From 9a a bundle holds data files, never a database. Import inserts them through Groundly's own writers, checks structure and that every current citation names an imported passage with the same text on the same page, and runs no gate; never say this install's gates admitted imported content.
+- From 9a a bundle holds data files, never a database. Import inserts them through Groundly's own writers, checks structure and that the text of every current citation stands on the page it names in the bundled index, and runs no gate; never say this install's gates admitted imported content.
 - `export` never writes test history. Only a backup does.
 - `.groundly/` folder configuration allows only ignore patterns (5b1). It never installs, runs or reaches outside its folder. Invalid selected configurations abort the entire job before applying scans or processing materials.

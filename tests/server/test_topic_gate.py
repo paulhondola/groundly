@@ -10,6 +10,7 @@ from groundly_server.modules.grounding.domain import (
     TopicDraft,
     clean,
     evidence_state,
+    lost_questions,
     plan,
     queries,
     shape,
@@ -284,17 +285,34 @@ def test_every_fault_in_a_tree_is_reported():
     assert _reasons([_topic(title=""), _topic(id=9)]) == ["invalid_text", "unknown_topic_id"]
 
 
+def test_lost_questions_names_what_goes_and_what_is_split():
+    kept, removed = _stored(1, questions=1), _stored(2, questions=1)
+    split, sub_removed = _stored(3, questions=2), _stored(5, questions=1)
+    empty = _stored(6)
+    parent = _stored(4, "Stored", sub_removed)
+    stored = [kept, removed, split, parent, empty]
+    tree = [_topic(id=1), _topic(id=3, subtopics=(_topic(),)), _topic(id=4)]
+
+    assert lost_questions(stored, tree) == [
+        (removed, "removed"),
+        (split, "split"),
+        (sub_removed, "removed"),
+    ]
+    # a repeated id is split when any of its occurrences has subtopics
+    repeated = [_topic(id=1, subtopics=(_topic(),)), _topic(id=1)]
+    assert lost_questions([kept], repeated) == [(kept, "split")]
+
+
 @pytest.mark.parametrize(
-    "confirmed, file, expected",
+    "confirmed, present, expected",
     [
-        (None, _file(), "current"),
-        (OTHER, _file(OTHER), "current"),
-        (OTHER, _file(), "current"),
-        (None, _file(OTHER), "changed"),
-        (OTHER, _file(THIRD), "changed"),
-        (None, _file(present=False), "removed"),
-        (None, None, "removed"),
+        (None, SHA, "current"),
+        (OTHER, OTHER, "current"),
+        (OTHER, SHA, "current"),
+        (None, OTHER, "changed"),
+        (OTHER, THIRD, "changed"),
+        (None, None, "removed"),  # not found by the last scan, or no file at all
     ],
 )
-def test_evidence_state(confirmed, file, expected):
-    assert evidence_state(SHA, confirmed, file) == expected
+def test_evidence_state(confirmed, present, expected):
+    assert evidence_state(SHA, confirmed, present) == expected

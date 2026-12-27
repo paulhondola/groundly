@@ -261,18 +261,18 @@ def test_accepted_questions_fill_the_bank():
     [
         (
             _file("b" * 64, indexed=False, cause="changed since it was indexed"),
-            "a.pdf changed since it was indexed",
+            "'a.pdf' changed since it was indexed",
         ),
         (
             _file(indexed=False, cause="couldn't be read: locked"),
-            "a.pdf couldn't be read: locked",
+            "'a.pdf' couldn't be read: locked",
         ),
-        (_file(present=False), "a.pdf is no longer in the course's folders"),
-        ({}, "a.pdf is no longer in the course's folders"),
+        (_file(present=False), "'a.pdf' is no longer in the course's folders"),
+        ({}, "'a.pdf' is no longer in the course's folders"),
         (
             _file("b" * 64),
             (
-                "a.pdf changed during this check — search again and cite a passage from the new "
+                "'a.pdf' changed during this check — search again and cite a passage from the new "
                 "results"
             ),
         ),

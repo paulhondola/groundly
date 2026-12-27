@@ -12,6 +12,7 @@ SUBJECT_TABLES = (
     "topics",
     "evidence",
     "evidence_confirmations",
+    "evidence_handles",
     "topic_evidence",
     "questions",
     "question_options",

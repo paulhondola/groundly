@@ -28,6 +28,9 @@ from groundly_contracts.rag import (
     RagCachePruneResponse,
     RagCacheUsage,
     RagCancelResponse,
+    RagCitationPlace,
+    RagCitationsRequest,
+    RagCitationsResponse,
     RagDropResponse,
     RagHeadingsRequest,
     RagHeadingsResponse,
@@ -38,13 +41,13 @@ from groundly_contracts.rag import (
     RagInstallRequest,
     RagPageRequest,
     RagPageResponse,
+    RagPassage,
     RagPassagesRequest,
     RagPassagesResponse,
     RagPreset,
     RagPresetList,
     RagSearchRequest,
     RagSearchResponse,
-    RagStagedPassagesRequest,
     RagTransferBuild,
     RagTransferBuildRequest,
     RagTransferExport,
@@ -55,7 +58,7 @@ from groundly_contracts.rag import (
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_telemetry.service import BearerToken
 
-from groundly_rag import profiles, retrieval
+from groundly_rag import citations, profiles, retrieval
 from groundly_rag.channels import CHANNELS
 from groundly_rag.chunking import Chunker, load_tokenizer
 from groundly_rag.embedder import BgeM3, Embedder
@@ -481,6 +484,37 @@ def create_app(
     async def passages(req: RagPassagesRequest) -> RagPassagesResponse:
         return await run_in_threadpool(_passages, req)
 
+    def _citations(req: RagCitationsRequest) -> RagCitationsResponse:
+        staged = home if req.home is None else transfer_folder(home, req.home, direct=True)
+        store = _open_readonly(_index_path(staged, req.subject, req.representation), req.subject)
+        file = req.file
+        try:
+            passages = store.file_passages(file.source, file.relative_path, file.sha256)
+        finally:
+            store.close()
+
+        def reply(place: citations.Place) -> RagCitationPlace:
+            held = place.passage
+            passage = None
+            if held is not None:
+                passage = RagPassage(
+                    handle=held.handle,
+                    source=file.source,
+                    relative_path=file.relative_path,
+                    sha256=file.sha256,
+                    page=held.page,
+                    heading_path=held.heading_path,
+                    text=held.text,
+                )
+            return RagCitationPlace(page=place.page, passage=passage)
+
+        found = citations.find(passages, req.citations)
+        return RagCitationsResponse(places=[None if p is None else reply(p) for p in found])
+
+    @app.post("/citations")
+    async def find_citations(req: RagCitationsRequest) -> RagCitationsResponse:
+        return await run_in_threadpool(_citations, req)
+
     @app.post("/headings")
     async def headings(req: RagHeadingsRequest) -> RagHeadingsResponse:
         return await run_in_threadpool(_headings, req)
@@ -518,14 +552,6 @@ def create_app(
         with _reserve_maintenance([req.subject], "importing"), _operation(req.operation) as stop:
             return build_index(path, folder, home / "staging", req, stop, preset)
 
-    def _staged_passages(req: RagStagedPassagesRequest) -> RagPassagesResponse:
-        staged = transfer_folder(home, req.home, direct=True)
-        store = _open_readonly(_index_path(staged, req.subject, req.representation), req.subject)
-        try:
-            return RagPassagesResponse(passages=store.passages(req.handles))
-        finally:
-            store.close()
-
     @app.exception_handler(TransferRefused)
     async def refused(request: Request, exc: TransferRefused) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=409)
@@ -541,10 +567,6 @@ def create_app(
     @app.post("/transfer/build")
     async def transfer_build(req: RagTransferBuildRequest) -> RagTransferBuild:
         return await run_in_threadpool(_build, req)
-
-    @app.post("/transfer/passages")
-    async def transfer_passages(req: RagStagedPassagesRequest) -> RagPassagesResponse:
-        return await run_in_threadpool(_staged_passages, req)
 
     def _remove_passages(req: RagCachePruneRequest) -> bool:
         """Forget the removed files in every index of the course, and delete an index nothing can

@@ -4,6 +4,7 @@ whole load."""
 import dataclasses
 import json
 import math
+import re
 import sqlite3
 import tracemalloc
 
@@ -13,7 +14,6 @@ from groundly_server.infra.subject_db import (
     evidence_table,
 )
 from groundly_server.modules.grounding import (
-    Citation,
     InvalidMapData,
     MapCounts,
     UnexportableEvidence,
@@ -27,7 +27,6 @@ from groundly_server.modules.grounding.adapters import (
 from groundly_server.modules.grounding.application import BankTransfer
 from groundly_server.modules.grounding.domain import (
     Checked,
-    Confirmation,
     Option,
     Passage,
     PlannedTopic,
@@ -36,13 +35,12 @@ from groundly_server.modules.grounding.domain import (
 )
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
-from sqlalchemy import insert, select, update
+from sqlalchemy import update
 
-from tests.server.material_rows import change_material, insert_material
+from tests.server.material_rows import change_material, confirm, insert_material
 
 SHA, SHA2, SHA3 = "a" * 64, "b" * 64, "c" * 64
 BOTH = ("map", "questions")
-FILES = {("course", "a.pdf"): SHA, ("course", "b.pdf"): SHA}
 
 
 def _handle(n):
@@ -142,23 +140,71 @@ def _bytes(folder):
     return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*.jsonl")}
 
 
+def _numbered(folder):
+    """The data files with each citation's key replaced by the order it first appears in: every
+    load gives fresh keys."""
+    seen = {}
+
+    def number(found):
+        return seen.setdefault(found[0], b'"key %d"' % len(seen))
+
+    files = sorted(_bytes(folder).items())
+    return {name: re.sub(rb'"[0-9a-f]{16}"', number, data) for name, data in files}
+
+
+def _keys(database):
+    """Each citation's key by its text."""
+    with database.engine("os").connect() as conn:
+        return dict(conn.exec_driver_sql("SELECT text, handle FROM evidence").all())
+
+
+def _citations(database):
+    """What each topic and question cites, by the text of the passages."""
+    with database.engine("os").connect() as conn:
+        return [
+            conn.exec_driver_sql(
+                f"SELECT {owner}_id, position, text FROM {owner}_evidence"
+                " JOIN evidence ON evidence.id = evidence_id ORDER BY 1, 2"
+            ).all()
+            for owner in ("topic", "question")
+        ]
+
+
+async def test_every_loaded_citation_gets_a_fresh_key(database, tmp_path):
+    await _fill(database)
+    await _transfer(database).dump("os", tmp_path / "data", BOTH)
+    original = _keys(database)
+    loads = []
+    for name in ("one", "two"):
+        FileRegistry(tmp_path / name).write_manifest(Manifest("os", None, "t"))
+        target = SubjectDatabase(tmp_path / name)
+        await _transfer(target).load(tmp_path / name, "os", tmp_path / "data", BOTH, "default")
+        assert _citations(target) == _citations(database)
+        keys = _keys(target)
+        assert all(re.fullmatch("[0-9a-f]{16}", key) for key in keys.values())
+        assert len(keys) == len(original)
+        assert not set(keys.values()) & set(original.values())
+        loads.append(set(keys.values()))
+    assert not loads[0] & loads[1]
+
+
 async def test_a_dump_loads_back_equal(database, staged, tmp_path):
-    maps, _ = await _fill(database)
+    await _fill(database)
     # b.pdf gets a newer revision, and one of its passages is found again in it
     with database.engine("os").begin() as conn:
         change_material(conn, "b.pdf", sha256=SHA2)
-    await maps.confirm("os", [Confirmation(_handle(4), SHA2, 9, _handle(40))])
+    await confirm(database, {_handle(4): (9, None)})
     counts = await _transfer(database).dump("os", tmp_path / "data", BOTH)
     assert counts == MapCounts(4, 3)
 
     await _move_materials(database, staged)
     loaded = await _transfer(staged).load(
-        tmp_path / "staged", "os", tmp_path / "data", BOTH, FILES, "default"
+        tmp_path / "staged", "os", tmp_path / "data", BOTH, "default"
     )
     assert loaded == counts
     assert await _read(staged) == await _read(database)
     await _transfer(staged).dump("os", tmp_path / "again", BOTH)
-    assert _bytes(tmp_path / "again") == _bytes(tmp_path / "data")
+    assert _numbered(tmp_path / "again") == _numbered(tmp_path / "data")
 
 
 async def test_two_dumps_of_an_unchanged_subject_are_byte_identical(database, tmp_path):
@@ -193,9 +239,7 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
     assert last_topic > max(t.id for t in (topics[0], *topics[0].subtopics))
 
     await _transfer(database).dump("os", tmp_path / "data", BOTH)
-    await _transfer(staged).load(
-        tmp_path / "staged", "os", tmp_path / "data", BOTH, FILES, "default"
-    )
+    await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
 
     await _move_materials(database, staged)
     kept = await SqlMapStore(staged).read("os")
@@ -232,20 +276,31 @@ async def test_an_empty_map_loads_back(tmp_path, staged, has_database):
     assert database.exists("os") is has_database
     assert set(_bytes(tmp_path / "data").values()) == {b""}
     loaded = await _transfer(staged).load(
-        tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default"
+        tmp_path / "staged", "os", tmp_path / "data", BOTH, "default"
     )
     assert loaded == MapCounts(0, 0)
     assert await SqlMapStore(staged).read("os") == []
 
 
-async def test_a_confirmation_without_a_handle_is_left_out_of_the_dump(database, tmp_path):
-    maps, _ = await _fill(database)
-    await maps.confirm("os", [Confirmation(_handle(4), SHA2, 9, _handle(40))])
+@pytest.mark.parametrize("handle", [None, _handle(40), "junk", 7])
+async def test_a_confirmation_travels_without_a_handle(database, staged, tmp_path, handle):
+    await _fill(database)
     with database.engine("os").begin() as conn:
-        conn.exec_driver_sql("UPDATE evidence_confirmations SET handle = NULL")
+        change_material(conn, "b.pdf", sha256=SHA2)
+    await confirm(database, {_handle(4): (9, None)})
     await _transfer(database).dump("os", tmp_path / "data", BOTH)
-    lines = (tmp_path / "data/map/evidence.jsonl").read_text().splitlines()
-    assert lines and all(json.loads(line)["confirmation"] is None for line in lines)
+    path = tmp_path / "data/map/evidence.jsonl"
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    assert {"sha256": SHA2, "page": 9, "handle": None} in [line["confirmation"] for line in lines]
+
+    for line in lines:
+        if line["confirmation"]:
+            line["confirmation"]["handle"] = handle
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
+    with staged.engine("os").connect() as conn:
+        stored = conn.exec_driver_sql("SELECT sha256, page FROM evidence_confirmations").all()
+    assert [tuple(row) for row in stored] == [(SHA2, 9)]
 
 
 async def test_a_part_is_written_and_read_only_when_named(database, staged, tmp_path):
@@ -256,7 +311,7 @@ async def test_a_part_is_written_and_read_only_when_named(database, staged, tmp_
     text = (tmp_path / "data/map/evidence.jsonl").read_text()
     assert _handle(1) in text and _handle(6) not in text
     loaded = await _transfer(staged).load(
-        tmp_path / "staged", "os", tmp_path / "data", ("map",), FILES, "default"
+        tmp_path / "staged", "os", tmp_path / "data", ("map",), "default"
     )
     assert loaded == MapCounts(4, 0)
     assert await _transfer(staged).question_count("os") == 0
@@ -435,8 +490,6 @@ FAULTS = {
     "evidence nothing cites": _add("map/evidence", _evidence(77)),
     "a cited handle without evidence": lambda d: d["questions/evidence"].clear(),
     "a confirmation without a handle": _confirmation(handle=...),
-    "a confirmation with a null handle": _confirmation(handle=None),
-    "a confirmation with a bad handle": _confirmation(handle="secret"),
     "a confirmation of the same revision": _confirmation(sha256=SHA),
     "a topic id twice": _add("map/topics", _topic_line(1)),
     "a question id twice": _add("questions/questions", _question(1, stem="other")),
@@ -502,8 +555,6 @@ CAUSES = {
     "evidence nothing cites": "nothing cites",
     "a cited handle without evidence": "no evidence line holds",
     "a confirmation without a handle": "has no 'handle'",
-    "a confirmation with a null handle": "handle: must be text",
-    "a confirmation with a bad handle": "handle: must be 16",
     "a confirmation of the same revision": "other than the passage's own",
     "a topic id twice": "id 1 is used twice",
     "a question id twice": "id 1 is used twice",
@@ -520,7 +571,7 @@ async def test_the_hand_built_data_is_sound(staged, tmp_path):
     """Every fault below is one change to this."""
     _write(tmp_path / "data", _good())
     loaded = await _transfer(staged).load(
-        tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default"
+        tmp_path / "staged", "os", tmp_path / "data", BOTH, "default"
     )
     assert loaded == MapCounts(1, 1)
 
@@ -539,9 +590,7 @@ async def test_a_fault_refuses_the_whole_load(staged, tmp_path, monkeypatch, fau
 
     monkeypatch.setattr(json, "loads", loads)
     with pytest.raises(InvalidMapData) as refused:
-        await _transfer(staged).load(
-            tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default"
-        )
+        await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
     message = str(refused.value)
     assert ".jsonl, line " in message
     causes = CAUSES[fault]
@@ -557,9 +606,7 @@ async def test_the_refusal_names_the_file_and_line(staged, tmp_path):
     _add("map/topics", _topic_line(2, title="x" * 201))(data)
     _write(tmp_path / "data", data)
     with pytest.raises(InvalidMapData, match=r"map/topics\.jsonl, line 3: the title is 201"):
-        await _transfer(staged).load(
-            tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default"
-        )
+        await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
 
 
 async def test_a_load_does_not_keep_the_lines_it_has_read(staged, tmp_path):
@@ -584,7 +631,7 @@ async def test_a_load_does_not_keep_the_lines_it_has_read(staged, tmp_path):
     tracemalloc.start()
     try:
         loaded = await _transfer(staged).load(
-            tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default"
+            tmp_path / "staged", "os", tmp_path / "data", BOTH, "default"
         )
         _, peak = tracemalloc.get_traced_memory()
     finally:
@@ -598,7 +645,7 @@ async def test_a_child_may_have_a_lower_id_than_its_parent(staged, tmp_path):
     data["map/topics"] = [{"highest_id": 9}, _topic_line(1, 2), _topic_line(2)]
     data["questions/questions"][1]["topic_id"] = 1
     _write(tmp_path / "data", data)
-    await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, {}, "default")
+    await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
     (big,) = await SqlMapStore(staged).read("os")
     assert (big.id, [t.id for t in big.subtopics]) == (2, [1])
 
@@ -610,42 +657,9 @@ async def test_evidence_for_an_unlisted_file_loads_and_reads_as_removed(database
     _write(tmp_path / "data", data)
     await _move_materials(database, staged)
     transfer = _transfer(staged)
-    await transfer.load(tmp_path / "staged", "os", tmp_path / "data", BOTH, FILES, "default")
+    await transfer.load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
     (topic,) = await SqlMapStore(staged).read("os")
     assert [s.state for s in topic.sources] == ["current", "removed"]
-    found = [b async for b in transfer.citations(tmp_path / "staged", "os", FILES)]
-    assert [c.handle for batch in found for c in batch] == [_handle(1), _handle(2)]
-
-
-def _insert_evidence(database, rows):
-    with database.engine("os").begin() as conn:
-        for n, sha in rows:
-            row = _evidence(n, sha256=sha, representation="default", text=f"text {n}")
-            del row["confirmation"]
-            conn.execute(insert(evidence_table).values(row))
-        return dict(conn.execute(select(evidence_table.c.handle, evidence_table.c.id)).all())
-
-
-async def test_citations_are_the_current_rows_only(staged, tmp_path):
-    ids = _insert_evidence(staged, [(1, SHA), (2, SHA2), (3, SHA2)])
-    with staged.engine("os").begin() as conn:
-        conn.exec_driver_sql(
-            "INSERT INTO evidence_confirmations VALUES (?, ?, 2, ?)",
-            (ids[_handle(3)], SHA, _handle(30)),
-        )
-    citations = _transfer(staged).citations(tmp_path / "staged", "os", FILES)
-    assert [batch async for batch in citations] == [
-        [
-            Citation(_handle(1), "course", "a.pdf", SHA, "text 1", 1),
-            Citation(_handle(30), "course", "a.pdf", SHA, "text 3", 2),
-        ]
-    ]
-
-
-async def test_citations_come_in_batches(staged, tmp_path):
-    _insert_evidence(staged, [(n, SHA) for n in range(1200)])
-    citations = _transfer(staged).citations(tmp_path / "staged", "os", FILES)
-    assert [len(batch) async for batch in citations] == [500, 500, 200]
 
 
 async def test_the_question_count_of_a_subject_without_a_bank_is_zero(tmp_path):

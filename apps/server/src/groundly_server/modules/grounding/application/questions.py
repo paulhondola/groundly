@@ -10,7 +10,7 @@ from groundly_contracts.api import (
     QuestionResult,
     QuestionsRemoved,
 )
-from groundly_contracts.rag import RagBatchSearchRequest, RagPassagesRequest
+from groundly_contracts.rag import HANDLE_PATTERN, RagBatchSearchRequest, RagPassagesRequest
 from mediary.cqrs import Command, command
 
 from groundly_server.modules.grounding.application.evidence import (
@@ -18,6 +18,7 @@ from groundly_server.modules.grounding.application.evidence import (
     files_waiting,
     known_subject,
     leave_out,
+    outcome_times,
 )
 from groundly_server.modules.grounding.domain import (
     MAX_QUESTIONS,
@@ -48,7 +49,7 @@ from groundly_server.modules.grounding.ports import (
 from groundly_server.modules.subjects import CourseFiles as Course
 from groundly_server.modules.subjects import SubjectNotFound
 
-_HANDLE = re.compile(r"[0-9a-f]{16}")
+_HANDLE = re.compile(HANDLE_PATTERN)
 _NOT_INDEXED = (
     "not in this course's index: {handles} — search for the passage's text and copy the handle "
     "of the result"
@@ -140,13 +141,21 @@ class SubmitQuestionsHandler:
         wanted = list(dict.fromkeys(h for _, q in sound for h in q.handles if _HANDLE.fullmatch(h)))
         found: dict[str, Passage] = {}
         before = course.materials
+        times = outcome_times(before)
         if wanted:
             response = await self._lookup.passages(
                 RagPassagesRequest(subject=subject, representation=course.index, handles=wanted)
             )
             found = {
                 p.handle: Passage(
-                    p.handle, p.source, p.relative_path, p.sha256, p.page, p.heading_path, p.text
+                    p.handle,
+                    p.source,
+                    p.relative_path,
+                    p.sha256,
+                    p.page,
+                    p.heading_path,
+                    p.text,
+                    indexed_at=times.get((p.source, p.relative_path)),
                 )
                 for p in response.passages
             }

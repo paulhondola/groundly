@@ -488,7 +488,7 @@ async def test_a_cancel_that_stops_nothing_still_cleans_up(tmp_path, sends):
     run = await _run(w, "os", None, cancel)
     assert (run.stopped_on_cancel, w.rag.missed) == (False, [])
     assert list(w.rag.held) == [("corpus", "a.md")]
-    assert w.evidence.calls == ["os"]
+    assert w.evidence.calls == [("os", "default")]
 
 
 async def test_the_cancel_watcher_ends_when_the_stream_fails(tmp_path):
@@ -546,7 +546,7 @@ async def test_evidence_is_rechecked_once_after_the_outcomes_are_saved(tmp_path)
     saved = []
 
     class Evidence:
-        async def revalidate(self, subject):
+        async def revalidate(self, subject, index):
             saved.append(
                 sorted(m.relative_path for m in await w.store.materials(subject, "default"))
             )
@@ -571,14 +571,14 @@ async def test_only_a_stopped_run_skips_the_evidence_recheck(tmp_path, cancelled
             cancel.set()
 
     await _run(w, "os", on_outcome, cancel)
-    assert w.evidence.calls == ([] if by_service else ["os"])
+    assert w.evidence.calls == ([] if by_service else [("os", "default")])
 
 
 async def test_a_failed_recheck_leaves_the_run_as_it_was_and_is_logged_by_type(tmp_path, caplog):
     w = World(tmp_path)
 
     class Evidence:
-        async def revalidate(self, subject):
+        async def revalidate(self, subject, index):
             raise ValueError("course/a.md has a secret")
 
     w.evidence = Evidence()

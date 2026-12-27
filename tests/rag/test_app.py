@@ -1884,10 +1884,11 @@ def _transfer_request(route, root, /, **over):
             "dimensions": pins.EMBEDDING_DIM,
             "kind": "classic-rag",
         },
-        "passages": {"home": str(staged), "subject": "apd2", "representation": "default"}
-        | {"handles": ["0" * 16]},
+        "citations": {"home": str(staged), "subject": "apd2", "representation": "default"}
+        | {"file": files[0], "citations": []},
     }
-    return f"/transfer/{route}", bodies[route] | over
+    url = "/citations" if route == "citations" else f"/transfer/{route}"
+    return url, bodies[route] | over
 
 
 def _transfer_home(home):
@@ -1899,7 +1900,12 @@ def _transfer_home(home):
 @pytest.mark.parametrize("where", ["outside", "staging", "dots", "link", "root"])
 @pytest.mark.parametrize(
     ("route", "field"),
-    [("export", "folder"), ("build", "folder"), ("build", "home"), ("passages", "home")],
+    [
+        ("export", "folder"),
+        ("build", "folder"),
+        ("build", "home"),
+        ("citations", "home"),
+    ],
 )
 async def test_the_transfer_routes_refuse_a_folder_outside_transfers(tmp_path, route, field, where):
     home, outside = tmp_path / "home", tmp_path / "outside"
@@ -1920,6 +1926,17 @@ async def test_the_transfer_routes_refuse_a_folder_outside_transfers(tmp_path, r
     assert reply.status_code == 409, reply.text
     assert "transfers" in reply.json()["detail"]
     assert sorted(tmp_path.rglob("*")) == before
+
+
+@pytest.mark.parametrize("staged", [False, True])
+async def test_a_lookup_in_a_missing_index_is_a_404(tmp_path, staged):
+    (tmp_path / "transfers/import-1").mkdir(parents=True)
+    url, body = _transfer_request("citations", tmp_path)
+    if not staged:
+        del body["home"]
+    async with _transfer_app(tmp_path) as c:
+        reply = await c.post(url, json=body)
+    assert (reply.status_code, reply.json()["detail"]) == (404, "subject apd2 has no index")
 
 
 async def test_an_export_is_refused_while_the_subject_is_being_indexed(tmp_path):
@@ -2002,7 +2019,7 @@ async def test_no_model_is_loaded_by_a_transfer(tmp_path):
 
     _transfer_home(tmp_path)
     async with _transfer_app(tmp_path, embedder=_Fails(), reranker=_Fails()) as c:
-        for route in ("export", "build", "passages"):
+        for route in ("export", "build", "citations"):
             url, body = _transfer_request(route, tmp_path)
             reply = await c.post(url, json=body)
             assert reply.status_code == 200, reply.text

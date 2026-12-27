@@ -1981,7 +1981,10 @@ def test_the_help_states_both_limits():
     # The help wraps inside a box: drop its borders before reading the sentences.
     help_text = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", output).replace("\u2502", " ").split())
     assert "it keeps few of the headings of notes, so a map made from them is coarser" in help_text
-    assert "an edit to a file without pages marks most of its citations changed" in help_text
+    assert (
+        "an edit to a file marks a citation changed only when its own window was edited"
+        in help_text
+    )
 
 
 def _index_info(waiting=1, active=True):

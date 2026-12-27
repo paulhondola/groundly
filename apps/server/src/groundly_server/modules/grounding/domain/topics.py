@@ -144,6 +144,20 @@ def _stored_by_id(stored: Sequence[Topic]) -> dict[int, tuple[Topic, tuple[str, 
     return found
 
 
+def lost_questions(
+    stored: Sequence[Topic], tree: Sequence[TopicDraft | PlannedTopic]
+) -> list[tuple[Topic, Literal["removed", "split"]]]:
+    """Each stored topic with questions that the tree leaves out, or gives subtopics."""
+    drafts = [t for big in tree for t in (big, *big.subtopics)]
+    kept = {t.id for t in drafts}
+    split = {t.id for t in drafts if t.subtopics}
+    return [
+        (topic, "split" if topic_id in split else "removed")
+        for topic_id, (topic, _) in _stored_by_id(stored).items()
+        if topic.questions and (topic_id not in kept or topic_id in split)
+    ]
+
+
 def structural_rejections(tree: Sequence[TopicDraft], stored: Sequence[Topic]) -> list[Rejection]:
     """Every fault that needs no search, over a cleaned tree and the map as stored."""
     known = _stored_by_id(stored)
@@ -156,6 +170,8 @@ def structural_rejections(tree: Sequence[TopicDraft], stored: Sequence[Topic]) -
 
     rejections: list[Rejection] = []
     seen: set[int] = set()
+    lost = lost_questions(stored, tree)
+    split = {topic.id for topic, how in lost if how == "split"}
 
     def check(topics: Sequence[TopicDraft], parent: tuple[str, ...]) -> None:
         for number, topic in enumerate(topics, start=1):
@@ -179,8 +195,8 @@ def structural_rejections(tree: Sequence[TopicDraft], stored: Sequence[Topic]) -
                     detail = f"id {topic.id} is used more than once"
                     rejections.append(Rejection(path, "duplicate_topic_id", detail))
                 seen.add(topic.id)
-                asked = len(known[topic.id][0].questions) if topic.id in known else 0
-                if asked and topic.subtopics:
+                if topic.id in split and topic.subtopics:
+                    asked = len(known[topic.id][0].questions)
                     detail = (
                         f"it has {_questions(asked)}, and a topic with subtopics can't hold any — "
                         "keep it without subtopics, or remove its questions first"
@@ -193,13 +209,13 @@ def structural_rejections(tree: Sequence[TopicDraft], stored: Sequence[Topic]) -
                 check(topic.subtopics, path)
 
     check(tree, ())
-    for topic_id, (topic, path) in known.items():
-        if topic.questions and topic_id not in seen:
+    for topic, how in lost:
+        if how == "removed":
             detail = (
-                f"it has {_questions(len(topic.questions))} — keep it with id {topic_id}, or "
+                f"it has {_questions(len(topic.questions))} — keep it with id {topic.id}, or "
                 "remove its questions first"
             )
-            rejections.append(Rejection(path, "topic_has_questions", detail))
+            rejections.append(Rejection(known[topic.id][1], "topic_has_questions", detail))
     return rejections
 
 

@@ -51,8 +51,8 @@ class SourceCatalog(Protocol):
 
 
 class EvidenceRevalidator(Protocol):
-    async def revalidate(self, subject: str) -> None:
-        """Look for each stored passage in the revision its file is indexed at now."""
+    async def revalidate(self, subject: str, index: str) -> None:
+        """Look up each stored citation without a handle that counts in `index`."""
         ...
 
 
