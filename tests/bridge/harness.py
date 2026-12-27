@@ -12,13 +12,20 @@ import uvicorn
 from fastmcp import FastMCP
 from groundly_bridge.app import create_app
 from groundly_bridge.profiles import Launch, Profile
-from groundly_contracts.acp import Address, BridgeEvent, BridgeEvents, BridgeRunRequest
+from groundly_contracts.acp import (
+    Address,
+    BridgeEvent,
+    BridgeEvents,
+    BridgeRunRequest,
+    OptionsRequest,
+)
 from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
 from groundly_sandbox.app import create_app as create_sandbox
 
 FAKE_AGENT = Path(__file__).parents[1] / "fake_agent.py"
 SEARCH = {"call": "search", "arguments": {"subject": "apd", "query": "q"}}
 TOKEN = "run-token-SECRET"
+SANDBOX_TOKEN = "sandbox-token-SECRET"
 
 
 class Core:
@@ -98,12 +105,35 @@ class Fake:
         return json.loads(self.seen_file.read_text())
 
 
+class Gate:
+    """In front of the sandbox service: what was asked about a sandbox, and launches that wait
+    until `open` is set."""
+
+    def __init__(self) -> None:
+        self.open = asyncio.Event()
+        self.open.set()
+        self.asked: list[str] = []  # "POST" and "DELETE", in the order they arrived
+
+    def before(self, app):
+        async def gated(scope, receive, send):
+            method, path = scope.get("method"), scope.get("path", "")
+            launch = method == "POST" and path == "/sandboxes"
+            if launch or (method == "DELETE" and path.startswith("/sandboxes/")):
+                self.asked.append(method)
+            if launch:
+                await self.open.wait()
+            await app(scope, receive, send)
+
+        return gated
+
+
 class Bridge:
     def __init__(
         self, client: httpx.AsyncClient, sandbox: httpx.AsyncClient, core: Core, app
     ) -> None:
         self.client, self.sandbox, self.core, self.app = client, sandbox, core, app
         self.launched: list[LaunchRequest] = []  # as the sandbox service received them
+        self.gate = Gate()
 
     def request(self, run_id: int = 1, agent: str = "fake", **change) -> BridgeRunRequest:
         fields = {
@@ -113,7 +143,7 @@ class Bridge:
             "prompt": "do it",
             "tools": ["search", "submit_tree"],
             "core": Address(url=self.core.url, token=TOKEN),
-            "sandbox": Address(url="http://sandbox", token="s"),
+            "sandbox": Address(url="http://sandbox", token=SANDBOX_TOKEN),
             "deny": [],
         }
         return BridgeRunRequest(**(fields | change))
@@ -121,6 +151,11 @@ class Bridge:
     async def start(self, run_id: int = 1, agent: str = "fake", **change) -> httpx.Response:
         request = self.request(run_id, agent, **change)
         return await self.client.post("/runs", json=request.model_dump())
+
+    async def options(self, agent: str = "fake", deny: list[str] | None = None) -> httpx.Response:
+        sandbox = Address(url="http://sandbox", token=SANDBOX_TOKEN)
+        request = OptionsRequest(sandbox=sandbox, deny=deny or [])
+        return await self.client.post(f"/providers/{agent}/options", json=request.model_dump())
 
     async def events(self, run_id: int = 1, after: int = 0) -> list[BridgeEvent]:
         r = await self.client.get(f"/runs/{run_id}/events", params={"after": after})
@@ -155,7 +190,7 @@ async def bridge(*fakes: Fake, **kwargs):
         return request.argv
 
     box = create_sandbox(
-        token="s",
+        token=SANDBOX_TOKEN,
         confine=confine,
         supported=SandboxSupport(supported=True, cause=None),
     )
@@ -167,10 +202,11 @@ async def bridge(*fakes: Fake, **kwargs):
             headers={"Authorization": f"Bearer {token}"},
         )
 
+    gate = Gate()
     app = create_app(
         token="b",
         profiles=[fake.profile for fake in fakes],
-        sandbox=lambda address: client(box, address.url, address.token),
+        sandbox=lambda address: client(gate.before(box), address.url, address.token),
         **kwargs,
     )
     async with (
@@ -178,10 +214,10 @@ async def bridge(*fakes: Fake, **kwargs):
         box.router.lifespan_context(box),
         app.router.lifespan_context(app),
         client(app, "http://bridge", "b") as http,
-        client(box, "http://sandbox", "s") as sandbox_http,
+        client(box, "http://sandbox", SANDBOX_TOKEN) as sandbox_http,
     ):
         found = Bridge(http, sandbox_http, stand_in, app)
-        found.launched = launched
+        found.launched, found.gate = launched, gate
         yield found
 
 

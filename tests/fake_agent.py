@@ -18,11 +18,12 @@ one. Either takes an "id" to speak of one call again. `set_mode` reports the con
 that mode, or with none when null. "announce_mode" reports the starting mode before the mode is
 set. "mode_error" and "prompt_error", each `{"code": -32000, "data": {...}}`, refuse that request.
 
-"models" is a list of `{"id", "name", "efforts": [[id, name], ...], "error": {...}, "becomes"}`.
+"models" is a list of `{"id", "name", "efforts": [[id, name], ...], "error": {...}, "becomes",
+"exits"}`.
 With it the session offers a `select` "model" (category `model`) and, for a model with efforts, a
 `select` "effort" (category `thought_level`); both start at their first entry, and a change of
-model starts its efforts again. `error` refuses that model, `becomes` answers with another one,
-and an id that isn't offered changes nothing. "efforts_error" refuses every effort. "grouped"
+model starts its efforts again. `error` refuses that model, `becomes` answers with another one, `exits` stops the agent when
+that model is set, and an id that isn't offered changes nothing. "efforts_error" refuses every effort. "grouped"
 puts the models in one group. Without "models" only the mode is offered.
 
 `read`, `listdir` and `connect` try that action and record "ok" or the name of the OSError;
@@ -206,6 +207,8 @@ class FakeAgent:
             if self.script.get("mode_takes", True):
                 self.mode = value
         elif config_id == "model" and value in self.models:
+            if self.models[value].get("exits"):
+                os._exit(3)
             self._refuse(self.models[value].get("error"))
             self._use(self.models[value].get("becomes", value))
         elif config_id == "effort":

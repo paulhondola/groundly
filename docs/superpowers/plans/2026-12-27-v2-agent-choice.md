@@ -167,7 +167,7 @@ Run with `/deliver`.
 
 **The install key:** `Provider.install` is the first 16 hex digits of the SHA-256 of `installed(launch)`'s path and version, joined by a NUL. None for an unavailable agent.
 
-- [ ] **Step 1: Write the failing tests** in `test_options.py`:
+- [x] **Step 1: Write the failing tests** in `test_options.py`:
   - `test_a_reading_lists_each_model_with_its_efforts`: `default` (efforts `default`, `low`), `opus` (`default`, `low`, `high`), `haiku` (none). The answer has the efforts `[low]`, and models Opus with `low`, `high` and Haiku with none. No entry is `default`. Also with `grouped`.
   - `test_a_reading_gets_no_token_no_tool_and_no_prompt`: what was received. `seen()["mcp_servers"] == []`, `prompts == []`, `system_prompt` None, the fake's `session_meta` is replaced with `claude_profile().session_meta`, as `test_session.py::test_the_session_options_reach_the_agent` does, and `meta` holds exactly those options; the one launch the sandbox got holds neither token in its JSON (the harness's sandbox token `"s"` becomes `sandbox-token-SECRET` wherever it stands, or this can't be told); `core.headers == []`. Afterwards `sandboxes() == []`, the agent's process is gone and its folder too.
   - `test_a_reading_opens_what_a_run_opens`: the launch of a reading and of a run with the same `deny` are equal.
@@ -182,10 +182,10 @@ Run with `/deliver`.
   - `test_an_error_in_a_reading_keeps_the_agents_words_out`: every model refused with -32603 and a message, and an agent that prints text that isn't ACP; no reply, log line or span holds `SECRET-AGENT-TEXT` or a model's name.
   - `test_the_install_key_changes_with_the_version`: rewrite the version in the adapter's `package.json`, as `test_a_refused_adapter_is_offered_again_once_its_version_changes` does. The key differs, and holds no path.
   - `test_signin.py::test_a_reading_checks_the_sign_in_first`: a signed-out stand-in gives 503 with `SIGNED_OUT` and no launch.
-- [ ] **Step 2: Watch them fail** with 404: `uv run --locked pytest tests/bridge/test_options.py -q`.
-- [ ] **Step 3: Implement.** Move the three helpers first and run `tests/bridge/test_session.py` on that alone. The reading's client is a small class of its own in `options.py`.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/bridge -q`. All pass, on macOS with the slow ones of `test_claude_sandbox.py` left out: `-m "not slow"`.
-- [ ] **Step 5: Commit:** `feat(bridge): read an agent's models and efforts`.
+- [x] **Step 2: Watch them fail** with 404: `uv run --locked pytest tests/bridge/test_options.py -q`.
+- [x] **Step 3: Implement.** Move the three helpers first and run `tests/bridge/test_session.py` on that alone. The reading's client is a small class of its own in `options.py`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/bridge -q`. All pass, on macOS with the slow ones of `test_claude_sandbox.py` left out: `-m "not slow"`.
+- [x] **Step 5: Commit:** `feat(bridge): read an agent's models and efforts`.
 
 ### Task 4: Core offers, checks and keeps the choice
 

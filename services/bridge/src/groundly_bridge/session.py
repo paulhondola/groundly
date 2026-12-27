@@ -196,6 +196,53 @@ class AgentTransport:
         return True
 
 
+def cause_of(
+    transport: AgentTransport,
+    exc: Exception,
+    checked: bool,
+    refuse: Callable[[str], None],
+) -> str:
+    """The sentence for what ended a talk with the agent. An agent of another protocol version
+    is refused from then on."""
+    if transport.version not in (None, 2):
+        cause = f"the agent speaks ACP v{transport.version} — update claude-agent-acp"
+        refuse(cause)
+        return cause
+    if transport.fault:
+        return transport.fault
+    # Never the error's message: the agent wrote it.
+    if isinstance(exc, RequestError):
+        return _known(exc.code, exc.data, checked) or "the agent refused a request"
+    return _STOPPED
+
+
+async def launch_agent(sandbox: httpx.AsyncClient, launch: Launch, deny: list[str]) -> Launched:
+    body = LaunchRequest(
+        argv=list(launch.argv),
+        env=launch.env,
+        read=list(launch.read),
+        write=list(launch.write),
+        deny=deny,
+        hosts=list(launch.hosts),
+    )
+    try:
+        r = await sandbox.post("/sandboxes", json=body.model_dump(), headers=inject_headers({}))
+    except httpx.HTTPError as exc:
+        raise _Fault(_NO_SANDBOX) from exc
+    if r.status_code != 201:
+        detail = None
+        with contextlib.suppress(ValueError, AttributeError):
+            detail = r.json().get("detail")
+        raise _Fault(detail if isinstance(detail, str) else "the sandbox refused the launch")
+    return Launched.model_validate_json(r.content)
+
+
+async def delete_sandbox(sandbox: httpx.AsyncClient, launched: Launched) -> None:
+    """Idempotent: a sandbox already gone answers 404."""
+    with contextlib.suppress(httpx.HTTPError):
+        await sandbox.delete(f"/sandboxes/{launched.id}", headers=inject_headers({}))
+
+
 class Run:
     """A run and the ACP client its agent talks to. The first of the result, a stop and a
     violation decides the outcome. The handlers must not await: the SDK runs each in a task of
@@ -299,7 +346,7 @@ class Run:
             if self._decided.is_set():
                 return
             # Not cut short by a stop: a launch that is under way has to be deleted.
-            launched = await self._launch()
+            launched = await launch_agent(self.sandbox, self.launch, self.request.deny)
             try:
                 if self._decided.is_set():
                     return
@@ -308,38 +355,11 @@ class Run:
                         try:
                             await self._converse(launched)
                         finally:
-                            await self._delete(launched)
+                            await delete_sandbox(self.sandbox, launched)
                 except SocketFailed as exc:
                     raise _Fault("the bridge could not open the run's socket") from exc
             finally:
-                await self._delete(launched)
-
-    async def _launch(self) -> Launched:
-        body = LaunchRequest(
-            argv=list(self.launch.argv),
-            env=self.launch.env,
-            read=list(self.launch.read),
-            write=list(self.launch.write),
-            deny=self.request.deny,
-            hosts=list(self.launch.hosts),
-        )
-        try:
-            r = await self.sandbox.post(
-                "/sandboxes", json=body.model_dump(), headers=inject_headers({})
-            )
-        except httpx.HTTPError as exc:
-            raise _Fault(_NO_SANDBOX) from exc
-        if r.status_code != 201:
-            detail = None
-            with contextlib.suppress(ValueError, AttributeError):
-                detail = r.json().get("detail")
-            raise _Fault(detail if isinstance(detail, str) else "the sandbox refused the launch")
-        return Launched.model_validate_json(r.content)
-
-    async def _delete(self, launched: Launched) -> None:
-        """Idempotent: a sandbox already gone answers 404."""
-        with contextlib.suppress(httpx.HTTPError):
-            await self.sandbox.delete(f"/sandboxes/{launched.id}", headers=inject_headers({}))
+                await delete_sandbox(self.sandbox, launched)
 
     async def _converse(self, launched: Launched) -> None:
         transport = AgentTransport(self.sandbox, launched.id)
@@ -402,19 +422,8 @@ class Run:
         except _Fault as exc:
             self._decide("failed", str(exc))
         except Exception as exc:  # noqa: BLE001 - the SDK's errors have no common base
-            self._decide("failed", self._why(transport, exc))
-
-    def _why(self, transport: AgentTransport, exc: Exception) -> str:
-        if transport.version not in (None, 2):
-            cause = f"the agent speaks ACP v{transport.version} — update claude-agent-acp"
-            self.refuse(cause)
-            return cause
-        if transport.fault:
-            return transport.fault
-        # Never the error's message: the agent wrote it.
-        if isinstance(exc, RequestError):
-            return _known(exc.code, exc.data, self.checked) or "the agent refused a request"
-        return _STOPPED
+            cause = cause_of(transport, exc, self.checked, self.refuse)
+            self._decide("failed", cause)
 
     async def _settle(self, connection, session: str, options) -> None:
         """Set the model and the effort the run asks for, then the permission mode, last because
