@@ -157,7 +157,7 @@ Run with `/deliver`.
 - The sign-in check where the launch has one (Linux), through the same `Checks`.
 - The launch with the same `argv`, `env`, `read`, `write`, `hosts` and `deny` as a run's. No socket is forwarded, so nothing answers behind the relay's address.
 - `initialize`, then `new_session` with the sandbox's folder, no MCP server, no system prompt and the profile's `session_meta`, so that the agent's isolation options are the run's. Never a prompt. A permission request gets "cancelled", and updates are ignored.
-- The efforts of the default model come from the session's own list. Then each offered model is set in turn, and its efforts come from the answer. A model that is refused, or that the answer doesn't confirm by its exact id, is left out: a run couldn't start with it either. The adapter answers a listed model that the account may not use with a general error, so one such model must not cost the others. Two things end the reading with `cause_of`'s sentence instead, because a partial list would make the page drop a choice that is still offered: a refusal that `_known` can name, and every offered model being refused, as without a network.
+- The efforts of the default model come from the session's own list. Then each offered model is set in turn, and its efforts come from the answer. A model that is refused, or that the answer doesn't confirm by its exact id, is left out: a run couldn't start with it either. The adapter answers a listed model that the account may not use with a general error, so one such model must not cost the others. Two things end the reading with `cause_of`'s sentence instead, because a partial list would make the page drop a choice that is still offered: a refusal that `_known` can name, and every offered model being refused, as without a network. Only an error the agent answers with (`RequestError`) is a refusal: if the agent stops or sends something that isn't ACP partway, the reading ends with `cause_of`'s sentence too.
 - The sandbox is deleted, however the reading ended.
 - An agent that answers another protocol version is refused from then on, as after a run.
 
@@ -173,7 +173,7 @@ Run with `/deliver`.
   - `test_a_reading_opens_what_a_run_opens`: the launch of a reading and of a run with the same `deny` are equal.
   - `test_what_an_agent_writes_is_cut`: a name `"<b>x</b>" + "y" * 10_000` gives its first 100 characters, a name of one lone half `"\ud800"` a replacement, a blank name the id; an id of 101 characters is left out; 60 models give 50, and `seen()["config"]` holds 50.
   - `test_a_model_the_agent_does_not_take_is_left_out`: one with `error` -32602, one with -32603, one with `becomes`; the others are listed.
-  - `test_another_error_ends_the_reading`: one model of three with `error` -32000 gives 502 with `SIGNED_OUT` and no list; all three with code -32603 give 502 with "the agent refused a request".
+  - `test_another_error_ends_the_reading`: one model of three with `error` -32000 gives 502 with `SIGNED_OUT` and no list; all three with code -32603 give 502 with "the agent refused a request"; an agent that exits when its second model is set (a script key `"exits": true` on that model) gives 502 with "the agent stopped unexpectedly".
   - `test_an_agent_without_models_gives_an_empty_list`.
   - `test_two_readings_of_one_agent_take_turns`: two requests at once; `launched` never holds two live sandboxes.
   - `test_a_slow_reading_ends_at_its_limit_and_leaves_nothing`: `options_limit=0.5` with an agent that never answers (`argv` a sleeping Python). 504 with the sentence, then `sandboxes()` becomes empty within 5 seconds. A second case holds the sandbox's launch until after the 504: that sandbox is deleted too.
@@ -245,7 +245,7 @@ Run with `/deliver`.
 **Interfaces:**
 - Consumes: the routes of Task 4, `read` and `write` of `W/lib/storage.ts`, `errorCode` of `W/lib/api/errors.ts`.
 - Produces in `choice.svelte.ts`: `type Pick = { id: string; label: string }`, `type Choice = { agent: string | null; model: Pick | null; effort: Pick | null }`, one shared `$state` behind `chosen(): Choice` and `choose(next: Choice): void`, and `lostChoice(): string | null` with `lose(words: string)`. Stored as JSON under `groundly:agent`. Text that can't be read as a `Choice` counts as none.
-- Produces in `queries.ts`: `optionsQuery(agent: string, open: boolean)`, key `["agent-options", { agent }]`, data `{ options: AgentOptions | null; cause: string | null }`. The read never throws, so a failed one keeps its cause on screen. `enabled: open`, `staleTime` 0, no refetch on focus or reconnect, no interval. A `choice_not_offered` invalidates it, so an open panel shows the new list. `refreshOptions(client, agent)` asks with `refresh=true` and sets the same data.
+- Produces in `queries.ts`: `optionsQuery(agent: string, open: boolean)`, key `["agent-options", { agent }]`, data `{ options: AgentOptions | null; cause: string | null }`. The read never throws, so a failed one keeps its cause on screen. `enabled: open`, `staleTime` 0, no refetch on focus or reconnect, no interval. A `choice_not_offered` invalidates it, so an open panel shows the new list. `RunButton` judges the refusal against the current choice first and invalidates after, not in `startRun`'s `onError`, which finishes before the click hears of the refusal. `refreshOptions(client, agent)` asks with `refresh=true` and sets the same data.
 - The key is an object in its second place on purpose: `startRun`'s `onError` invalidates every key whose second part is the course's name.
 
 **Behavior of the choice:**
@@ -282,7 +282,7 @@ Run with `/deliver`.
   - `test_a_choice_starts_the_run`: open, Opus, High, start. The request's body and the agent's `seen["config"]` have both.
   - `test_opening_a_course_reads_no_options`: no request ends in `/options` until a picker opens.
   - `test_the_choice_is_kept_and_shared`: after a reload, and on another course's button, "Claude · Opus · High" shows (the label is the fake's).
-  - `test_a_model_no_longer_offered_is_named`: once by opening the picker, once by a click with no picker opened, and once by a click with the panel open, whose select then lacks it. The alert names it, the button reads "Default", no job exists, and the next click starts a run without a model.
+  - `test_a_model_no_longer_offered_is_named`: once by opening the picker, once by a click with no picker opened, and once by a click with the panel open, whose select then lacks it. In each, one alert shows and Core's sentence doesn't. The alert names it, the button reads "Default", no job exists, and the next click starts a run without a model.
   - `test_an_unread_list_keeps_the_default_working`: the options route answers 503 with a cause; the cause shows, a stored model stays chosen, and after choosing the default a run starts.
   - `test_the_efforts_follow_the_model`: another model with the same effort keeps it, one without efforts hides the select and sends none.
   - `test_while_the_list_is_read_the_default_starts`: Opus is stored and the options route is held. The default is chosen, and a run starts without a model.
