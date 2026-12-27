@@ -128,7 +128,7 @@ def test_both_presets_are_pinned():
     default, fixed = PRESETS
     for preset, expected, chunker_type in (
         (default, ("default", "Standard", DEFAULT, True), StructuralChunker),
-        (fixed, ("fixed", "Fixed-size", FIXED, True), FixedChunker),
+        (fixed, ("fixed", "Fixed-size", FIXED, False), FixedChunker),
     ):
         assert (preset.name, preset.title, preset.built_with, preset.offered) == expected, pinned
         chunker = preset.build(OfflineTokenizer(), HashEmbedder())
@@ -169,14 +169,14 @@ async def test_the_list_holds_only_offered_presets(tmp_path):
     async with _client(tmp_path, extra_presets=[hidden]) as c:
         assert (await c.get("/presets", headers={"Authorization": ""})).status_code == 401
         listed = (await c.get("/presets")).json()
-    offered = [
-        {"name": "default", "title": "Standard"},
-        {"name": "fixed", "title": "Fixed-size"},
-    ]
-    assert listed == {"items": offered}
+    assert listed == {"items": [{"name": "default", "title": "Standard"}]}
     async with _client(tmp_path, extra_presets=[hidden], all_presets=True) as c:
         listed = (await c.get("/presets")).json()
-    assert listed["items"] == [*offered, {"name": "by-line", "title": "By line"}]
+    assert listed["items"] == [
+        {"name": "default", "title": "Standard"},
+        {"name": "fixed", "title": "Fixed-size"},
+        {"name": "by-line", "title": "By line"},
+    ]
 
 
 @pytest.mark.parametrize("route", ["/indexed", "/index", "/transfer/build"])
@@ -202,7 +202,7 @@ async def test_an_unoffered_preset_is_refused(tmp_path, route):
         reply = await c.post(route, json=bodies[route])
         assert (reply.status_code, reply.json()["detail"]) == (
             409,
-            "the preset `by-line` isn't offered — use one of: default, fixed",
+            "the preset `by-line` isn't offered — use one of: default",
         )
         assert not (home / "subjects").exists()
         assert not (home / "transfers").exists()
