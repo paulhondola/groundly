@@ -19,17 +19,19 @@ that mode, or with none when null. "announce_mode" reports the starting mode bef
 set. "mode_error" and "prompt_error", each `{"code": -32000, "data": {...}}`, refuse that request.
 
 "models" is a list of `{"id", "name", "efforts": [[id, name], ...], "error": {...}, "becomes",
-"exits"}`.
+"exits", "asks"}`.
 With it the session offers a `select` "model" (category `model`) and, for a model with efforts, a
 `select` "effort" (category `thought_level`); both start at their first entry, and a change of
 model starts its efforts again. `error` refuses that model, `becomes` answers with another one, `exits` stops the agent when
-that model is set, and an id that isn't offered changes nothing. "efforts_error" refuses every effort. "grouped"
+that model is set, `asks` asks for a permission while it is set, and an id that isn't offered
+changes nothing. "efforts_error" refuses every effort. "grouped"
 puts the models in one group. Without "models" only the mode is offered.
 
 `read`, `listdir` and `connect` try that action and record "ok" or the name of the OSError;
 `env` records the names of the agent's environment variables. FAKE_AGENT_RESULTS, when set,
 receives one JSON line per tool call and per such step, and FAKE_AGENT_SEEN what the session, its
-`_meta` included, and its prompts held, and every `[config_id, value]` it was sent."""
+`_meta` included, and its prompts held, every `[config_id, value]` it was sent and the outcome of
+every permission it asked for."""
 
 import asyncio
 import json
@@ -209,6 +211,8 @@ class FakeAgent:
         elif config_id == "model" and value in self.models:
             if self.models[value].get("exits"):
                 os._exit(3)
+            if self.models[value].get("asks"):
+                await self._ask(self._next_id(), "Bash")
             self._refuse(self.models[value].get("error"))
             self._use(self.models[value].get("becomes", value))
         elif config_id == "effort":
@@ -310,6 +314,8 @@ class FakeAgent:
                 tool_call=schema.ToolCallUpdate(tool_call_id=call_id, **named),
             ),
         )
+        self.seen.setdefault("permissions", []).append(response.outcome.outcome)
+        self._record()
         return getattr(response.outcome, "option_id", None) == "allow"
 
     async def _update(self, call_id: str, status: str, **named: Any) -> None:

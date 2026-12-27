@@ -126,6 +126,13 @@ async def test_a_reading_gets_no_token_no_tool_and_no_prompt(tmp_path):
     assert not os.path.exists(seen["cwd"])
 
 
+async def test_a_reading_refuses_a_permission_request(tmp_path):
+    fake = Fake(tmp_path, models=[model("opus", asks=True)])
+    async with bridge(fake) as b:
+        assert ids(await b.options()) == ["opus"]
+    assert fake.seen()["permissions"] == ["cancelled"]
+
+
 async def test_a_reading_opens_what_a_run_opens(tmp_path):
     deny = [str(tmp_path / "linked")]
     async with bridge(Fake(tmp_path, models=MODELS)) as b:
