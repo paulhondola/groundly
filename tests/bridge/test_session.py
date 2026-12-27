@@ -502,6 +502,13 @@ async def test_the_defaults_set_nothing(tmp_path):
         ({}, OPUS, None, NO_OPUS, []),
         ({"models": MODELS, "efforts_error": {"code": -32602}}, OPUS, "high", NO_HIGH, None),
         ({"models": models(efforts=[])}, OPUS, "high", NO_HIGH, ["model"]),
+        (
+            {"models": MODELS},
+            OPUS,
+            "max",
+            "Fake no longer offers the effort max — choose another",
+            ["model", "effort", "mode"],
+        ),
     ],
     ids=[
         "refused",
@@ -512,6 +519,7 @@ async def test_the_defaults_set_nothing(tmp_path):
         "no models",
         "effort refused",
         "no efforts",
+        "effort not confirmed",
     ],
 )
 async def test_a_choice_the_agent_does_not_take_sends_no_prompt(
