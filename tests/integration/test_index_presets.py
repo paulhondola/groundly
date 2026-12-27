@@ -86,7 +86,6 @@ async def presets_core(tmp_path, cached_models):
         embedder=embedder,
         reranker=OverlapReranker(),
         extra_presets=[BY_LINE],
-        all_presets=True,
     )
     transport = GatedRag(rag_app, gate)
     app_transport.append(transport)
@@ -481,7 +480,7 @@ async def test_an_import_of_an_unoffered_preset_places_nothing(core, tmp_path, r
     job = await _imported(client, path, replace=replaced)
 
     assert job["state"] == "failed", job
-    assert job["error"] == "the preset `by-line` isn't offered — use one of: default"
+    assert job["error"] == "the preset `by-line` isn't offered — use one of: default, fixed"
     if replaced:
         assert {p: p.read_bytes() for p in subject.rglob("*.json*")} == before
         assert _indexes(tmp_path, "apd") == [("default", 1)]
