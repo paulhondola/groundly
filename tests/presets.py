@@ -1,6 +1,7 @@
 """Presets only tests have."""
 
-from groundly_rag.chunking import Chunker, Passage, SourceSpan
+from groundly_rag.chunking import Chunker, Passage, SourceSpan, StructuralChunker
+from groundly_rag.engines import Engine
 from groundly_rag.presets import PRESETS, BuiltWith, Preset
 
 
@@ -41,3 +42,16 @@ def StubDefault(chunker: Chunker) -> Preset:
     """`default` with `chunker` in place of its own."""
     default = next(preset for preset in PRESETS if preset.name == "default")
     return Preset(default.name, default.title, default.built_with, lambda _t, _e: chunker)
+
+
+def _read_in_the_child(path, pages, ocr_lang):
+    raise AssertionError("only the extraction child reads pages")
+
+
+THROWAWAY = Engine("throwaway", "Throwaway", lambda: "1", _read_in_the_child)
+THROWAWAY_PRESET = Preset(
+    "throwaway",
+    "Throwaway",
+    BuiltWith("structural", 1, {"size": 512, "overlap": 64}, "throwaway"),
+    lambda tokenizer, _embedder: StructuralChunker(tokenizer, size=512, overlap=64),
+)

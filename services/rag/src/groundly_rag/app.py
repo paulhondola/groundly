@@ -60,6 +60,7 @@ from groundly_rag.channels import CHANNELS
 from groundly_rag.chunking import Chunker, load_tokenizer
 from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
+from groundly_rag.engines import ENGINES, Engine
 from groundly_rag.extraction.extract import SubprocessExtractor
 from groundly_rag.extraction_cache import (
     CacheUnavailableError,
@@ -154,6 +155,7 @@ def create_app(
     models: ModelStore | None = None,
     extra_presets: Sequence[Preset] = (),
     all_presets: bool = False,
+    extra_engines: Sequence[Engine] = (),
 ) -> FastAPI:
     """An extra preset replaces a built-in one of the same name. `all_presets` also offers the
     ones that aren't offered to students."""
@@ -162,6 +164,7 @@ def create_app(
         for name, preset in {p.name: p for p in (*PRESETS, *extra_presets)}.items()
         if preset.offered or all_presets
     }
+    engines = {**ENGINES, **{engine.name: engine for engine in extra_engines}}
     model_store = models if models is not None else default_store(home)
     own_embedder = embedder is None
     own_reranker = reranker is None
@@ -265,6 +268,8 @@ def create_app(
     @app.post("/index")
     async def index(req: RagIndexRequest) -> StreamingResponse:
         preset = find(presets, req.representation)
+        named = preset.built_with.engine
+        engine = None if named == "docling" else engines[named]
         path = _index_path(home, req.subject, req.representation)
         if is_link(home / "staging"):
             raise HTTPException(409, "the staging path contains a symlink or junction")
@@ -302,6 +307,7 @@ def create_app(
             extractor_factory=lambda: SubprocessExtractor(argv=extractor_argv, docling=docling),
             cache=cache if cache.available else None,
             models=model_store,
+            engine=engine,
         )
         loop = asyncio.get_running_loop()
         lines: asyncio.Queue[str | None] = asyncio.Queue()

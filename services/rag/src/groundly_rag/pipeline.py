@@ -11,7 +11,7 @@ import os
 import re
 import stat
 import threading
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import BinaryIO
 
@@ -31,8 +31,10 @@ from groundly_rag.chunking import Chunker
 from groundly_rag.document import DOCUMENT_SCHEMA_VERSION, DocumentKey, InvalidDocument, Page
 from groundly_rag.document_io import read_document
 from groundly_rag.embedder import BgeM3, Embedder
+from groundly_rag.engines import Engine, model_revisions
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
+from groundly_rag.extraction.extract_worker import PAGED_SUFFIXES
 from groundly_rag.extraction_cache import (
     CacheCorruptionError,
     CacheUnsafePathError,
@@ -98,9 +100,26 @@ def _document_key(
     extractor: SubprocessExtractor,
     *,
     ocr_lang: str | None = None,
+    engine: Engine | None = None,
+    revisions: Mapping[str, str] = {},
 ) -> DocumentKey:
+    """`engine` reads only PDFs and images; `revisions` are of its model. Every other type has
+    Docling's key, so each index reuses the same extraction of it."""
     suffix = path.suffix.lower()
     fmt = formats.DOCLING_FORMATS.get(suffix) or suffix.lstrip(".") or "txt"
+    limits = {"max_pages": extractor.max_pages, "max_image_pixels": extractor.max_image_pixels}
+    if engine is not None and suffix in PAGED_SUFFIXES:
+        return DocumentKey(
+            source=file.source,
+            relative_path=file.relative_path,
+            source_sha256=file.sha256,
+            adapter=engine.name,
+            adapter_version=engine.version(),
+            model_revisions=revisions,
+            format=fmt,
+            settings={**engine.settings(), **limits},
+            schema=DOCUMENT_SCHEMA_VERSION,
+        )
     return DocumentKey(
         source=file.source,
         relative_path=file.relative_path,
@@ -112,11 +131,7 @@ def _document_key(
             DOCLING_MODELS_MODEL: DOCLING_MODELS_REVISION,
         },
         format=fmt,
-        settings={
-            "ocr_lang": ocr_lang,
-            "max_pages": extractor.max_pages,
-            "max_image_pixels": extractor.max_image_pixels,
-        },
+        settings={"ocr_lang": ocr_lang, **limits},
         schema=DOCUMENT_SCHEMA_VERSION,
     )
 
@@ -138,7 +153,10 @@ class IndexPipeline:
         cache: ExtractionCache | None = None,
         models: ModelStore | None = None,
         ocr_lang: str | None = None,
+        engine: Engine | None = None,
     ) -> None:
+        """`engine` reads the PDFs and images in place of Docling."""
+        self._engine = engine
         self._staging_root = staging_root
         self._store = store
         self._embedder = embedder
@@ -311,7 +329,18 @@ class IndexPipeline:
                 run_dir = staging.private_subdirectory(active_work, prefix=f"r-{ordinal}-")
                 doc_path = run_dir / "document.jsonl.zst"
                 spool_path = run_dir / "spool.db"
-                key = _document_key(file, path, active_extractor, ocr_lang=self._ocr_lang)
+                revisions: dict[str, str] = {}
+                if self._engine is not None:
+                    specs = self._models.specs if self._models is not None else {}
+                    revisions = model_revisions(self._engine, specs)
+                key = _document_key(
+                    file,
+                    path,
+                    active_extractor,
+                    ocr_lang=self._ocr_lang,
+                    engine=self._engine,
+                    revisions=revisions,
+                )
                 pages_count: int | None = None
                 chunks_count = 0
                 hit_used = False

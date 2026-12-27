@@ -3,7 +3,7 @@
 import hashlib
 import json
 import sys
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import groundly_rag.__main__ as rag_main
@@ -164,6 +164,35 @@ def test_what_a_manifest_records():
     assert not same(replace(DEFAULT, version=2), DEFAULT)
 
 
+def test_the_two_presets_keep_their_chunkers():
+    window = {"size": 512, "overlap": 64}
+    assert [(p.name, asdict(p.built_with)) for p in PRESETS] == [
+        (
+            "default",
+            {"chunker": "structural", "version": 1, "settings": window, "engine": "docling"},
+        ),
+        ("fixed", {"chunker": "fixed", "version": 1, "settings": window, "engine": "docling"}),
+    ]
+
+
+async def test_a_record_without_an_engine_means_docling(tmp_path):
+    today = {"chunker": "structural", "version": 1, "settings": {"size": 512, "overlap": 64}}
+    assert recorded({"built_with": today}) == PRESETS[0].built_with
+    assert same(recorded({"built_with": today}), PRESETS[0].built_with)
+    assert recorded({"built_with": {**today, "engine": 7}}) is None
+    assert not same(recorded({"built_with": {**today, "engine": "other"}}), DEFAULT)
+
+    home = tmp_path / "home"
+    async with _client(home) as c:
+        await _index(c, tmp_path)
+        manifest = _manifest(home) | {"built_with": today}
+        (_folder(home) / "manifest.json").write_text(json.dumps(manifest))
+        body = _named(operation="op-00002", files=[])
+        assert (await c.post("/index", json=body)).status_code == 200
+        assert len(await _held(c)) == 1
+    assert _manifest(home)["built_with"] == today
+
+
 async def test_the_list_holds_only_offered_presets(tmp_path):
     hidden = replace(BY_LINE, offered=False)
     async with _client(tmp_path, extra_presets=[hidden]) as c:
@@ -241,6 +270,7 @@ async def test_the_next_run_rebuilds_from_cached_extractions(tmp_path):
         "chunker": "structural",
         "version": 1,
         "settings": {"size": 512, "overlap": 64},
+        "engine": "docling",
     }
 
 

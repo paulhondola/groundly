@@ -31,8 +31,13 @@ LINES = (
 # The passages of `course()` in each index: by line, or the whole short file in one window.
 PASSAGES = {"by-line": ["Notes", *LINES], "fixed": ["\n".join(["Notes", *LINES])]}
 BUILT_WITH = {
-    "by-line": {"chunker": "lines", "version": 1, "settings": {}},
-    "fixed": {"chunker": "fixed", "version": 1, "settings": {"size": 512, "overlap": 64}},
+    "by-line": {"chunker": "lines", "version": 1, "settings": {}, "engine": "docling"},
+    "fixed": {
+        "chunker": "fixed",
+        "version": 1,
+        "settings": {"size": 512, "overlap": 64},
+        "engine": "docling",
+    },
 }
 both = pytest.mark.parametrize("index", ["by-line", "fixed"])
 
