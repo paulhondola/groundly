@@ -2,7 +2,7 @@ import sqlite3
 from dataclasses import replace
 
 import pytest
-from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.subject_db import SCHEMA_VERSION, SubjectDatabase
 from groundly_server.modules.subjects import Manifest, Material, StoreTooNew, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 
@@ -81,17 +81,17 @@ async def test_a_scan_is_recorded_whole_or_not_at_all(tmp_path):
     ]
 
 
-async def test_schema_is_version_6(tmp_path):
+async def test_a_new_file_has_the_schema_version(tmp_path):
     await SqlSubjectStore(SubjectDatabase(tmp_path)).save("os", [_m("a", "x.pdf", status="failed")])
     with sqlite3.connect(tmp_path / "subjects" / "os" / "subject.db") as c:
-        assert c.execute("pragma user_version").fetchone()[0] == 6
+        assert c.execute("pragma user_version").fetchone()[0] == SCHEMA_VERSION
 
 
 async def test_a_newer_schema_is_named(tmp_path):
     folder = tmp_path / "subjects" / "os"
     with sqlite3.connect(folder / "subject.db") as c:
-        c.execute("PRAGMA user_version = 7")
-    with pytest.raises(StoreTooNew, match="schema 7"):
+        c.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+    with pytest.raises(StoreTooNew, match=f"schema {SCHEMA_VERSION + 1}"):
         await SqlSubjectStore(SubjectDatabase(tmp_path)).materials("os")
 
 
