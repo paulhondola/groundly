@@ -145,6 +145,32 @@ def test_a_run_writes_scores_and_no_text_name_or_path(tmp_path, monkeypatch):
     assert result["engines"]["docling"]["version"].endswith("+groundly.2")
 
 
+def _two_pages(tmp_path: Path, monkeypatch, broken: str) -> Path:
+    """A run over two pages whose child reports, for the picture `broken`, that no model loads."""
+    monkeypatch.setattr(accuracy, "RESULTS_DIR", tmp_path / "results")
+    of = {"sha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest()}
+    manifest = tmp_path / "manifest.json"
+    rows = [{"source": "rendered", "lang": "en", "render_of": {**of, "page": n}} for n in (1, 2)]
+    manifest.write_text(json.dumps({"pages": rows}))
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        WORKER.replace('"3.png"', f'"{broken}"').replace('"error"', '"model_unavailable"')
+    )
+    return accuracy.run(FIXTURE.parent, ["docling"], manifest, [sys.executable, str(worker)])
+
+
+def test_an_engine_that_never_read_a_page_stops_the_run(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="nothing is measured"):
+        _two_pages(tmp_path, monkeypatch, "1.png")
+    assert not (tmp_path / "results").exists()
+
+
+def test_a_later_fault_of_the_computer_is_a_failed_page(tmp_path, monkeypatch):
+    result = json.loads(_two_pages(tmp_path, monkeypatch, "2.png").read_text())
+    english = result["engines"]["docling"]["languages"]["en"]
+    assert (english["failed_pages"], english["failed"]) == (1, {"computer": 1})
+
+
 def test_another_engine_is_compared_with_docling_page_by_page():
     def reading(read, kind=None):
         return accuracy.PageRead(score("unu doi trei patru", read), kind, 2.0)

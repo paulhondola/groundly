@@ -80,8 +80,11 @@ def _extractor(engine: str, argv: list[str] | None) -> SubprocessExtractor:
     return SubprocessExtractor(argv=argv, docling=docling)
 
 
-def _read(extractor: SubprocessExtractor, png: Path, reference: str) -> tuple[PageRead, Any]:
-    """One page through the product's extraction, and the cache key it was read under."""
+def _read(
+    extractor: SubprocessExtractor, png: Path, reference: str, worked: bool
+) -> tuple[PageRead, Any]:
+    """One page through the product's extraction, and the cache key it was read under. `worked`
+    says that the engine has already read a page."""
     file = RagFile(
         source="accuracy",
         path=str(png),
@@ -99,8 +102,10 @@ def _read(extractor: SubprocessExtractor, png: Path, reference: str) -> tuple[Pa
             pages = list(read_document(stream, expected=key))
         text = "\n".join(block.text for page in pages for block in page.blocks)
     except ModelUnavailable as exc:
-        # The computer's fault: a score would blame the engine for it.
-        raise SystemExit(f"the engine can't run, so nothing is measured: {exc}") from None
+        if not worked:  # zeros for every page would say nothing about the engine
+            raise SystemExit(f"the engine can't run, so nothing is measured: {exc}") from None
+        seconds = time.perf_counter() - started
+        failed = "computer"
     except ExtractionFailure as exc:
         seconds = time.perf_counter() - started
         [failed] = failure_kinds([str(exc)])
@@ -179,7 +184,8 @@ def run(
                     try:
                         for number in numbers:
                             png = folder / f"{number}.png"
-                            read[number], key = _read(extractor, png, references[number])
+                            worked = any(r.failed in (None, "no text") for r in read.values())
+                            read[number], key = _read(extractor, png, references[number], worked)
                     finally:
                         _, peaks[lang] = sampler.stop()
             report[engine] = {
