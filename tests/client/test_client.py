@@ -538,3 +538,17 @@ def test_the_import_calls_send_the_path_and_the_choices(tmp_path, monkeypatch):
         ("/api/import/info", {"path": path, "name": "apd2"}),
         ("/api/import", {"path": path, "name": None, "replace": True}),
     ]
+
+
+@pytest.mark.parametrize(("index", "seconds"), [("fixed", 180), (None, 60)])
+def test_naming_an_index_waits_long_enough_for_the_rag_service_to_start(index, seconds):
+    seen: list[dict] = []
+
+    def timeout(request):
+        seen.append(request.extensions["timeout"])
+        raise httpx.ReadTimeout("slow", request=request)
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(timeout))
+    with pytest.raises(GroundlyError, match=f"did not answer within {seconds} s"):
+        client.index("demo", index=index)
+    assert [t["read"] for t in seen] == [seconds]

@@ -114,7 +114,11 @@ class Client:
         body = IndexBody(path=folder, name=name, as_copy=copy, index=index).model_dump(
             by_alias=True
         )
-        return self._call(JobInfo, "POST", f"/api/subjects/{subject}/index", json=body)
+        # Naming an index makes Core ask RAG for its presets first: starting it may take 60 s,
+        # and so may the answer.
+        timeout = 180 if index is not None else 60
+        route = f"/api/subjects/{subject}/index"
+        return self._call(JobInfo, "POST", route, json=body, timeout=timeout)
 
     def jobs(self) -> JobList:
         return self._call(JobList, "GET", "/api/jobs")
