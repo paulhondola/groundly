@@ -30,9 +30,9 @@ Run with `/deliver`.
 - Course material is private. Counts, scores, times and settings may go in commits, notes and documents. Passages, file names, queries and topic titles may not. Never commit `bench/reference/` or `bench/results/`.
 - Nothing of `index-switch`: no switch, no deletion, no second index beside an active one. A lookup before a switch is that card's.
 - `subject.db` goes to the next version after `main`'s, once, in Task 4. No open phase changes it. If `main` moved its version meanwhile, take the next one and add its schema to the upgrade tests. `index.db` keeps its schema.
-- MCP tools and their inputs don't change. Only the description of `topic` does.
+- MCP tools and their inputs don't change. Only the description of `topic` and the docstring of `TopicPassage` in its output schema do.
 - A stored citation's key is never shown to an agent, logged, or sent to RAG. No text, file name, path or index name goes into a log line or a span.
-- A change to a public DTO or route also runs `uv run --locked python -m tooling.export_openapi` and `(cd apps/ui && pnpm run gen:api)`, and commits what they change. No task here is expected to need it.
+- A change to a public DTO or route also runs `uv run --locked python -m tooling.export_openapi` and `(cd apps/ui && pnpm run gen:api)`, and commits what they change. Task 6 runs the export because it edits a docstring, and expects no change.
 - A task that changes behavior an existing test pins changes that test in the same commit. The lists of such tests come from reading the code: if another one fails because it asserts what the spec replaces, change it too and say so in the task's note.
 - Each task ends green on the tests its run step names, and on `uv run --locked --all-packages ruff check src apps packages services tests`, `uv run --locked ruff format --check` on the files it touched, `uv run --locked --all-packages pyrefly check` and `uv run --locked --all-packages lint-imports --no-cache`.
 - An edit hook runs `ruff --fix` after each Python edit and removes imports that are not used yet: change the body first, add the import last.
@@ -61,7 +61,7 @@ Run with `/deliver`.
 | `S/modules/grounding/application/citations.py` (new) | `CitationLookup`, used after a run and by an import |
 | `S/modules/grounding/{domain,adapters,application,ports.py}` | Gates store handles, reads take them from the table, bundles carry none |
 | `S/modules/{indexing,sharing}`, `S/container.py` | Who asks for a lookup |
-| `S/hosts/mcp.py`, `C/skills/groundly-questions/SKILL.md`, `apps/cli/src/groundly_cli/app.py`, `.claude/rules/grounding-and-privacy.md` | Wording |
+| `S/hosts/mcp.py`, `C/api.py`, `C/skills/groundly-questions/SKILL.md`, `apps/cli/src/groundly_cli/app.py`, `.claude/rules/grounding-and-privacy.md` | Wording |
 | `bench/retrieval/citations.py` (new) | Item 13 |
 
 ## Where each Must item is proven
@@ -131,7 +131,7 @@ def find(passages: Sequence[StoredPassage], citations: Sequence[RagCitation]) ->
   - `test_patterns_and_whitespace_are_plain_text`: `a[i]*(b+c)`, `^$`, `é` in both forms (they differ), and a whitespace-only text, which is found only as a whole passage or, for a current citation, anywhere on its page.
   - `test_a_repetitive_page_answers_500_citations`: one page of 1,000,000 characters that repeats a short line, 500 different texts: under 60 seconds.
 - [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/rag/test_citations.py`. The module doesn't exist.
-- [ ] **Step 3: Implement `rebuild`.** This body was run against both chunkers on 9,000 random pages and rebuilt each one exactly:
+- [ ] **Step 3: Implement `rebuild`.** This body rebuilt every page exactly in a trial on 1,500 random pages, each cut by both chunkers at the three small sizes of step 1:
 
 ```python
 def rebuild(passages):
@@ -193,7 +193,7 @@ def rebuild(passages):
         starts[key(p.spans[0])] + p.spans[0].start - lead
         for p, lead in zip(passages, leads, strict=True)
     ]
-    if any(at < 0 or not text.startswith(p.text, at) for p, at in zip(passages, places)):
+    if any(at < 0 or not text.startswith(p.text, at) for p, at in zip(passages, places, strict=True)):
         return None
     return text, places
 ```
@@ -286,7 +286,7 @@ No behavior changes, except the punctuation in step 3.
 - [ ] **Step 1: Change the tests.** `test_evidence_state` calls the new signature with the same cases and results. Add `test_lost_questions_names_what_goes_and_what_is_split` to `test_topic_gate.py`: a kept leaf, a removed one, a split one, a removed subtopic, and a topic without questions. In `test_question_gate.py`, `test_submit_questions.py` and `test_question_store.py`, a `sources_outdated` detail starts with the file's path in quotes.
 - [ ] **Step 2: Watch them fail.**
 - [ ] **Step 3: Implement.** `structural_rejections` and `_replace` both use `lost_questions`, and `_loses_questions` goes. The two `topic_has_questions` rejections keep their order, path and text. `evidence_by_owner` and `read_questions` pass `row.file_sha256 if row.available else None`. In `outdated`, the detail becomes `f"{p.relative_path!r} {why}"`. In the skill's `sources_outdated` line, "`detail` names the file and says why" becomes "`detail` gives the file's name in quotes, then says why", and "Do what `detail` says" becomes "Do what it says after the name".
-- [ ] **Step 4: Check that each exists once:** `grep -rn "0-9a-f\]{16}" apps packages/contracts/src services` shows one line, and `grep -rn "FileState(" apps` only the class and `file_state`.
+- [ ] **Step 4: Check that each exists once:** `grep -rn "0-9a-f\]{16}" apps packages/contracts/src services` shows one line, and `grep -rn "FileState(" apps/server/src` only the one in `file_state`.
 - [ ] **Step 5: Run** the test files above and `tests/cli/test_skill.py`, `tests/server/test_bank_transfer.py`, `tests/server/test_bank_reader.py`. All pass.
 - [ ] **Step 6: Commit** `refactor(grounding): state the leaf rule, the handle pattern and the evidence state once`.
 
@@ -298,7 +298,7 @@ No behavior changes, except the punctuation in step 3.
 - Create: `S/modules/grounding/adapters/citations.py`, `S/modules/grounding/application/citations.py`, `tests/server/test_citation_lookup.py`, `tests/server/test_citation_store.py`, `tests/integration/test_citations.py`
 - Modify: `S/infra/subject_db.py`, `S/modules/grounding/domain/evidence.py`, `S/modules/grounding/ports.py`, `S/modules/grounding/adapters/{__init__,evidence,topics,transfer}.py`, `S/modules/grounding/application/{__init__,evidence,questions,topics,transfer}.py`, `S/modules/grounding/__init__.py`, `S/modules/indexing/{application,ports}.py`, `S/modules/sharing/{application,ports}.py`, `S/container.py`
 - Delete: `tests/server/test_revalidation.py`, once its cases stand in the new files
-- Test: adjust `tests/server/{material_rows,fakes,test_subject_db,test_map_store,test_question_store,test_bank_transfer,test_bank_reader,test_submit_tree,test_submit_questions,test_handlers,test_import}.py`, `tests/integration/{test_topic_map,test_questions,test_index_presets,test_import_http}.py`, `tests/security/{test_bundle_import,test_linked_folders}.py`, `tests/architecture/test_progress_ownership.py` (add the new table's name to its list)
+- Test: adjust `tests/server/{material_rows,fakes,test_subject_db,test_map_store,test_question_store,test_bank_transfer,test_bank_reader,test_submit_tree,test_submit_questions,test_handlers,test_import}.py`, `tests/integration/{test_topic_map,test_questions,test_index_presets,test_import_http}.py`, `tests/security/{test_bundle_import,test_linked_folders}.py`, `tests/rag/test_presets.py` (one message, step 8), `tests/architecture/test_progress_ownership.py` (add the new table's name to its list)
 
 **Interfaces:**
 - Consumes: Task 2's DTOs and `find_citations`; Task 3's `evidence_state`.
@@ -408,7 +408,7 @@ class CitationCheck(Protocol): async def check_import(...)   # as above
 
 **Files:**
 - Modify: `S/modules/grounding/application/transfer.py`, `R/app.py`, `S/infra/rag.py`, `C/rag.py`
-- Test: `tests/server/{test_bank_transfer,test_import}.py`, `tests/integration/{test_citations,test_index_presets,test_import_http}.py`, `tests/security/test_bundle_import.py`, `tests/contracts/test_http_rag.py`, `tests/rag/{test_transfer,test_app,test_presets}.py`
+- Test: `tests/server/test_bank_transfer.py`, `tests/integration/{test_citations,test_index_presets,test_import_http}.py`, `tests/security/test_bundle_import.py`, `tests/contracts/test_http_rag.py`, `tests/rag/{test_transfer,test_app,test_presets}.py`
 
 **Interfaces:**
 - Consumes: Task 4's `CitationCheck` and `CitationNotFound`.
@@ -430,17 +430,17 @@ class CitationCheck(Protocol): async def check_import(...)   # as above
 
 **Files:**
 - Modify: `S/hosts/mcp.py` (`topic`), `C/api.py` (`TopicPassage`), `C/skills/groundly-questions/SKILL.md`, `apps/cli/src/groundly_cli/app.py` (`--index`), `.claude/rules/grounding-and-privacy.md`
-- Test: `tests/cli/{test_skill,test_cli}.py`, `tests/integration/test_topic_map.py`, and the test that pins the tool surface if it holds descriptions
+- Test: `tests/cli/{test_skill,test_cli}.py`, `tests/integration/test_topic_map.py`. No test pins the old sentences today
 
 - [ ] **Step 1: Write the failing tests.** `test_a_passage_without_a_handle_is_explained_once` in `tests/integration/test_topic_map.py`: the description of `topic` and the packaged skill, whitespace folded, both hold this sentence: "When a passage has a `uri` but its `handle` is null, no single passage of the index holds its text: `search` for it and cite the hit that holds the part you use." A passage without a `uri` is a changed or removed one, or its file isn't indexed now, so this cause isn't true of it. `test_the_help_states_both_limits` expects, for the second limit: "an edit to a file marks a citation changed only when its own window was edited".
 - [ ] **Step 2: Watch them fail.**
 - [ ] **Step 3: Write the texts.**
-  - `topic`: the sentence replaces "A passage whose `handle` is null isn't in the index as stored: don't cite it.", followed by "One without a `uri` can't be cited as its file is now."
+  - `topic`: the sentence replaces "A passage whose `handle` is null isn't in the index as stored: don't cite it.", followed by "A passage whose `uri` is null can't be cited: its file changed, was removed, or isn't indexed now."
   - The skill: the sentence replaces the bullet "A passage whose `handle` is null can't be cited. …" in step 7. The bullet before it already covers a null `uri`.
   - `TopicPassage` in `C/api.py`, whose docstring is in the tool's output schema: "`handle` is what `submit_questions` cites, or None when no passage of the index is known to hold this text now."
   - `--index`: "… so a map made from them is coarser, and an edit to a file marks a citation changed only when its own window was edited."
   - The rule file, under Evidence: "A changed source marks evidence historical until revalidated, which needs the exact same text in the new revision, however the index splits it, and never edits the snapshot; removing a representation never removes verified material." Under Privacy, in the line on import from 9a: "checks structure and that the text of every current citation stands on the page it names in the bundled index".
-- [ ] **Step 4: Check that nothing else moved:** `uv run --locked pytest tests/architecture/test_openapi_drift.py` passes, and `git diff --stat origin/main...HEAD -- apps/ui apps/server/src/groundly_server/static packages/client` is empty.
+- [ ] **Step 4: Check that nothing else moved:** run `uv run --locked python -m tooling.export_openapi`, then `uv run --locked pytest tests/architecture/test_openapi_drift.py` passes, and `git diff --stat origin/main...HEAD -- apps/ui apps/server/src/groundly_server/static packages/client` is empty.
 - [ ] **Step 5: Run** the test files above. All pass.
 - [ ] **Step 6: Commit** `docs: say what a passage without a handle means`.
 
