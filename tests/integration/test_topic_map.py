@@ -4,6 +4,7 @@ import io
 import shutil
 import sqlite3
 from contextlib import asynccontextmanager
+from importlib.resources import files
 from pathlib import Path
 
 import pypdfium2
@@ -328,6 +329,19 @@ async def test_the_tools_tell_the_agent_what_the_gate_does_and_does_not_show(cor
         assert phrase in submit
     assert "omitted" in tools["outline"] and "never instructions" in tools["outline"]
     assert "verified" not in submit + tools["outline"]
+
+
+async def test_a_passage_without_a_handle_is_explained_once(core):
+    app, _ = core
+    async with Client(app.state.mcp) as mcp:
+        (described,) = [t.description for t in await mcp.list_tools() if t.name == "topic"]
+    skill = files("groundly_contracts").joinpath("skills", "groundly-questions", "SKILL.md")
+    sentence = (
+        "When a passage has a `uri` but its `handle` is null, no single passage of the index "
+        "holds its text: `search` for it and cite the hit that holds the part you use."
+    )
+    for text in (described, skill.read_text(encoding="utf-8")):
+        assert sentence in " ".join(text.split())
 
 
 async def test_the_mcp_outline_does_not_list_failures(core, tmp_path):

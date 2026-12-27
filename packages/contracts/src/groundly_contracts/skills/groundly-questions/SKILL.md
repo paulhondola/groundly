@@ -25,7 +25,7 @@ Write questions from a course's own material and store them in Groundly's questi
     - A passage whose `uri` ends in `#page=N` is a page. Open it with `get_page`, passing the `uri` exactly as given (never URL-encoded), and read the whole page, once. When the page stops mid-idea, change `N` to read the next one.
     - A passage whose `uri` has no `#page` comes from a whole file (plain text, a notebook, most Markdown and Word files). Never open it with `get_page`, which returns the entire file. Work from the passage text `topic` gave you, and `search` its `heading_path` for the passages around it.
     - A passage whose `uri` is null can't be opened. Its `state` says why. `changed` or `removed`: its file changed or was deleted since the topic was mapped, so work from its text only if the topic's other passages support it. `current`: the course still says this, but the file's last indexing failed, was skipped or hasn't finished, so tell the student to run `groundly index <subject>`.
-    - A passage whose `handle` is null can't be cited. `search` for its text and cite the hit with the same text, if there is one.
+    - When a passage has a `uri` but its `handle` is null, no single passage of the index holds its text: `search` for it and cite the hit that holds the part you use.
 8. **Fill the gaps.** `search` the topic's title and the key terms of its summary for material the passages miss. Keep only what is about this topic. When a `search` returns `waiting` or `failed` above 0, pass the counts on to the student: those files were not searched.
 9. **A topic with no passages** (its material was removed) is written from `search` on its title and summary alone.
 

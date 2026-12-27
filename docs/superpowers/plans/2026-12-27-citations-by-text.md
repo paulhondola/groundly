@@ -432,17 +432,17 @@ class CitationCheck(Protocol): async def check_import(...)   # as above
 - Modify: `S/hosts/mcp.py` (`topic`), `C/api.py` (`TopicPassage`), `C/skills/groundly-questions/SKILL.md`, `apps/cli/src/groundly_cli/app.py` (`--index`), `.claude/rules/grounding-and-privacy.md`
 - Test: `tests/cli/{test_skill,test_cli}.py`, `tests/integration/test_topic_map.py`. No test pins the old sentences today
 
-- [ ] **Step 1: Write the failing tests.** `test_a_passage_without_a_handle_is_explained_once` in `tests/integration/test_topic_map.py`: the description of `topic` and the packaged skill, whitespace folded, both hold this sentence: "When a passage has a `uri` but its `handle` is null, no single passage of the index holds its text: `search` for it and cite the hit that holds the part you use." A passage without a `uri` is a changed or removed one, or its file isn't indexed now, so this cause isn't true of it. `test_the_help_states_both_limits` expects, for the second limit: "an edit to a file marks a citation changed only when its own window was edited".
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Write the texts.**
+- [x] **Step 1: Write the failing tests.** `test_a_passage_without_a_handle_is_explained_once` in `tests/integration/test_topic_map.py`: the description of `topic` and the packaged skill, whitespace folded, both hold this sentence: "When a passage has a `uri` but its `handle` is null, no single passage of the index holds its text: `search` for it and cite the hit that holds the part you use." A passage without a `uri` is a changed or removed one, or its file isn't indexed now, so this cause isn't true of it. `test_the_help_states_both_limits` expects, for the second limit: "an edit to a file marks a citation changed only when its own window was edited".
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Write the texts.**
   - `topic`: the sentence replaces "A passage whose `handle` is null isn't in the index as stored: don't cite it.", followed by "A passage whose `uri` is null can't be cited: its file changed, was removed, or isn't indexed now."
   - The skill: the sentence replaces the bullet "A passage whose `handle` is null can't be cited. …" in step 7. The bullet before it already covers a null `uri`.
   - `TopicPassage` in `C/api.py`, whose docstring is in the tool's output schema: "`handle` is what `submit_questions` cites, or None when no passage of the index is known to hold this text now."
   - `--index`: "… so a map made from them is coarser, and an edit to a file marks a citation changed only when its own window was edited."
   - The rule file, under Evidence: "A changed source marks evidence historical until revalidated, which needs the exact same text in the new revision, however the index splits it, and never edits the snapshot; removing a representation never removes verified material." Under Privacy, in the line on import from 9a: "checks structure and that the text of every current citation stands on the page it names in the bundled index".
-- [ ] **Step 4: Check that nothing else moved:** run `uv run --locked python -m tooling.export_openapi`, then `uv run --locked pytest tests/architecture/test_openapi_drift.py` passes, and `git diff --stat origin/main...HEAD -- apps/ui apps/server/src/groundly_server/static packages/client` is empty.
-- [ ] **Step 5: Run** the test files above. All pass.
-- [ ] **Step 6: Commit** `docs: say what a passage without a handle means`.
+- [x] **Step 4: Check that nothing else moved:** run `uv run --locked python -m tooling.export_openapi`, then `uv run --locked pytest tests/architecture/test_openapi_drift.py` passes, and `git diff --stat origin/main...HEAD -- apps/ui apps/server/src/groundly_server/static packages/client` is empty.
+- [x] **Step 5: Run** the test files above. All pass.
+- [x] **Step 6: Commit** `docs: say what a passage without a handle means`.
 
 ---
 

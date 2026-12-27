@@ -755,8 +755,8 @@ class TopicSummary(_Strict):
 
 
 class TopicPassage(TopicSource):
-    """`handle` is what `submit_questions` cites, or None while the index doesn't hold the
-    passage as stored."""
+    """`handle` is what `submit_questions` cites, or None when no passage of the index is
+    known to hold this text now."""
 
     handle: str | None
 
