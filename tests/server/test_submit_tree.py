@@ -10,7 +10,7 @@ from collections import defaultdict
 import pytest
 from groundly_contracts.api import SubtopicRef, TopicRef
 from groundly_contracts.rag import RagBatchSearchResponse, RagHit, RelativeFile
-from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.subject_db import SubjectDatabase, indexes_table
 from groundly_server.modules.grounding import (
     GetTopic,
     GetTopics,
@@ -40,8 +40,9 @@ from groundly_server.modules.grounding.domain import (
 from groundly_server.modules.subjects import Manifest, Material, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
+from sqlalchemy import update
 
-from tests.server.material_rows import record_index, replace_by_line, use_by_line
+from tests.server.material_rows import replace_by_line, use_by_line
 
 SHA, NEW = "a" * 64, "b" * 64
 
@@ -565,10 +566,11 @@ def _stored(demo, query):
 async def test_a_gate_keeps_the_index_it_started_with(demo):
     _sql(demo, use_by_line)
 
-    async def another_index_appears():
-        _sql(demo, lambda conn: record_index(conn, "by-line", active=True))
+    async def the_course_takes_another_index():
+        # only the name changes; by-line's outcomes stay as they were
+        _sql(demo, lambda conn: conn.execute(update(indexes_table).values(name="default")))
 
-    demo.search.during = another_index_appears
+    demo.search.during = the_course_takes_another_index
     assert (await demo.submit(_draft("Processes"))).accepted
     (request,) = demo.search.requests
     assert (request.representation, request.leave_out) == ("by-line", [])

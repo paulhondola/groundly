@@ -16,7 +16,7 @@ from groundly_contracts.rag import (
     RagPassagesResponse,
     RelativeFile,
 )
-from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.subject_db import SubjectDatabase, indexes_table
 from groundly_server.infra.workers import RagCrashed, RagFailed
 from groundly_server.modules.grounding import (
     Option,
@@ -50,9 +50,10 @@ from groundly_server.modules.subjects.application import (
     SubjectCatalog,
     link_source,
 )
+from sqlalchemy import update
 
 from tests.server.fakes import InMemoryJobStore
-from tests.server.material_rows import record_index, replace_by_line, use_by_line
+from tests.server.material_rows import replace_by_line, use_by_line
 
 SHA, NEW = "a" * 64, "b" * 64
 PATHS = {"p1": "a.pdf", "p2": "a.pdf", "p3": "b.pdf", "ghost": "ghost.pdf"}
@@ -648,10 +649,11 @@ async def test_a_gate_keeps_the_index_it_started_with(demo):
     topic = await demo.leaf()
     _sql(demo, use_by_line)
 
-    async def another_index_appears():
-        _sql(demo, lambda conn: record_index(conn, "by-line", active=True))
+    async def the_course_takes_another_index():
+        # only the name changes; by-line's outcomes stay as they were
+        _sql(demo, lambda conn: conn.execute(update(indexes_table).values(name="default")))
 
-    demo.rag.during = another_index_appears
+    demo.rag.during = the_course_takes_another_index
     assert (await demo.submit(topic, _q("one", H2))).accepted
     (lookup,), (search,) = demo.rag.lookups, demo.rag.searches
     assert (lookup.representation, search.representation) == ("by-line", "by-line")
@@ -669,6 +671,7 @@ async def test_an_index_replaced_during_the_check_stores_nothing(demo):
 
     demo.rag.during = replaced
     result = await demo.submit(topic, _q("one", H2))
+    assert len(demo.rag.searches) == 1  # the swap happened
     assert result.accepted == [] and len(result.rejected) == 1
     assert await demo.bank() == []
     assert _stored(demo, f"SELECT * FROM evidence WHERE handle = '{H2}'") == []
