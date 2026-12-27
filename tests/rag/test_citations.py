@@ -168,6 +168,31 @@ BODY = f"{LONG} tail"
             ],
             id="negative width, no text",
         ),
+        pytest.param(
+            [
+                _passage(
+                    0, BODY, page=None, spans=[_span(0, 0, len(BODY), Locator(None, 0, len(BODY)))]
+                ),
+                _passage(
+                    1, "tail", page=None, spans=[_span(1, 0, 4, Locator(None, 2**62, 2**62 + 4))]
+                ),
+            ],
+            id="far block in a file without pages",
+        ),
+        pytest.param(
+            [
+                _passage(
+                    0, BODY, page=None, spans=[_span(0, 0, len(BODY), Locator(None, 0, len(BODY)))]
+                ),
+                _passage(
+                    1,
+                    "tail",
+                    page=None,
+                    spans=[_span(1, 0, 4, Locator(None, len(BODY) + 5, len(BODY) + 5 + 4))],
+                ),
+            ],
+            id="missing block in a file without pages",
+        ),
     ],
 )
 def test_spans_that_do_not_fit_fall_back(passages):
