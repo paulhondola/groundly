@@ -8,7 +8,7 @@ import re
 import shutil
 import stat
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TypeVar
@@ -40,6 +40,8 @@ from groundly_contracts.rag import (
     RagPageResponse,
     RagPassagesRequest,
     RagPassagesResponse,
+    RagPreset,
+    RagPresetList,
     RagSearchRequest,
     RagSearchResponse,
     RagStagedPassagesRequest,
@@ -55,7 +57,7 @@ from groundly_telemetry.service import BearerToken
 
 from groundly_rag import profiles, retrieval
 from groundly_rag.channels import CHANNELS
-from groundly_rag.chunking import Chunker
+from groundly_rag.chunking import Chunker, load_tokenizer
 from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.extraction.extract import SubprocessExtractor
@@ -75,7 +77,8 @@ from groundly_rag.index_store import (
 )
 from groundly_rag.models.paths import is_link
 from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore, default_store
-from groundly_rag.pipeline import IndexPipeline, default_chunker
+from groundly_rag.pipeline import IndexPipeline, OfflineTokenizer
+from groundly_rag.presets import PRESETS, NotOffered, Preset, find, same
 from groundly_rag.reranker import BgeReranker, Reranker
 from groundly_rag.transfer import (
     TransferRefused,
@@ -118,9 +121,12 @@ def _index_path(home: Path, subject: str, representation: str) -> Path:
     return folder / "index.db"
 
 
-def _open(path: Path, *, read_only: bool = False) -> IndexStore:
+def _open(path: Path, *, read_only: bool = False, preset: Preset | None = None) -> IndexStore:
+    """A writable open given `preset` rebuilds an index built with other settings."""
     try:
-        return IndexStore(path, read_only=read_only)
+        return IndexStore(
+            path, read_only=read_only, built_with=preset.built_with if preset else None
+        )
     except (IndexTooNew, RepresentationMismatch) as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -146,8 +152,16 @@ def create_app(
     embedder_idle: int = 600,
     reranker_idle: int = 300,
     models: ModelStore | None = None,
-    chunker: Chunker | None = None,
+    extra_presets: Sequence[Preset] = (),
+    all_presets: bool = False,
 ) -> FastAPI:
+    """An extra preset replaces a built-in one of the same name. `all_presets` also offers the
+    ones that aren't offered to students."""
+    presets = {
+        name: preset
+        for name, preset in {p.name: p for p in (*PRESETS, *extra_presets)}.items()
+        if preset.offered or all_presets
+    }
     model_store = models if models is not None else default_store(home)
     own_embedder = embedder is None
     own_reranker = reranker is None
@@ -242,8 +256,15 @@ def create_app(
                 _release(req)
                 emit(None)
 
+    @app.get("/presets")
+    async def list_presets() -> RagPresetList:
+        return RagPresetList(
+            items=[RagPreset(name=p.name, title=p.title) for p in presets.values()]
+        )
+
     @app.post("/index")
     async def index(req: RagIndexRequest) -> StreamingResponse:
+        preset = find(presets, req.representation)
         path = _index_path(home, req.subject, req.representation)
         if is_link(home / "staging"):
             raise HTTPException(409, "the staging path contains a symlink or junction")
@@ -259,8 +280,8 @@ def create_app(
 
         def _prepare() -> tuple[Path | None, Chunker, IndexStore]:
             docling_path = model_store.path("docling") if own_extractor else None
-            active = chunker if chunker is not None else default_chunker(docling_path)
-            return docling_path, active, _open(path)
+            tokenizer = load_tokenizer(docling_path) if docling_path else OfflineTokenizer()
+            return docling_path, preset.build(tokenizer, emb), _open(path, preset=preset)
 
         try:
             docling, active_chunker, store = await run_in_threadpool(_prepare)
@@ -418,14 +439,17 @@ def create_app(
             store.close()
 
     def _indexed(req: RagIndexedRequest) -> RagIndexedResponse:
-        """A missing or outdated index holds nothing usable: every file must be indexed."""
+        """A missing or outdated index, or one built with other settings, holds nothing usable:
+        every file must be indexed."""
+        preset = find(presets, req.representation)
         path = _index_path(home, req.subject, req.representation)
         try:
             store = _open(path, read_only=True)
         except (IndexMissing, IndexOutdated):
-            return RagIndexedResponse(files=[])
+            return RagIndexedResponse(title=preset.title, files=[])
         try:
-            return RagIndexedResponse(files=store.indexed())
+            files = store.indexed() if same(store.built_with, preset.built_with) else []
+            return RagIndexedResponse(title=preset.title, files=files)
         finally:
             store.close()
 
@@ -487,11 +511,12 @@ def create_app(
                 store.close()
 
     def _build(req: RagTransferBuildRequest) -> RagTransferBuild:
+        preset = find(presets, req.representation)
         staged = transfer_folder(home, req.home, direct=True)
         folder = transfer_folder(home, req.folder)
         path = _index_path(staged, req.subject, req.representation)
         with _reserve_maintenance([req.subject], "importing"), _operation(req.operation) as stop:
-            return build_index(path, folder, home / "staging", req, stop)
+            return build_index(path, folder, home / "staging", req, stop, preset)
 
     def _staged_passages(req: RagStagedPassagesRequest) -> RagPassagesResponse:
         staged = transfer_folder(home, req.home, direct=True)
@@ -503,6 +528,10 @@ def create_app(
 
     @app.exception_handler(TransferRefused)
     async def refused(request: Request, exc: TransferRefused) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.exception_handler(NotOffered)
+    async def not_offered(request: Request, exc: NotOffered) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
     @app.post("/transfer/export")
@@ -517,15 +546,43 @@ def create_app(
     async def transfer_passages(req: RagStagedPassagesRequest) -> RagPassagesResponse:
         return await run_in_threadpool(_staged_passages, req)
 
-    def _remove_passages(req: RagCachePruneRequest) -> None:
-        path = _index_path(home, req.subject, req.representation)
-        if not path.is_file():
-            return  # opening would create one
-        store = IndexStore(path)
-        try:
-            store.remove_files((f.source, f.relative_path) for f in req.removed)
-        finally:
-            store.close()
+    def _remove_passages(req: RagCachePruneRequest) -> bool:
+        """Forget the removed files in every index of the course, and delete an index nothing can
+        search. No index is rebuilt. Returns False when one was left alone or failed."""
+        # Refused before anything is listed: nothing behind a linked folder is opened or deleted.
+        representations = home
+        for part in ("subjects", req.subject, "representations"):
+            representations /= part
+            if is_link(representations):
+                return False
+        if not representations.exists():
+            return True
+        removed = [(f.source, f.relative_path) for f in req.removed]
+        dealt_with = True
+        for entry in sorted(representations.iterdir()):
+            if not (is_link(entry) or entry.is_dir()):
+                continue  # a stray file, such as .DS_Store
+            try:
+                path = _index_path(home, req.subject, entry.name)
+                try:
+                    # Decides what to do without changing anything.
+                    IndexStore(path, read_only=True).close()
+                except IndexOutdated:
+                    shutil.rmtree(path.parent)
+                except IndexMissing:
+                    pass  # opening would create one
+                else:
+                    if removed:
+                        store = IndexStore(path)
+                        try:
+                            store.remove_files(removed)
+                            store.scrub()
+                        finally:
+                            store.close()
+            except Exception as exc:  # noqa: BLE001 - the next index is still cleaned
+                _logger.warning("deleting passages failed (%s)", type(exc).__name__)
+                dealt_with = False
+        return dealt_with
 
     def _prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
         if not _NAME.fullmatch(req.subject):
@@ -534,12 +591,12 @@ def create_app(
         # This synchronous reservation belongs to the worker thread and survives HTTP cancellation.
         with _reserve_maintenance([req.subject], "pruning cache"):
             warnings: list[CacheWarning] = []
-            if req.removed:
-                try:
-                    _remove_passages(req)
-                except Exception as exc:  # noqa: BLE001 - a warning; the cache is still pruned
-                    _logger.warning("deleting passages failed (%s)", type(exc).__name__)
+            try:
+                if not _remove_passages(req):
                     warnings.append("prune_failed")
+            except Exception as exc:  # noqa: BLE001 - a warning; the cache is still pruned
+                _logger.warning("deleting passages failed (%s)", type(exc).__name__)
+                warnings.append("prune_failed")
             if cache.available:
                 pruned = cache.prune(req.current, req.removed)
                 warnings += [w for w in pruned if w not in warnings]

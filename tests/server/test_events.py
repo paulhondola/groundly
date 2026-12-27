@@ -89,7 +89,7 @@ async def test_a_failing_subscriber_never_fails_a_job():
     store, index = InMemoryJobStore(), FakeIndex()
     runner = JobRunner(store, index, runs=FakeRuns(), events=PublishedJobEvents(container))
     await runner.start()
-    job = await runner.enqueue_index("demo", None)
+    job = await runner.enqueue_index("demo", None, "default")
     assert await index.next() == "demo"
     index.done("demo")
     assert job.id is not None

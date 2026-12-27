@@ -27,7 +27,7 @@ from groundly_contracts.rag import (
 from groundly_telemetry import traced
 
 from groundly_rag import staging
-from groundly_rag.chunking import Chunker, StructuralChunker, load_tokenizer
+from groundly_rag.chunking import Chunker
 from groundly_rag.document import DOCUMENT_SCHEMA_VERSION, DocumentKey, InvalidDocument, Page
 from groundly_rag.document_io import read_document
 from groundly_rag.embedder import BgeM3, Embedder
@@ -64,13 +64,6 @@ class OfflineTokenizer:
 
     def token_offsets(self, text: str) -> tuple[tuple[int, int], ...]:
         return tuple((m.start(), m.end()) for m in _TOKEN_RE.finditer(text.rstrip()))
-
-
-def default_chunker(docling: Path | None = None) -> Chunker:
-    """Build the default structural chunker from `docling`'s tokenizer, or an offline stub."""
-    if docling is None:
-        return StructuralChunker(OfflineTokenizer())
-    return StructuralChunker(load_tokenizer(docling))
 
 
 def _sha256(path: Path) -> str:

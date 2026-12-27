@@ -74,6 +74,7 @@ async def corpus(core, tmp_path: Path) -> CorpusFixture:
     FileRegistry(home).write_sources("demo", [Source("corpus", course.resolve())])
     await SqlSubjectStore(SubjectDatabase(home)).save(
         "demo",
+        "default",
         [
             _material("corpus", "Lectures/01-processes.pdf"),
             _material("corpus", "Lectures/fake.pdf", status="failed"),
@@ -134,11 +135,11 @@ async def test_the_material_route_refuses(core, corpus: CorpusFixture, make: str
     store = SqlSubjectStore(SubjectDatabase(corpus.home))
     if make == "symlinked_file":
         (corpus.course / "Lectures" / "link.pdf").symlink_to(corpus.outside / "secret.pdf")
-        await store.save("demo", [_material("corpus", "Lectures/link.pdf")])
+        await store.save("demo", "default", [_material("corpus", "Lectures/link.pdf")])
         path = "/s/demo/materials/corpus/Lectures/link.pdf"
     elif make == "symlinked_folder":
         (corpus.course / "LinkedDir").symlink_to(corpus.outside, target_is_directory=True)
-        await store.save("demo", [_material("corpus", "LinkedDir/secret.pdf")])
+        await store.save("demo", "default", [_material("corpus", "LinkedDir/secret.pdf")])
         path = "/s/demo/materials/corpus/LinkedDir/secret.pdf"
     elif make == "encoded_dotdot":
         path = "/s/demo/materials/corpus/Lectures/..%2F..%2Foutside%2Fsecret.pdf"
@@ -199,7 +200,9 @@ async def test_a_pdf_is_served_while_the_last_scan_found_it(
     payload = b"%PDF-1.4\n%valid body\n%%EOF\n"
     (corpus.course / "Lectures" / "extra.pdf").write_bytes(payload)
     await SqlSubjectStore(SubjectDatabase(corpus.home)).save(
-        "demo", [_material("corpus", "Lectures/extra.pdf", status=status, available=available)]
+        "demo",
+        "default",
+        [_material("corpus", "Lectures/extra.pdf", status=status, available=available)],
     )
     r = await client.get("/s/demo/materials/corpus/Lectures/extra.pdf")
     assert r.status_code == (200 if served else 404)
@@ -274,7 +277,7 @@ async def test_encoded_filenames_single_decode_only(core, corpus: CorpusFixture)
     }
     for rel, content in samples.items():
         (corpus.course / rel).write_bytes(content)
-    await store.save("demo", [_material("corpus", rel) for rel in samples])
+    await store.save("demo", "default", [_material("corpus", rel) for rel in samples])
 
     for rel, content in samples.items():
         r = await client.get(_material_url("demo", "corpus", rel))
@@ -357,7 +360,7 @@ async def test_large_pdf_streams_in_multiple_chunks_and_closes_handle(
     assert len(large_pdf) > 65536 * 3
     (corpus.course / "Lectures" / "large.pdf").write_bytes(large_pdf)
     await SqlSubjectStore(SubjectDatabase(corpus.home)).save(
-        "demo", [_material("corpus", "Lectures/large.pdf")]
+        "demo", "default", [_material("corpus", "Lectures/large.pdf")]
     )
 
     fd_dir = Path("/dev/fd") if Path("/dev/fd").is_dir() else Path("/proc/self/fd")
@@ -467,7 +470,7 @@ async def _copied(corpus: CorpusFixture, *paths: str) -> Path:
     root.mkdir(parents=True)
     (root / "own.pdf").write_bytes(corpus.pdf_bytes)
     await SqlSubjectStore(SubjectDatabase(corpus.home)).save(
-        "demo", [_material("notes", path) for path in ("own.pdf", *paths)]
+        "demo", "default", [_material("notes", path) for path in ("own.pdf", *paths)]
     )
     return root
 

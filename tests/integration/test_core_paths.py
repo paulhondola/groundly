@@ -153,11 +153,11 @@ async def test_a_subject_db_from_a_newer_groundly_is_named(core, tmp_path):
             transport=httpx.ASGITransport(app2), base_url="http://127.0.0.1:8765"
         ) as c2,
     ):
-        r = await c2.post("/api/subjects/demo/index", json={"path": str(tmp_path / "none")})
-        assert r.status_code == 404  # linking first: nothing opened
-        # The job does the work, so a newer subject.db fails the job, naming the cause.
-        job = await indexed(c2, "demo")
-    assert job["state"] == "failed" and "upgrade Groundly" in job["error"]
+        # A request reads the course's index, so a newer subject.db refuses it, naming the
+        # cause, before anything is linked or queued.
+        for body in ({"path": str(tmp_path / "none")}, {}):
+            r = await c2.post("/api/subjects/demo/index", json=body)
+            assert r.status_code == 409 and "upgrade Groundly" in r.json()["detail"], r.text
 
 
 def _material(source: str, path: str, pages: int | None) -> Material:
@@ -187,6 +187,7 @@ async def test_outline_keeps_the_folder_tree(core, tmp_path):
     FileRegistry(tmp_path / "home").write_sources("demo", [Source("corpus", folder)])
     await SqlSubjectStore(SubjectDatabase(tmp_path / "home")).save(
         "demo",
+        "default",
         [
             _material("corpus", "Lectures/02-memory.pdf", 2),
             _material("corpus", "Labs/scan-clock.png", 1),

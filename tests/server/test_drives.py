@@ -156,7 +156,7 @@ async def _course(tmp_path: Path, *files: str) -> tuple[World, Path]:
 
 async def _kept(w: World, source: str = "course"):
     """The source's rows and all passages."""
-    rows = [m for m in await w.catalog.materials("os") if m.source == source]
+    rows = [m for m in await w.catalog.materials("os", "default") if m.source == source]
     return rows, dict(w.rag.held)
 
 
@@ -585,7 +585,7 @@ async def test_a_new_file_that_cannot_be_looked_at_is_reported_and_indexed_later
         _lstat_fails(course / "a.md", patched, errno.EIO)
         result = await w.index("os")
     assert _statuses(result) == {"a.md": "failed", "b.md": "indexed"}
-    assert [m.relative_path for m in await w.catalog.materials("os")] == ["b.md"]
+    assert [m.relative_path for m in await w.catalog.materials("os", "default")] == ["b.md"]
     assert _statuses(await w.index("os")) == {"a.md": "indexed", "b.md": "unchanged"}
 
 

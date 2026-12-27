@@ -112,6 +112,26 @@ for line in parent_requests(sys.stdin):
                     )
                     for idx, n in enumerate(pages or (1, 2, 3))
                 ]
+            elif name.startswith("slide"):
+                page(1)
+                title = Block(
+                    kind="title",
+                    text="Deadlocks",
+                    heading_path=(),
+                    order=0,
+                    locator=Locator(page=1),
+                )
+                bullets = [
+                    Block(
+                        kind="list_item",
+                        text=text,
+                        heading_path=("Deadlocks",),
+                        order=order,
+                        locator=Locator(page=1),
+                    )
+                    for order, text in enumerate(("circular wait", "hold and wait"), 1)
+                ]
+                doc_pages = [Page(ordinal=0, physical_page=1, blocks=(title, *bullets))]
             elif not name.startswith("env") and Path(req["in"]).suffix.lower() in {
                 ".pdf",
                 ".png",

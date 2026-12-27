@@ -84,7 +84,7 @@ async def test_a_scope_without_usable_questions_is_an_empty_test(bank):
 
 async def test_an_indexed_subject_without_a_map_has_a_marker_and_no_questions(tmp_path):
     empty = Bank(tmp_path)
-    await empty.maps.replace("os", [], ())
+    await empty.maps.replace("os", "default", [], ())
     drawn = await empty.draw()
     assert drawn.questions == [] and drawn.bank is not None
 

@@ -29,6 +29,7 @@ from groundly_rag.document import InvalidDocument, Locator
 from groundly_rag.index_store import IndexStore
 from groundly_rag.models.paths import is_link
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
+from groundly_rag.presets import Preset
 from groundly_rag.spool import DENSE_BLOB_BYTES, deserialize_dense_blob, stage_rows
 from groundly_rag.staging import workspace
 
@@ -358,6 +359,7 @@ def build_index(
     staging: Path,
     req: RagTransferBuildRequest,
     stop: threading.Event,
+    preset: Preset,
 ) -> RagTransferBuild:
     """Build `index` from the data under `folder`, one file at a time through the writer
     indexing uses, so every handle is computed here. A cancel or a failure leaves no index."""
@@ -367,11 +369,14 @@ def build_index(
         representation = _create_folder(index)
         try:
             groups = validate(folder, req.files)
-            with contextlib.closing(IndexStore(index)) as store, workspace(staging) as work:
+            with (
+                contextlib.closing(IndexStore(index, built_with=preset.built_with)) as store,
+                workspace(staging) as work,
+            ):
                 spool = work / "passages.db"
                 for file in req.files:
                     if stop.is_set():
-                        return RagTransferBuild(cancelled=True, files=[])
+                        return RagTransferBuild(title=preset.title, cancelled=True, files=[])
                     stage_rows(_rows(folder, groups.get(_key(file))), spool)
                     store.replace_staged(
                         RagFile(
@@ -388,6 +393,7 @@ def build_index(
             if not built:
                 shutil.rmtree(representation, ignore_errors=True)
     return RagTransferBuild(
+        title=preset.title,
         cancelled=False,
         files=[
             RagBuiltFile(

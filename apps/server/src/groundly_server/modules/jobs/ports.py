@@ -4,10 +4,11 @@ from pathlib import Path
 from typing import Protocol
 
 from groundly_contracts.api import FileOutcome
+from groundly_contracts.rag import RagPreset
 
 from groundly_server.modules.indexing import IndexRun
 from groundly_server.modules.jobs.domain import Job, RunOutcome
-from groundly_server.modules.subjects import LinkResult, Manifest
+from groundly_server.modules.subjects import CourseIndex, LinkResult, Manifest
 
 
 class JobStore(Protocol):
@@ -52,12 +53,13 @@ class IndexExecutor(Protocol):
     async def run(
         self,
         subject: str,
+        index: str,
         sources: list[str] | None,
         on_outcome: Callable[[FileOutcome], Awaitable[None]] | None = None,
         cancel: asyncio.Event | None = None,
         mirror: Mapping[str, str] | None = None,
     ) -> IndexRun:
-        """Index the subject's sources (all when None), reporting each outcome as it is
+        """Index the subject's sources (all when None) into `index`, reporting each outcome as it is
         recorded; setting `cancel` stops it after the current file. `mirror` names the folder
         to copy into each of those copied sources first."""
         ...
@@ -101,6 +103,17 @@ class SubjectGate(Protocol):
 
     def manifest(self, subject: str) -> Manifest | None: ...
 
+    async def course_index(self, subject: str) -> CourseIndex | None:
+        """The subject's active index, else its recorded one; None for a subject that isn't
+        listed. Creates no file."""
+        ...
+
     def link(
         self, subject: str, folder: Path, name: str | None, copy: bool = False
     ) -> LinkResult: ...
+
+
+class PresetList(Protocol):
+    async def presets(self) -> list[RagPreset]:
+        """The presets that are offered."""
+        ...

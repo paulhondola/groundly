@@ -42,6 +42,8 @@ from groundly_contracts.rag import (
     RagPageResponse,
     RagPassagesRequest,
     RagPassagesResponse,
+    RagPreset,
+    RagPresetList,
     RagSearchRequest,
     RagSearchResponse,
     RagStagedPassagesRequest,
@@ -399,16 +401,25 @@ class HttpRag:
             raise self._fail(response)
         return self._asked_passages(response, request.handles)
 
-    async def indexed(self, subject: str) -> list[RagIndexedFile]:
+    async def presets(self) -> list[RagPreset]:
+        response = await self._request("listing the presets", "GET", "/presets", None, timeout=60)
+        if response.status_code != 200:
+            raise self._fail(response)
+        return _reply(RagPresetList, response).items
+
+    async def indexed(self, subject: str, index: str) -> RagIndexedResponse:
         response = await self._post(
-            "planning an index run", "/indexed", RagIndexedRequest(subject=subject), timeout=60
+            "planning an index run",
+            "/indexed",
+            RagIndexedRequest(subject=subject, representation=index),
+            timeout=60,
         )
         if response.status_code != 200:
             raise self._fail(response)
-        files = _reply(RagIndexedResponse, response).files
-        if len({(f.source, f.relative_path) for f in files}) != len(files):
+        result = _reply(RagIndexedResponse, response)
+        if len({(f.source, f.relative_path) for f in result.files}) != len(result.files):
             raise RagFailed("the RAG service returned duplicate files during index inspection")
-        return files
+        return result
 
     async def prune_cache(
         self, subject: str, current: list[RagIndexedFile], removed: list[RelativeFile]

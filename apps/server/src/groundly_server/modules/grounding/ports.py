@@ -24,6 +24,7 @@ from groundly_server.modules.grounding.domain import (
     Topic,
     Unconfirmed,
 )
+from groundly_server.modules.subjects import CourseFiles as Course
 from groundly_server.modules.subjects import Material, Source
 
 _T = TypeVar("_T")
@@ -41,7 +42,11 @@ class CourseFiles(Protocol):
         replaces it, or a removal and a new one, changes it."""
         ...
 
-    async def materials(self, subject: str) -> list[Material]: ...
+    async def course(self, subject: str) -> Course:
+        """The course's index and its files, read together."""
+        ...
+
+    async def materials(self, subject: str, index: str) -> list[Material]: ...
 
     async def source_availability(self, subject: str) -> dict[str, bool]: ...
 
@@ -83,17 +88,22 @@ class MapStore(Protocol):
         ...
 
     async def replace(
-        self, subject: str, topics: list[PlannedTopic], expected: MapShape, first_map: bool = False
+        self,
+        subject: str,
+        index: str,
+        topics: list[PlannedTopic],
+        expected: MapShape,
+        first_map: bool = False,
     ) -> None:
         """Store the whole map or nothing. Raises MapChanged unless the stored map has the shape
         `expected` and every topic that has questions is kept as a leaf, and MaterialChanged when
-        a passage's file is no longer the one it was taken from. With `first_map`, raises
+        a passage's file is no longer the one it was taken from, or `index` doesn't hold it. With `first_map`, raises
         MapExists when any map is stored, whatever `expected` says."""
         ...
 
-    async def unconfirmed(self, subject: str) -> list[Unconfirmed]:
-        """Snapshots to look for in their file's present revision, whether a topic or a question
-        cites them."""
+    async def unconfirmed(self, subject: str) -> tuple[str, list[Unconfirmed]]:
+        """The course's index, and the snapshots to look for in it in their file's present
+        revision, whether a topic or a question cites them."""
         ...
 
     async def confirm(self, subject: str, confirmations: list[Confirmation]) -> None: ...
@@ -101,7 +111,7 @@ class MapStore(Protocol):
 
 class QuestionStore(Protocol):
     async def add(
-        self, subject: str, topic_id: int, checked: Sequence[Checked]
+        self, subject: str, index: str, topic_id: int, checked: Sequence[Checked]
     ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
         """Store the questions that still pass, all in one transaction: (index, id) of each
         stored one, and (index, fault) of the others. Raises TopicChanged unless the topic is
@@ -171,8 +181,10 @@ class TransferStore(Protocol):
         """`work` gets None for a subject without a subject.db, and none is created."""
         ...
 
-    async def load(self, subject: str, work: Callable[[TransferWriter], _T]) -> _T:
-        """Commits what `work` wrote, or nothing when it raises."""
+    async def load(
+        self, subject: str, work: Callable[[TransferWriter], _T], index: str | None
+    ) -> _T:
+        """Commits what `work` wrote, or nothing when it raises. Evidence records `index`."""
         ...
 
     async def evidence_after(self, subject: str, after: int, limit: int) -> list[tuple[int, Row]]:

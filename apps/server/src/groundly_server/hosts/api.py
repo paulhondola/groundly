@@ -30,6 +30,7 @@ from groundly_contracts.api import (
     ImportInfo,
     ImportInfoBody,
     IndexBody,
+    IndexList,
     JobDetail,
     JobEvent,
     JobInfo,
@@ -83,7 +84,9 @@ from groundly_server.modules.jobs import (
     RetryRefused,
     RunNotRetryable,
     RunQueueFull,
+    SecondIndexUnsupported,
     StaleCopyRetry,
+    UnknownPreset,
 )
 from groundly_server.modules.practice import (
     BankReplaced,
@@ -139,6 +142,7 @@ from groundly_server.modules.subjects import (
     InvalidSourceName,
     InvalidSubjectName,
     LeftoverSubjectData,
+    ListIndexes,
     ListSubjects,
     NotAFolder,
     Outline,
@@ -212,6 +216,11 @@ async def remove(subject: str, _body: Empty, mediator: FromDishka[Mediator]) -> 
 @router.get("/subjects/{subject}/outline")
 async def outline(subject: str, mediator: FromDishka[Mediator]) -> SubjectOutline:
     return await mediator.send(Outline(subject))
+
+
+@router.get("/subjects/{subject}/indexes")
+async def indexes(subject: str, mediator: FromDishka[Mediator]) -> IndexList:
+    return await mediator.send(ListIndexes(subject))
 
 
 @router.get("/subjects/{subject}/tree")
@@ -335,7 +344,7 @@ async def index(subject: str, body: IndexBody, mediator: FromDishka[Mediator]) -
     if body.path is None and body.as_copy:
         raise HTTPException(422, "a copy needs its folder — pass the folder to copy")
     queued = await mediator.send(
-        EnqueueIndex(subject, folder=body.path, name=body.name, copy=body.as_copy)
+        EnqueueIndex(subject, folder=body.path, name=body.name, copy=body.as_copy, index=body.index)
     )
     return _job_info(queued.job, queued.linked)
 
@@ -535,6 +544,8 @@ _STATUS: dict[type[Exception], int] = {
     IndexNotBuilt: 409,
     NotRetryable: 409,
     ReplaceRetryRefused: 409,
+    SecondIndexUnsupported: 409,
+    UnknownPreset: 422,
     RetryRefused: 409,
     RunNotRetryable: 409,
     DuplicateRun: 409,

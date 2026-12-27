@@ -51,7 +51,7 @@ class SqlQuestionStore:
         self._database = database
 
     async def add(
-        self, subject: str, topic_id: int, checked: Sequence[Checked]
+        self, subject: str, index: str, topic_id: int, checked: Sequence[Checked]
     ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
         engine = self._database.engine(subject)
 
@@ -60,7 +60,7 @@ class SqlQuestionStore:
                 # The write lock comes before anything is read, so what is checked here still
                 # holds at the commit.
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
-                result = _add(conn, subject, topic_id, checked)
+                result = _add(conn, subject, index, topic_id, checked)
                 check()
                 return result
 
@@ -121,7 +121,7 @@ def read_questions(conn: Connection) -> dict[int, tuple[Question, ...]]:
 
 
 def _add(
-    conn: Connection, subject: str, topic_id: int, checked: Sequence[Checked]
+    conn: Connection, subject: str, index: str, topic_id: int, checked: Sequence[Checked]
 ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
     if conn.scalar(select(_topics.id).where(_topics.id == topic_id)) is None or conn.scalar(
         select(_topics.id).where(_topics.parent_id == topic_id).limit(1)
@@ -130,12 +130,11 @@ def _add(
     passages = {p.handle: p for c in checked for p in c.passages}
     check_stored(conn, list(passages.values()))
     held = list(conn.scalars(select(_questions.stem).where(_questions.topic_id == topic_id)))
-    files = read_files(conn, subject)
+    files = read_files(conn, subject, index)
     accepted, rejected = settle(checked, {same_text(s) for s in held}, len(held), files)
 
-    evidence_ids = store_evidence(
-        conn, list({p.handle: p for c in accepted for p in c.passages}.values()), QUESTION_PROFILE
-    )
+    cited = list({p.handle: p for c in accepted for p in c.passages}.values())
+    evidence_ids = store_evidence(conn, cited, QUESTION_PROFILE, index)
     now = datetime.now(UTC).isoformat()
     stored: list[tuple[int, int]] = []
     for c in accepted:

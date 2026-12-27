@@ -11,6 +11,8 @@ from typing import BinaryIO
 
 from groundly_contracts.api import (
     FailedFile,
+    IndexInfo,
+    IndexList,
     OutlineNode,
     Removed,
     SourceInfo,
@@ -22,6 +24,8 @@ from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.infra.threads import run_to_end
 from groundly_server.modules.subjects.domain import (
+    CourseFiles,
+    CourseIndex,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
@@ -89,7 +93,7 @@ async def _info(
     registry: SubjectRegistry, store: SubjectStore, maps: MapPresence, manifest: Manifest
 ) -> SubjectInfo:
     presence = await _source_presence(registry.sources(manifest.name))
-    materials = await store.materials(manifest.name)
+    materials = (await store.course(manifest.name)).materials
     unread = coverage(materials)
     return SubjectInfo(
         name=manifest.name,
@@ -244,25 +248,49 @@ class SubjectCatalog:
         return staged_home / "subjects" / manifest.name
 
     async def stage_materials(
-        self, staged_home: Path, subject: str, materials: Sequence[Material]
+        self,
+        staged_home: Path,
+        subject: str,
+        index: str,
+        title: str,
+        materials: Sequence[Material],
+        *,
+        mapped: bool,
     ) -> None:
-        if materials:  # saving nothing would still create subject.db
-            await self._store.at(staged_home).save(subject, list(materials))
+        """An imported course's rows and its index. With no file and no topic there is no index
+        to record, and no subject.db is created for one."""
+        if materials or mapped:
+            store = self._store.at(staged_home)
+            await store.record_import(subject, index, title, list(materials))
 
     async def place(self, staged_home: Path, subject: str, replace: bool) -> None:
         """Once begun it runs to its end. The caller holds the subject's admission."""
         await run_to_end(self._registry.place, staged_home, subject, replace)
 
-    async def materials(self, subject: str) -> list[Material]:
-        return await self._store.materials(subject)
+    async def course(self, subject: str) -> CourseFiles:
+        return await self._store.course(subject)
 
-    async def save(self, subject: str, materials: list[Material]) -> None:
-        await self._store.save(subject, materials)
+    async def materials(self, subject: str, index: str) -> list[Material]:
+        return await self._store.materials(subject, index)
+
+    async def course_index(self, subject: str) -> CourseIndex | None:
+        # A folder that isn't listed may still hold a subject.db.
+        if not await asyncio.to_thread(self.exists, subject):
+            return None
+        return await self._store.course_index(subject)
+
+    async def save(self, subject: str, index: str, materials: list[Material]) -> None:
+        await self._store.save(subject, index, materials)
 
     async def record_scan(
-        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
+        self,
+        subject: str,
+        index: str,
+        title: str,
+        materials: list[Material],
+        held: Collection[tuple[str, str, str]],
     ) -> None:
-        await self._store.record_scan(subject, materials, held)
+        await self._store.record_scan(subject, index, title, materials, held)
 
     async def source_availability(self, subject: str) -> dict[str, bool]:
         return await source_availability(self._registry, subject)
@@ -307,6 +335,39 @@ class ListSubjectsHandler:
             elif error is not None and (fault := broken(name, error)) is not None:
                 unread.append(fault)
         return SubjectList(subjects=subjects, broken=unread)
+
+
+@query
+@dataclass(frozen=True)
+class ListIndexes(Query[IndexList]):
+    subject: str
+
+
+class ListIndexesHandler:
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore) -> None:
+        self._registry = registry
+        self._store = store
+
+    async def handle(self, q: ListIndexes) -> IndexList:
+        """From subject.db alone. A course that isn't listed has no index, even when its folder
+        holds a subject.db."""
+        subject = SubjectName.parse(q.subject)
+        if await asyncio.to_thread(self._registry.manifest, subject) is None:
+            return IndexList(items=[])
+        items = []
+        for index, materials in await self._store.indexes(subject):
+            unread = coverage(materials)
+            items.append(
+                IndexInfo(
+                    name=index.name,
+                    title=index.title,
+                    active=index.active,
+                    searchable=sum(m.searchable for m in materials),
+                    waiting=unread.waiting,
+                    failed=unread.failed,
+                )
+            )
+        return IndexList(items=items)
 
 
 @command
@@ -387,7 +448,7 @@ class OutlineHandler:
     async def handle(self, q: Outline) -> SubjectOutline:
         manifest = _manifest(self._registry, q.subject)
         availability = await source_availability(self._registry, manifest.name)
-        materials = await self._store.materials(manifest.name)
+        materials = (await self._store.course(manifest.name)).materials
         tree = build_outline(list(availability.items()), materials)
         return SubjectOutline(
             subject=manifest.name,
@@ -436,7 +497,7 @@ class OpenMaterialHandler:
             raise MaterialUnreadable("unknown material") from exc
         try:
             root = await asyncio.to_thread(self._resolve_source, subject, source)
-            materials = await self._store.materials(subject)
+            materials = (await self._store.course(subject)).materials
         except (SubjectNotFound, SourcesFileInvalid, StoreTooNew, OSError) as exc:
             raise MaterialUnreadable("unknown material") from exc
         if not any(

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from groundly_contracts.api import FileOutcome
+from groundly_contracts.rag import DEFAULT_INDEX
 from groundly_telemetry import traced
 from mediary.cqrs import Command, Query, command, event, query
 from opentelemetry import trace
@@ -43,7 +44,9 @@ from groundly_server.modules.jobs.domain import (
     RunNotRetryable,
     RunOutcome,
     RunQueueFull,
+    SecondIndexUnsupported,
     StaleCopyRetry,
+    UnknownPreset,
     merge_sources,
 )
 from groundly_server.modules.jobs.ports import (
@@ -52,6 +55,7 @@ from groundly_server.modules.jobs.ports import (
     IndexExecutor,
     JobEvents,
     JobStore,
+    PresetList,
     RunExecutor,
     SubjectGate,
 )
@@ -187,12 +191,15 @@ class JobRunner:
         self,
         subject: str,
         sources: list[str] | None,
+        index: str,
         retry_of: int | None = None,
         mirror: Mapping[str, str] | None = None,
     ) -> Job:
+        """The caller holds the subject's admission and has chosen `index` with
+        `choose_index`."""
         subject = SubjectName.parse(subject)
         sources = None if sources is None else [SourceName.parse(s) for s in sources]
-        params = {"mirror": dict(mirror)} if mirror else None
+        params = {"index": index, "mirror": dict(mirror) if mirror else None}
         async with self._lock:
             return await self._enqueue("index", subject, sources, params, retry_of)
 
@@ -234,9 +241,9 @@ class JobRunner:
             queued_id = queued[1]
             job = await self._get(queued_id)
             job.sources = merge_sources(job.sources, sources)
-            if params is not None:
-                old = (job.params or {}).get("mirror", {})
-                job.params = {"mirror": {**old, **params["mirror"]}}
+            if params is not None:  # never the index: the request was refused if it differs
+                mirror = {**_mirror(job), **(params["mirror"] or {})}
+                job.params = {"index": index_of(job), "mirror": mirror or None}
             await self._save(job)
             _record_enqueue(queued_id, retry_of)
             return job
@@ -340,7 +347,10 @@ class JobRunner:
                 waiting = await self._get(queued[1])
                 covered = _mirror(job).items() <= _mirror(waiting).items()
                 raise RetryRefused(job_id, queued[1], job.subject, covered)
-            return await self._enqueue(job.kind, job.subject, job.sources, job.params, job_id)
+            params = job.params
+            if job.kind == "index":  # a stored job may name no index
+                params = {"index": index_of(job), "mirror": _mirror(job) or None}
+            return await self._enqueue(job.kind, job.subject, job.sources, params, job_id)
 
     async def jobs_since(self, since: str) -> list[Job]:
         """The jobs created since then, newest first."""
@@ -367,6 +377,23 @@ class JobRunner:
         return next(
             ((j.subject, i, "queued") for i, j in waiting if j.subject.casefold() == key), None
         )
+
+    async def pending_index(self, subject: str) -> str | None:
+        """The index of the subject's unfinished index job: the one that is queued, running or
+        cancelling. Agent runs and imports don't count."""
+        key, current = subject.casefold(), self._current
+        # The worker's job stays current for a moment after its end is saved.
+        if (
+            current is not None
+            and current.kind == "index"
+            and current.subject.casefold() == key
+            and current.state in _ACTIVE
+        ):
+            return index_of(current)
+        if (queued := self._queued.get(key)) is None:
+            return None
+        job = await self._get(queued[1])  # a cancel is saved before the job leaves the queue
+        return index_of(job) if job.kind == "index" and job.state == "queued" else None
 
     def running(self) -> tuple[int, str] | None:
         """The running or cancelling job as (id, subject), or None."""
@@ -659,6 +686,7 @@ class JobRunner:
                     else:
                         run = await self._executor.run(
                             job.subject,
+                            index_of(job),
                             job.sources,
                             record,
                             self._cancel,
@@ -709,7 +737,8 @@ class Enqueued:
 @command
 @dataclass(frozen=True)
 class EnqueueIndex(Command[Enqueued]):
-    """Queue indexing of the named sources of a subject, or all of them when `sources` is None;
+    """Queue indexing of the named sources of a subject, or all of them when `sources` is None,
+    into `index`, or the subject's own when it is None;
     joins the subject's queued job when it has one. With `folder`, link it first (creating the
     subject when it is new) and index that source only; with `copy`, the folder is copied into
     the subject by the job instead of linked."""
@@ -719,6 +748,7 @@ class EnqueueIndex(Command[Enqueued]):
     folder: str | None = None
     name: str | None = None
     copy: bool = False
+    index: str | None = None
 
 
 @event
@@ -770,20 +800,45 @@ class GetJob(Query[tuple[ListedJob, list[FileOutcome]]]):
     job_id: int
 
 
+async def choose_index(
+    runner: JobRunner, subjects: SubjectGate, subject: str, asked: str | None
+) -> str:
+    """The index a request works on; refused when `asked` would be the subject's second. The
+    caller holds the subject's admission."""
+    # In this order: a job that ends in between has recorded its index by the second read.
+    pending = await runner.pending_index(subject)
+    recorded = await subjects.course_index(subject)
+    active = recorded.name if recorded is not None and recorded.active else None
+    if asked is None:
+        return active or pending or (recorded.name if recorded else DEFAULT_INDEX)
+    for held in (pending, active):
+        if held is not None and held != asked:
+            raise SecondIndexUnsupported(subject, held)
+    return asked
+
+
 class EnqueueIndexHandler:
-    def __init__(self, runner: JobRunner, subjects: SubjectGate, copies: CopyCheck) -> None:
+    def __init__(
+        self, runner: JobRunner, subjects: SubjectGate, copies: CopyCheck, presets: PresetList
+    ) -> None:
         self._runner = runner
         self._subjects = subjects
         self._copies = copies
+        self._presets = presets
 
     async def handle(self, cmd: EnqueueIndex) -> Enqueued:
         """Link and queue under the subject's admission, so a removal never lands between them.
         An unknown subject is refused here, before any job exists."""
         subject = SubjectName.parse(cmd.subject)
+        if cmd.index is not None:  # asked before the admission: it may start the RAG service
+            offered = [preset.name for preset in await self._presets.presets()]
+            if cmd.index not in offered:
+                raise UnknownPreset(cmd.index, offered)
         async with self._runner.admission(subject):
             # Before the link and the existence check: a refused request writes nothing, and a
             # subject being imported for the first time does not exist yet.
             await self._runner.refuse_busy(subject, "index")
+            index = await choose_index(self._runner, self._subjects, subject, cmd.index)
             if cmd.folder is not None:
                 folder = Path(cmd.folder)
                 # Any other path is left to the link, which names what is wrong with it.
@@ -799,12 +854,12 @@ class EnqueueIndexHandler:
                     if cmd.name is None and not link.created:
                         await self._refuse_other_origin(subject, link.source, folder)
                     mirror = {link.source: str(await asyncio.to_thread(folder.resolve))}
-                job = await self._runner.enqueue_index(subject, [link.source], mirror=mirror)
+                job = await self._runner.enqueue_index(subject, [link.source], index, mirror=mirror)
                 return Enqueued(job, link.source if link.created else None)
             if not await asyncio.to_thread(self._subjects.exists, subject):
                 raise SubjectNotFound(subject)
             sources = None if cmd.sources is None else list(cmd.sources)
-            return Enqueued(await self._runner.enqueue_index(subject, sources), None)
+            return Enqueued(await self._runner.enqueue_index(subject, sources, index), None)
 
     async def _refuse_other_origin(self, subject: str, source: str, folder: Path) -> None:
         """Refuse unless every folder the copy may hold is this one. A link of an existing copy
@@ -819,9 +874,14 @@ class EnqueueIndexHandler:
             raise CopyFromElsewhere(subject, source)
 
 
+def index_of(job: Job) -> str:
+    """The index an index job works on; a job stored without one is of the default index."""
+    return (job.params or {}).get("index", DEFAULT_INDEX)
+
+
 def _mirror(job: Job) -> dict[str, str]:
     """The folders the job was to mirror, by source."""
-    return (job.params or {}).get("mirror", {})
+    return (job.params or {}).get("mirror") or {}
 
 
 def _jobs_of(subjects: SubjectGate, subject: str, manifest: Manifest, jobs: list[Job]) -> list[Job]:
@@ -897,6 +957,8 @@ class RetryJobHandler:
             raise RunNotRetryable(cmd.job_id)
         async with self._runner.admission(job.subject):
             job = await self._runner.retryable(cmd.job_id)
+            if job.kind == "index":
+                await choose_index(self._runner, self._subjects, job.subject, index_of(job))
             exists = await asyncio.to_thread(self._subjects.exists, job.subject)
             if job.kind == "index" and not exists:
                 raise SubjectNotFound(job.subject)

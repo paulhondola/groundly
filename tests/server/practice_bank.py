@@ -135,7 +135,7 @@ class Bank:
             with self.subject_db.engine("os").begin() as conn:
                 insert_material(conn, path)
         subs = tuple(PlannedTopic(None, t, t, (passage(f"t-{t}"),), ()) for t in ("One", "Two"))
-        await self.maps.replace("os", [PlannedTopic(None, "Big", "Big", (), subs)], ())
+        await self.maps.replace("os", "default", [PlannedTopic(None, "Big", "Big", (), subs)], ())
         (big,) = await self.maps.read("os")
         self.big = big.id
         self.subs = [t.id for t in big.subtopics]
@@ -144,13 +144,15 @@ class Bank:
                 _checked(i, kind, f"{kind} {topic} {i}", [passage(f"h{topic}-{i}")])
                 for i, kind in enumerate(KINDS)
             ]
-            accepted, _ = await self.questions.add("os", topic, drafts)
+            accepted, _ = await self.questions.add("os", "default", topic, drafts)
             self.ids[topic] = [qid for _, qid in sorted(accepted)]
             self.kinds.update(zip(self.ids[topic], KINDS, strict=True))
         return self
 
     async def add_question(self, topic, passages, kind="single", stem="extra"):
-        accepted, _ = await self.questions.add("os", topic, [_checked(0, kind, stem, passages)])
+        accepted, _ = await self.questions.add(
+            "os", "default", topic, [_checked(0, kind, stem, passages)]
+        )
         self.kinds[accepted[0][1]] = kind
         return accepted[0][1]
 

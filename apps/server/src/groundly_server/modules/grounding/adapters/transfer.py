@@ -18,7 +18,6 @@ from groundly_server.infra.subject_db import (
     topics_table,
 )
 from groundly_server.infra.threads import run_to_end
-from groundly_server.modules.grounding.domain import REPRESENTATION
 from groundly_server.modules.grounding.ports import (
     Numbered,
     Row,
@@ -125,8 +124,9 @@ class _Snapshot:
 
 
 class _Writer:
-    def __init__(self, conn: Connection) -> None:
+    def __init__(self, conn: Connection, index: str | None) -> None:
         self._conn = conn
+        self._index = index
 
     def topic(self, row: Row) -> None:
         self._conn.execute(insert(topics_table).values(dict(row)))
@@ -144,7 +144,7 @@ class _Writer:
     def evidence(self, row: Row) -> int:
         values = {name: row[name] for name in _EVIDENCE_FIELDS}
         stored = self._conn.execute(
-            insert(evidence_table).values(representation=REPRESENTATION, **values)
+            insert(evidence_table).values(representation=self._index, **values)
         ).lastrowid
         if confirmation := row["confirmation"]:
             self._conn.execute(
@@ -194,13 +194,15 @@ class SqlTransferStore:
 
         return await run_to_end(read)
 
-    async def load(self, subject: str, work: Callable[[TransferWriter], _T]) -> _T:
+    async def load(
+        self, subject: str, work: Callable[[TransferWriter], _T], index: str | None
+    ) -> _T:
         engine = self._database.engine(subject)
 
         def write() -> _T:
             with engine.begin() as conn:
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
-                return work(_Writer(conn))
+                return work(_Writer(conn, index))
 
         return await run_to_end(write)
 

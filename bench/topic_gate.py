@@ -3,10 +3,10 @@ models. Run as `uv run --locked python -m bench.topic_gate`; exits 1 unless ever
 
 The maps and course materials stay on the student's machine (git ignores bench/reference)."""
 
+import argparse
 import asyncio
 import json
 import platform
-import shutil
 import subprocess
 import sys
 import time
@@ -23,14 +23,16 @@ from bench.retrieval.run import (
     RESULTS_DIR,
     _groundly_executable,
     _hardware_info,
+    _index_facts,
+    _prepare_models,
     _start_and_prepare,
     _stop_server,
     _temporary_groundly_home,
+    add_preset_argument,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "bench" / "reference"
-MODEL_CACHE = Path.home() / ".cache" / "groundly-tests" / "models"
 COURSES = ("apd", "passc")
 MINIMUM_PASSED = {"apd": 79, "passc": 47}
 WARM_LIMIT_S = 40.0
@@ -87,12 +89,7 @@ def _searches(client: Client) -> dict[str, list[list[str]]]:
     }
 
 
-def _prepare_models(home: Path) -> None:
-    if MODEL_CACHE.is_dir():
-        shutil.copytree(MODEL_CACHE, home / "models", dirs_exist_ok=True)
-
-
-def run() -> tuple[dict[str, Any], bool]:
+def run(preset: str) -> tuple[dict[str, Any], bool]:
     maps = {n: json.loads((REFERENCE / "topic-maps" / f"{n}.json").read_text()) for n in COURSES}
     for name in COURSES:
         if not (REFERENCE / f"{name}-materials").is_dir():
@@ -100,7 +97,7 @@ def run() -> tuple[dict[str, Any], bool]:
     groundly_bin = _groundly_executable()
     out: dict[str, Any] = {}
     try:
-        _measure(groundly_bin, maps, out)
+        _measure(groundly_bin, maps, out, preset)
     except OSError:
         # The temporary home can still be written to while the stopped server finishes; the
         # measurements are complete once `out` holds both foreign checks.
@@ -109,7 +106,9 @@ def run() -> tuple[dict[str, Any], bool]:
     return _judge(out)
 
 
-def _measure(groundly_bin: str, maps: dict[str, list[dict]], out: dict[str, Any]) -> None:
+def _measure(
+    groundly_bin: str, maps: dict[str, list[dict]], out: dict[str, Any], preset: str
+) -> None:
     with _temporary_groundly_home() as (home, env, port):
         _prepare_models(home)
         _start_and_prepare(groundly_bin, home, env, port)
@@ -117,14 +116,13 @@ def _measure(groundly_bin: str, maps: dict[str, list[dict]], out: dict[str, Any]
             info = read_start()
             assert info is not None
             client = Client(info.url)
+            out["preset"], out["index_bytes"] = preset, {}
             for name in COURSES:
-                indexed = subprocess.run(
-                    [groundly_bin, "index", name, str(REFERENCE / f"{name}-materials")],
-                    env=env,
-                    check=False,
-                )
+                command = [groundly_bin, "index", name, str(REFERENCE / f"{name}-materials")]
+                indexed = subprocess.run([*command, "--index", preset], env=env, check=False)
                 if indexed.returncode != 0:
                     raise SystemExit(f"groundly index {name} failed")
+                out["built_with"], out["index_bytes"][name] = _index_facts(home, name, preset)
             decisions = out["decisions"] = {}
             for name in COURSES:
                 tree = maps[name]
@@ -185,8 +183,11 @@ def _judge(out: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     return out, not failures
 
 
-def main() -> None:
-    result, ok = run()
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="python -m bench.topic_gate")
+    add_preset_argument(ap)
+    preset = ap.parse_args(argv).preset
+    result, ok = run(preset)
     print(f"{'course':<14}{'topics':>7}{'passed':>7}{'cold s':>8}{'warm s':>8}  reasons")
     for name in COURSES:
         r = result[name]
@@ -200,7 +201,7 @@ def main() -> None:
     print(f"separate searches checked for apd: {result['apd']['separate_checked']}")
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    path = RESULTS_DIR / f"{stamp}-topic-gate.json"
+    path = RESULTS_DIR / f"{stamp}-{preset}-topic-gate.json"
     path.write_text(json.dumps(result, indent=2, default=str) + "\n")
     print(f"results written: {path}")
     for failure in result["failures"]:

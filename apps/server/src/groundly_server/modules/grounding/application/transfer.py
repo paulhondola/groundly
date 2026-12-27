@@ -472,10 +472,12 @@ class BankTransfer:
         folder: Path,
         parts: Sequence[str],
         files: Mapping[tuple[str, str], str],
+        index: str | None,
     ) -> MapCounts:
-        """Evidence for a file that isn't in `files` is stored too, and reads as removed."""
+        """Evidence records `index`, the one it arrived in. Evidence for a file that isn't in
+        `files` is stored too, and reads as removed."""
         return await self._rows.at(staged_home).load(
-            subject, lambda writer: _load(writer, folder, parts)
+            subject, lambda writer: _load(writer, folder, parts), index
         )
 
     async def citations(

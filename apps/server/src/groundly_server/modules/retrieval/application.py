@@ -69,10 +69,12 @@ class SearchHandler:
         subject = SubjectName.parse(q.subject)
         if not self._catalog.exists(subject):
             raise SubjectNotFound(subject)
-        before = await self._catalog.materials(subject)
+        course = await self._catalog.course(subject)
+        before = course.materials
         response = await self._rag.search(
             RagSearchRequest(
                 subject=subject,
+                representation=course.index,
                 query=q.query,
                 k=q.k,
                 explain=q.explain,
@@ -86,7 +88,7 @@ class SearchHandler:
             )
         )
         present = await self._catalog.source_availability(subject)
-        after = await self._catalog.materials(subject)
+        after = await self._catalog.materials(subject, course.index)
         rows = {(m.source, m.relative_path): m for m in after}
         hits: list[SearchHit] = []
         explain: list[HitExplain] | None = [] if q.explain else None
@@ -152,17 +154,19 @@ class GetPageHandler:
         c = parse_citation_uri(q.uri)
         if not self._catalog.exists(c.subject):
             raise SubjectNotFound(c.subject)
-        row = await self._readable(c)
+        course = await self._catalog.course(c.subject)
+        row = _readable(c, course.materials)
         response = await self._rag.page(
             RagPageRequest(
                 subject=c.subject,
+                representation=course.index,
                 source=c.source,
                 relative_path=c.relative_path,
                 page=c.page,
             )
         )
         # Again, also for an empty reply: an empty list means "past the end".
-        now = await self._readable(c)
+        now = _readable(c, await self._catalog.materials(c.subject, course.index))
         if now.sha256 != row.sha256 or any(ch.sha256 != row.sha256 for ch in response.chunks):
             raise NotSearchable(
                 c.source, c.relative_path, unread_cause(c.subject, None, True, None)
@@ -184,22 +188,19 @@ class GetPageHandler:
             chunks=chunks,
         )
 
-    async def _readable(self, c: Citation) -> Material:
-        """The cited file's row, if its text can be read now."""
-        row = next(
-            (
-                m
-                for m in await self._catalog.materials(c.subject)
-                if (m.source, m.relative_path) == (c.source, c.relative_path)
-            ),
-            None,
-        )
-        if row is None or not row.available:
-            raise UnknownMaterial(c.subject, c.source, c.relative_path)
-        if not row.searchable:
-            cause = unread_cause(c.subject, row.status, row.changed, row.error)
-            raise NotSearchable(c.source, c.relative_path, cause)
-        return row
+
+def _readable(c: Citation, materials: list[Material]) -> Material:
+    """The cited file's row, if its text can be read now."""
+    row = next(
+        (m for m in materials if (m.source, m.relative_path) == (c.source, c.relative_path)),
+        None,
+    )
+    if row is None or not row.available:
+        raise UnknownMaterial(c.subject, c.source, c.relative_path)
+    if not row.searchable:
+        cause = unread_cause(c.subject, row.status, row.changed, row.error)
+        raise NotSearchable(c.source, c.relative_path, cause)
+    return row
 
 
 @query
@@ -222,11 +223,11 @@ class GetHeadingsHandler:
             raise SubjectNotFound(subject)
         source, separator, prefix = q.path.partition("/")
 
-        async def found() -> dict[str, Material]:
+        def found(materials: list[Material]) -> dict[str, Material]:
             """The found files at or under the path; a path without one is unknown."""
             rows = {
                 m.relative_path: m
-                for m in await self._catalog.materials(subject)
+                for m in materials
                 if m.source == source
                 and m.available
                 and (
@@ -239,16 +240,20 @@ class GetHeadingsHandler:
                 raise UnknownPath(subject, q.path)
             return rows
 
-        rows = await found()
+        course = await self._catalog.course(subject)
+        rows = found(course.materials)
         response = RagHeadingsResponse(files=[])
         # With nothing to list there may be no index to ask.
         if any(m.searchable for m in rows.values()):
             response = await self._rag.headings(
                 RagHeadingsRequest(
-                    subject=subject, source=source, prefix=prefix if separator else None
+                    subject=subject,
+                    representation=course.index,
+                    source=source,
+                    prefix=prefix if separator else None,
                 )
             )
-            rows = await found()
+            rows = found(await self._catalog.materials(subject, course.index))
         files: list[FileHeadings] = []
         omitted: list[str] = []
         used = 0

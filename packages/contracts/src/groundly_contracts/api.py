@@ -19,7 +19,8 @@ class _Strict(BaseModel):
 
 class IndexBody(_Strict):
     """With a path, link that folder (if new) and index it; without, re-index every source.
-    With `copy`, the folder is copied into the subject instead of linked."""
+    With `copy`, the folder is copied into the subject instead of linked. `index` names the
+    index to build; without it, the subject's own."""
 
     # A field named `copy` would shadow BaseModel.copy, so it travels under that alias only.
     model_config = ConfigDict(extra="forbid", validate_by_name=True)
@@ -28,6 +29,7 @@ class IndexBody(_Strict):
     name: str | None = None
     # A factory puts no default in the schema, so the generated types keep `copy` optional.
     as_copy: bool = Field(default_factory=bool, alias="copy")
+    index: str | None = None
 
 
 CacheWarning = Literal[
@@ -49,7 +51,7 @@ class CacheStats(_Strict):
 class FileOutcome(_Strict):
     source: str
     relative_path: str
-    status: Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned"]
+    status: Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned", "ignored"]
     pages: int | None
     chunks: int
     error: str | None
@@ -344,6 +346,21 @@ class BrokenSubject(_Strict):
 class SubjectList(_Strict):
     subjects: list[SubjectInfo]
     broken: list[BrokenSubject]
+
+
+class IndexInfo(_Strict):
+    name: str
+    title: str
+    active: bool
+    searchable: int
+    waiting: int
+    failed: int
+
+
+class IndexList(_Strict):
+    """A course's indexes; empty for a course without one."""
+
+    items: list[IndexInfo]
 
 
 class TitleBody(_Strict):

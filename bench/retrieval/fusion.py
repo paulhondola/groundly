@@ -28,13 +28,13 @@ from bench.retrieval.run import (
     _hardware_info,
     _percentile,
     _pinned_models,
+    _prepare_models,
     _start_and_prepare,
     _stop_server,
     _temporary_groundly_home,
     metrics,
     validate_corpus,
 )
-from bench.topic_gate import _prepare_models
 
 BASELINE = "rrf"
 SUBJECT = "apd"

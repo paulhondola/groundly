@@ -18,7 +18,7 @@ from groundly_contracts.rag import (
 from groundly_server.modules.grounding import Citation, MapCounts
 from groundly_server.modules.jobs import Job
 from groundly_server.modules.sharing.domain import BundleManifest
-from groundly_server.modules.subjects import Manifest, Material, Source
+from groundly_server.modules.subjects import CourseFiles, Manifest, Material, Source
 
 
 class SubjectFiles(Protocol):
@@ -30,7 +30,9 @@ class SubjectFiles(Protocol):
 
     def sources(self, subject: str) -> list[Source]: ...
 
-    async def materials(self, subject: str) -> list[Material]: ...
+    async def course(self, subject: str) -> CourseFiles:
+        """The course's index and its files, read together."""
+        ...
 
     def transfer(self, prefix: str) -> Path:
         """A new private staging folder."""
@@ -39,7 +41,14 @@ class SubjectFiles(Protocol):
     def stage(self, staged_home: Path, manifest: Manifest, sources: Sequence[str]) -> Path: ...
 
     async def stage_materials(
-        self, staged_home: Path, subject: str, materials: Sequence[Material]
+        self,
+        staged_home: Path,
+        subject: str,
+        index: str,
+        title: str,
+        materials: Sequence[Material],
+        *,
+        mapped: bool,
     ) -> None: ...
 
     async def place(self, staged_home: Path, subject: str, replace: bool) -> None: ...
@@ -55,6 +64,7 @@ class MapData(Protocol):
         folder: Path,
         parts: Sequence[str],
         files: Mapping[tuple[str, str], str],
+        index: str | None,
     ) -> MapCounts: ...
 
     def citations(

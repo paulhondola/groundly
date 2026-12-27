@@ -170,7 +170,7 @@ def _summary(items: list[FileOutcome]) -> str:
     count = Counter(f.status for f in items)
     return (
         f"{count['indexed']} indexed, {count['unchanged']} unchanged, "
-        f"{count['missing']} missing, {count['failed']} failed"
+        f"{count['ignored']} ignored, {count['missing']} missing, {count['failed']} failed"
     )
 
 
@@ -225,6 +225,21 @@ def _print_cache_warnings(job: JobDetail) -> None:
         _echo(f"cache warning: {warning}", err=True)
 
 
+def _still_waiting(client: Client, job: JobInfo) -> str | None:
+    """How many files a stopped index job left waiting; None when there are none, or Core can't
+    say."""
+    if job.kind != "index" or job.state not in ("cancelled", "failed"):
+        return None
+    try:
+        waiting = sum(i.waiting for i in client.indexes(job.subject).items)
+    except GroundlyError:
+        return None
+    if not waiting:
+        return None
+    what = "file still waits" if waiting == 1 else "files still wait"
+    return f"{waiting} {what}. Run `groundly index {job.subject}`."
+
+
 def _follow(client: Client, job_id: int, verbose: bool) -> None:
     """Print each file as the job records it, then its summary and final state. Exits 0 only
     for a job that succeeded with no failed file; Ctrl-C leaves the job running."""
@@ -247,6 +262,8 @@ def _follow(client: Client, job_id: int, verbose: bool) -> None:
     _print_cache_warnings(job)
     _echo(_summary(job.items))
     _echo(" ".join(["job", str(job_id), job.state, *_cause(job)]))
+    if line := _still_waiting(client, job):
+        _echo(line)
     if job.state != "succeeded" or any(f.status == "failed" for f in job.items):
         raise typer.Exit(1)
 
@@ -260,11 +277,21 @@ def index(
     copy: Annotated[
         bool, typer.Option("--copy", help="Copy FOLDER into SUBJECT instead of linking it")
     ] = False,
+    index_name: Annotated[
+        str | None,
+        typer.Option(
+            "--index",
+            help="Which index to build or update; without it, the course's own. `fixed` splits "
+            "text into equal windows: it keeps few of the headings of notes, so a map made from "
+            "them is coarser, and an edit to a file without pages marks most of its citations "
+            "changed.",
+        ),
+    ] = None,
 ) -> None:
     """Link FOLDER to SUBJECT (if new) and index it; without FOLDER, re-index every source."""
     client = Client()
     try:
-        job = client.index(subject, folder, name, copy)
+        job = client.index(subject, folder, name, copy, index=index_name)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     _echo(f"job {job.id} queued")
@@ -273,6 +300,23 @@ def index(
     elif job.linked is not None and folder is not None:
         _echo(f"linked {job.linked} → {folder.resolve()}")
     _follow(client, job.id, verbose)
+
+
+@app.command()
+def indexes(subject: str) -> None:
+    """List SUBJECT's indexes, and how many files each one can search."""
+    try:
+        listing = Client().indexes(subject)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    if not listing.items:
+        _echo(f"{subject} has no index yet. Run `groundly index {subject}`.")
+    for i in listing.items:
+        state = "active" if i.active else "not active"
+        _echo(
+            f"{i.name}  {i.title}  {state}  "
+            f"{i.searchable} searchable, {i.waiting} waiting, {i.failed} failed"
+        )
 
 
 jobs_app = typer.Typer(help="List, cancel and retry jobs: indexing, imports and agent runs.")

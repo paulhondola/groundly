@@ -3,6 +3,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from groundly_server.infra import subject_db
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
     evidence_table,
@@ -125,7 +126,111 @@ PRAGMA user_version = 4;
 SCHEMA_3 = SCHEMA_4.replace(
     "CREATE INDEX ix_question_evidence_evidence_id ON question_evidence (evidence_id);", ""
 ).replace("PRAGMA user_version = 4;", "PRAGMA user_version = 3;")
-SCHEMAS = {1: SCHEMA_1, 2: SCHEMA_2, 3: SCHEMA_3, 4: SCHEMA_4}
+SCHEMA_5 = """
+CREATE TABLE subject (
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (name)
+);
+CREATE TABLE materials (
+    id INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    relative_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    available BOOLEAN NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE (source, relative_path)
+);
+CREATE TABLE topics (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    parent_id INTEGER,
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    FOREIGN KEY(parent_id) REFERENCES topics (id) ON DELETE CASCADE
+);
+CREATE TABLE evidence (
+    id INTEGER NOT NULL,
+    handle TEXT NOT NULL,
+    source TEXT NOT NULL,
+    relative_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    page INTEGER,
+    heading_path TEXT,
+    text TEXT NOT NULL,
+    representation TEXT NOT NULL,
+    profile TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE (handle)
+);
+CREATE TABLE index_outcomes (
+    material_id INTEGER NOT NULL,
+    representation TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    status TEXT NOT NULL,
+    pages INTEGER,
+    chunks INTEGER NOT NULL,
+    error TEXT,
+    indexed_at TEXT NOT NULL,
+    PRIMARY KEY (material_id, representation),
+    CONSTRAINT outcome_status CHECK (status IN ('indexed','failed','skipped')),
+    FOREIGN KEY(material_id) REFERENCES materials (id) ON DELETE CASCADE
+);
+CREATE TABLE evidence_confirmations (
+    evidence_id INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    page INTEGER,
+    handle TEXT,
+    PRIMARY KEY (evidence_id),
+    FOREIGN KEY(evidence_id) REFERENCES evidence (id) ON DELETE CASCADE
+);
+CREATE TABLE topic_evidence (
+    topic_id INTEGER NOT NULL,
+    evidence_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    score FLOAT NOT NULL,
+    PRIMARY KEY (topic_id, evidence_id),
+    FOREIGN KEY(topic_id) REFERENCES topics (id) ON DELETE CASCADE,
+    FOREIGN KEY(evidence_id) REFERENCES evidence (id) ON DELETE RESTRICT
+);
+CREATE TABLE questions (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    topic_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    stem TEXT NOT NULL,
+    code TEXT,
+    reference_answer TEXT,
+    created_at TEXT NOT NULL,
+    CONSTRAINT question_kind CHECK (kind IN ('single','multiple','open')),
+    FOREIGN KEY(topic_id) REFERENCES topics (id) ON DELETE RESTRICT
+);
+CREATE INDEX ix_questions_topic_id ON questions (topic_id);
+CREATE TABLE question_options (
+    question_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    correct BOOLEAN NOT NULL,
+    PRIMARY KEY (question_id, position),
+    FOREIGN KEY(question_id) REFERENCES questions (id) ON DELETE CASCADE
+);
+CREATE TABLE question_evidence (
+    question_id INTEGER NOT NULL,
+    evidence_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (question_id, evidence_id),
+    FOREIGN KEY(question_id) REFERENCES questions (id) ON DELETE CASCADE,
+    FOREIGN KEY(evidence_id) REFERENCES evidence (id) ON DELETE RESTRICT
+);
+CREATE INDEX ix_question_evidence_evidence_id ON question_evidence (evidence_id);
+INSERT INTO subject VALUES ('os','t');
+PRAGMA user_version = 5;
+"""
+# What a file of version 5 holds beside its materials, which `_old` adds.
+ROWS_5 = SCHEMA_4[SCHEMA_4.index("INSERT INTO topics") : SCHEMA_4.index("PRAGMA user_version")]
+SCHEMAS = {1: SCHEMA_1, 2: SCHEMA_2, 3: SCHEMA_3, 4: SCHEMA_4, 5: SCHEMA_5 + ROWS_5}
 # id, source, relative_path, sha256, size, mtime_ns, status, available, pages, chunks, error,
 # indexed_at: the first is in every script above.
 MATERIALS = [
@@ -149,6 +254,7 @@ NEW_TABLES = {
     "question_options",
     "question_evidence",
     "index_outcomes",
+    "indexes",
 }
 
 
@@ -162,7 +268,18 @@ def _old(tmp_path, version):
     with sqlite3.connect(path) as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMAS[version])
-        c.executemany(f"INSERT INTO materials VALUES ({','.join('?' * 12)})", MATERIALS[1:])
+        if version < 5:
+            c.executemany(f"INSERT INTO materials VALUES ({','.join('?' * 12)})", MATERIALS[1:])
+        else:
+            for i, source, path_, sha, size, mtime, status, there, pages, n, error, at in MATERIALS:
+                c.execute(
+                    "INSERT INTO materials VALUES (?,?,?,?,?,?,?)",
+                    (i, source, path_, sha, size, mtime, there),
+                )
+                c.execute(
+                    "INSERT INTO index_outcomes VALUES (?,'default',?,?,?,?,?,?)",
+                    (i, sha, status, pages, n, error, at),
+                )
         if version >= 3:
             c.executescript(QUESTIONS)
     return path
@@ -208,12 +325,16 @@ TWO_TABLES = (
 )
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
 def test_each_earlier_version_upgrades_and_reads_back_equal(tmp_path, version):
     path = _old(tmp_path, version)
     before = _others(path)
+    outcomes = _query(path, "SELECT * FROM index_outcomes") if version == 5 else None
     SubjectDatabase(tmp_path).engine("os")
-    assert _state(path)[0] == 5
+    assert _query(path, "SELECT * FROM indexes") == [("default", "Standard", "t", 1)]
+    if outcomes is not None:
+        assert _query(path, "SELECT * FROM index_outcomes") == outcomes
+    assert _state(path)[0] == subject_db.SCHEMA_VERSION
     assert NEW_TABLES <= set(_state(path)[2])
     assert _query(path, JOINED) == MATERIALS
     assert _query(path, "SELECT count(*) FROM index_outcomes") == [(len(MATERIALS),)]
@@ -222,7 +343,7 @@ def test_each_earlier_version_upgrades_and_reads_back_equal(tmp_path, version):
         if table == "evidence_confirmations" and version == 2:
             rows = [{**row, "handle": None} for row in rows]
         assert after[table] == rows, table
-    for table in after.keys() - before.keys():
+    for table in after.keys() - before.keys() - {"indexes"}:
         assert after[table] == [], table
     assert _query(path, "PRAGMA foreign_key_check") == []
     assert _query(path, "PRAGMA integrity_check") == [("ok",)]
@@ -230,13 +351,14 @@ def test_each_earlier_version_upgrades_and_reads_back_equal(tmp_path, version):
     fresh = tmp_path / "fresh"
     FileRegistry(fresh).write_manifest(Manifest("os", None, "t"))
     SubjectDatabase(fresh).engine("os")
-    assert _query(path, TWO_TABLES) == _query(fresh / "subjects/os/subject.db", TWO_TABLES)
+    assert _sql(path) == _sql(fresh / "subjects/os/subject.db")
     assert len(_query(path, TWO_TABLES)) == 2
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
 def test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable(tmp_path, version):
     """Each statement of the upgrade fails in turn, until the upgrade gets through them all."""
+    failed_at = []
     for failing in range(1, 200):
         home = tmp_path / str(failing)
         FileRegistry(home).write_manifest(Manifest("os", None, "t"))
@@ -244,9 +366,10 @@ def test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable(tmp_path, vers
         before = _state(path)
         ran = []
 
-        def fail(*_args, ran=ran, failing=failing):
+        def fail(*args, ran=ran, failing=failing):
             ran.append(1)
             if len(ran) == failing:
+                failed_at.append(args[2])
                 raise RuntimeError("disk full")
 
         event.listen(Engine, "after_cursor_execute", fail)
@@ -261,6 +384,12 @@ def test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable(tmp_path, vers
         SubjectDatabase(home).engine("os")
         assert _query(path, JOINED) == MATERIALS
     assert failing > 8, "the upgrade ran too few statements to have been made to fail"
+    assert any(statement.startswith("INSERT INTO indexes") for statement in failed_at)
+
+
+def _sql(path):
+    """The two tables' definitions, whatever their line layout."""
+    return [" ".join(sql.split()) for (sql,) in _query(path, TWO_TABLES)]
 
 
 def _evidence_lookup(path):
@@ -269,14 +398,14 @@ def _evidence_lookup(path):
         return " ".join(row[3] for row in plan)
 
 
-@pytest.mark.parametrize("version", [None, 1, 2, 3, 4])
+@pytest.mark.parametrize("version", [None, 1, 2, 3, 4, 5])
 def test_deleting_evidence_never_scans_the_questions_citing_it(tmp_path, version):
     path = _old(tmp_path, version) if version else tmp_path / "subjects" / "os" / "subject.db"
     SubjectDatabase(tmp_path).engine("os")
     assert "ix_question_evidence_evidence_id" in _evidence_lookup(path)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
 def test_two_processes_can_open_an_old_file_at_once(tmp_path, version):
     path = _old(tmp_path, version)
     databases = [SubjectDatabase(tmp_path), SubjectDatabase(tmp_path)]
@@ -288,7 +417,7 @@ def test_two_processes_can_open_an_old_file_at_once(tmp_path, version):
 
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(open_it, databases, timeout=10))  # re-raises what either thread raised
-    assert _state(path)[0] == 5
+    assert _state(path)[0] == subject_db.SCHEMA_VERSION
     assert _query(path, JOINED) == MATERIALS
 
 
@@ -421,3 +550,88 @@ def test_the_upgrade_drops_a_stored_cause_that_holds_a_path(tmp_path):
         _query(path, "SELECT material_id, sha256, status, chunks, indexed_at FROM index_outcomes")
         == before
     )
+
+
+def _outcome(conn, representation="default", status="indexed", sha256="old"):
+    conn.exec_driver_sql(
+        "INSERT INTO materials VALUES (1,'a','x.pdf','new',10,1,1) ON CONFLICT DO NOTHING"
+    )
+    conn.exec_driver_sql(
+        "INSERT INTO index_outcomes VALUES (1,?,?,?,NULL,0,NULL,'t')",
+        (representation, sha256, status),
+    )
+
+
+@pytest.mark.parametrize(
+    "holds, active",
+    [("nothing", False), ("failed", False), ("old revision", True), ("evidence", True)],
+)
+def test_the_upgrade_decides_activity(tmp_path, holds, active):
+    path = tmp_path / "subjects" / "os" / "subject.db"
+    with sqlite3.connect(path) as c:
+        c.executescript(SCHEMA_5)
+        if holds in ("failed", "old revision"):
+            status = "failed" if holds == "failed" else "indexed"
+            c.execute("INSERT INTO materials VALUES (1,'a','x.pdf','new',10,1,1)")
+            c.execute(
+                "INSERT INTO index_outcomes VALUES (1,'default','old',?,NULL,0,NULL,'t')",
+                (status,),
+            )
+        if holds == "evidence":
+            c.executescript(ROWS_5)
+    SubjectDatabase(tmp_path).engine("os")
+    assert _query(path, "SELECT name, active FROM indexes") == [("default", active)]
+
+
+def test_a_new_subject_has_no_index(tmp_path):
+    with SubjectDatabase(tmp_path).engine("os").connect() as c:
+        assert subject_db.course_index(c) is None
+        assert subject_db.index_name(c) == "default"
+
+
+def _add_index(conn, name, active=False):
+    conn.execute(
+        insert(subject_db.indexes_table).values(
+            name=name, title=name.title(), created_at="t", active=active
+        )
+    )
+
+
+def test_at_most_one_index_is_active(tmp_path):
+    engine = SubjectDatabase(tmp_path).engine("os")
+    with engine.begin() as c:
+        _add_index(c, "default", active=True)
+        _add_index(c, "by-line")
+    with pytest.raises(IntegrityError), engine.begin() as c:
+        _add_index(c, "third", active=True)
+
+
+def test_the_course_index_is_the_active_one_else_the_recorded_one(tmp_path):
+    with SubjectDatabase(tmp_path).engine("os").begin() as c:
+        _add_index(c, "by-line")
+        assert subject_db.course_index(c) == subject_db.CourseIndex("by-line", "By-Line", False)
+        assert subject_db.index_name(c) == "by-line"
+        _add_index(c, "default", active=True)
+        assert subject_db.index_name(c) == "default"
+
+
+@pytest.mark.parametrize("holds", ["indexed", "evidence"])
+def test_the_first_indexed_file_activates(tmp_path, holds):
+    with SubjectDatabase(tmp_path).engine("os").begin() as c:
+        _add_index(c, "by-line")
+        _outcome(c, "by-line", "failed")
+        _outcome(c, "default")  # another index's file says nothing about this one
+        subject_db.activate(c, "by-line")
+        assert not subject_db.course_index(c).active
+        if holds == "indexed":
+            c.exec_driver_sql("UPDATE index_outcomes SET status = 'indexed'")
+        else:
+            _snapshot(c)
+        subject_db.activate(c, "without-a-row")
+        assert not subject_db.course_index(c).active
+        subject_db.activate(c, "by-line")
+        assert subject_db.course_index(c) == subject_db.CourseIndex("by-line", "By-Line", True)
+        _add_index(c, "third")
+        _outcome(c, "third")
+        subject_db.activate(c, "third")  # one is active already
+        assert subject_db.index_name(c) == "by-line"

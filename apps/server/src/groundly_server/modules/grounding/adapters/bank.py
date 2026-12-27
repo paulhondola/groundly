@@ -8,6 +8,7 @@ from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
     created_at,
+    index_name,
     question_evidence_table,
     question_options_table,
     questions_table,
@@ -60,7 +61,9 @@ class SqlBankStore:
                 ):
                     options.setdefault(o.question_id, []).append(Option(o.text, o.correct))
                 sources = (
-                    evidence_by_owner(conn, question_evidence_table, "question_id", found)
+                    evidence_by_owner(
+                        conn, question_evidence_table, "question_id", index_name(conn), found
+                    )
                     if include_sources
                     else {}
                 )

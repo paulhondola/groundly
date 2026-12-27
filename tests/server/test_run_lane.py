@@ -73,7 +73,9 @@ class FakeIndex:
         self.release: dict[str, asyncio.Event] = {}
         self.cancels: dict[str, asyncio.Event] = {}
 
-    async def run(self, subject, sources, on_outcome=None, cancel=None, mirror=None) -> IndexRun:
+    async def run(
+        self, subject, index, sources, on_outcome=None, cancel=None, mirror=None
+    ) -> IndexRun:
         from tests.server.test_job_runner import outcome, result
 
         self.cancels[subject] = cancel
@@ -171,7 +173,7 @@ async def test_an_import_is_refused_beside_a_run_that_only_waits():
 async def test_a_run_is_refused_beside_a_queued_or_running_import():
     imports = FakeImports()
     runner, store, index, runs = await make(importer=imports)
-    await runner.enqueue_index("db", None)  # holds the index lane
+    await runner.enqueue_index("db", None, "default")  # holds the index lane
     await index.next()
     importing = await runner.enqueue_import("os", "/b", True)
     for name in ("os", "OS"):
@@ -190,14 +192,14 @@ async def test_a_run_is_refused_beside_a_queued_or_running_import():
 
 async def test_cancelling_frees_only_the_cancelled_jobs_place():
     runner, store, index, runs = await make(importer=FakeImports())
-    await runner.enqueue_index("db", None)
+    await runner.enqueue_index("db", None, "default")
     await index.next()
     importing = await runner.enqueue_import("os", "/b", False)
     await runner.cancel(importing.id)
     first = await write(runner, "os")
     assert (await runs.next()).job.id == first.id
     second = await write(runner, "os", 2)
-    indexing = await runner.enqueue_index("os", None)
+    indexing = await runner.enqueue_index("os", None, "default")
     await runner.cancel(second.id)
     assert runner.queued() == 1
     assert (await store.get(indexing.id)).state == "queued"
@@ -320,9 +322,9 @@ async def test_two_runs_of_one_subject_never_work_together():
 async def test_a_run_waits_for_its_subjects_index_job(queued):
     runner, store, index, runs = await make()
     if queued:
-        await runner.enqueue_index("db", None)  # holds the index lane
+        await runner.enqueue_index("db", None, "default")  # holds the index lane
         await index.next()
-    indexing = await runner.enqueue_index("os", None)
+    indexing = await runner.enqueue_index("os", None, "default")
     if not queued:
         await index.next()
     run = await write(runner, "os")
@@ -343,7 +345,7 @@ async def test_an_index_job_waits_for_its_subjects_run(subject, mirror):
     runner, store, index, runs = await make()
     run = await write(runner, subject)
     handle = await runs.next()
-    indexing = await runner.enqueue_index(subject, None, mirror=mirror)
+    indexing = await runner.enqueue_index(subject, None, "default", mirror=mirror)
     await asyncio.sleep(0.05)
     assert index.entered.empty()
     assert (await store.get(indexing.id)).state == "queued"
@@ -359,7 +361,7 @@ async def test_an_index_job_waiting_for_a_run_leaves_the_subjects_admission_free
     runner, _, _, runs = await make()
     await write(runner, "os")
     await runs.next()
-    await runner.enqueue_index("os", None)
+    await runner.enqueue_index("os", None, "default")
     await asyncio.sleep(0.05)
     async with asyncio.timeout(1), runner.admission("os"):
         pass
@@ -370,9 +372,9 @@ async def test_cancelling_a_waiting_index_job_frees_the_index_lane():
     runner, store, index, runs = await make()
     await write(runner, "os")
     await runs.next()
-    blocked = await runner.enqueue_index("os", None)
+    blocked = await runner.enqueue_index("os", None, "default")
     await asyncio.sleep(0.05)
-    await runner.enqueue_index("db", None)
+    await runner.enqueue_index("db", None, "default")
     await runner.cancel(blocked.id)
     assert await index.next() == "db"
     assert (await store.get(blocked.id)).state == "cancelled"
@@ -381,7 +383,7 @@ async def test_cancelling_a_waiting_index_job_frees_the_index_lane():
 
 async def test_a_waiting_run_behind_a_blocked_one_starts_first():
     runner, _, index, runs = await make()
-    await runner.enqueue_index("os", None)
+    await runner.enqueue_index("os", None, "default")
     await index.next()
     blocked = await write(runner, "os")
     free = await write(runner, "db")
@@ -393,9 +395,9 @@ async def test_a_waiting_run_behind_a_blocked_one_starts_first():
 
 async def test_cancelling_a_waiting_run_removes_it():
     runner, store, index, runs = await make()
-    await runner.enqueue_index("os", None)
+    await runner.enqueue_index("os", None, "default")
     await index.next()
-    indexing = await runner.enqueue_index("os", None)  # queued behind the running one
+    indexing = await runner.enqueue_index("os", None, "default")  # queued behind the running one
     run = await write(runner, "os")
     got = await runner.cancel(run.id)
     assert (got.state, got.gate_writes, got.isolation) == ("cancelled", ZERO, "held")
@@ -408,7 +410,7 @@ async def test_cancelling_a_waiting_run_removes_it():
 
 async def test_cancelling_a_working_run_sets_its_event_and_records_cancelled():
     runner, store, index, runs = await make()
-    await runner.enqueue_index("db", None)
+    await runner.enqueue_index("db", None, "default")
     await index.next()
     run = await write(runner, "os")
     handle = await runs.next()
@@ -584,7 +586,7 @@ async def test_a_start_that_cannot_be_recorded_leaves_the_run_waiting(monkeypatc
 async def test_every_change_is_announced():
     heard = Heard()
     runner, store, index, runs = await make(events=heard)
-    indexing = await runner.enqueue_index("os", None)
+    indexing = await runner.enqueue_index("os", None, "default")
     await index.next()
     index.done("os")
     await done(store, indexing.id)
@@ -652,7 +654,7 @@ async def test_cancelling_a_run_whose_end_was_not_recorded_stops_no_other_job():
             await super().save(job)
 
     runner, store, index, runs = await make(store=Flaky())
-    await runner.enqueue_index("db", None)
+    await runner.enqueue_index("db", None, "default")
     await index.next()
     run = await write(runner, "os")
     (await runs.next()).finish()
@@ -692,7 +694,7 @@ async def test_a_run_is_told_to_stop_though_the_cancel_cannot_be_saved():
 
 async def test_an_index_job_is_told_to_stop_though_the_cancel_cannot_be_saved():
     runner, store, index, _ = await make(FailingCancel())
-    job = await runner.enqueue_index("os", None)
+    job = await runner.enqueue_index("os", None, "default")
     await index.next()
     with pytest.raises(OSError):
         await runner.cancel(job.id)
@@ -710,7 +712,7 @@ async def test_a_queued_index_job_stays_held_until_its_cancel_is_saved():
     runner, store, index, runs = await make(FailingCancel())
     first = await write(runner, "os", 1)
     handle = await runs.next()
-    job = await runner.enqueue_index("os", None)
+    job = await runner.enqueue_index("os", None, "default")
     with pytest.raises(OSError):
         await runner.cancel(job.id)
     assert (await store.get(job.id)).state == "queued"
@@ -741,7 +743,7 @@ async def test_a_cancel_cut_off_after_its_save_leaves_no_place_held():
     runner, store, index, runs = await make(CutOff())
     first = await write(runner, "os", 1)
     handle = await runs.next()
-    job = await runner.enqueue_index("os", None)
+    job = await runner.enqueue_index("os", None, "default")
     await asyncio.sleep(0.05)  # the index worker now waits for the run
     with pytest.raises(asyncio.CancelledError):
         await runner.cancel(job.id)

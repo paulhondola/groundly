@@ -8,11 +8,12 @@ from groundly_contracts.rag import (
     RagFileOutcome,
     RagIndexDone,
     RagIndexedFile,
+    RagIndexedResponse,
     RagIndexRequest,
     RelativeFile,
 )
 
-from groundly_server.modules.subjects import Material, Source
+from groundly_server.modules.subjects import CourseIndex, Material, Source
 
 
 class SourceCatalog(Protocol):
@@ -20,15 +21,23 @@ class SourceCatalog(Protocol):
 
     def sources(self, subject: str) -> list[Source]: ...
 
-    async def materials(self, subject: str) -> list[Material]: ...
+    async def course_index(self, subject: str) -> CourseIndex | None: ...
 
-    async def save(self, subject: str, materials: list[Material]) -> None: ...
+    async def materials(self, subject: str, index: str) -> list[Material]: ...
+
+    async def save(self, subject: str, index: str, materials: list[Material]) -> None: ...
 
     async def record_scan(
-        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
+        self,
+        subject: str,
+        index: str,
+        title: str,
+        materials: list[Material],
+        held: Collection[tuple[str, str, str]],
     ) -> None:
-        """One transaction: `save`, then delete every `indexed` outcome of the subject, of any
-        source, whose (source, relative path, the outcome's own sha256) isn't in `held`."""
+        """One transaction: `save`, delete every `indexed` outcome of `index`, of any source,
+        whose (source, relative path, the outcome's own sha256) isn't in `held`, and record
+        `index` under `title` when the scan found a file."""
         ...
 
     def transfer(self, prefix: str) -> Path:
@@ -61,9 +70,9 @@ class RagIndexer(Protocol):
 
     async def cancel(self, operation: str) -> None: ...
 
-    async def indexed(self, subject: str) -> list[RagIndexedFile]:
-        """Each file the subject's representation holds, with its revision; empty when it has
-        no usable index."""
+    async def indexed(self, subject: str, index: str) -> RagIndexedResponse:
+        """Each file that index of the subject holds, with its revision; none when it has no
+        usable index, or one built with other settings than its preset now has."""
         ...
 
     async def prune_cache(

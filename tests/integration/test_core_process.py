@@ -532,7 +532,7 @@ def _seed_course(tmp_path: Path, home: Path, content: bytes) -> None:
         None,
         "t",
     )
-    asyncio.run(SqlSubjectStore(SubjectDatabase(home)).save("apd", [row]))
+    asyncio.run(SqlSubjectStore(SubjectDatabase(home)).save("apd", "default", [row]))
 
 
 # An export that stays on its first file.

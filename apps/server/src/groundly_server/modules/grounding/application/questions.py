@@ -25,7 +25,6 @@ from groundly_server.modules.grounding.domain import (
     QUESTION_DEPTH,
     QUESTION_FUSION,
     QUESTION_POOL,
-    REPRESENTATION,
     Checked,
     Fault,
     Passage,
@@ -46,6 +45,7 @@ from groundly_server.modules.grounding.ports import (
     PassageSearch,
     QuestionStore,
 )
+from groundly_server.modules.subjects import CourseFiles as Course
 from groundly_server.modules.subjects import SubjectNotFound
 
 _HANDLE = re.compile(r"[0-9a-f]{16}")
@@ -119,7 +119,8 @@ class SubmitQuestionsHandler:
         if not sound:
             return _result([], rejected)
 
-        checked = await self._check(subject, sound)
+        course = await self._files.course(subject)
+        checked = await self._check(subject, course, sound)
         async with self._admissions.admission(subject):
             # A removal and an import's placing hold this admission too, so the subject cannot
             # change from here on.
@@ -127,17 +128,21 @@ class SubmitQuestionsHandler:
                 raise SubjectNotFound(subject)
             if now != created:  # another subject was put at the name; its topic ids are its own
                 raise TopicChanged(cmd.topic_id, replaced=True)
-            stored, refused = await self._questions.add(subject, cmd.topic_id, checked)
+            stored, refused = await self._questions.add(
+                subject, course.index, cmd.topic_id, checked
+            )
         return _result(stored, [*rejected, *refused])
 
-    async def _check(self, subject: str, sound: list[tuple[int, QuestionDraft]]) -> list[Checked]:
+    async def _check(
+        self, subject: str, course: Course, sound: list[tuple[int, QuestionDraft]]
+    ) -> list[Checked]:
         # At most 50 questions cite 5 handles each: one lookup takes them all.
         wanted = list(dict.fromkeys(h for _, q in sound for h in q.handles if _HANDLE.fullmatch(h)))
         found: dict[str, Passage] = {}
-        before = await self._files.materials(subject)
+        before = course.materials
         if wanted:
             response = await self._lookup.passages(
-                RagPassagesRequest(subject=subject, representation=REPRESENTATION, handles=wanted)
+                RagPassagesRequest(subject=subject, representation=course.index, handles=wanted)
             )
             found = {
                 p.handle: Passage(
@@ -145,7 +150,7 @@ class SubmitQuestionsHandler:
                 )
                 for p in response.passages
             }
-        after = await self._files.materials(subject)
+        after = await self._files.materials(subject, course.index)
         files = file_states(subject, after)
         waiting = files_waiting(before, after)
 
@@ -167,7 +172,7 @@ class SubmitQuestionsHandler:
             response = await self._search.search_batch(
                 RagBatchSearchRequest(
                     subject=subject,
-                    representation=REPRESENTATION,
+                    representation=course.index,
                     queries=[question_query(c.question) for c in asked],
                     k=QUESTION_POOL,
                     channels=list(QUESTION_CHANNELS),

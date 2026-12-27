@@ -4,9 +4,20 @@ import logging
 
 import pytest
 from groundly_contracts.rag import RagChunk, RagPageRequest, RagPageResponse
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagFailed
+from groundly_server.modules.grounding.adapters import SqlMapStore
 from groundly_server.modules.grounding.application import Revalidator
-from groundly_server.modules.grounding.domain import Confirmation, Unconfirmed
+from groundly_server.modules.grounding.domain import (
+    Confirmation,
+    Passage,
+    PlannedTopic,
+    Unconfirmed,
+)
+from groundly_server.modules.subjects import Manifest
+from groundly_server.modules.subjects.adapters import FileRegistry
+
+from tests.server.material_rows import change_material, insert_material, use_by_line
 
 NOW = "b" * 64
 
@@ -30,7 +41,7 @@ class Store:
         self.confirmed = []
 
     async def unconfirmed(self, subject):
-        return self.pending
+        return "default", self.pending
 
     async def confirm(self, subject, confirmations):
         self.confirmed += confirmations
@@ -63,7 +74,7 @@ async def test_each_changed_file_is_read_once_and_whole():
         Confirmation("h3", NOW, 1, _handle(1)),
     ]
     assert pages.requests == [
-        RagPageRequest(subject="os", source="course", relative_path=path)
+        RagPageRequest(representation="default", subject="os", source="course", relative_path=path)
         for path in ("a.pdf", "b.pdf")
     ]
 
@@ -97,3 +108,22 @@ async def test_a_file_that_cannot_be_read_is_logged_by_type_and_the_next_is_chec
     with caplog.at_level(logging.WARNING):
         assert await _revalidate(store, pages) == [Confirmation("h2", NOW, 2, _handle(2))]
     assert "RagFailed" in caplog.text and "secret" not in caplog.text
+
+
+async def test_revalidation_reads_the_courses_index(tmp_path):
+    FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
+    database = SubjectDatabase(tmp_path)
+    with database.engine("os").begin() as conn:
+        insert_material(conn, "a.pdf")
+        use_by_line(conn)
+    store = SqlMapStore(database)
+    passage = Passage("h1", "course", "a.pdf", "s1", 2, None, "circular wait")
+    await store.replace("os", "by-line", [PlannedTopic(None, "One", "s", (passage,), ())], ())
+    with database.engine("os").begin() as conn:
+        change_material(conn, "a.pdf", index="by-line", sha256=NOW)
+    pages = Pages(a=[_chunk()])
+
+    await Revalidator(store, pages).revalidate("os")
+
+    (request,) = pages.requests
+    assert request.representation == "by-line"
