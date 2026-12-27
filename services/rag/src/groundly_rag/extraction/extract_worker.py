@@ -278,17 +278,15 @@ def _count_pages(path: Path) -> list[int]:
 
 
 def _is_blank(path: Path, pdf: Any, n: int) -> bool:
-    """Whether every pixel of page `n` has the same color: of the image as it is (`pdf` is None),
-    or of the PDF page as PDFium draws it, annotations included and form fields not, as Docling
-    does for an engine."""
+    """Whether every pixel of page `n` has the same color in the picture the engine gets, made as
+    Docling makes it: an image (`pdf` is None) converted to RGB, a PDF page as PDFium draws it,
+    annotations included and form fields not."""
     try:
         if pdf is None:
             from PIL import Image
 
             with Image.open(path) as image:
-                # Pillow can't count the colors of 16-bit grey
-                found = image.convert("I") if image.mode.startswith("I;16") else image
-                return found.getcolors(1) is not None
+                return image.convert("RGB").getcolors(1) is not None
         page = pdf[n - 1]
         try:
             return page.render(scale=BLANK_CHECK_SCALE).to_pil().getcolors(1) is not None

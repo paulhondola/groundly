@@ -248,8 +248,8 @@ async def test_an_image_of_one_color_is_empty_and_the_engine_isnt_asked(
     ("mode", "color", "other"),
     [
         ("RGB", (255, 255, 255), (255, 255, 254)),
-        ("RGBA", (0, 0, 0, 0), (0, 0, 0, 1)),  # only the alpha channel differs
-        ("I;16", 4000, 4001),
+        ("RGBA", (0, 0, 0, 255), (1, 0, 0, 255)),
+        ("I;16", 100, 101),
     ],
 )
 async def test_an_image_with_one_differing_pixel_goes_to_the_engine(
@@ -258,6 +258,22 @@ async def test_an_image_with_one_differing_pixel_goes_to_the_engine(
     [outcome] = await _index(client, _file(_image(tmp_path, mode, color, other)))
     assert outcome["status"] == "indexed", outcome
     assert _asked(tmp_path) == [1]
+
+
+@pytest.mark.parametrize(
+    ("mode", "color", "other"),
+    [
+        # black on transparent: the text is in the alpha channel only, which the engine drops
+        ("RGBA", (0, 0, 0, 0), (0, 0, 0, 255)),
+        # 16-bit grey clips to white for the engine
+        ("I;16", 60000, 4000),
+    ],
+)
+async def test_an_image_the_engine_sees_as_one_color_is_empty(client, tmp_path, mode, color, other):
+    [outcome] = await _index(client, _file(_image(tmp_path, mode, color, other)))
+    assert (outcome["status"], outcome["error"]) == ("failed", NO_TEXT)
+    assert _asked(tmp_path) == []
+    assert await _hits(client) == []
 
 
 async def test_a_file_of_blank_pages_has_no_text(client, tmp_path):
