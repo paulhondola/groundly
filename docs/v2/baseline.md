@@ -112,19 +112,22 @@ One topic map of apd built with `fixed`, made by the real Claude from the page o
 |---|---|
 | Topics (top-level, subtopics) | 84 (14, 70) |
 | Topics that cite a file with pages | 84 |
-| Topics that cite a note | 31, each of them also a file with pages |
-| Citations of files with pages, of notes | 335, 49 |
+| Topics that cite a file without pages | 31, each of them also a file with pages |
+| Topics that cite a note | at least 20 |
+| Citations of PDF files, of notes, of `.c` files | 335, 38, 11 |
 
-A note is a file without pages: Markdown and source code. The files with pages are PDFs and images.
+A note is a Markdown file. Files without pages are notes and source code. The files with pages are PDFs and images. All 384 citations were current. The 20 is deduced, not counted: the 11 citations of `.c` files can be all that at most 11 of the 31 topics cite without pages.
 
 Distinct headings in the index, counted per file:
 
 | Kind | `default` | `fixed` |
 |---|---|---|
 | Files with pages | 644 | 605 |
-| Notes | 184 | 48 |
+| Files without pages | 184 | 48 |
 
 Every heading `fixed` holds is one `default` holds too.
+
+The cost: on files without pages `fixed` keeps 48 of the 184 headings `default` has. The map was still accepted. Whether it is coarser than a map made on `default` was not measured: there was one run and no map on `default`.
 
 ### What adding `fixed` cost
 
