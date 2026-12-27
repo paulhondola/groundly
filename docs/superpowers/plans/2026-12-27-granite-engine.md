@@ -307,16 +307,16 @@ class EngineUnavailable(Exception): ...                      # the computer's fa
 **Interfaces:**
 - Produces: `ModelSpec.engine_title: str = ""`, set for an optional model; `CannotBuild(Exception)` in `R/engines.py`, answered with 409 and its text as `detail`; `has_nvidia_gpu() -> bool` in `R/engines.py`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_a_job_is_refused_before_anything_changes` (item 6), through Core with a throwaway engine, on a course that already has a map, questions and an index: once with `cannot_run` giving a cause and the model missing too (the job's error is the platform's cause), once with only the model missing (`Throwaway's model isn't installed`). In both cases `subject.db`'s scan records, the index's files, the map and the questions are unchanged, and the stub fetcher's `calls` folder is empty.
   - `test_everything_but_a_job_works_without_the_engine` (item 6): build the throwaway index, then remove the model and let `cannot_run` give a cause. Search, page read, `submit_tree`, `submit_questions` and export succeed.
   - `test_no_request_fetches_an_optional_model` (item 7): `POST /models/install` for purpose `all` and for an index job, on `default` and on the throwaway preset. The stub fetcher recorded only the required names. `groundly models install` with all required models present prints "all models are installed".
   - `test_an_optional_model_is_listed_only_once_installed`, and `uninstall` removes it.
   - `test_a_model_removed_after_the_check_names_no_command`: the folder goes between `/indexed` and `/index`. The cause names the engine's model and doesn't hold "groundly models install".
   - `test_the_gpu_is_asked_in_a_child_and_never_on_a_mac`: with `sys.platform` set to `darwin` no process starts. Elsewhere the started command is recorded, exit code 0 means yes, 1 means no, and a child that takes longer than 45 seconds raises `CannotBuild("Groundly couldn't check for an NVIDIA GPU within 45 seconds — try again")`. Core waits 60 seconds for this reply.
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Implement.** `ModelStore.path` raises `ModelMissing` with the text "<engine_title>'s model isn't installed" for an optional model. `listing()` leaves out an optional model that isn't installed. `_install` for `all` uses the specs without `engine_title`. In `_indexed`, right after `find`: the engine's `cannot_run()`, then `model_store.path(engine.model)`, each turned into `CannotBuild`. `/index` passes the engine and its model folder to the pipeline and the extractor, and a `ModelMissing` there keeps today's 502 with the new text. `_build` (import) gets no such check. `has_nvidia_gpu` runs `[sys.executable, "-c", "import sys, torch; sys.exit(not torch.cuda.is_available())"]`.
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_engines.py tests/rag/test_store.py tests/integration/test_index_presets.py tests/integration/test_models.py tests/rag/test_app.py -q`. This is the last commit of the row "Supporting: exchangeable engines".
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Implement.** `ModelStore.path` raises `ModelMissing` with the text "<engine_title>'s model isn't installed" for an optional model. `listing()` leaves out an optional model that isn't installed. `_install` for `all` uses the specs without `engine_title`. In `_indexed`, right after `find`: the engine's `cannot_run()`, then `model_store.path(engine.model)`, each turned into `CannotBuild`. `/index` passes the engine and its model folder to the pipeline and the extractor, and a `ModelMissing` there keeps today's 502 with the new text. `_build` (import) gets no such check. `has_nvidia_gpu` runs `[sys.executable, "-c", "import sys, torch; sys.exit(not torch.cuda.is_available())"]`.
+- [x] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_engines.py tests/rag/test_store.py tests/integration/test_index_presets.py tests/integration/test_models.py tests/rag/test_app.py -q`. This is the last commit of the row "Supporting: exchangeable engines".
 
 ---
 
