@@ -230,6 +230,7 @@ def test_default_store_never_redirects_model_deletion(tmp_path, monkeypatch):
     assert prod_store.root == home / "models"
     assert prod_store._fetcher == [
         sys.executable,
+        "-P",
         "-m",
         "groundly_rag.models.fetch",
         "--engine",

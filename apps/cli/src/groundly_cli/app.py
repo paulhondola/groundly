@@ -68,7 +68,7 @@ def start() -> None:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "ab") as log:
         proc = subprocess.Popen(
-            [sys.executable, "-m", "groundly_server"],
+            [sys.executable, "-P", "-m", "groundly_server"],
             stdout=log,
             stderr=log,
             stdin=subprocess.DEVNULL,
@@ -577,7 +577,7 @@ def import_bundle(
 @app.command()
 def mcp() -> None:
     """Serve Groundly's MCP tools on stdio, relayed to the running server."""
-    os.execv(sys.executable, [sys.executable, "-m", "groundly_mcp"])
+    os.execv(sys.executable, [sys.executable, "-P", "-m", "groundly_mcp"])
 
 
 models_app = typer.Typer(help="Inspect and manage local models.")

@@ -96,7 +96,7 @@ def rag_supervisor(settings: Settings) -> Supervisor[WorkerHealth]:
     """Supervisor configured to run the RAG child process for `settings`."""
     return Supervisor(
         protocol=RAG_PROTOCOL,
-        argv=[sys.executable, "-m", "groundly_rag"],
+        argv=[sys.executable, "-P", "-m", "groundly_rag"],
         env={
             "GROUNDLY_HOME": str(settings.home),
             "GROUNDLY_RAG_EMBEDDER_IDLE": str(settings.embedder_idle_seconds),

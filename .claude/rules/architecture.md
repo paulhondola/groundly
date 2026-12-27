@@ -9,6 +9,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - The CLI is an HTTP client of Core through `packages/client`. ACP page runs reach Core's `/mcp` through the ACP bridge, which holds the per-run token scoped to subject and flow; the agent never holds it. The token lives in memory only: never in `jobs.db`, a log or a trace. The bridge speaks ACP v2 only.
 - Local exposure: the server binds 127.0.0.1 only by default, never `0.0.0.0` or `::`. Every route checks its socket's Host allowlist; write routes also refuse a foreign Origin and require a JSON body. Routes only the page uses (answer checks, test submission and starting a run) refuse a missing Origin too; the CLI sends none, so its routes accept that. Tailscale is opt-in, keeping v1's per-socket perimeter (cookie-gated routes, `/mcp`, backup, restore, agent calls and traces `404` on the Tailscale socket).
 - Services (RAG; ACP bridge and Sandbox from Phase 8; later MeMo, AST) are private child processes of Core on loopback ports with a token, started on demand. No host talks to them. Core contacts a service only from a handler Mediary dispatched; Core's own triggers send internal commands no host can send.
+- Every Python process Groundly starts gets `-P` or the stricter `-I`, so Python doesn't put the folder it was started in on the module path.
 
 ## Modules
 

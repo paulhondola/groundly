@@ -52,7 +52,7 @@ BRIDGE_PROTOCOL = WorkerProtocol[BridgeHealth](
 def bridge_supervisor(settings: Settings) -> Supervisor[BridgeHealth]:
     return Supervisor(
         protocol=BRIDGE_PROTOCOL,
-        argv=[sys.executable, "-m", "groundly_bridge"],
+        argv=[sys.executable, "-P", "-m", "groundly_bridge"],
         env={"GROUNDLY_HOME": str(settings.home)},
         log_path=settings.home / "logs" / "bridge.log",
         idle_seconds=_IDLE_SECONDS,

@@ -108,6 +108,7 @@ class SubprocessExtractor:
         self._docling = docling
         self.argv = argv or [
             sys.executable,
+            "-P",
             "-m",
             "groundly_rag.extraction.extract_worker",
             "--serve",
