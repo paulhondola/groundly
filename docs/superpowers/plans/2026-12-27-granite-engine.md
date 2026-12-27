@@ -77,19 +77,19 @@ No product code. **If Granite doesn't run, stop: return `blocked` with the error
 
 **Files:** none in the repository
 
-- [ ] **Step 1: Prepare.** Check the GPU as the Global Constraints say. In the scratchpad, make a folder with a uv project of its own that installs the versions `uv.lock` holds: `uv export --locked --all-packages --no-emit-workspace --no-hashes > constraints.txt` from the repository, then `docling==2.115.0`, `mlx-vlm>=0.7.12,<0.8` and `mineru-vl-utils` installed with that file as constraints, plus the override `opencv-python ; sys_platform == 'never'` that the root `pyproject.toml` has. If no set of versions fits the constraints, that is the result: changing a locked version isn't allowed.
-- [ ] **Step 2: Make the page.** One PDF page with a heading, a paragraph and a table of 3 columns and 4 rows, in made-up Romanian with ă, â, î, ș and ț.
-- [ ] **Step 3: Fetch the weights** into the scratchpad with `huggingface_hub.snapshot_download(repo, revision=..., local_dir=...)`:
+- [x] **Step 1: Prepare.** Check the GPU as the Global Constraints say. In the scratchpad, make a folder with a uv project of its own that installs the versions `uv.lock` holds: `uv export --locked --all-packages --no-emit-workspace --no-hashes > constraints.txt` from the repository, then `docling==2.115.0`, `mlx-vlm>=0.7.12,<0.8` and `mineru-vl-utils` installed with that file as constraints, plus the override `opencv-python ; sys_platform == 'never'` that the root `pyproject.toml` has. If no set of versions fits the constraints, that is the result: changing a locked version isn't allowed.
+- [x] **Step 2: Make the page.** One PDF page with a heading, a paragraph and a table of 3 columns and 4 rows, in made-up Romanian with ă, â, î, ș and ț.
+- [x] **Step 3: Fetch the weights** into the scratchpad with `huggingface_hub.snapshot_download(repo, revision=..., local_dir=...)`:
 
 | Model | Repository | Revision |
 | --- | --- | --- |
 | Granite, MLX | `ibm-granite/granite-docling-258M-mlx` | `e9939db25d2f296c8678d0491c4609a8c596c50a` |
 | MinerU | `opendatalab/MinerU2.5-Pro-2605-1.2B`, never the 2509 weights | `08aaea840498d49ce16247b6263196cf02814885` |
 
-- [ ] **Step 4: Read the page with each**, offline (`HF_HUB_OFFLINE=1`), one after the other, twice in one process so that the second time excludes loading. Granite as `git show d4cc0fb:bench/stacks/granite.py` does, MinerU as `git show d4cc0fb:bench/stacks/mineru.py` does. Note for each: package versions, load time, time for the page, tokens and tokens per second, peak memory footprint, whether heading, paragraph and table came back, and the page number Docling gives. From the tokens per second work out how long 8192 tokens take. **If that is over 300 seconds for Granite, a looping page would hit the timeout before the limit: return `blocked` with the figures, because the cause could not name the page.** For MinerU, only note the figure.
-- [ ] **Step 5: If only MinerU fails,** go on. The note says so, and `mineru-engine` waits for Paul.
-- [ ] **Step 6: Record today's decisions.** The reference folder is missing from a new worktree: `cp -Rc "$(git rev-parse --path-format=absolute --git-common-dir)/../bench/reference" bench/reference`. Run `uv run --locked python -m bench.topic_gate` and `uv run --locked python -m bench.question_gate`. Both exit 0. Remove the copy again.
-- [ ] **Step 7: Note them.** The trial's figures, the names of the two result files and the commit go in the task's note and in an empty commit (`git commit --allow-empty`). Delete the MinerU weights and the environment. Keep the Granite weights until Task 8.
+- [x] **Step 4: Read the page with each**, offline (`HF_HUB_OFFLINE=1`), one after the other, twice in one process so that the second time excludes loading. Granite as `git show d4cc0fb:bench/stacks/granite.py` does, MinerU as `git show d4cc0fb:bench/stacks/mineru.py` does. Note for each: package versions, load time, time for the page, tokens and tokens per second, peak memory footprint, whether heading, paragraph and table came back, and the page number Docling gives. From the tokens per second work out how long 8192 tokens take. **If that is over 300 seconds for Granite, a looping page would hit the timeout before the limit: return `blocked` with the figures, because the cause could not name the page.** For MinerU, only note the figure.
+- [x] **Step 5: If only MinerU fails,** go on. The note says so, and `mineru-engine` waits for Paul.
+- [x] **Step 6: Record today's decisions.** The reference folder is missing from a new worktree: `cp -Rc "$(git rev-parse --path-format=absolute --git-common-dir)/../bench/reference" bench/reference`. Run `uv run --locked python -m bench.topic_gate` and `uv run --locked python -m bench.question_gate`. Both exit 0. Remove the copy again.
+- [x] **Step 7: Note them.** The trial's figures, the names of the two result files and the commit go in the task's note and in an empty commit (`git commit --allow-empty`). Delete the MinerU weights and the environment. Keep the Granite weights until Task 8.
 
 ---
 
