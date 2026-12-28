@@ -242,7 +242,7 @@ Then `granite-engine` lands in this order, each step in commits of its own:
 | Core: citations two engines read differently | *to be filled in* | | |
 | Offering: the switch and the help, for each engine | *to be filled in* | | |
 | Core and hosts: installing one model by name | *to be filled in* | | |
-| Tests of each row, and later fixes | tests in the commits above plus `cfb94a60`, `258742a2`, `5dd63c5c`, `79806d29`; later fixes `7b71296e`, `70f7781e` | tests: 4 benchmark, 9 supporting, 5 Granite pins, 2 Granite adapter; later fixes: 1 shared file (`extraction/extract_worker.py`) and 5 test files | tests: benchmarks +828 −20, supporting +882 −38, Granite pins +77 −6, Granite adapter +510 −4; later fixes (`7b71296e`, `70f7781e`): +59 −8 shared code, +200 −27 tests (+6 −5 spec) |
+| Tests of each row, and later fixes | tests in the commits above plus `cfb94a60`, `258742a2`, `5dd63c5c`, `79806d29`; later fixes `7b71296e`, `70f7781e`; review fix `e9ed1c9c` | tests: 4 benchmark, 9 supporting, 5 Granite pins, 2 Granite adapter; later fixes: 1 shared file (`extraction/extract_worker.py`) and 5 test files; review fix: 1 shared file (`app.py`) and 2 test files | tests: benchmarks +828 −20, supporting +882 −38, Granite pins +77 −6, Granite adapter +510 −4; later fixes (`7b71296e`, `70f7781e`): +59 −8 shared code, +200 −27 tests (+6 −5 spec); review fix (`e9ed1c9c`): +6 −1 shared code, +45 −1 tests |
 
 ## What holds between the cards
 

@@ -202,7 +202,7 @@ Both models returned the heading, paragraph and table: Granite's paragraph and t
 | `granite` | `en` | 50 | 0.8906 | 0.9544 | 0.8763 | 0.8626 | 0 / 1 | 0 | 0 | 0 | 2.832 | 3,532 | −0.0787 [−0.1415, −0.0271] |
 | `granite` | `ro` | 50 | 0.8487 | 0.8704 | 0.8342 | 0.8217 | 2,201 / 2,561 (85.9%) | 4 | 4 | 1 | 5.894 | 3,608 | −0.0961 [−0.1793, −0.0269] |
 
-On Romanian, Granite's failed pages were 4 `output limit` pages (scored 0) plus 1 `no text` empty page. Both intervals exclude 0.
+On Romanian, Granite had 4 failed pages (`output limit`, scored 0) and 1 empty (`no text`) page. Both intervals exclude 0.
 
 These 100 pages are rendered pictures, so this compares Docling's OCR with Granite rather than Docling's copying of digital text. The pages are clean digital renders; nothing here says anything about scans, photos or handwriting.
 
