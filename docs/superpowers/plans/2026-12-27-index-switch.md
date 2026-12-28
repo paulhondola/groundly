@@ -566,7 +566,7 @@ Items 21, 50, 60, 61 and 63.
 - Consumes: the routes and `JobInfo.index` from Task 7.
 - Produces: `indexesQuery(subject: string)` with the key `["indexes", subject]`, which the stream's reread after a finished job already covers.
 
-- [ ] **Step 1: Write the failing tests** in `test_index_choice.py`, on `site`, whose second index is `fixed`, built through the client:
+- [x] **Step 1: Write the failing tests** in `test_index_choice.py`, on `site`, whose second index is `fixed`, built through the client:
   - One index: Material shows no choice. Two: Files starts with a control named "Index" whose options are the titles, each with its waiting files, and the active one is chosen.
   - A switch updates the statuses, the waiting count on Material and the sidebar's line, and an open search is asked again exactly once, counted by the requests the page sends to `/search`. It shows a passage of the new index.
   - The same after `client.use_index` and a focus event on the window, also when another tab of the course was open. Reading the list for the first time asks no search, and neither does a focus without a switch.
@@ -578,8 +578,8 @@ Items 21, 50, 60, 61 and 63.
   - Opening the page and Material starts no service, read from `groundly status` or the fake worker's start count, as the existing tests do.
   - "Reading stopped early" names the index of a job that isn't the course's index, and doesn't when it is, also for a first `--index fixed` that failed before its scan was recorded, which shows `fixed`, and for a failed first run of `default` on a course without an index. The job list names one that isn't `default`.
   - `test_sidebar.py`: "12 files not read yet" and "1 file not read yet" in the trouble tone, after "Folder not connected" and before "No topic map yet", and not when none wait. If a case there or in `test_waiting_files.py` expects another line for a course with waiting files, it changes with it.
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Implement the list and what follows from it.** The query lives in the course's `+page.svelte`, so every tab follows a switch: `refresh()`, which runs on focus, also refetches it, and an effect invalidates what depends on the active index when its name changes from one known name to another:
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Implement the list and what follows from it.** The query lives in the course's `+page.svelte`, so every tab follows a switch: `refresh()`, which runs on focus, also refetches it, and an effect invalidates what depends on the active index when its name changes from one known name to another:
 
 ```ts
 const active = $derived(indexes.data?.items.find((i) => i.active)?.name);
@@ -594,8 +594,8 @@ $effect(() => {
 ```
 
   `rereadCourse` invalidates `["subjects"]` and every key of this course except the search, the list itself and the jobs. A page for another course starts anew: check whether the route's component is kept when only the course in the address changes, and reset `known` if it is.
-- [ ] **Step 4: Implement the search.** In `MaterialTab`, `since` gets a companion `sinceIndex`, the active index the search was last asked with, set in `search()` and in the one existing effect. That effect asks again once if either is newer. An index that isn't known yet, or none being active, is never a change.
-- [ ] **Step 5: Implement the control.** A native `<select>` with a visible label, first in the Files section, shown with more than one index or while a refusal of a switch is shown, and with `value={active}`, and one line under it: "Searches, statuses and new questions use this index." It isn't disabled during the request, because that would drop the focus:
+- [x] **Step 4: Implement the search.** In `MaterialTab`, `since` gets a companion `sinceIndex`, the active index the search was last asked with, set in `search()` and in the one existing effect. That effect asks again once if either is newer. An index that isn't known yet, or none being active, is never a change.
+- [x] **Step 5: Implement the control.** A native `<select>` with a visible label, first in the Files section, shown with more than one index or while a refusal of a switch is shown, and with `value={active}`, and one line under it: "Searches, statuses and new questions use this index." It isn't disabled during the request, because that would drop the focus:
 
 ```ts
 let choosing = $state(false);
@@ -622,9 +622,9 @@ async function choose(event: Event & { currentTarget: HTMLSelectElement }) {
 ```
 
   A second choice during the request is put back at once, and the control is `aria-busy` meanwhile. Titles are text, never HTML. A failed read of the list goes where the page shows a failed outline.
-- [ ] **Step 6: Implement the lines.** In `lineOf`, after "Folder not connected": `if (course?.waiting) return { text: `${some(course.waiting, "file", "files")} not read yet`, tone: "trouble" };`. `JobsPanel` adds ` · {j.index}` after the course for an index job that isn't of `default`. "Reading stopped early" adds "This was the index {title}." when the job's index isn't the course's: the active one, else the listed one, else `default`. The title is the one in the list, or else the job's index name: a first run of a second index can fail before the course records it. While the list is loading or can't be read it adds nothing.
-- [ ] **Step 7: Build and check** the page as the constraints say, then **run** `uv run --locked pytest tests/browser/test_index_choice.py tests/browser/test_sidebar.py tests/browser/test_jobs_panel.py tests/browser/test_subject_page.py tests/browser/test_course_tabs.py tests/browser/test_waiting_files.py tests/browser/test_one_alert.py`. All pass.
-- [ ] **Step 8: Commit** `feat: choose the index of a course on Material`.
+- [x] **Step 6: Implement the lines.** In `lineOf`, after "Folder not connected": `if (course?.waiting) return { text: `${some(course.waiting, "file", "files")} not read yet`, tone: "trouble" };`. `JobsPanel` adds ` · {j.index}` after the course for an index job that isn't of `default`. "Reading stopped early" adds "This was the index {title}." when the job's index isn't the course's: the active one, else the listed one, else `default`. The title is the one in the list, or else the job's index name: a first run of a second index can fail before the course records it. While the list is loading or can't be read it adds nothing.
+- [x] **Step 7: Build and check** the page as the constraints say, then **run** `uv run --locked pytest tests/browser/test_index_choice.py tests/browser/test_sidebar.py tests/browser/test_jobs_panel.py tests/browser/test_subject_page.py tests/browser/test_course_tabs.py tests/browser/test_waiting_files.py tests/browser/test_one_alert.py`. All pass.
+- [x] **Step 8: Commit** `feat: choose the index of a course on Material`.
 
 ---
 

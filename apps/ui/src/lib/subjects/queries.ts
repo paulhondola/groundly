@@ -24,6 +24,18 @@ export const outlineQuery = (subject: string) =>
     },
   });
 
+export const indexesQuery = (subject: string) =>
+  queryOptions({
+    queryKey: ["indexes", subject],
+    queryFn: async () => {
+      const { data, error } = await api.GET("/api/subjects/{subject}/indexes", {
+        params: { path: { subject } },
+      });
+      if (error) throw new Error(message(error, `could not list the indexes of ${subject}`));
+      return data;
+    },
+  });
+
 /**
  * A search runs only when it is asked for, because it starts a service: no focus, reconnect or
  * return to the tab repeats it, and it isn't kept once it leaves the screen.

@@ -81,6 +81,7 @@
               }}
             >
               <span class="font-medium">{j.subject}</span>
+              {#if j.kind === "index" && j.index && j.index !== "default"}<span class="text-xs text-muted-foreground"> · {j.index}</span>{/if}
               <span class="text-muted-foreground"> · #{j.id} · {j.state}{times(j)}</span>
               {#if j.kind === "import"}<span class="text-xs text-muted-foreground"> · Import</span>{/if}
               {#if j.run}

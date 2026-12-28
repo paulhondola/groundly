@@ -172,6 +172,8 @@ export function lineOf(facts: Facts): Line | null {
   }
   if (course?.sources.some((s) => s.mode === "linked" && !s.available))
     return { text: "Folder not connected", tone: "calm" };
+  if (course?.waiting)
+    return { text: `${some(course.waiting, "file", "files")} not read yet`, tone: "trouble" };
   if (course && !course.mapped) return { text: "No topic map yet", tone: "calm" };
   if (facts.brokenStanding) return { text: "Progress can't be read", tone: "trouble" };
   if (facts.ready && standing?.topics)

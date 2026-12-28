@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createQueries, createQuery } from "@tanstack/svelte-query";
+  import { createQueries, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import { untrack } from "svelte";
   import { page } from "$app/state";
@@ -16,7 +16,7 @@
   import { stripOf } from "#lib/runs/visit.svelte.js";
   import { down, type Failed, lost, said, statusSeen } from "#lib/status/queries.js";
   import { write } from "#lib/storage.js";
-  import { outlineQuery, subjectsQuery } from "#lib/subjects/queries.js";
+  import { indexesQuery, outlineQuery, subjectsQuery } from "#lib/subjects/queries.js";
   import type { PageProps } from "./$types.js";
 
   let { params }: PageProps = $props();
@@ -28,12 +28,38 @@
   ] as const;
   const tab = $derived(TABS.find((t) => t.id === page.url.searchParams.get("tab"))?.id ?? "map");
 
+  const client = useQueryClient();
   const outline = createQuery(() => outlineQuery(params.subject));
+  const indexes = createQuery(() => indexesQuery(params.subject));
   const tree = createQuery(() => treeQuery(params.subject));
   const progress = createQuery(() => progressQuery(params.subject));
   const attempts = createQuery(() => attemptsQuery(params.subject));
   const subjects = createQuery(() => subjectsQuery());
   const status = createQuery(() => statusSeen());
+
+  const activeIndex = $derived(indexes.data?.items.find((i) => i.active)?.name);
+  let knownIndex: string | undefined;
+  async function rereadCourse() {
+    const courseName = params.subject.toLowerCase();
+    const filters = {
+      predicate: ({ queryKey: [kind, key] }: { queryKey: readonly unknown[] }) =>
+        kind === "subjects" ||
+        (kind !== "search" &&
+          kind !== "indexes" &&
+          kind !== "jobs" &&
+          typeof key === "string" &&
+          key.toLowerCase() === courseName),
+    };
+    await client.cancelQueries(filters);
+    await client.invalidateQueries(filters);
+  }
+  $effect(() => {
+    const now = activeIndex;
+    if (now === undefined) return;
+    // The first name read isn't a change.
+    if (knownIndex !== undefined && now !== knownIndex) untrack(() => void rereadCourse());
+    knownIndex = now;
+  });
 
   const course = $derived(subjects.data?.subjects.find((s) => s.name === params.subject));
   const broken = $derived(subjects.data?.broken.find((s) => s.name === params.subject));
@@ -104,6 +130,7 @@
   // which is how a student comes back from the agent beside it. A search is never repeated.
   function refresh() {
     void outline.refetch();
+    void indexes.refetch();
     void tree.refetch();
     void progress.refetch();
     void attempts.refetch();
@@ -160,6 +187,7 @@
         [of(subjects)],
         ...details.map((d): [string | null] => [of(d)]),
         [of(outline), "Files: "],
+        [of(indexes), "Indexes: "],
       ],
     };
     const shown = new Map<string, string>();
@@ -242,6 +270,7 @@
           {failed}
           outline={outline.data}
           outlinePending={outline.isPending && !down(status.data)}
+          indexes={indexes.data?.items}
         />
       {:else}
         <MapTab
