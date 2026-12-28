@@ -257,20 +257,20 @@ class OtherIndexQueued(RuntimeError):
 
   `JobRunner.queued_index(subject: str) -> tuple[int, str] | None` gives the queued index job's id and index. `choose_index(runner, subjects, subject, asked, retry_of=None)` keeps its other parameters.
 
-- [ ] **Step 1: Write the failing tests** in `test_job_runner.py`. They replace `test_another_index_is_refused`, `test_another_index_is_refused_beside_a_working_run`, `test_two_first_requests_at_once_leave_one_index` and `test_no_order_of_requests_leaves_two_indexes`, with the constant `SECOND`:
+- [x] **Step 1: Write the failing tests** in `test_job_runner.py`. They replace `test_another_index_is_refused`, `test_another_index_is_refused_beside_a_working_run`, `test_two_first_requests_at_once_leave_one_index` and `test_no_order_of_requests_leaves_two_indexes`, with the constant `SECOND`:
   - `test_another_index_is_queued_beside_a_working_job`, for a request and a retry, while a job for `by-line` is running and cancelling, while `by-line` is active, and beside a working agent run: the new job names `default`.
   - `test_another_index_is_refused_while_one_is_queued`, for `--index`, for a plain request on a course whose active index is another one ("Read the folder again" after a switch) and for a retry: the message names the queued job and its index, a retry's says to retry the old job once it finishes, and nothing is linked, copied or queued.
   - `test_a_retry_beside_a_queued_job_of_its_index_is_refused_as_before`: `RetryRefused`.
   - `test_a_plain_request_takes_the_queued_index_before_the_running_one`: no index is active, `by-line` is running and `default` is queued; the request joins the queued one.
   - `test_two_first_requests_at_once_queue_one_index`: exactly one raises `OtherIndexQueued`, one job, one linked folder.
   - `test_no_order_of_requests_changes_the_active_index`, over the same four orders: once an index is active it stays the only active one, every job keeps the index it was requested with, a joined job never changes its index, and a refusal changes nothing.
-- [ ] **Step 2: Write the failing tests** in `test_scan.py`, with the fakes and with the real store where outcomes matter:
+- [x] **Step 2: Write the failing tests** in `test_scan.py`, with the fakes and with the real store where outcomes matter:
   - `test_a_run_of_one_index_leaves_the_other_waiting`: a file is edited and `default` is run. `by-line` keeps its outcome of the old revision, so the file counts as waiting there and no outcome of `by-line` was written.
   - `test_a_second_build_never_changes_the_active_index`, for a run that succeeds, fails and is cancelled, also when the active one has nothing searchable.
   - `test_a_cancel_during_the_scan_of_a_recorded_second_index_records_it`: `by-line` is recorded and not active. Cancelled during its scan, the run records what it found. For an index the course has no row for, it records nothing, as today.
   - `test_the_cleanup_drops_outcomes_before_passages`: the fake RAG notes, when `prune_cache` is called, that no index has an `indexed` outcome of the removed file any more. When `prune_cache` fails, the outcomes stay dropped.
-- [ ] **Step 3: Watch them fail.**
-- [ ] **Step 4: Implement.**
+- [x] **Step 3: Watch them fail.**
+- [x] **Step 4: Implement.**
   - `pending_index` looks at the queued job first. It reads `self._current` only after the queued job was read, because a job can start in between:
 
 ```python
@@ -303,9 +303,9 @@ return index
     The retry passes `cmd.job_id`. The comment in `_enqueue` about the index stays true: a queued job for another index is refused here, under the same admission.
   - In `SourceIndexer.run`, `chosen_before = await self._catalog.records(subject, index)`. `SourceCatalog` gets `records` and `drop_removed` in place of `course_index`, which nothing else in the module uses.
   - After `_reconciliation_targets`, before `prune_cache`: `await self._catalog.drop_removed(subject, [(f.source, f.relative_path) for f in removed])`. The comment says why it comes first: a cleanup that fails afterwards leaves the file waiting, never searchable without its text.
-- [ ] **Step 5: Adapt the pinned tests** in `tests/integration/test_index_presets.py` that assert one index after any order: `test_imports_between_requests_leave_one_index`, `test_a_first_job_cancelled_before_a_file_leaves_the_choice_open` and `test_a_cancel_during_another_indexs_scan_keeps_the_recorded_one`. Change only the assertions that expect the old refusal.
-- [ ] **Step 6: Run** `uv run --locked pytest tests/server/test_job_runner.py tests/server/test_scan.py tests/integration/test_index_presets.py tests/integration/test_current_files.py tests/integration/test_jobs_http.py`. All pass, and `grep -rn "SecondIndexUnsupported" apps packages tests` finds nothing.
-- [ ] **Step 7: Commit** `feat: build a second index beside the active one`.
+- [x] **Step 5: Adapt the pinned tests** in `tests/integration/test_index_presets.py` that assert one index after any order: `test_imports_between_requests_leave_one_index`, `test_a_first_job_cancelled_before_a_file_leaves_the_choice_open` and `test_a_cancel_during_another_indexs_scan_keeps_the_recorded_one`. Change only the assertions that expect the old refusal.
+- [x] **Step 6: Run** `uv run --locked pytest tests/server/test_job_runner.py tests/server/test_scan.py tests/integration/test_index_presets.py tests/integration/test_current_files.py tests/integration/test_jobs_http.py`. All pass, and `grep -rn "SecondIndexUnsupported" apps packages tests` finds nothing.
+- [x] **Step 7: Commit** `feat: build a second index beside the active one`.
 
 ---
 

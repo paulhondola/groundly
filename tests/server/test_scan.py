@@ -8,6 +8,9 @@ import time
 from pathlib import Path
 
 import pytest
+from groundly_contracts.rag import RagFileOutcome, RagIndexDone, RagIndexedFile, RagIndexedResponse
+from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.indexing.application import SourceIndexer, digest, walk_source
 from groundly_server.modules.indexing.domain import (
     CopyFailed,
@@ -19,9 +22,10 @@ from groundly_server.modules.indexing.domain import (
     parse_rules,
     plan_source,
 )
+from groundly_server.modules.subjects.adapters import SqlSubjectStore
 from groundly_server.modules.subjects.application import link_source
 
-from tests.server.test_handlers import World
+from tests.server.test_handlers import FakeRag, World
 
 P = Path("/nowhere")
 
@@ -571,3 +575,168 @@ async def test_a_copy_that_cannot_be_put_back_is_said_to_be_set_aside(tmp_path: 
     assert not c.copy.exists()
     c.world.registry.recover()
     assert (c.copy / "a.md").read_text() == "a"
+
+
+class _MultiIndexRag(FakeRag):
+    """Keeps held revisions per index, and can run a callback during `prune_cache`."""
+
+    def __init__(self, *, fail=(), on_prune=None, fail_prune=False, cancel_on_indexed=None):
+        super().__init__(fail=fail)
+        self.by_index: dict[str, dict[tuple[str, str], str]] = {}
+        self._on_prune = on_prune
+        self._fail_prune = fail_prune
+        self._cancel_on_indexed = cancel_on_indexed
+
+    async def indexed(self, subject, index):
+        self.asked.append(index)
+        if self._cancel_on_indexed is not None:
+            self._cancel_on_indexed.set()
+        files = [
+            RagIndexedFile(source=src, relative_path=rel, sha256=sha)
+            for (src, rel), sha in self.by_index.get(index, {}).items()
+        ]
+        title = {"default": "Standard", "by-line": "By line"}.get(index, index)
+        return RagIndexedResponse(title=title, files=files)
+
+    async def index(self, request, accepted=None):
+        self.requests.append(request)
+        bucket = self.by_index.setdefault(request.representation, {})
+        for f in request.files:
+            failed = f.relative_path in self.fail
+            if failed:
+                bucket.pop((f.source, f.relative_path), None)
+            else:
+                bucket[(f.source, f.relative_path)] = f.sha256
+            yield RagFileOutcome(
+                source=f.source,
+                relative_path=f.relative_path,
+                status="failed" if failed else "indexed",
+                pages=1,
+                chunks=1,
+                error="broken" if failed else None,
+                sha256=None if failed else f.sha256,
+            )
+        yield RagIndexDone(done=True, cancelled=False)
+
+    async def prune_cache(self, subject, current, removed):
+        if self._on_prune is not None:
+            await self._on_prune(subject, removed)
+        for bucket in self.by_index.values():
+            for f in removed:
+                bucket.pop((f.source, f.relative_path), None)
+        if self._fail_prune:
+            raise RagFailed("prune failed")
+        return []
+
+
+def _sql_world(tmp_path: Path, rag: FakeRag) -> tuple[World, Path]:
+    store = SqlSubjectStore(SubjectDatabase(tmp_path / "home"))
+    world = World(tmp_path, rag=rag, store=store)
+    folder = (tmp_path / "course").resolve()
+    folder.mkdir()
+    (folder / "a.md").write_text("v1")
+    link_source(world.registry, "os", folder, "src")
+    return world, folder
+
+
+async def test_a_run_of_one_index_leaves_the_other_waiting(tmp_path: Path):
+    rag = _MultiIndexRag()
+    world, folder = _sql_world(tmp_path, rag)
+    await world.index("os", index="default")
+    await world.index("os", index="by-line")
+    by_line_before = await world.store.materials("os", "by-line")
+
+    (folder / "a.md").write_text("v2")
+    await world.index("os", index="default")
+
+    (default_m,) = await world.store.materials("os", "default")
+    (by_line_m,) = await world.store.materials("os", "by-line")
+    assert default_m.searchable
+    assert by_line_m.waiting and by_line_m.changed and not by_line_m.searchable
+    assert by_line_m.sha256 != by_line_before[0].sha256
+    assert by_line_m.indexed_at is None
+
+
+@pytest.mark.parametrize("outcome", ["succeeded", "failed", "cancelled"])
+@pytest.mark.parametrize("active_searchable", [True, False])
+async def test_a_second_build_never_changes_the_active_index(
+    tmp_path: Path, outcome: str, active_searchable: bool
+):
+    rag = _MultiIndexRag(fail={"a.md"} if outcome == "failed" else ())
+    world, folder = _sql_world(tmp_path, rag)
+    rag.fail = set()
+    await world.index("os", index="default")
+    if not active_searchable:
+        (folder / "a.md").write_text("v2")  # default now has nothing searchable
+        await world.store.save("os", "default", [])
+
+    rag.fail = {"a.md"} if outcome == "failed" else set()
+    cancel = asyncio.Event()
+    if outcome == "cancelled":
+        cancel.set()
+    indexer = SourceIndexer(world.catalog, rag, world.evidence)
+    await indexer.run("os", "by-line", None, None, cancel)
+
+    active = [i.name for i, _ in await world.store.indexes("os") if i.active]
+    assert active == ["default"]
+
+
+async def test_a_cancel_during_the_scan_of_a_recorded_second_index_records_it(tmp_path: Path):
+    cancel = asyncio.Event()
+    rag = _MultiIndexRag(cancel_on_indexed=cancel)
+    world, folder = _sql_world(tmp_path, rag)
+    rag._cancel_on_indexed = None
+    await world.index("os", index="default")
+
+    # Unrecorded second index: cancelled during scan records nothing.
+    rag._cancel_on_indexed = cancel
+    indexer = SourceIndexer(world.catalog, rag, world.evidence)
+    run = await indexer.run("os", "by-line", None, None, cancel)
+    assert run.stopped_on_cancel
+    assert [i.name for i, _ in await world.store.indexes("os")] == ["default"]
+
+    # Record by-line (not active), add a file, then cancel during its scan: records what it found.
+    cancel.clear()
+    rag._cancel_on_indexed = None
+    await world.index("os", index="by-line")
+    (folder / "b.md").write_text("new file")
+    rag._cancel_on_indexed = cancel
+    run = await indexer.run("os", "by-line", None, None, cancel)
+    assert run.stopped_on_cancel
+    paths = [m.relative_path for m in await world.store.materials("os", "by-line")]
+    assert paths == ["a.md", "b.md"]
+
+
+@pytest.mark.parametrize("fail_prune", [False, True])
+async def test_the_cleanup_drops_outcomes_before_passages(tmp_path: Path, fail_prune: bool):
+    seen_before_prune: list[dict[str, str | None]] = []
+
+    async def inspect_before_prune(subject: str, removed):
+        assert [(f.source, f.relative_path) for f in removed] == [("src", "b.md")]
+        seen_before_prune.append(
+            {
+                idx: next(
+                    m.status
+                    for m in await world.store.materials(subject, idx)
+                    if m.relative_path == "b.md"
+                )
+                for idx in ("default", "by-line")
+            }
+        )
+
+    rag = _MultiIndexRag()
+    world, folder = _sql_world(tmp_path, rag)
+    (folder / "b.md").write_text("remove me")
+    await world.index("os", index="default")
+    await world.index("os", index="by-line")
+
+    rag._on_prune = inspect_before_prune
+    rag._fail_prune = fail_prune
+    (folder / "b.md").unlink()
+    run = await SourceIndexer(world.catalog, rag, world.evidence).run("os", "default", None)
+    assert seen_before_prune == [{"default": None, "by-line": None}]
+    if fail_prune:
+        assert "prune_failed" in run.cache_warnings
+    for idx in ("default", "by-line"):
+        b = next(m for m in await world.store.materials("os", idx) if m.relative_path == "b.md")
+        assert b.status is None

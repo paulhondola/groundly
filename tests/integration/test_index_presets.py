@@ -423,12 +423,14 @@ async def test_imports_between_requests_leave_one_index(presets_core, tmp_path, 
 
     if order != "queued":
         r = await client.post(f"/api/jobs/{job_id}/retry", json={})
-        assert r.status_code == 409 and "by-line" in r.json()["detail"], r.text
+        assert r.status_code == 200, r.text
+        await wait_job(client, r.json()["id"])
     r = await client.post("/api/subjects/target/index", json={"index": "default"})
-    assert r.status_code == 409 and "by-line" in r.json()["detail"], r.text
-    assert _indexes(tmp_path, "target") == [("by-line", 1)]
+    assert r.status_code == 202, r.text
+    assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+    assert sorted(_indexes(tmp_path, "target")) == [("by-line", 1), ("default", 0)]
     assert (await indexed(client, "target"))["state"] == "succeeded"
-    assert _indexes(tmp_path, "target") == [("by-line", 1)]
+    assert sorted(_indexes(tmp_path, "target")) == [("by-line", 1), ("default", 0)]
 
 
 @both

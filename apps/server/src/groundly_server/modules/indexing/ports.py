@@ -13,7 +13,7 @@ from groundly_contracts.rag import (
     RelativeFile,
 )
 
-from groundly_server.modules.subjects import CourseIndex, Material, Source
+from groundly_server.modules.subjects import Material, Source
 
 
 class SourceCatalog(Protocol):
@@ -21,7 +21,9 @@ class SourceCatalog(Protocol):
 
     def sources(self, subject: str) -> list[Source]: ...
 
-    async def course_index(self, subject: str) -> CourseIndex | None: ...
+    async def records(self, subject: str, index: str) -> bool: ...
+
+    async def drop_removed(self, subject: str, removed: Collection[tuple[str, str]]) -> None: ...
 
     async def materials(self, subject: str, index: str) -> list[Material]: ...
 

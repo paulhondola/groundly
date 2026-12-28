@@ -662,10 +662,9 @@ class SourceIndexer:
         now = datetime.now(UTC).isoformat()
         scanned = _scanned(plans, rows, set(by_name), now)
         if rows or scanned:  # a subject with neither gets no subject.db
-            # A cancelled run never chooses the course's index: it records the scan only for the
-            # one already recorded.
-            recorded_index = await self._catalog.course_index(subject)
-            chosen_before = recorded_index is not None and recorded_index.name == index
+            # A cancelled run never chooses a new index: it records the scan only for an
+            # index the course already records.
+            chosen_before = await self._catalog.records(subject, index)
             if not chosen_before and cancel is not None and cancel.is_set():
                 nothing = IndexResult(
                     subject=subject, linked=None, files=[], unavailable_sources=[]
@@ -729,6 +728,11 @@ class SourceIndexer:
         if not stopped:
             current, removed = await asyncio.to_thread(
                 _reconciliation_targets, plans, await self._rows(subject, index), checked
+            )
+            # Outcomes go before passages: a cleanup that fails afterwards leaves the file
+            # waiting, never searchable without its text.
+            await self._catalog.drop_removed(
+                subject, [(f.source, f.relative_path) for f in removed]
             )
             try:
                 for warning in await self._rag.prune_cache(subject, current, removed):

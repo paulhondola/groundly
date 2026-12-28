@@ -53,10 +53,12 @@ class UnknownPreset(ValueError):
         super().__init__(f"there is no index `{asked}` — use one of: {', '.join(offered)}")
 
 
-class SecondIndexUnsupported(RuntimeError):
-    def __init__(self, subject: str, existing: str) -> None:
+class OtherIndexQueued(RuntimeError):
+    def __init__(self, job_id: int, subject: str, index: str, retry_of: int | None = None) -> None:
+        then = "try again" if retry_of is None else f"retry job {retry_of}"
         super().__init__(
-            f"the index of {subject} is `{existing}`, and a second one isn't supported yet"
+            f"job {job_id} is already queued for the index `{index}` of {subject} — {then} once "
+            "it finishes"
         )
 
 
