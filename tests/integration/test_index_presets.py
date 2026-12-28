@@ -131,6 +131,16 @@ async def test_a_third_chunker_is_built_and_searched_through_core(presets_core, 
     assert hit["text"] == LINES[1]
     assert ["Notes", *LINES] in embedder.encoded  # the call made while splitting
 
+    # Build the third chunker beside `default` and switch to it.
+    other = await indexed(client, "other", path=str(course(tmp_path, "other")))
+    assert other["state"] == "succeeded", other
+    second = await indexed(client, "other", index="by-line")
+    assert second["state"] == "succeeded", second
+    switched = await client.post("/api/subjects/other/indexes/by-line/use", json={})
+    assert switched.status_code == 200 and switched.json()["active"] is True
+    after = await client.get("/api/subjects/other/search", params={"q": "page fault resident"})
+    assert after.json()["hits"][0]["text"] == LINES[1]
+
 
 @pytest.mark.parametrize("asked", ["nope", "../x", "fixed size", ""])
 async def test_an_unoffered_name_is_refused_before_anything_changes(presets_core, tmp_path, asked):

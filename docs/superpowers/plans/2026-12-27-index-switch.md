@@ -639,7 +639,7 @@ Items 1, 4, 5, 10, 48, 53, 54, 55, 56, 57 and 58, with the real RAG application 
 **Interfaces:**
 - Consumes: `presets_core`, `GatedRag`, `course`, `_mapped_course`, `_question`, `_call` from `test_index_presets.py`, and `BY_LINE` from `tests/presets.py`. `granite-engine` adds tests to that file: put new ones in the new file, so that the merge stays small.
 
-- [ ] **Step 1: Write the tests.** They cover what earlier tasks built, so they may pass at once. For each, break the code it guards once and see it fail, and say in the note which line you broke.
+- [x] **Step 1: Write the tests.** They cover what earlier tasks built, so they may pass at once. For each, break the code it guards once and see it fail, and say in the note which line you broke.
   - `test_switching_there_and_back_restores_everything` (item 1), on a course with a map, a question and a finished test: `by-line` is built with an extractor that fails if it is started; until the switch the search answer and the topic's handles are equal to before; after it every hit is a passage of `by-line`; after switching back the search answer, handles, map, questions and test history are equal to the start.
   - `test_work_under_way_finishes_on_its_index` (item 5): a search, a question submission and an index job, each held in RAG while the switch happens.
   - `test_a_switch_waits_for_an_export` (item 5): held while it reads, the export makes the switch wait. The bundle names one index, and its passages, map and handles belong to it.
@@ -653,8 +653,8 @@ Items 1, 4, 5, 10, 48, 53, 54, 55, 56, 57 and 58, with the real RAG application 
   - `test_a_bundle_with_citations_of_another_index` (item 57): citations saved from `default`, `by-line` active, exported, deleted `default`, and imported under a new name and in place of the course.
   - `test_a_deletion_leaves_the_course_whole` (item 4): the folder is gone, and the map, questions, test history and every citation, also one saved from the deleted index, read back equal. The extraction cache is still there.
   - The third chunker's test (item 58) also builds its index beside `default` and switches to it.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/integration/test_index_switch.py tests/integration/test_index_presets.py`. All pass.
-- [ ] **Step 3: Commit** `test: two indexes of a course through Core and RAG`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/integration/test_index_switch.py tests/integration/test_index_presets.py`. All pass.
+- [x] **Step 3: Commit** `test: two indexes of a course through Core and RAG`.
 
 ---
 
