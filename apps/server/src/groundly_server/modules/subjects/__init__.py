@@ -1,4 +1,5 @@
 from groundly_server.modules.subjects.application import (
+    DeleteIndex,
     LinkResult,
     ListIndexes,
     ListSubjects,
@@ -60,6 +61,7 @@ __all__ = [
     "CourseFiles",
     "CourseIndex",
     "Coverage",
+    "DeleteIndex",
     "FolderNotAbsolute",
     "FolderNotFound",
     "FolderOverlapsHome",

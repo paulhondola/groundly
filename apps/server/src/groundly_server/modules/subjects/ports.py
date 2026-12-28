@@ -190,6 +190,11 @@ class RagAdmin(Protocol):
         """Delete the subject's representations; raises SubjectBeingIndexed while it indexes."""
         ...
 
+    async def drop_index(self, subject: str, index: str) -> None:
+        """Delete one representation of the subject; raises SubjectBeingIndexed while it
+        indexes."""
+        ...
+
 
 class ActiveJobs(Protocol):
     def active(self, subject: str) -> tuple[str, int, str] | None:

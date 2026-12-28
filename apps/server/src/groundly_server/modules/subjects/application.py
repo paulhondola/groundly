@@ -504,6 +504,43 @@ class RemoveSubjectHandler:
             self._registry.remove(subject)
 
 
+@command
+@dataclass(frozen=True)
+class DeleteIndex(Command[IndexList]):
+    subject: str
+    index: str
+
+
+class DeleteIndexHandler:
+    def __init__(
+        self,
+        registry: SubjectRegistry,
+        store: SubjectStore,
+        rag: RagAdmin,
+        jobs: ActiveJobs,
+    ) -> None:
+        self._registry = registry
+        self._store = store
+        self._rag = rag
+        self._jobs = jobs
+
+    async def handle(self, cmd: DeleteIndex) -> IndexList:
+        """The admission is held through all three steps, so no job starts and no switch lands
+        between them. Stopped after any of them, the index holds nothing searchable, and the same
+        command finishes the work."""
+        manifest = await asyncio.to_thread(_manifest, self._registry, cmd.subject)
+        subject = own_spelling(cmd.subject, manifest.name)
+        async with self._jobs.admission(subject):
+            if (active := self._jobs.active(subject)) is not None:
+                raise SubjectBusy(*active)
+            await asyncio.to_thread(_manifest, self._registry, subject)  # removed while it waited
+            await self._store.begin_delete(subject, cmd.index)
+            await self._rag.drop_index(subject, cmd.index)
+            await self._store.finish_delete(subject, cmd.index)
+            left = await self._store.indexes(subject)
+        return IndexList(items=[_index_info(index, files) for index, files in left])
+
+
 @query
 @dataclass(frozen=True)
 class Outline(Query[SubjectOutline]):

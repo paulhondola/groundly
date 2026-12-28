@@ -409,9 +409,9 @@ Item 4, the deletion.
 - Consumes: `begin_delete`, `finish_delete` from Task 1, `HttpRag.drop_index` from Task 2.
 - Produces: `DeleteIndex(subject: str, index: str)`, a `Command[IndexList]` that returns the indexes that are left, with its handler. `RagAdmin` gets `async def drop_index(self, subject: str, index: str) -> None`.
 
-- [ ] **Step 1: Write the failing tests:** `test_deleting_an_index_goes_through_three_steps` (a recording RAG sees an index without outcomes whose row is still there); `test_a_failed_deletion_is_finished_by_repeating_it`, for RAG failing, for RAG being unreachable, and for the row's step failing; `test_an_index_is_not_deleted_beside_a_job`, for an index job, an import and an agent run, queued and working, with nothing changed and the job named; `test_the_active_index_is_not_deleted`; `test_a_deletion_keeps_to_the_course_it_was_asked_for`, with a manifest edited to hold another course's name, whose index stays; `test_no_job_starts_during_a_deletion` (an index request made while RAG deletes is queued only after the row is gone); `test_a_switch_and_a_deletion_of_one_index_race`: with the switch held in its lookup, the deletion wins and the switch is refused; with the switch done first, the deletion is refused.
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Implement,** after `RemoveSubjectHandler`:
+- [x] **Step 1: Write the failing tests:** `test_deleting_an_index_goes_through_three_steps` (a recording RAG sees an index without outcomes whose row is still there); `test_a_failed_deletion_is_finished_by_repeating_it`, for RAG failing, for RAG being unreachable, and for the row's step failing; `test_an_index_is_not_deleted_beside_a_job`, for an index job, an import and an agent run, queued and working, with nothing changed and the job named; `test_the_active_index_is_not_deleted`; `test_a_deletion_keeps_to_the_course_it_was_asked_for`, with a manifest edited to hold another course's name, whose index stays; `test_no_job_starts_during_a_deletion` (an index request made while RAG deletes is queued only after the row is gone); `test_a_switch_and_a_deletion_of_one_index_race`: with the switch held in its lookup, the deletion wins and the switch is refused; with the switch done first, the deletion is refused.
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Implement,** after `RemoveSubjectHandler`:
 
 ```python
 async def handle(self, cmd: DeleteIndex) -> IndexList:
@@ -432,8 +432,8 @@ async def handle(self, cmd: DeleteIndex) -> IndexList:
 ```
 
   The name that reaches RAG is one the table holds, because `begin_delete` refuses any other.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_commands.py tests/architecture/test_import_contracts.py tests/architecture/test_module_api.py`. All pass.
-- [ ] **Step 5: Commit** `feat: delete an index that isn't active`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_commands.py tests/architecture/test_import_contracts.py tests/architecture/test_module_api.py`. All pass.
+- [x] **Step 5: Commit** `feat: delete an index that isn't active`.
 
 ---
 

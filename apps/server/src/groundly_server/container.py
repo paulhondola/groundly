@@ -186,6 +186,7 @@ from groundly_server.modules.sharing.application import (
     RunImportJobHandler,
 )
 from groundly_server.modules.subjects import (
+    DeleteIndex,
     LeftoverSubjectData,
     ListIndexes,
     ListSubjects,
@@ -205,6 +206,7 @@ from groundly_server.modules.subjects.adapters import (
     SqlSubjectStore,
 )
 from groundly_server.modules.subjects.application import (
+    DeleteIndexHandler,
     ListIndexesHandler,
     ListSubjectsHandler,
     OpenMaterialHandler,
@@ -677,6 +679,7 @@ def _register(m: Mediator) -> None:
     m.register(ListSubjects, ListSubjectsHandler)
     m.register(ListIndexes, ListIndexesHandler)
     m.register(SwitchIndex, SwitchIndexHandler)
+    m.register(DeleteIndex, DeleteIndexHandler)
     m.register(SetTitle, SetTitleHandler)
     m.register(RemoveSubject, RemoveSubjectHandler)
     m.register(Outline, OutlineHandler)
