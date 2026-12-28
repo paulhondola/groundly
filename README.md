@@ -38,7 +38,17 @@ Then run `uv run groundly index <course>`. A file the rules leave out is treated
 
 Ignoring a file doesn't remove the passages the topic map or the questions already cite. They stay visible there, and a bundle that holds the map or the questions carries them. With `index --copy`, write the rules in the original folder, because each copy replaces the copied ones.
 
-Search results and the course list count the files that are **waiting**: the last run found them, but their current text isn't indexed, because they are new or changed, or the run stopped before reaching them. Search leaves them out until you run `uv run groundly index <course>` with their folder connected. Failed files, whose text couldn't be read, are counted separately. `uv run groundly indexes <course>` lists the course's index with these counts.
+Search results and the course list count the files that are **waiting**: the last run found them, but their current text isn't indexed, because they are new or changed, or the run stopped before reaching them. Search leaves them out until you run `uv run groundly index <course>` with their folder connected. Failed files, whose text couldn't be read, are counted separately. `uv run groundly indexes <course>` lists the course's indexes with these counts.
+
+## Trying a second index
+
+A course can hold more than one index side by side, one active at a time. Build a second one without changing which index answers searches:
+
+```sh
+uv run groundly index <course> --index fixed
+```
+
+Switch to it with `uv run groundly indexes use <course> fixed` (or from the course's Material tab on the page). Plain `uv run groundly index <course>` updates only the active index, so another index waits until you update it by name. Delete an inactive index with `uv run groundly indexes delete <course> fixed` — the topic map, questions and test history stay.
 
 ## Python development
 

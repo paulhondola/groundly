@@ -225,19 +225,41 @@ def _print_cache_warnings(job: JobDetail) -> None:
         _echo(f"cache warning: {warning}", err=True)
 
 
-def _still_waiting(client: Client, job: JobInfo) -> str | None:
-    """How many files a stopped index job left waiting; None when there are none, or Core can't
-    say."""
-    if job.kind != "index" or job.state not in ("cancelled", "failed"):
-        return None
+def _after_reading(client: Client, job: JobInfo) -> list[str]:
+    """Closing lines after an index job: waiting files left by a stopped run, and the active
+    index when this run built another one."""
+    if job.kind != "index" or job.state not in ("succeeded", "cancelled", "failed"):
+        return []
     try:
-        waiting = sum(i.waiting for i in client.indexes(job.subject).items)
+        items = client.indexes(job.subject).items
     except GroundlyError:
-        return None
-    if not waiting:
-        return None
-    what = "file still waits" if waiting == 1 else "files still wait"
-    return f"{waiting} {what}. Run `groundly index {job.subject}`."
+        return []
+    job_index = job.index or "default"
+    built = next((i for i in items if i.name == job_index), None)
+    active = next((i for i in items if i.active), None)
+    lines: list[str] = []
+    if job.state in ("cancelled", "failed") and built is not None and built.waiting:
+        what = "file still waits" if built.waiting == 1 else "files still wait"
+        flag = "" if built.active else f" --index {built.name}"
+        lines.append(
+            f"{built.waiting} {what} in {built.title}. Run `groundly index {job.subject}{flag}`."
+        )
+    if active is not None and active.name != job_index:
+        if job.state == "succeeded":
+            if built is not None and built.searchable:
+                lines.append(
+                    f"{active.title} still answers searches — run "
+                    f"`groundly indexes use {job.subject} {built.name}` to use {built.title}"
+                )
+            else:
+                lines.append(f"{active.title} still answers searches.")
+        if active.waiting:
+            what = "file" if active.waiting == 1 else "files"
+            lines.append(
+                f"{active.title} now has {active.waiting} {what} waiting — run "
+                f"`groundly index {job.subject}`"
+            )
+    return lines
 
 
 def _follow(client: Client, job_id: int, verbose: bool) -> None:
@@ -262,7 +284,7 @@ def _follow(client: Client, job_id: int, verbose: bool) -> None:
     _print_cache_warnings(job)
     _echo(_summary(job.items))
     _echo(" ".join(["job", str(job_id), job.state, *_cause(job)]))
-    if line := _still_waiting(client, job):
+    for line in _after_reading(client, job):
         _echo(line)
     if job.state != "succeeded" or any(f.status == "failed" for f in job.items):
         raise typer.Exit(1)
@@ -302,21 +324,100 @@ def index(
     _follow(client, job.id, verbose)
 
 
-@app.command()
-def indexes(subject: str) -> None:
-    """List SUBJECT's indexes, and how many files each one can search."""
+class _SubjectGroup(TyperGroup):
+    """Route subcommands like `clear`, `use` or `delete` while allowing `<group> <subject>`."""
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        if args and args[0] in self.commands:
+            super().parse_args(ctx, [])
+            ctx._protected_args, ctx.args = args[:1], args[1:]
+            return ctx.args
+        return super().parse_args(ctx, args)
+
+
+indexes_app = typer.Typer(
+    cls=_SubjectGroup,
+    help="List, switch and delete a course's indexes.",
+)
+app.add_typer(indexes_app, name="indexes")
+
+
+@indexes_app.callback(invoke_without_command=True)
+def indexes(
+    ctx: typer.Context,
+    target: Annotated[str | None, typer.Argument()] = None,
+    subject: Annotated[
+        str | None,
+        typer.Option("--subject", help="Course to list (use for a course named `use` or `delete`)"),
+    ] = None,
+) -> None:
+    """List a course's indexes, and how many files each one can search."""
+    if ctx.invoked_subcommand is not None:
+        if target is not None or subject is not None:
+            raise _fail("put `use` or `delete` first: `groundly indexes delete <course> <index>`")
+        return
+    if target is not None and subject is not None:
+        raise _fail("pass either a positional course or --subject, never both")
+    chosen = subject if subject is not None else target
+    if chosen is None:
+        raise _fail("name a course: `groundly indexes <course>`")
     try:
-        listing = Client().indexes(subject)
+        listing = Client().indexes(chosen)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     if not listing.items:
-        _echo(f"{subject} has no index yet. Run `groundly index {subject}`.")
+        _echo(f"{chosen} has no index yet. Run `groundly index {chosen}`.")
     for i in listing.items:
         state = "active" if i.active else "not active"
         _echo(
             f"{i.name}  {i.title}  {state}  "
             f"{i.searchable} searchable, {i.waiting} waiting, {i.failed} failed"
         )
+
+
+@indexes_app.command("use")
+def use_index(subject: str, index: str) -> None:
+    """Make INDEX the active index of SUBJECT."""
+    try:
+        info = Client().use_index(subject, index)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    _echo(f"{info.title} now answers searches.")
+    if info.waiting:
+        what = "file waits" if info.waiting == 1 else "files wait"
+        _echo(f"{info.waiting} {what}. Run `groundly index {subject}`.")
+
+
+@indexes_app.command("delete")
+def delete_index(
+    subject: str,
+    index: str,
+    yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
+) -> None:
+    """Delete an inactive INDEX of SUBJECT."""
+    client = Client()
+    if not yes:
+        try:
+            listing = client.indexes(subject)
+        except GroundlyError as exc:
+            raise _fail(str(exc)) from exc
+        found = next((i for i in listing.items if i.name == index), None)
+        if found is None:
+            present = sorted(i.name for i in listing.items)
+            has = f" — it has {', '.join(f'`{name}`' for name in present)}" if present else ""
+            raise _fail(f"{subject} has no index `{index}`{has}")
+        if found.active:
+            raise _fail(f"{found.title} is active — switch to another index first")
+        question = (
+            f"Delete the {found.title.lower()} index of {subject}? Building it again takes a new "
+            "indexing run. The map, questions and tests stay."
+        )
+        typer.confirm(_inert(question), abort=True)
+    try:
+        client.delete_index(subject, index)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    _echo(f"deleted the {index} index of {subject}")
 
 
 jobs_app = typer.Typer(help="List, cancel and retry jobs: indexing, imports and agent runs.")
@@ -335,7 +436,12 @@ def jobs(ctx: typer.Context) -> None:
             if job.run is not None:
                 rest = _run_line(job, job.run)
             else:
-                rest = [_summary(client.job(job.id).items), *_cause(job)]
+                index = (
+                    [job.index]
+                    if job.kind == "index" and job.index not in (None, "default")
+                    else []
+                )
+                rest = [*index, _summary(client.job(job.id).items), *_cause(job)]
             _echo("  ".join([str(job.id), job.kind, job.subject, job.state, *rest]))
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
@@ -719,19 +825,8 @@ def unload_models() -> None:
     _echo("RAG stopped — its memory is free" if result.stopped else "RAG is not running")
 
 
-class _CacheGroup(TyperGroup):
-    """Route `groundly cache clear ...` to `clear` while allowing `groundly cache <subject>`."""
-
-    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
-        if args and args[0] in self.commands:
-            super().parse_args(ctx, [])
-            ctx._protected_args, ctx.args = args[:1], args[1:]
-            return ctx.args
-        return super().parse_args(ctx, args)
-
-
 cache_app = typer.Typer(
-    cls=_CacheGroup,
+    cls=_SubjectGroup,
     help="Inspect and clear subject extraction caches.",
 )
 app.add_typer(cache_app, name="cache")

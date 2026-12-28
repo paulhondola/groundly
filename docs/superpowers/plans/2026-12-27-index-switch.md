@@ -528,7 +528,7 @@ Items 59, 61 and 62.
 - Consumes: `Client.indexes`, `use_index`, `delete_index`, `JobInfo.index`.
 - Produces: the group `groundly indexes`, in the form of `groundly cache`: `groundly indexes <course>` or `groundly indexes --subject <course>`, `groundly indexes use <course> <index>`, `groundly indexes delete <course> <index> [-y]`. `_CacheGroup` is renamed to `_SubjectGroup` and serves both.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - The list prints as today, also through `--subject use` and `--subject delete`. `groundly indexes` without a course says to name one.
   - `use` prints "Fixed-size now answers searches." and, when files wait, "3 files wait. Run `groundly index apd`." A refusal prints Core's cause and exits 1.
   - `delete` asks "Delete the fixed-size index of apd? Building it again takes a new indexing run. The map, questions and tests stay." A no deletes nothing, `-y` skips the question, and an unknown index is refused before it, with and without `-y`. For an index the list shows as active, the CLI prints "Standard is active — switch to another index first", exits 1 and sends nothing: a switch may have happened since, and Core would then delete it without the question. With `-y` it is sent, and Core's refusal is printed.
@@ -537,8 +537,8 @@ Items 59, 61 and 62.
   - After a job for an index that isn't active: if it succeeded, "Standard still answers searches — run `groundly indexes use apd fixed` to use Fixed-size", and, however it ended, if the active one has waiting files, "Standard now has 3 files waiting — run `groundly index apd`" ("has 1 file waiting" for one). Both also after `groundly jobs retry`. Neither after a job for the active index, or when no index is active. When the built index has no searchable file, the first is only "Standard still answers searches.", because a switch to it would be refused.
   - After a cancelled or failed job: "2 files still wait in Fixed-size. Run `groundly index apd --index fixed`." The count is that of the job's own index, and the command has no `--index` when that index is the active one. This changes the pinned `test_a_stopped_job_says_how_many_files_wait`, whose two lines get "in By line". An index that isn't in the list gives no such line. For an index that isn't active, the line on the active one's waiting files follows it.
   - A failed read of the list prints neither line and changes no exit code.
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Implement.** The group's parser lets `groundly indexes passc delete ...` reach the callback with a course and a subcommand. There it must be refused:
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Implement.** The group's parser lets `groundly indexes passc delete ...` reach the callback with a course and a subcommand. There it must be refused:
 
 ```python
 if ctx.invoked_subcommand is not None:
@@ -548,9 +548,9 @@ if ctx.invoked_subcommand is not None:
 ```
 
   Check by running it that the parser gives `invoked_subcommand` in this case. If Typer reads the words after the course as something else, the refusal may come from it, as long as nothing is called and the exit code isn't 0. `_still_waiting` becomes `_after_reading(client, job) -> list[str]`, which reads the list once and returns the closing lines of either kind.
-- [ ] **Step 4: Update `README.md`:** the paragraph on waiting files says "lists the course's indexes with these counts", and a short section after it explains a second index: build one with `--index fixed`, switch with `groundly indexes use`, that plain indexing updates only the active one, and `groundly indexes delete`.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/cli/test_cli.py`. All pass.
-- [ ] **Step 6: Commit** `feat: switch and delete indexes in the terminal`.
+- [x] **Step 4: Update `README.md`:** the paragraph on waiting files says "lists the course's indexes with these counts", and a short section after it explains a second index: build one with `--index fixed`, switch with `groundly indexes use`, that plain indexing updates only the active one, and `groundly indexes delete`.
+- [x] **Step 5: Run** `uv run --locked pytest tests/cli/test_cli.py`. All pass.
+- [x] **Step 6: Commit** `feat: switch and delete indexes in the terminal`.
 
 ---
 
