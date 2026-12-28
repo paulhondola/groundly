@@ -96,6 +96,8 @@ Indexing a small test course peaked at 4.3 GiB of GPU memory on a Tesla T4, with
 
 Keep `--python`: without it, uv can change another environment, and OCR stays on the CPU without an error. `uv sync` puts the CPU package back, and so does `uv run` without `--no-sync`. Run the first three commands again after either. Pages that were already read on the CPU aren't read again.
 
+Granite can also run on an NVIDIA GPU (through `transformers`), verified on a Colab Tesla T4 with generated pages (2.5 GiB peak GPU memory), but Granite isn't offered to students yet.
+
 ## Planning and migration
 
 The v2 architecture and phase specs are in `docs/superpowers/specs/2026-12-09-v2-*.md`, and [docs/v2/parity.md](docs/v2/parity.md) tracks every v1 capability. The v1 reference is commit `d4cc0fb`; its documents are kept in [docs/v1/](docs/v1/README.md).

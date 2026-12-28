@@ -55,15 +55,18 @@ class ModelFetchError(RuntimeError):
 
 
 class ModelMissing(RuntimeError):
-    """A required model folder is not installed under Groundly's model root."""
+    """A model folder is not installed under Groundly's model root. `engine_title` is that of an
+    optional model, whose cause names no command: `models install` doesn't install it."""
 
-    def __init__(self, name: str, reason: str | None = None) -> None:
+    def __init__(self, name: str, reason: str | None = None, engine_title: str = "") -> None:
         self.name = name
-        super().__init__(
-            f"{name}: {reason}"
-            if reason
-            else f"{name} is not installed — run `groundly models install`"
-        )
+        if reason:
+            cause = f"{name}: {reason}"
+        elif engine_title:
+            cause = f"{engine_title}'s model isn't installed"
+        else:
+            cause = f"{name} is not installed — run `groundly models install`"
+        super().__init__(cause)
 
 
 def _fetch_env() -> dict[str, str]:
@@ -138,7 +141,7 @@ class ModelStore:
         except OSError as exc:
             raise ModelMissing(name, str(exc)) from exc
         if not folder.is_dir():
-            raise ModelMissing(name)
+            raise ModelMissing(name, engine_title=self._spec(name).engine_title)
         return folder
 
     def fetching(self) -> list[str]:
@@ -156,6 +159,8 @@ class ModelStore:
                 final = self.path(spec.name)
             except ModelMissing:
                 final = None
+            if final is None and spec.engine_title:
+                continue
             if final is not None:
                 models.append(
                     ModelInfo(

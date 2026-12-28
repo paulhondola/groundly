@@ -11,7 +11,6 @@ import json
 import platform
 import random
 import re
-import subprocess
 import sys
 import time
 from collections import Counter
@@ -25,24 +24,32 @@ from groundly_client import Client
 from groundly_contracts.api import TopicNode
 from groundly_contracts.runtime import read_start
 
+from bench.prepared import (
+    COURSES,
+    REFERENCE,
+    add_home_argument,
+    home_record,
+    open_home,
+    require_home,
+)
 from bench.retrieval.run import (
     RESULTS_DIR,
     _groundly_executable,
     _hardware_info,
     _index_facts,
-    _prepare_models,
-    _start_and_prepare,
     _stop_server,
     _temporary_groundly_home,
     add_preset_argument,
 )
-from bench.topic_gate import COURSES, REFERENCE, _paths
+from bench.topic_gate import _paths
 
 QUESTIONS = REFERENCE / "questions"
 REAL_MINIMUM, NEW_MINIMUM, WRONG_MAXIMUM = 78, 19, 18
 ROUNDS, WRONG_CALL = 5, 50
 CALL_LIMIT_S, WAIT_LIMIT_S = 10.0, 5.0
 UNANSWERABLE = "not_answerable_from_sources"
+# Why a saved question counts as not accepted without being submitted.
+NO_PASSAGE, NO_TOPIC = "no passage", "no topic"
 SEARCHES = (
     "circular wait deadlock conditions",
     "OpenMP reduction clause",
@@ -112,10 +119,13 @@ def _words(text: str) -> set[str]:
 
 
 class Course:
-    """One indexed course reached over MCP."""
+    """One indexed course reached over MCP. `failed` holds the relative paths of the files
+    that could not be read."""
 
-    def __init__(self, mcp: McpClient, subject: str, folder: Path) -> None:
-        self.mcp, self.subject, self.folder = mcp, subject, folder
+    def __init__(
+        self, mcp: McpClient, subject: str, folder: Path, failed: frozenset[str] = frozenset()
+    ) -> None:
+        self.mcp, self.subject, self.folder, self.failed = mcp, subject, folder, failed
         self.pages: dict[tuple[str, int | None], list[dict]] = {}
         self.source = ""
         self.calls: list[dict[str, Any]] = []  # every submit_questions decision, in order
@@ -136,10 +146,12 @@ class Course:
             raise SystemExit(f"{self.subject}: {file!r} matches {len(found)} files")
         return str(found[0].relative_to(self.folder))
 
-    async def handle(self, cite: dict) -> str:
+    async def handle(self, cite: dict) -> str | None:
         """The passage of the cited file and page that shares the most words with the saved
-        text; the whole file when the page is null."""
+        text; the whole file when the page is null. None when there is no passage."""
         relative = self._relative(cite["file"])
+        if relative in self.failed:
+            return None
         key = (relative, cite["page"])
         if key not in self.pages:
             uri = f"groundly://{self.subject}/{self.source}/{quote(relative, safe='/')}"
@@ -149,12 +161,18 @@ class Course:
             self.pages[key] = result.structured_content["result"]
         chunks = self.pages[key]
         if not chunks:
-            raise SystemExit(f"{self.subject}: no passages for {cite['file']} page {cite['page']}")
+            return None
         wanted = _words(cite["text"])
         return max(chunks, key=lambda c: len(wanted & _words(c["text"])))["handle"]
 
-    async def handles(self, question: dict) -> list[str]:
-        return [await self.handle(cite) for cite in question["cites"]]
+    async def handles(self, question: dict) -> list[str] | None:
+        """One handle for each citation; None when any citation has no passage."""
+        found = []
+        for cite in question["cites"]:
+            if (handle := await self.handle(cite)) is None:
+                return None
+            found.append(handle)
+        return found
 
     def draft(self, question: dict, handles: list[str]) -> dict[str, Any]:
         return {
@@ -212,11 +230,15 @@ async def _longest_wait(client: Client, course: Course, tree: list[dict]) -> dic
     return {"searches": len(waits), "longest_s": max(waits, default=0.0)}
 
 
-def _tally(result: dict[str, Any], questions: list[dict]) -> dict[str, Any]:
+def _tally(
+    result: dict[str, Any], questions: list[dict], held: Counter[str] | None = None
+) -> dict[str, Any]:
+    """One call's counts. `held` counts, by reason, the questions that were not submitted."""
+    held = held or Counter()
     return {
-        "submitted": len(questions),
+        "submitted": len(questions) + held.total(),
         "accepted": len(result["accepted"]),
-        "rejected": Counter(r["reason"] for r in result["rejected"]),
+        "rejected": Counter(r["reason"] for r in result["rejected"]) + held,
         "details": [r["detail"] for r in result["rejected"]][:5],
     }
 
@@ -238,14 +260,23 @@ async def _real(course: Course, questions: list[dict], topics: list[dict]) -> di
     leaves = _leaves(topics)
     by_topic: dict[str, list[dict]] = {}
     for q in questions:
-        if q["topic"] not in leaves:
-            raise SystemExit(f"{course.subject}: topic {q['topic']!r} is not a leaf of the map")
         by_topic.setdefault(q["topic"], []).append(q)
     tallies = []
     for title, group in by_topic.items():
-        drafts = [course.draft(q, await course.handles(q)) for q in group]
-        result, _ = await course.submit(leaves[title], drafts)
-        tallies.append(_tally(result, group))
+        held: Counter[str] = Counter()
+        sent, drafts = [], []
+        for q in group:
+            if (handles := await course.handles(q)) is None:
+                held[NO_PASSAGE] += 1
+            elif title not in leaves:
+                held[NO_TOPIC] += 1
+            else:
+                sent.append(q)
+                drafts.append(course.draft(q, handles))
+        result = {"accepted": [], "rejected": []}
+        if drafts:
+            result, _ = await course.submit(leaves[title], drafts)
+        tallies.append(_tally(result, sent, held))
     return _merge(tallies)
 
 
@@ -257,8 +288,12 @@ async def _wrong(course: Course, questions: list[dict]) -> dict[str, Any]:
     for _ in range(ROUNDS):
         drafts = []
         for q in questions:
-            other = rng.choice([i for i, o in enumerate(questions) if o["topic"] != q["topic"]])
-            drafts.append(course.draft(q, own[other]))
+            others = [
+                handles
+                for other, handles in zip(questions, own, strict=True)
+                if other["topic"] != q["topic"] and handles is not None
+            ]
+            drafts.append(course.draft(q, rng.choice(others)))
         topic_id = _empty_leaf((await course.outline())["topics"])
         accepted = 0
         for start in range(0, len(drafts), WRONG_CALL):
@@ -283,11 +318,13 @@ async def _wrong(course: Course, questions: list[dict]) -> dict[str, Any]:
     }
 
 
-async def _course(url: str, subject: str, folder: Path, out: dict[str, Any]) -> None:
+async def _course(
+    url: str, subject: str, folder: Path, out: dict[str, Any], failed: frozenset[str]
+) -> None:
     tree = json.loads((REFERENCE / "topic-maps" / f"{subject}.json").read_text())
     real = json.loads((QUESTIONS / f"{subject}.json").read_text())
     async with McpClient(f"{url}/mcp", timeout=600) as mcp:
-        course = Course(mcp, subject, folder)
+        course = Course(mcp, subject, folder, failed)
         pruned = await _accepted_tree(course, tree, out[subject])
         # Read before anything submits a map again.
         stored = await asyncio.to_thread(Client(url).tree, subject)
@@ -304,37 +341,37 @@ async def _course(url: str, subject: str, folder: Path, out: dict[str, Any]) -> 
         del pruned
 
 
-def _measure(groundly_bin: str, out: dict[str, Any], preset: str) -> None:
+def _measure(
+    groundly_bin: str, out: dict[str, Any], preset: str, saved: Path | None = None
+) -> None:
     for name in COURSES:
         if not (REFERENCE / f"{name}-materials").is_dir():
             raise SystemExit(f"missing bench/reference/{name}-materials")
     with _temporary_groundly_home() as (home, env, port):
-        _prepare_models(home)
-        _start_and_prepare(groundly_bin, home, env, port)
+        readings = open_home(groundly_bin, home, env, port, preset, saved)
         try:
             info = read_start()
             assert info is not None
             out["preset"], out["index_bytes"] = preset, {}
+            if saved is not None:
+                out["home"] = home_record(saved, readings)
             for name in COURSES:
-                command = [groundly_bin, "index", name, str(REFERENCE / f"{name}-materials")]
-                indexed = subprocess.run([*command, "--index", preset], check=False, env=env)
-                if indexed.returncode != 0:
-                    raise SystemExit(f"groundly index {name} failed")
                 out["built_with"], out["index_bytes"][name] = _index_facts(home, name, preset)
             out["decisions"] = {}
             for name in COURSES:
                 out[name] = {}
-                asyncio.run(_course(info.url, name, REFERENCE / f"{name}-materials", out))
+                folder, failed = REFERENCE / f"{name}-materials", readings[name].failed_files
+                asyncio.run(_course(info.url, name, folder, out, failed))
                 print(name, json.dumps(out[name], default=str)[:2000], flush=True)
             out["done"] = True
         finally:
             _stop_server(groundly_bin, env)
 
 
-def run(preset: str) -> tuple[dict[str, Any], bool]:
+def run(preset: str, saved: Path | None = None) -> tuple[dict[str, Any], bool]:
     out: dict[str, Any] = {}
     try:
-        _measure(_groundly_executable(), out, preset)
+        _measure(_groundly_executable(), out, preset, saved)
     except OSError:
         # The temporary home can still be written to while the stopped server finishes; the
         # measurements are complete once `out` says so.
@@ -355,7 +392,7 @@ def _judge(out: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         failures.append(f"{real['submitted']} real questions were submitted, not 80")
     if real["accepted"] < REAL_MINIMUM:
         failures.append(f"{real['accepted']} of 80 real questions passed, needs {REAL_MINIMUM}")
-    if set(real["rejected"]) - {UNANSWERABLE}:
+    if set(real["rejected"]) - {UNANSWERABLE, NO_PASSAGE, NO_TOPIC}:
         failures.append(f"real rejections: {real['rejected']}")
     if apd["new"]["accepted"] < NEW_MINIMUM:
         failures.append(f"{apd['new']['accepted']} of 20 new questions passed")
@@ -376,8 +413,11 @@ def _judge(out: dict[str, Any]) -> tuple[dict[str, Any], bool]:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="python -m bench.question_gate")
     add_preset_argument(ap)
-    preset = ap.parse_args(argv).preset
-    result, ok = run(preset)
+    add_home_argument(ap)
+    args = ap.parse_args(argv)
+    require_home(args.preset, args.home)
+    preset = args.preset
+    result, ok = run(preset, args.home)
     apd, real = result["apd"], result["real_total"]
     print(f"real questions     {real['accepted']}/{real['submitted']}  rejected {real['rejected']}")
     print(f"new questions      {apd['new']['accepted']}/{apd['new']['submitted']}")

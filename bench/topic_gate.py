@@ -7,7 +7,6 @@ import argparse
 import asyncio
 import json
 import platform
-import subprocess
 import sys
 import time
 from datetime import UTC, datetime
@@ -18,22 +17,25 @@ from fastmcp import Client as McpClient
 from groundly_client import Client
 from groundly_contracts.runtime import read_start
 
+from bench.prepared import (
+    COURSES,
+    REFERENCE,
+    add_home_argument,
+    home_record,
+    open_home,
+    require_home,
+)
 from bench.retrieval.run import (
     DEFAULT_QUERIES,
     RESULTS_DIR,
     _groundly_executable,
     _hardware_info,
     _index_facts,
-    _prepare_models,
-    _start_and_prepare,
     _stop_server,
     _temporary_groundly_home,
     add_preset_argument,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
-REFERENCE = ROOT / "bench" / "reference"
-COURSES = ("apd", "passc")
 MINIMUM_PASSED = {"apd": 79, "passc": 47}
 WARM_LIMIT_S = 40.0
 CUTOFF, POOL = 1.0, 12  # the gate's own constants, restated so a drift shows as a disagreement
@@ -89,7 +91,7 @@ def _searches(client: Client) -> dict[str, list[list[str]]]:
     }
 
 
-def run(preset: str) -> tuple[dict[str, Any], bool]:
+def run(preset: str, saved: Path | None = None) -> tuple[dict[str, Any], bool]:
     maps = {n: json.loads((REFERENCE / "topic-maps" / f"{n}.json").read_text()) for n in COURSES}
     for name in COURSES:
         if not (REFERENCE / f"{name}-materials").is_dir():
@@ -97,7 +99,7 @@ def run(preset: str) -> tuple[dict[str, Any], bool]:
     groundly_bin = _groundly_executable()
     out: dict[str, Any] = {}
     try:
-        _measure(groundly_bin, maps, out, preset)
+        _measure(groundly_bin, maps, out, preset, saved)
     except OSError:
         # The temporary home can still be written to while the stopped server finishes; the
         # measurements are complete once `out` holds both foreign checks.
@@ -107,21 +109,22 @@ def run(preset: str) -> tuple[dict[str, Any], bool]:
 
 
 def _measure(
-    groundly_bin: str, maps: dict[str, list[dict]], out: dict[str, Any], preset: str
+    groundly_bin: str,
+    maps: dict[str, list[dict]],
+    out: dict[str, Any],
+    preset: str,
+    saved: Path | None = None,
 ) -> None:
     with _temporary_groundly_home() as (home, env, port):
-        _prepare_models(home)
-        _start_and_prepare(groundly_bin, home, env, port)
+        readings = open_home(groundly_bin, home, env, port, preset, saved)
         try:
             info = read_start()
             assert info is not None
             client = Client(info.url)
             out["preset"], out["index_bytes"] = preset, {}
+            if saved is not None:
+                out["home"] = home_record(saved, readings)
             for name in COURSES:
-                command = [groundly_bin, "index", name, str(REFERENCE / f"{name}-materials")]
-                indexed = subprocess.run([*command, "--index", preset], env=env, check=False)
-                if indexed.returncode != 0:
-                    raise SystemExit(f"groundly index {name} failed")
                 out["built_with"], out["index_bytes"][name] = _index_facts(home, name, preset)
             decisions = out["decisions"] = {}
             for name in COURSES:
@@ -186,8 +189,11 @@ def _judge(out: dict[str, Any]) -> tuple[dict[str, Any], bool]:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="python -m bench.topic_gate")
     add_preset_argument(ap)
-    preset = ap.parse_args(argv).preset
-    result, ok = run(preset)
+    add_home_argument(ap)
+    args = ap.parse_args(argv)
+    require_home(args.preset, args.home)
+    preset = args.preset
+    result, ok = run(preset, args.home)
     print(f"{'course':<14}{'topics':>7}{'passed':>7}{'cold s':>8}{'warm s':>8}  reasons")
     for name in COURSES:
         r = result[name]

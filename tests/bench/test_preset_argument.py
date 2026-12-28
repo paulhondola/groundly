@@ -1,8 +1,9 @@
+import hashlib
 import json
 import os
 import sqlite3
 import subprocess
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -10,8 +11,9 @@ from unittest.mock import MagicMock
 import pytest
 from groundly_rag.presets import PRESETS
 
-from bench import question_gate, topic_gate
+from bench import prepared, question_gate, topic_gate
 from bench.retrieval import run as retrieval
+from tests.presets import THROWAWAY
 
 SETTINGS = {p.name: asdict(p.built_with) for p in PRESETS}
 MODULES = [topic_gate, question_gate, retrieval]
@@ -21,27 +23,91 @@ class Stopped(Exception):
     """Ends a run after the part under test."""
 
 
+class FakeClient:
+    """Core's job list, as the fake `groundly index` filled it."""
+
+    def __init__(self, fake) -> None:
+        self.fake = fake
+
+    def jobs(self):
+        return SimpleNamespace(jobs=list(reversed(self.fake.jobs)))
+
+    def job(self, job_id):
+        return self.fake.jobs[job_id - 1]
+
+
+def _index(fake, home: Path, command: list[str]) -> None:
+    """Writes the index and one cache entry for each file of the course, as a job does."""
+    name, preset = command[2], command[command.index("--index") + 1]
+    course = home / "subjects" / name
+    linked = course / "linked"
+    if command[3] != "--index":
+        course.mkdir(parents=True, exist_ok=True)
+        linked.write_text(command[3])
+    folder = course / "representations" / preset
+    fake.existing.append(folder.exists())
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = {"id": preset}
+    if (recorded := fake.records(preset)) is not None:
+        manifest["built_with"] = recorded
+    (folder / "manifest.json").write_text(json.dumps(manifest))
+    connection = sqlite3.connect(folder / "index.db")
+    connection.execute("CREATE TABLE IF NOT EXISTS chunks (id INTEGER)")
+    connection.close()
+
+    cache = course / "extraction-cache"
+    cache.mkdir(exist_ok=True)
+    items, hits, misses = [], 0, 0
+    source = Path(linked.read_text()) if linked.is_file() else None
+    files = sorted(p for p in source.iterdir() if p.is_file()) if source else []
+    for file in files:
+        entry = cache / hashlib.sha256(file.read_bytes()).hexdigest()
+        cause = fake.causes.get(file.name)
+        hits, misses = hits + entry.exists(), misses + (not entry.exists())
+        if cause is None:
+            entry.write_text("pages")
+        items.append(
+            SimpleNamespace(
+                relative_path=file.name, status="failed" if cause else "indexed", error=cause
+            )
+        )
+    fake.jobs.append(
+        SimpleNamespace(
+            id=len(fake.jobs) + 1,
+            kind="index",
+            subject=name,
+            state=fake.state,
+            items=items,
+            cache=SimpleNamespace(hits=hits, misses=misses),
+            unavailable_sources=[],
+        )
+    )
+
+
 @pytest.fixture
 def groundly(monkeypatch, tmp_path):
     """A Groundly that writes the index its command asks for and records every command."""
-    fake = SimpleNamespace(commands=[], records=SETTINGS.get, models=None)
+    fake = SimpleNamespace(
+        commands=[],
+        records=SETTINGS.get,
+        models=None,
+        jobs=[],
+        causes={},
+        state="succeeded",
+        existing=[],
+        on_command=lambda _: None,
+    )
 
     def run(command, *, env=None, check=False, **_):
+        if command[0] == "git":
+            return SimpleNamespace(returncode=0, stdout="abc123\n")
         fake.commands.append((command, env))
+        fake.on_command(command)
         home = Path(env["GROUNDLY_HOME"])
         if command[1] == "start":
             fake.models = (home / "models" / "weights").is_file()
         if command[1] == "index":
-            preset = command[command.index("--index") + 1]
-            folder = home / "subjects" / command[2] / "representations" / preset
-            folder.mkdir(parents=True)
-            manifest = {"id": preset}
-            if (recorded := fake.records(preset)) is not None:
-                manifest["built_with"] = recorded
-            (folder / "manifest.json").write_text(json.dumps(manifest))
-            connection = sqlite3.connect(folder / "index.db")
-            connection.execute("CREATE TABLE chunks (id INTEGER)")
-            connection.close()
+            _index(fake, home, command)
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(subprocess, "run", run)
@@ -54,16 +120,25 @@ def groundly(monkeypatch, tmp_path):
         port = int(os.environ["GROUNDLY_PORT"])
         return SimpleNamespace(url="http://unused", port=port, pid=1)
 
-    for module in MODULES:
-        monkeypatch.setattr(module, "read_start", started)
-        monkeypatch.setattr(module, "_stop_server", lambda *_: None, raising=False)
-        monkeypatch.setattr(module, "Client", MagicMock())
-    for module in (topic_gate, question_gate):
-        monkeypatch.setattr(module, "_start_and_prepare", lambda *_: 1)
+    def stop(groundly_bin, env):
+        fake.commands.append(([groundly_bin, "stop"], env))
 
-    for name in topic_gate.COURSES:
-        (tmp_path / f"{name}-materials").mkdir()
+    for module in (*MODULES, prepared):
+        monkeypatch.setattr(module, "read_start", started)
+        monkeypatch.setattr(module, "_stop_server", stop, raising=False)
+        monkeypatch.setattr(module, "Client", MagicMock())
+    monkeypatch.setattr(prepared, "Client", lambda _: FakeClient(fake))
+    sampler = MagicMock()
+    sampler.return_value.stop.return_value = (0.0, 12.0)
+    monkeypatch.setattr(prepared, "MemorySampler", sampler)
     for module in (topic_gate, question_gate):
+        monkeypatch.setattr(module, "_start_and_prepare", lambda *_: 1, raising=False)
+
+    for name in prepared.COURSES:
+        (tmp_path / f"{name}-materials").mkdir()
+        for n in range(2):
+            (tmp_path / f"{name}-materials" / f"{n}.md").write_text(f"{name} {n}")
+    for module in (topic_gate, question_gate, prepared):
         monkeypatch.setattr(module, "REFERENCE", tmp_path)
     return fake
 
@@ -157,6 +232,16 @@ def test_the_retrieval_run_builds_and_records_the_preset(groundly, monkeypatch, 
     assert groundly.models, "the test models are copied before Groundly starts"
     assert (result["preset"], result["built_with"]) == ("fixed", SETTINGS["fixed"])
     assert result["index_bytes"] > 0
+
+
+def test_the_retrieval_result_pins_the_engine(groundly, monkeypatch, tmp_path):
+    assert "engine" not in _retrieval_result(monkeypatch, tmp_path, "default")["pins"]
+    engine = replace(THROWAWAY, model="docling", settings=lambda: {"scale": 2})
+    monkeypatch.setattr(retrieval, "preset_engine", lambda _: engine)
+    pinned = _retrieval_result(monkeypatch, tmp_path, "fixed")["pins"]["engine"]
+    revisions = pinned.pop("model_revisions")
+    assert pinned == {"name": "throwaway", "version": "1", "settings": {"scale": 2}}
+    assert "docling-project/docling-models" in revisions
 
 
 @pytest.mark.parametrize(

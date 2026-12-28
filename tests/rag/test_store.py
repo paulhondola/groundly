@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -377,3 +378,21 @@ def test_store_never_uses_a_redirected_revision(tmp_path):
     with pytest.raises(ModelFetchError, match="link"):
         store.ensure(["ok"])
     assert not list(external.iterdir())
+
+
+def test_an_optional_model_is_listed_only_once_installed(tmp_path):
+    specs = {"needed": _spec("needed"), "extra": replace(_spec("extra"), engine_title="Extra")}
+    store = ModelStore(tmp_path, specs, STUB_FETCHER)
+    assert [m.name for m in store.listing().models] == ["needed"]
+    with pytest.raises(ModelMissing) as missing:
+        store.path("extra")
+    assert str(missing.value) == "Extra's model isn't installed"
+
+    store.ensure(["extra"])
+    assert [(m.name, m.state) for m in store.listing().models] == [
+        ("needed", "missing"),
+        ("extra", "installed"),
+    ]
+    assert store.uninstall() > 0
+    assert not (tmp_path / "extra").exists()
+    assert [m.name for m in store.listing().models] == ["needed"]

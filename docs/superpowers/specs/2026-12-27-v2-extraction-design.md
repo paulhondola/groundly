@@ -82,6 +82,8 @@ Neither is offered until `engine-choice`. Until then only the benchmark variable
 **What counts as read**
 
 - A page the model answers without text is an empty page, as with Docling.
+- *granite-engine* (any engine): When an engine answers a page with text outside its tags, but Docling turns none of it into document content, the page fails its file ("Granite's answer couldn't be read") instead of being stored as blank.
+- A page where every pixel has the same color in the picture the engine gets is an empty page, and the model isn't asked: Granite writes a long invented text for a blank page. That picture loses transparency and clips 16-bit grey, so text that only those hold isn't read. A scanned blank page with specks or shadows isn't caught, and neither is text invented on a page that isn't blank.
 - A page without an answer, or with an error, fails the file. It is never indexed as blank.
 - A page where the model reaches its output limit of 8192 tokens fails the file: "page 12: Granite reached its output limit, probably by repeating itself". MinerU reads a page in blocks and doesn't report why a block ended. So its adapter counts the tokens of each block's text again, as v1 did, and a block at 95% of the limit or more counts as cut.
 - If the engine can't load, or the GPU fails, the cause says so, and it counts as a fault of the computer, not of the file: the file's earlier passages stay, as today.
@@ -188,6 +190,7 @@ A file that an engine can't read doesn't stop the benchmark. The result lists ho
 *`granite-engine`.* The question gate benchmark turns each saved citation into a passage of the index, and today stops when a page has none. From now on:
 
 - A question with such a citation isn't submitted. It counts as **not accepted**, under the reason "no passage", so it counts against the limits of 78 of 80 and 19 of 20.
+- *granite-engine:* A saved question whose topic the topic gate rejected on the measured index isn't submitted either; it counts as **not accepted**, under the reason "no topic" (checked after "no passage"), so an engine that loses one topic still produces a result.
 - For the wrong citations, another question's passages are drawn only from questions that have some. Still 350 are submitted.
 - The limits don't change. On `default` every decision stays the same.
 
@@ -230,16 +233,16 @@ Then `granite-engine` lands in this order, each step in commits of its own:
 
 | | Commit | Files | Lines added / removed |
 | --- | --- | --- | --- |
-| Benchmarks, counted apart | *to be filled in* | | |
-| Supporting: exchangeable engines | *to be filled in* | | |
-| Extension: Granite, adapter and registration | *to be filled in* | | |
-| Extension: Granite, pins and packaging | *to be filled in* | | |
+| Benchmarks, counted apart | `f6180714`, `36b6796c`, `ce23a395`, `99c04a53`, `ebca817a`, `375813cb`, `6a4a6df2` | 7 files under `bench/` | +829 −136 |
+| Supporting: exchangeable engines | `ee7164b0`, `bc15f152`, `f2eba12c`, `54e6cb8e` (CI table: `abeb45c5`) | 9 files in `services/rag` (plus `tooling/ci_jobs.py`; 0 in Core or `packages/`) | +286 −54 (`tooling/ci_jobs.py`: +9 −3) |
+| Extension: Granite, adapter and registration | `07fd56f5` | 3 files in `services/rag` (`extraction/granite.py`, `engines.py`, `presets.py`) | +170 −3 |
+| Extension: Granite, pins and packaging | `dc7e1a2d` | 4 files (`models/catalog.py`, `pins.py`, `services/rag/pyproject.toml`, `pyproject.toml`), plus `uv.lock` and `tooling/ci_jobs.py` | +240 −3 (`uv.lock`: +106 −0; `tooling/ci_jobs.py`: +1 −0) |
 | Extension: MinerU, adapter and registration | *to be filled in* | | |
 | Extension: MinerU, pins and packaging | *to be filled in* | | |
 | Core: citations two engines read differently | *to be filled in* | | |
 | Offering: the switch and the help, for each engine | *to be filled in* | | |
 | Core and hosts: installing one model by name | *to be filled in* | | |
-| Tests of each row, and later fixes | *to be filled in* | | |
+| Tests of each row, and later fixes | tests in the commits above plus `cfb94a60`, `258742a2`, `5dd63c5c`, `79806d29`; later fixes `7b71296e`, `70f7781e`; review fix `e9ed1c9c` | tests: 4 benchmark, 9 supporting, 5 Granite pins, 2 Granite adapter; later fixes: 1 shared file (`extraction/extract_worker.py`) and 5 test files; review fix: 1 shared file (`app.py`) and 2 test files | tests: benchmarks +828 −20, supporting +882 −38, Granite pins +77 −6, Granite adapter +510 −4; later fixes (`7b71296e`, `70f7781e`): +59 −8 shared code, +200 −27 tests (+6 −5 spec); review fix (`e9ed1c9c`): +6 −1 shared code, +45 −1 tests |
 
 ## What holds between the cards
 
@@ -259,7 +262,7 @@ Then `granite-engine` lands in this order, each step in commits of its own:
 1. `granite-engine`: Existing cache entries stay valid. A test pins the cache key of a PDF, an image, a DOCX and a text file under `docling` to the values from before the card. An index built before the card isn't rebuilt, and its next run extracts nothing.
 2. `granite-engine`: On a `granite` index, PDFs and images are read by Granite, and every other type by Docling with the cache key `default` uses. Building `granite` after `default`, tested in RAG because a course can't have two indexes before `index-switch`, extracts only PDFs and images again. The two engines never read each other's cache entries.
 3. `granite-engine`: A generated PDF with a heading, a paragraph and a table, and a generated image, are read by the real model on the Mac, offline, with the right page on every passage. The trial of both models [before any product code](#proving-the-extension) has run, and its times and memory are in the baseline. No locked version is changed to make a model run.
-4. `granite-engine`: With a fake model: a page at the output limit, a page without an answer and a page with an error each fail the file with a cause that names the page, and nothing of the file is cached or searchable. A page answered without text is an empty page. The pages after it keep their numbers.
+4. `granite-engine`: With a fake model: a page at the output limit, a page without an answer and a page with an error each fail the file with a cause that names the page, and nothing of the file is cached or searchable. A page answered without text is an empty page. So is a page where every pixel has the same color in the picture the engine gets, and the model isn't asked for it; a scanned blank page with specks or shadows isn't caught, nor is text invented on a page that isn't blank. The pages after it keep their numbers.
 5. `granite-engine`: If the model can't load or the GPU fails, the cause says so, and the file's earlier passages stay.
 6. `granite-engine`: Refused at the start of an index job, with the cause and the order [above](#where-an-engine-runs): a wrong platform and a missing model. No scan is recorded, nothing is downloaded, and the course's index, map and questions are unchanged. On an existing `granite` index, search, page reads, both gates and export work without the model.
 7. `granite-engine`: `groundly models install` and an index job on any preset never download an optional model, checked at the fetch process that receives the request. With all required models present, the CLI still says "all models are installed".
@@ -278,7 +281,7 @@ Then `granite-engine` lands in this order, each step in commits of its own:
 17. `granite-engine`: The accuracy benchmark runs Docling and Granite over the 100 pages through the product's extraction worker. A test with made-up text checks each measure, a failed page and a missing source file.
 18. `granite-engine`: `docs/v2/baseline.md` has Docling and Granite: reading accuracy per language, search quality on the 50 queries, first-reading time, peak memory and failed files.
 19. `mineru-engine`: The same for MinerU, from one session with Docling measured again if the code changed.
-20. `granite-engine`: Results, commits, logs and documents hold no course text, file name or path. The raw results are copied to `bench/results` of the main checkout.
+20. `granite-engine`: Results, commits, logs and documents hold no course text, file name or path. The raw results are copied to `bench/results` of the main checkout. *granite-engine:* this applies to everything that leaves the Mac or goes into git and to the new accuracy results; the raw retrieval and gate results keep the relative paths they always held, in gitignored folders.
 
 **Choosing an engine**
 
@@ -331,7 +334,7 @@ Unchanged: both gates and their limits, the import check, one page per passage, 
 
 - **Neither model has run with today's packages.** The [trial](#proving-the-extension) settles it before any product code. The design doesn't depend on its result, but the cards do.
 - **One bad page keeps a whole file out** of an engine's index, even a digital one. If that happens often, an engine fails its gates.
-- **An engine can invent text that ends normally.** It would be searchable and citable. Word precision shows how often it happens on clean pages.
+- **An engine can invent text that ends normally.** It would be searchable and citable. Word precision shows how often it happens on clean pages. A page where every pixel has the same color in the picture the engine gets is never given to it, but a scanned blank page with specks or shadows is, and text invented on a page that isn't blank isn't caught.
 - **Few saved citations may have a handle after a switch,** because one different character is enough. Item 30 measures it.
 - **An edit under another engine marks untouched citations "changed"** until the first index is updated too.
 - **Neither model card lists Romanian.** The accuracy benchmark measures it, and the help says it.

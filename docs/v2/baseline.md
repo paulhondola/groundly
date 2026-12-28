@@ -145,12 +145,12 @@ Of the 212 lines of 5a, the class `FixedChunker` is 113; the rest moved helpers 
 
 ## v2: citations found by text (`citations-by-text`)
 
-Measured on 27 December 2026 on the same machine, macOS 27.3, on AC power, on commit `ae4b5e70`, with `bench.retrieval.citations`: apd's 200 files indexed with `default` through Core in a temporary home, then `fixed` built beside it in RAG from the same extraction cache (200 hits, no miss). Every passage of one index was looked up in the other as a current citation of its own page. No vector plays a part, so `fixed` was built without the embedding model. One run.
+Measured on 27 December 2026 on the same machine, macOS 27.3, on commit `534268b7`, with `bench.retrieval.citations`: apd's 200 files indexed with `default` through Core in a temporary home, then `fixed` built beside it in RAG from the same extraction cache (200 hits, no miss). Every passage of one index was looked up in the other as a current citation of its own page. No vector plays a part, so `fixed` was built without the embedding model. One run.
 
 | Index | Settings in the index's own `manifest.json` |
 |---|---|
-| `default` | chunker `structural`, version 1, size 512, overlap 64 |
-| `fixed` | chunker `fixed`, version 1, size 512, overlap 64 |
+| `default` | chunker `structural`, version 1, size 512, overlap 64, engine `docling` |
+| `fixed` | chunker `fixed`, version 1, size 512, overlap 64, engine `docling` |
 
 | Passages of | Looked up in | Passages | Found by text | With a handle | With an identical passage's handle | Share with a handle |
 |---|---|---|---|---|---|---|
@@ -158,3 +158,74 @@ Measured on 27 December 2026 on the same machine, macOS 27.3, on AC power, on co
 | `fixed` | `default` | 1,212 | 1,212 | 953 | 947 | 78.6% |
 
 The limit is on the first row: every passage found, and at least 97% with a handle. A passage that is found without a handle stays current, and no one passage of the other index holds it. A later change to `citations.py`, `chunking.py`, `presets.py` or `index_store.py` of the RAG service makes these figures old.
+
+## v2: a second engine (`granite-engine`)
+
+Measured on 27–28 December 2026 on the same machine (MacBook Pro, Apple M1 Pro, 16 GB, macOS 27.3, Python 3.14.6), on commit `13981919` (code commit `534268b7`). All timed runs (first readings, accuracy and reuse) ran strictly one at a time on AC power with no other Groundly or benchmark process running. Not comparable with the v1 rows above.
+
+**Packages (`uv.lock`):** `docling` 2.115.0, `docling-core` 2.110.0, `mlx` 0.32.4, `mlx-vlm` 0.7.12, `pypdfium2` 5.14.0, `transformers` 5.24.1, `torch` 2.15.0, `sentence-transformers` 6.3.0, `huggingface-hub` 1.33.0, `onnxruntime` 1.32.0, `pillow` 12.3.0 (plus `mineru-vl-utils` 2.1.2 in the Task 1 scratch trial). No locked version changed.
+
+**Presets and engines:**
+
+| Preset | Settings in `manifest.json` | Engine version and settings |
+|---|---|---|
+| `default` | chunker `structural`, version 1, size 512, overlap 64, engine `docling` | `2.115.0+groundly.2`; `max_image_pixels=100000000`, `max_pages=2000`, `ocr_lang=null` |
+| `granite` | chunker `structural`, version 1, size 512, overlap 64, engine `granite` (`offered=false`) | `2.115.0+0.7.12+groundly.1`; `runtime=mlx`, `output_limit=8192`, `render_scale=2.0`, `max_image_pixels=100000000`, `max_pages=2000` |
+
+**Model revisions:**
+- `BAAI/bge-m3`: `5617a9f61b028005a4858fdac845db406aefb181`
+- `BAAI/bge-reranker-v2-m3`: `953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e`
+- `docling-project/docling-layout-heron`: `8f39ad3c0b4c58e9c2d2c84a38465abf757272d8`
+- `docling-project/docling-models`: `fc0f2d45e2218ea24bce5045f58a389aed16dc23`
+- `ibm-granite/granite-docling-258M-mlx`: `e9939db25d2f296c8678d0491c4609a8c596c50a`
+- `ibm-granite/granite-docling-258M`: `cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a` (Colab NVIDIA GPU check)
+- `opendatalab/MinerU2.5-Pro-2605-1.2B`: `08aaea840498d49ce16247b6263196cf02814885` (Task 1 trial only)
+
+### Pre-code trial of both models (Task 1)
+
+Measured on commit `03f0a306` on AC power, offline, in a scratch environment pinned to `uv.lock` (adding nine packages across both models: `aiofiles`, `httpx-retries`, `llguidance`, `loguru`, `mineru-vl-utils`, `miniaudio`, `mlx-audio`, `mlx-vlm`, `sounddevice`). One generated picture-only PDF page in made-up Romanian with a heading, a paragraph and a 3×4 table, read twice in one process.
+
+| Model | Load with imports (s) | Page 1st / 2nd (s) | Tokens | Overall tokens/s (1st / 2nd) | 8,192 tokens extrapolated (s) | Peak footprint (GB) |
+|---|---|---|---|---|---|---|
+| Granite (`e9939db25d2f296c8678d0491c4609a8c596c50a`) | 18.1 | 4.50 / 2.32 | 259 | 59.3 / 116.4 (decode 213 / 229) | ~37 (decode + 1.1 s TTFT) to ~138 (slowest overall) | 3.19 |
+| MinerU (`08aaea840498d49ce16247b6263196cf02814885`) | 9.2 | 9.72 / 7.60 (4 calls) | 264 (re-encoded) | 27.2 / 34.7 (whole page) | ~301 / ~236 | 4.85 |
+
+Both models returned the heading, paragraph and table: Granite's paragraph and table were right while the heading had one wrong capital and lost one diacritic (Docling page 1); MinerU was right except s-cedilla instead of s-comma in the heading (adapter assigns page 1), kept special tokens in its raw layout reply and returned an empty list for a blank white page.
+
+### Reading accuracy on 100 rendered pages
+
+`bench.accuracy.run --engine docling --engine granite` (`render_scale=2`, 10,000 bootstrap resamples, seed `0`). The 100 digital pages are 50 English (10 from apd, 5 from passc, 35 from other courses) and 50 Romanian (all from other courses).
+
+| Engine | Language | Pages | F1 | Precision | Recall | Pair F1 | Romanian-letter words right | Failed pages | Pages at limit | Empty (`no text`) pages | Median s/page | Peak footprint (MB) | Mean F1 diff vs `docling` (95% CI) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `docling` | `en` | 50 | 0.9693 | 0.9737 | 0.9696 | 0.9334 | 1 / 1 | 0 | 0 | 0 | 0.978 | 5,679 | — |
+| `docling` | `ro` | 50 | 0.9448 | 0.9728 | 0.9221 | 0.9031 | 2,373 / 2,561 (92.7%) | 0 | 0 | 0 | 1.521 | 4,608 | — |
+| `granite` | `en` | 50 | 0.8906 | 0.9544 | 0.8763 | 0.8626 | 0 / 1 | 0 | 0 | 0 | 2.832 | 3,532 | −0.0787 [−0.1415, −0.0271] |
+| `granite` | `ro` | 50 | 0.8487 | 0.8704 | 0.8342 | 0.8217 | 2,201 / 2,561 (85.9%) | 4 | 4 | 1 | 5.894 | 3,608 | −0.0961 [−0.1793, −0.0269] |
+
+On Romanian, Granite had 4 failed pages (`output limit`, scored 0) and 1 empty (`no text`) page. Both intervals exclude 0.
+
+These 100 pages are rendered pictures, so this compares Docling's OCR with Granite rather than Docling's copying of digital text. The pages are clean digital renders; nothing here says anything about scans, photos or handwriting.
+
+**Table observation on made-up pages.** On six made-up tables, Granite returned ruled tables as tables in 3 of 3 PDFs and 2 of 3 PNGs, and unruled tables in 0 of 3 PDFs and 0 of 3 PNGs at normal size. It lost words silently on some unruled tables: one empty table (all 16 words gone), one missing word with values placed in the wrong rows, and one missing column at another image size. This comes from the model, not the adapter; six tables only, so it is an observation rather than a rate.
+
+### 50 queries on apd, first reading and reuse
+
+`bench.retrieval.run --label granite-engine --preset <preset> --home <home>`, `k=8`, reranked, one run each from an empty home on AC power.
+
+| Metric | `default` | `granite` |
+|---|---|---|
+| `hit_exact@8` | 0.960 | 0.920 |
+| `hit_within1@8` | 1.000 | 0.960 |
+| `mrr_within1@8` | 0.840 | 0.775 |
+| `search` p50 / p95 (ms) | 551.5 / 802.5 | 550.4 / 810.3 |
+| Model load before first search (s) | 1.13 | 1.11 |
+| Size of `index.db` on apd (bytes) | 19,763,200 | 19,390,464 |
+| First reading, apd (200 files): time (s) / peak footprint (MB) | 282.5 / 8,986 | 1,818.5 / 5,644 |
+| First reading, passc (15 files): time (s) / peak footprint (MB) | 91.1 / 7,397 | 1,038.5 / 4,819 |
+| Failed files, apd | 0 | 13 (`no text`: 12, `output limit`: 1) |
+| Failed files, passc | 0 | 3 (`output limit`: 3) |
+
+**Prepared-home reuse and gates.** Running `bench.retrieval.run --preset granite` a second time against the saved `granite` home read only the previously failed files (`apd`: 13 read, 187 reused; `passc`: 3 read, 12 reused), produced identical retrieval scores (`0.920` / `0.960` / `0.775`; `search` p50/p95 `567.1` / `819.7` ms) and left the saved home byte-identical (SHA-256 over all 218 relative file paths and bytes before and after: `f52ae2d6d9a1ea22c1ee4ba340b14a85b6c754c86852cd15cb7b377cd70d98d2`). On `default`, both gates from the prepared home (untimed) exited 0 with 233 of 233 topic gate decisions and 688 of 688 question gate decisions equal to Task 1's fresh runs (apd 79 of 80 topics and 78 of 80 questions accepted; passc 47 of 47 topics and 10 of 10 questions accepted). The gates on `granite` belong to `engine-choice`.
+
+**NVIDIA GPU check (Colab Tesla T4, generated pages only).** Verified on commit `10f6ee7d` on Linux x86_64 (Tesla T4, 15,360 MiB VRAM, driver `580.82.07`, `torch` 2.15.0+cu132, `transformers` 5.24.1, no locked version changed). Groundly's model fetcher downloaded `granite` (`cfc93c2fafd4-torch`, 12 pinned files verified) in 9.1 s. `pytest tests/rag/test_granite.py` passed 53 of 54 tests (1 skipped, Apple Silicon MLX only), including `test_granite_reads_a_generated_file` (36.2 s, offline through a recording proxy with zero network connections). In an offline probe on two generated pages, cold load took 4.3 s (491 MiB allocated), reading took 5.1 s (heading and paragraph, 934 tokens) and 3.5 s (ruled table, 918 tokens), peak PyTorch CUDA allocation was 2,286 MiB and peak `nvidia-smi` memory was 2,581 MiB (2.5 GiB).

@@ -247,9 +247,10 @@ flowchart TB
 | `/citations`: a file's pages rebuilt from its stored passages, and each citation's text found in them, in the course's index or a staged one | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | Several representations at once, switching the active one, and deleting one index (`POST /subjects/{subject}/representations/{representation}/drop`) | [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | Retrieval profiles, fusion methods `rrf` and `score-sum`, scores from each channel | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) |
-| OCR extensions, experimental semantic chunker | 5d–5e |
+| Engine table for PDFs and images, Granite-Docling adapter, optional models and job refusals | [`granite-engine`](../superpowers/specs/2026-12-27-v2-extraction-design.md) |
+| MinerU2.5 adapter, offering engines to students, experimental semantic chunker | 5d–5e |
 
-A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker, fusion, chunker; later extractor) and a registry by name in Phase 5; fusion methods are registered by name, chunkers as presets.
+A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker, fusion, chunker, extractor) and registries by name in Phase 5; fusion methods are registered by name, engines in the engine table, and chunkers and engines as presets.
 
 ## 7. Agent runs
 
@@ -548,9 +549,10 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | [5b1](../superpowers/specs/2026-12-22-v2-phase-5b1-current-files-design.md) | Search only files at their last scanned revision, count the files left out, and read ignore rules. |
 | [`index-presets`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Choose the chunker of a course's index by preset. |
 | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep a citation while its exact text is in its file, however an index splits it. |
+| [`granite-engine`](../superpowers/specs/2026-12-27-v2-extraction-design.md) | Read PDFs and images with a preset's engine, add Granite-Docling with an optional model for benchmarks, and measure it against docling. |
 | [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes, switch the active one (`POST /api/subjects/{subject}/indexes/{index}/use`) after looking up its citations, and delete an inactive one (`POST /api/subjects/{subject}/indexes/{index}/delete`). |
 | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) | Select and explain an alternative to RRF on a compatible index. |
-| 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
+| 5d | `mineru-engine` and `engine-choice`: add optional MinerU2.5 in `groundly[research]`, install engine models by name, and let students choose an offered engine. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
 | 5f | The research lab, a page that compares experiments in one table. |
 | [6a](../superpowers/specs/2026-12-17-v2-phase-6a-topic-map-design.md) | `grounding` module, evidence snapshots and revalidation, topic gate with batched search, one owner for `subject.db`, map on the page. |
