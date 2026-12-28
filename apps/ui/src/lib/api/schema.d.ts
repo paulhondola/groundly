@@ -516,6 +516,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/indexes/{index}/delete": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Delete Index */
+    post: operations["delete_index_api_subjects__subject__indexes__index__delete_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/indexes/{index}/use": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Use Index */
+    post: operations["use_index_api_subjects__subject__indexes__index__use_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/subjects/{subject}/outline": {
     parameters: {
       query?: never;
@@ -1235,6 +1269,8 @@ export interface components {
       finished_at: string | null;
       /** Id */
       id: number;
+      /** Index */
+      index?: string | null;
       /** Items */
       items: components["schemas"]["FileOutcome"][];
       /**
@@ -1312,6 +1348,8 @@ export interface components {
       finished_at: string | null;
       /** Id */
       id: number;
+      /** Index */
+      index?: string | null;
       /**
        * Kind
        * @enum {string}
@@ -2758,6 +2796,78 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["IndexList"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_index_api_subjects__subject__indexes__index__delete_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+        index: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Empty"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IndexList"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  use_index_api_subjects__subject__indexes__index__use_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+        index: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Empty"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IndexInfo"];
         };
       };
       /** @description Validation Error */

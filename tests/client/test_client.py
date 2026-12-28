@@ -553,3 +553,44 @@ def test_naming_an_index_waits_long_enough_for_the_rag_service_to_start(index, s
     with pytest.raises(GroundlyError, match=f"did not answer within {seconds} s"):
         client.index("demo", index=index)
     assert [t["read"] for t in seen] == [seconds]
+
+
+def test_index_use_and_delete_use_their_routes_and_timeouts():
+    sent = []
+    info = {
+        "name": "fixed",
+        "title": "Fixed-size",
+        "active": True,
+        "searchable": 2,
+        "waiting": 1,
+        "failed": 0,
+    }
+    replies = {
+        "/api/subjects/os/indexes/fixed/use": info,
+        "/api/subjects/os/indexes/default/delete": {"items": [info]},
+    }
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        sent.append((request.method, request.url.path, body, request.extensions["timeout"]))
+        return httpx.Response(200, json=replies[request.url.path])
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    used = client.use_index("os", "fixed")
+    assert (used.name, used.active, used.waiting) == ("fixed", True, 1)
+    left = client.delete_index("os", "default")
+    assert [i.name for i in left.items] == ["fixed"]
+    assert sent == [
+        (
+            "POST",
+            "/api/subjects/os/indexes/fixed/use",
+            {},
+            {"connect": None, "pool": None, "read": None, "write": None},
+        ),
+        (
+            "POST",
+            "/api/subjects/os/indexes/default/delete",
+            {},
+            {"connect": 180, "pool": 180, "read": 180, "write": 180},
+        ),
+    ]

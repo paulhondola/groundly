@@ -17,6 +17,7 @@ from groundly_contracts.api import (
     ImportInfo,
     ImportInfoBody,
     IndexBody,
+    IndexInfo,
     IndexList,
     JobDetail,
     JobInfo,
@@ -182,6 +183,24 @@ class Client:
 
     def indexes(self, subject: str) -> IndexList:
         return self._call(IndexList, "GET", f"/api/subjects/{subject}/indexes")
+
+    def use_index(self, subject: str, index: str) -> IndexInfo:
+        return self._call(
+            IndexInfo,
+            "POST",
+            f"/api/subjects/{subject}/indexes/{index}/use",
+            json=Empty().model_dump(),
+            timeout=None,
+        )
+
+    def delete_index(self, subject: str, index: str) -> IndexList:
+        return self._call(
+            IndexList,
+            "POST",
+            f"/api/subjects/{subject}/indexes/{index}/delete",
+            json=Empty().model_dump(),
+            timeout=180,
+        )
 
     def title(self, subject: str, title: str) -> SubjectInfo:
         try:

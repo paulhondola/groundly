@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from groundly_contracts.rag import DEFAULT_INDEX
+
 JobState = Literal[
     "queued", "running", "succeeded", "failed", "interrupted", "cancelling", "cancelled"
 ]
@@ -181,6 +183,11 @@ class Job:
         self._require("be interrupted", "queued", "running", "cancelling")
         self._never_started()
         self.state, self.finished_at, self.reason = "interrupted", now, reason
+
+
+def index_of(job: Job) -> str:
+    """The index an index job works on; a job stored without one is of the default index."""
+    return (job.params or {}).get("index", DEFAULT_INDEX)
 
 
 def merge_sources(a: list[str] | None, b: list[str] | None) -> list[str] | None:

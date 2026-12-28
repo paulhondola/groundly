@@ -31,6 +31,7 @@ from groundly_contracts.api import (
     ImportInfo,
     ImportInfoBody,
     IndexBody,
+    IndexInfo,
     IndexList,
     JobDetail,
     JobEvent,
@@ -88,6 +89,7 @@ from groundly_server.modules.jobs import (
     RunQueueFull,
     StaleCopyRetry,
     UnknownPreset,
+    index_of,
 )
 from groundly_server.modules.practice import (
     BankReplaced,
@@ -140,16 +142,21 @@ from groundly_server.modules.sharing import (
 )
 from groundly_server.modules.subjects import (
     CopyFromElsewhere,
+    DeleteIndex,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
     IndexChanged,
+    IndexIsActive,
+    IndexNotFound,
+    IndexNotSearchable,
     InvalidSourceName,
     InvalidSubjectName,
     LeftoverSubjectData,
     ListIndexes,
     ListSubjects,
     NotAFolder,
+    NothingSearchable,
     Outline,
     RemoveSubject,
     SetTitle,
@@ -163,6 +170,7 @@ from groundly_server.modules.subjects import (
     SubjectBusy,
     SubjectExists,
     SubjectNotFound,
+    SwitchIndex,
 )
 from groundly_server.modules.system import (
     ClearCache,
@@ -226,6 +234,20 @@ async def outline(subject: str, mediator: FromDishka[Mediator]) -> SubjectOutlin
 @router.get("/subjects/{subject}/indexes")
 async def indexes(subject: str, mediator: FromDishka[Mediator]) -> IndexList:
     return await mediator.send(ListIndexes(subject))
+
+
+@router.post("/subjects/{subject}/indexes/{index}/use")
+async def use_index(
+    subject: str, index: str, _body: Empty, mediator: FromDishka[Mediator]
+) -> IndexInfo:
+    return await mediator.send(SwitchIndex(subject, index))
+
+
+@router.post("/subjects/{subject}/indexes/{index}/delete")
+async def delete_index(
+    subject: str, index: str, _body: Empty, mediator: FromDishka[Mediator]
+) -> IndexList:
+    return await mediator.send(DeleteIndex(subject, index))
 
 
 @router.get("/subjects/{subject}/tree")
@@ -341,6 +363,7 @@ _RUN_FIELDS = (
 def _job_data(job: Job, **detail: object) -> dict[str, object]:
     """A job's fields as its DTO takes them: a run's own are nested under `run`."""
     data: dict[str, object] = {**asdict(job)}
+    data["index"] = index_of(job) if job.kind == "index" else None
     data.pop("params")  # holds folders and bundle paths; no reply carries them
     run = {name: data.pop(name) for name in _RUN_FIELDS}
     data["run"] = {**run, **detail} if job.kind == "run" else None
@@ -565,6 +588,10 @@ _STATUS: dict[type[Exception], int] = {
     SubjectBusy: 409,
     SubjectExists: 409,
     IndexChanged: 409,
+    IndexNotFound: 404,
+    NothingSearchable: 409,
+    IndexNotSearchable: 409,
+    IndexIsActive: 409,
     IndexNotBuilt: 409,
     NotRetryable: 409,
     ReplaceRetryRefused: 409,

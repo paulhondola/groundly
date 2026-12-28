@@ -47,6 +47,7 @@ from groundly_server.modules.jobs.domain import (
     RunQueueFull,
     StaleCopyRetry,
     UnknownPreset,
+    index_of,
     merge_sources,
 )
 from groundly_server.modules.jobs.ports import (
@@ -897,11 +898,6 @@ class EnqueueIndexHandler:
         seen = _mirrored_from(jobs, source)
         if not seen or not await asyncio.to_thread(_all_same_folder, folder, seen):
             raise CopyFromElsewhere(subject, source)
-
-
-def index_of(job: Job) -> str:
-    """The index an index job works on; a job stored without one is of the default index."""
-    return (job.params or {}).get("index", DEFAULT_INDEX)
 
 
 def _mirror(job: Job) -> dict[str, str]:

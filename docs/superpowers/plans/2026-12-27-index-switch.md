@@ -507,12 +507,12 @@ Items 61 and 63.
 - Consumes: `SwitchIndex`, `DeleteIndex` and their errors.
 - Produces: `POST /api/subjects/{subject}/indexes/{index}/use` with the body `Empty`, answering `IndexInfo`, and `POST /api/subjects/{subject}/indexes/{index}/delete` with `Empty`, answering the `IndexList` that is left. `JobInfo.index: str | None = None`, "the index an index job works on; None for an import or a run", also in `JobDetail`. On the client `use_index(subject: str, index: str) -> IndexInfo` without a timeout, because a switch may start RAG and look up many files, and `delete_index(subject: str, index: str) -> IndexList` with 180 s. `index_of` is exported by `S/modules/jobs`.
 
-- [ ] **Step 1: Write the failing tests.** Through Core: a switch and a deletion over HTTP, the status of each refusal (404 for an unknown course or index, 409 for the rest), and that a refused one leaves `GET .../indexes` as it was. `test_the_index_routes_refuse_foreign_requests`: both routes refuse a foreign `Host`, a foreign `Origin` and a body that isn't JSON, and the index table and the index's folder are unchanged afterwards. A job's `index` is its name in the list, the detail and the reply that queues it, `default` for a stored index job without one, and None for an import and a run. The existing test that pins the MCP tools and their inputs stays unchanged and passes.
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Implement.** `_job_data` sets `index` with `index_of(job) if job.kind == "index" else None` before it drops `params`. `_STATUS`: `IndexNotFound` 404; `NothingSearchable`, `IndexNotSearchable` and `IndexIsActive` 409. The routes follow `POST /subjects/{subject}/remove`: the CLI sends no `Origin`, so a missing one is accepted.
-- [ ] **Step 4: Regenerate** the OpenAPI document, the types and, because the types changed, check the page with `(cd apps/ui && pnpm run check)`.
-- [ ] **Step 5: Run** the test files above and `tests/architecture/test_openapi_drift.py`. All pass.
-- [ ] **Step 6: Commit** `feat: switch and delete indexes over the API`.
+- [x] **Step 1: Write the failing tests.** Through Core: a switch and a deletion over HTTP, the status of each refusal (404 for an unknown course or index, 409 for the rest), and that a refused one leaves `GET .../indexes` as it was. `test_the_index_routes_refuse_foreign_requests`: both routes refuse a foreign `Host`, a foreign `Origin` and a body that isn't JSON, and the index table and the index's folder are unchanged afterwards. A job's `index` is its name in the list, the detail and the reply that queues it, `default` for a stored index job without one, and None for an import and a run. The existing test that pins the MCP tools and their inputs stays unchanged and passes.
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Implement.** `_job_data` sets `index` with `index_of(job) if job.kind == "index" else None` before it drops `params`. `_STATUS`: `IndexNotFound` 404; `NothingSearchable`, `IndexNotSearchable` and `IndexIsActive` 409. The routes follow `POST /subjects/{subject}/remove`: the CLI sends no `Origin`, so a missing one is accepted.
+- [x] **Step 4: Regenerate** the OpenAPI document, the types and, because the types changed, check the page with `(cd apps/ui && pnpm run check)`.
+- [x] **Step 5: Run** the test files above and `tests/architecture/test_openapi_drift.py`. All pass.
+- [x] **Step 6: Commit** `feat: switch and delete indexes over the API`.
 
 ---
 

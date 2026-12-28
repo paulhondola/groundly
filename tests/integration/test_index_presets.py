@@ -621,3 +621,70 @@ async def test_a_cancel_during_another_indexs_scan_keeps_the_recorded_one(
     await _cancel_during_the_scan(client, monkeypatch, "demo", index="default")
 
     assert _indexes(tmp_path, "demo") == [("fixed", 0)]
+
+
+async def test_switch_and_delete_indexes_over_http(presets_core, tmp_path):
+    _app, client, *_ = presets_core
+    folder = course(tmp_path)
+    assert (await indexed(client, "demo", path=str(folder)))["state"] == "succeeded"
+    assert (await indexed(client, "demo", index="by-line"))["state"] == "succeeded"
+
+    # Switch to by-line over HTTP.
+    switched = await client.post("/api/subjects/demo/indexes/by-line/use", json={})
+    assert switched.status_code == 200, switched.text
+    assert switched.json() == {
+        "name": "by-line",
+        "title": "By line",
+        "active": True,
+        "searchable": 1,
+        "waiting": 0,
+        "failed": 0,
+    }
+    before_refusals = (await client.get("/api/subjects/demo/indexes")).json()
+    assert [(i["name"], i["active"]) for i in before_refusals["items"]] == [
+        ("by-line", True),
+        ("default", False),
+    ]
+
+    # 404 for unknown course or unknown index.
+    for path in (
+        "/api/subjects/missing/indexes/default/use",
+        "/api/subjects/missing/indexes/default/delete",
+        "/api/subjects/demo/indexes/nope/use",
+        "/api/subjects/demo/indexes/nope/delete",
+    ):
+        r = await client.post(path, json={})
+        assert r.status_code == 404, (path, r.status_code, r.text)
+        assert (await client.get("/api/subjects/demo/indexes")).json() == before_refusals
+
+    # 409 for deleting the active index.
+    active_del = await client.post("/api/subjects/demo/indexes/by-line/delete", json={})
+    assert active_del.status_code == 409
+    assert "By line is active" in active_del.json()["detail"]
+    assert (await client.get("/api/subjects/demo/indexes")).json() == before_refusals
+
+    # 409 for switching to an index that RAG cannot search (IndexNotSearchable).
+    default_db = tmp_path / "home/subjects/demo/representations/default/index.db"
+    saved_bytes = default_db.read_bytes()
+    default_db.unlink()
+    unsearchable = await client.post("/api/subjects/demo/indexes/default/use", json={})
+    assert unsearchable.status_code == 409
+    assert "groundly index demo --index default" in unsearchable.json()["detail"]
+    assert (await client.get("/api/subjects/demo/indexes")).json() == before_refusals
+    default_db.write_bytes(saved_bytes)
+
+    # 409 for switching to an index with nothing searchable (NothingSearchable).
+    (folder / "notes.md").write_text("# Notes\n\nEdited so default has nothing searchable.\n")
+    assert (await indexed(client, "demo"))["state"] == "succeeded"  # updates active by-line
+    after_edit = (await client.get("/api/subjects/demo/indexes")).json()
+    nothing = await client.post("/api/subjects/demo/indexes/default/use", json={})
+    assert nothing.status_code == 409
+    assert "has no file that can be searched" in nothing.json()["detail"]
+    assert (await client.get("/api/subjects/demo/indexes")).json() == after_edit
+
+    # Delete default over HTTP.
+    deleted = await client.post("/api/subjects/demo/indexes/default/delete", json={})
+    assert deleted.status_code == 200, deleted.text
+    assert [i["name"] for i in deleted.json()["items"]] == ["by-line"]
+    assert not (tmp_path / "home/subjects/demo/representations/default").exists()
+    assert (await client.get("/api/subjects/demo/indexes")).json() == deleted.json()

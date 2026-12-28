@@ -28,6 +28,7 @@ from groundly_server.modules.jobs.domain import (
     RunQueueFull,
     StaleCopyRetry,
     UnknownPreset,
+    index_of,
     merge_sources,
 )
 
@@ -59,5 +60,6 @@ __all__ = [
     "RunQueueFull",
     "StaleCopyRetry",
     "UnknownPreset",
+    "index_of",
     "merge_sources",
 ]
