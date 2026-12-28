@@ -30,6 +30,7 @@ from groundly_rag.reranker import OverlapReranker
 from groundly_server.infra.rag import SEARCH_TIMEOUT, HttpRag
 from groundly_server.infra.workers import (
     IndexNotBuilt,
+    IndexRefused,
     RagFailed,
     RagUnavailable,
     UnknownProfile,
@@ -1192,3 +1193,45 @@ async def test_a_lookup_names_a_missing_index_and_waits_a_minute():
     with pytest.raises(RagFailed, match="did not answer within 60 s"):
         await rag.find_citations(_CITATIONS)
     assert seen == [60]
+
+
+async def test_drop_index_maps_errors_and_validates_reply():
+    rag, seen = _replying(200, {"subject": "demo", "representation": "by-line"})
+    await rag.drop_index("demo", "by-line")
+    [(path, _body, read)] = seen
+    assert (path, read) == ("/subjects/demo/representations/by-line/drop", 60)
+
+    with pytest.raises(SubjectBeingIndexed, match="subject demo is being indexed"):
+        await _answering(409, {"detail": "subject demo is being indexed"}).drop_index(
+            "demo", "by-line"
+        )
+
+    with pytest.raises(RagFailed, match="^the representation path contains a symlink$"):
+        await _answering(409, {"detail": "the representation path contains a symlink"}).drop_index(
+            "demo", "by-line"
+        )
+
+    with pytest.raises(RagFailed, match="different index"):
+        await _answering(200, {"subject": "demo", "representation": "other"}).drop_index(
+            "demo", "by-line"
+        )
+
+    with pytest.raises(RagFailed, match="different index"):
+        await _answering(200, {"subject": "other", "representation": "by-line"}).drop_index(
+            "demo", "by-line"
+        )
+
+
+async def test_find_citations_maps_409_to_index_refused_and_handles_empty_probe():
+    probe = RagCitationsRequest(
+        subject="s",
+        representation="by-line",
+        file=RagIndexedFile(source="lec", relative_path="a.pdf", sha256="a" * 64),
+        citations=[],
+    )
+    cause = "index.db was written by a newer Groundly"
+    with pytest.raises(IndexRefused, match=f"^{cause}$"):
+        await _answering(409, {"detail": cause}).find_citations(probe)
+    with pytest.raises(IndexNotBuilt):
+        await _answering(404, {"detail": "subject s has no index"}).find_citations(probe)
+    assert await _answering(200, {"places": []}).find_citations(probe) == []

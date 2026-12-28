@@ -208,11 +208,11 @@ class IndexRefused(RagFailed):
     folder names."""
 ```
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/rag/test_app.py`, with the existing helpers `_two_indexes`, `_two_index_app`, `_index_folder` and `_held`: `test_one_index_is_deleted_alone` (the folder is gone, the other index answers a search with the same hits, and the extraction cache is unchanged); `test_deleting_a_missing_index_succeeds`; `test_an_index_that_cannot_be_searched_is_deleted` for an outdated one, one of a newer schema and one with a foreign manifest; `test_deleting_an_index_is_refused_while_the_course_is_indexed` (409 with the text of `SubjectBeingIndexed`); `test_deleting_an_index_follows_no_link`, with a link at `representations` and at the index's own folder, whose target keeps its files; an invalid name is a 422.
   - `tests/contracts/test_http_rag.py`: `drop_index` maps that 409 to `SubjectBeingIndexed`, another refusal to `RagFailed` with its cause, and refuses a reply that names another index. `find_citations` raises `IndexRefused` on a 409, with RAG's cause as its message, and `IndexNotBuilt` on a 404, also for a request without citations.
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Implement.** The route runs in the thread pool as `/subjects/{subject}/drop` does:
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Implement.** The route runs in the thread pool as `/subjects/{subject}/drop` does:
 
 ```python
 def _drop_index(subject: str, representation: str) -> RagIndexDropResponse:
@@ -228,8 +228,8 @@ def _drop_index(subject: str, representation: str) -> RagIndexDropResponse:
 ```
 
   `rmtree` raises `FileNotFoundError` for the folder itself only when nothing else deletes in it, which the reservation ensures. The timeout of `drop_index` is 60 s, as for `drop`.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/rag/test_app.py tests/contracts/test_http_rag.py`. All pass.
-- [ ] **Step 5: Commit** `feat: delete one index of a course in RAG`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/rag/test_app.py tests/contracts/test_http_rag.py`. All pass.
+- [x] **Step 5: Commit** `feat: delete one index of a course in RAG`.
 
 ---
 

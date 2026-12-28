@@ -41,6 +41,11 @@ class RagFailed(RuntimeError):
     """The RAG service refused or failed a request; the message is the cause it named."""
 
 
+class IndexRefused(RagFailed):
+    """The RAG service can't open this index: a newer Groundly wrote it, or it isn't the one its
+    folder names."""
+
+
 class UnknownProfile(ValueError):
     """The RAG service has no retrieval profile of the requested name; the message, which names
     the ones it has, is the service's."""

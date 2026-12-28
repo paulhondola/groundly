@@ -34,6 +34,7 @@ from groundly_contracts.rag import (
     RagDropResponse,
     RagHeadingsRequest,
     RagHeadingsResponse,
+    RagIndexDropResponse,
     RagIndexedRequest,
     RagIndexedResponse,
     RagIndexEvent,
@@ -727,6 +728,21 @@ def create_app(
     @app.post("/subjects/{subject}/drop")
     async def drop(subject: str) -> RagDropResponse:
         return await run_in_threadpool(_drop, subject)
+
+    def _drop_index(subject: str, representation: str) -> RagIndexDropResponse:
+        with _reserve_maintenance([subject], "removing an index"):
+            folder = _index_path(home, subject, representation).parent  # refuses names and links
+            try:
+                shutil.rmtree(folder)
+            except FileNotFoundError:
+                pass  # an earlier deletion got this far
+            except OSError as exc:
+                raise HTTPException(500, f"could not delete an index of {subject} — {exc}") from exc
+        return RagIndexDropResponse(subject=subject, representation=representation)
+
+    @app.post("/subjects/{subject}/representations/{representation}/drop")
+    async def drop_index(subject: str, representation: str) -> RagIndexDropResponse:
+        return await run_in_threadpool(_drop_index, subject, representation)
 
     @app.get("/models")
     async def models_list() -> ModelList:

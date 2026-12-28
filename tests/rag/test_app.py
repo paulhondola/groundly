@@ -2584,3 +2584,83 @@ async def test_a_failed_wipe_is_a_warning_and_is_tried_again(tmp_path, monkeypat
             response = await c.post("/cache/prune", json=_prune(removed=GONE))
         assert response.json() == {"warnings": ["prune_failed"]}
         await _cleaned_at_the_next_try(c, tmp_path)
+
+
+async def test_one_index_is_deleted_alone(tmp_path):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        cache_dir = tmp_path / "subjects/os/extraction-cache"
+        cache_before = _files_under(cache_dir) if cache_dir.exists() else {}
+        hits_before = (await _search_in(c, "default")).json()["hits"]
+
+        r = await c.post("/subjects/os/representations/by-line/drop")
+        assert (r.status_code, r.json()) == (200, {"subject": "os", "representation": "by-line"})
+        assert not _index_folder(tmp_path, "by-line").exists()
+        assert (await _search_in(c, "default")).json()["hits"] == hits_before
+        assert (_files_under(cache_dir) if cache_dir.exists() else {}) == cache_before
+
+
+async def test_deleting_a_missing_index_succeeds(tmp_path):
+    async with _client(_two_index_app(tmp_path)) as c:
+        r = await c.post("/subjects/os/representations/by-line/drop")
+        assert (r.status_code, r.json()) == (200, {"subject": "os", "representation": "by-line"})
+        assert not (tmp_path / "subjects").exists()
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        pytest.param(_earlier_schema, id="outdated"),
+        pytest.param(_newer_schema, id="newer-schema"),
+        pytest.param(lambda folder: _edit_manifest(folder, kind="graph"), id="foreign-manifest"),
+    ],
+)
+async def test_an_index_that_cannot_be_searched_is_deleted(tmp_path, broken):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        broken(_index_folder(tmp_path, "by-line"))
+        r = await c.post("/subjects/os/representations/by-line/drop")
+        assert (r.status_code, r.json()) == (200, {"subject": "os", "representation": "by-line"})
+        assert not _index_folder(tmp_path, "by-line").exists()
+        assert _held(tmp_path, "default") == ["echo-gone.txt", "echo-kept.txt"]
+
+
+async def test_deleting_an_index_is_refused_while_the_course_is_indexed(tmp_path):
+    emb = _Blocks(on=1)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=emb,
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+        extra_presets=(BY_LINE,),
+    )
+    async with _client(app) as c:
+        task = asyncio.create_task(c.post("/index", json=_body("os", _notes(tmp_path, "a.txt"))))
+        try:
+            await asyncio.to_thread(emb.entered.wait, 5)
+            r = await c.post("/subjects/os/representations/by-line/drop")
+            assert (r.status_code, r.json()["detail"]) == (409, "subject os is being indexed")
+        finally:
+            emb.release.set()
+        assert _outcomes(await task)[0]["status"] == "indexed"
+        assert (await c.post("/subjects/os/representations/by-line/drop")).status_code == 200
+
+
+@pytest.mark.parametrize("where", ["representations", "index"])
+async def test_deleting_an_index_follows_no_link(tmp_path, where):
+    async with _client(_two_index_app(tmp_path)) as c:
+        await _two_indexes(c, tmp_path)
+        folder = _index_folder(tmp_path, "by-line")
+        target = tmp_path / "elsewhere"
+        _linked_away(folder.parent if where == "representations" else folder, target)
+        before = _files_under(target)
+
+        r = await c.post("/subjects/os/representations/by-line/drop")
+        assert r.status_code == 409
+        assert _files_under(target) == before
+
+        bad = await c.post("/subjects/os/representations/bad.name/drop")
+        assert bad.status_code == 422
+        bad_subject = await c.post("/subjects/bad.name/representations/by-line/drop")
+        assert bad_subject.status_code == 422

@@ -371,6 +371,11 @@ class RagDropResponse(_Strict):
     removed: bool
 
 
+class RagIndexDropResponse(_Strict):
+    subject: str
+    representation: str
+
+
 class WorkerHealth(_Strict):
     """Every worker's /health reply."""
 
