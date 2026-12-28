@@ -178,6 +178,7 @@ Measured on 27–28 December 2026 on the same machine (MacBook Pro, Apple M1 Pro
 - `docling-project/docling-layout-heron`: `8f39ad3c0b4c58e9c2d2c84a38465abf757272d8`
 - `docling-project/docling-models`: `fc0f2d45e2218ea24bce5045f58a389aed16dc23`
 - `ibm-granite/granite-docling-258M-mlx`: `e9939db25d2f296c8678d0491c4609a8c596c50a`
+- `ibm-granite/granite-docling-258M`: `cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a` (Colab NVIDIA GPU check)
 - `opendatalab/MinerU2.5-Pro-2605-1.2B`: `08aaea840498d49ce16247b6263196cf02814885` (Task 1 trial only)
 
 ### Pre-code trial of both models (Task 1)
@@ -226,3 +227,5 @@ These 100 pages are rendered pictures, so this compares Docling's OCR with Grani
 | Failed files, passc | 0 | 3 (`output limit`: 3) |
 
 **Prepared-home reuse and gates.** Running `bench.retrieval.run --preset granite` a second time against the saved `granite` home read only the previously failed files (`apd`: 13 read, 187 reused; `passc`: 3 read, 12 reused), produced identical retrieval scores (`0.920` / `0.960` / `0.775`; `search` p50/p95 `567.1` / `819.7` ms) and left the saved home byte-identical (SHA-256 over all 218 relative file paths and bytes before and after: `f52ae2d6d9a1ea22c1ee4ba340b14a85b6c754c86852cd15cb7b377cd70d98d2`). On `default`, both gates from the prepared home (untimed) exited 0 with 233 of 233 topic gate decisions and 688 of 688 question gate decisions equal to Task 1's fresh runs (apd 79 of 80 topics and 78 of 80 questions accepted; passc 47 of 47 topics and 10 of 10 questions accepted). The gates on `granite` belong to `engine-choice`.
+
+**NVIDIA GPU check (Colab Tesla T4, generated pages only).** Verified on commit `10f6ee7d` on Linux x86_64 (Tesla T4, 15,360 MiB VRAM, driver `580.82.07`, `torch` 2.15.0+cu132, `transformers` 5.24.1, no locked version changed). Groundly's model fetcher downloaded `granite` (`cfc93c2fafd4-torch`, 12 pinned files verified) in 9.1 s. `pytest tests/rag/test_granite.py` passed 53 of 54 tests (1 skipped, Apple Silicon MLX only), including `test_granite_reads_a_generated_file` (36.2 s, offline through a recording proxy with zero network connections). In an offline probe on two generated pages, cold load took 4.3 s (491 MiB allocated), reading took 5.1 s (heading and paragraph, 934 tokens) and 3.5 s (ruled table, 918 tokens), peak PyTorch CUDA allocation was 2,286 MiB and peak `nvidia-smi` memory was 2,581 MiB (2.5 GiB).
