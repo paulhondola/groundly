@@ -4,8 +4,8 @@ import logging
 from pathlib import Path
 
 import pytest
-from groundly_contracts.rag import RagCitationPlace, RagPassage
-from groundly_server.infra.workers import RagFailed
+from groundly_contracts.rag import RagCitationPlace, RagIndexedFile, RagPassage
+from groundly_server.infra.workers import IndexNotBuilt, IndexRefused, RagFailed, RagUnavailable
 from groundly_server.modules.grounding import CitationNotFound
 from groundly_server.modules.grounding.application import CitationLookup
 from groundly_server.modules.grounding.domain import Found, LookupFile, Wanted
@@ -153,3 +153,60 @@ async def test_an_import_lets_a_refused_answer_through():
             STAGED, "os", "default", lambda: None
         )
     assert store.stored == []
+
+
+@pytest.mark.parametrize("where", ["probe", "second"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(RagUnavailable("down"), id="unavailable"),
+        pytest.param(RagFailed("secret/a.pdf failed"), id="failed"),
+        pytest.param(RuntimeError("secret boom"), id="unexpected"),
+    ],
+)
+async def test_a_switch_goes_on_when_the_lookup_fails(caplog, where, error):
+    probe = RagIndexedFile(source="course", relative_path="probe.pdf", sha256=SHA)
+    store = Store(a=[_wanted(1)], b=[_wanted(2)], c=[_wanted(3)])
+
+    class FailingRag:
+        def __init__(self) -> None:
+            self.requests = []
+
+        async def find_citations(self, request):
+            self.requests.append(request)
+            if (where == "probe" and len(self.requests) == 1) or (
+                where == "second" and request.file.relative_path == "b.pdf"
+            ):
+                raise error
+            return [None] * len(request.citations)
+
+    rag = FailingRag()
+    with caplog.at_level(logging.WARNING):
+        await CitationLookup(store, rag).before_switch("os", "by-line", probe)
+
+    expected = ["probe.pdf"] if where == "probe" else ["probe.pdf", "a.pdf", "b.pdf"]
+    assert [r.file.relative_path for r in rag.requests] == expected
+    assert type(error).__name__ in caplog.text
+    assert "secret" not in caplog.text
+
+
+@pytest.mark.parametrize("where", ["probe", "later"])
+@pytest.mark.parametrize("error", [IndexNotBuilt("os"), IndexRefused("newer schema")])
+async def test_a_switch_raises_when_rag_cannot_search_the_index(where, error):
+    probe = RagIndexedFile(source="course", relative_path="probe.pdf", sha256=SHA)
+    store = Store(a=[_wanted(1)], b=[_wanted(2)])
+
+    class RefusingRag:
+        def __init__(self) -> None:
+            self.requests = []
+
+        async def find_citations(self, request):
+            self.requests.append(request)
+            if (where == "probe" and len(self.requests) == 1) or (
+                where == "later" and request.file.relative_path == "a.pdf"
+            ):
+                raise error
+            return [None] * len(request.citations)
+
+    with pytest.raises(type(error)):
+        await CitationLookup(store, RefusingRag()).before_switch("os", "by-line", probe)

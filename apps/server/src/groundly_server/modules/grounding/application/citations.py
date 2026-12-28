@@ -7,7 +7,7 @@ from pathlib import Path
 
 from groundly_contracts.rag import RagCitation, RagCitationsRequest, RagIndexedFile
 
-from groundly_server.infra.workers import RagFailed
+from groundly_server.infra.workers import IndexNotBuilt, IndexRefused, RagFailed
 from groundly_server.modules.grounding.domain import Found, LookupFile
 from groundly_server.modules.grounding.ports import CitationSearch, CitationStore
 
@@ -37,6 +37,21 @@ class CitationLookup:
             except RagFailed as exc:
                 # The type only: the message can name the file.
                 log.warning("could not recheck evidence in %s: %s", subject, type(exc).__name__)
+
+    async def before_switch(self, subject: str, index: str, file: RagIndexedFile) -> None:
+        """Probes `index` even without citations, then looks up citations without a handle that
+        counts there. Raises IndexNotBuilt or IndexRefused when RAG can't search the index; any
+        other failure stops the lookup with a warning so the switch still happens."""
+        try:
+            await self._rag.find_citations(
+                RagCitationsRequest(subject=subject, representation=index, file=file, citations=[])
+            )
+            for wanted_file in await self._store.files(subject, index):
+                await self._look_up(self._store, subject, index, wanted_file)
+        except (IndexNotBuilt, IndexRefused):
+            raise
+        except Exception as exc:  # noqa: BLE001 - the switch still happens; the next run retries
+            log.warning("could not recheck evidence in %s: %s", subject, type(exc).__name__)
 
     async def check_import(
         self, staged_home: Path, subject: str, index: str, check: Callable[[], None]

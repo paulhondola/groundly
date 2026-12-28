@@ -6,6 +6,7 @@ from groundly_server.modules.subjects.application import (
     Outline,
     RemoveSubject,
     SetTitle,
+    SwitchIndex,
 )
 from groundly_server.modules.subjects.domain import (
     UNREADABLE,
@@ -20,6 +21,7 @@ from groundly_server.modules.subjects.domain import (
     IndexChanged,
     IndexIsActive,
     IndexNotFound,
+    IndexNotSearchable,
     InvalidSourceName,
     InvalidSubjectName,
     LeftoverSubjectData,
@@ -65,6 +67,7 @@ __all__ = [
     "IndexChanged",
     "IndexIsActive",
     "IndexNotFound",
+    "IndexNotSearchable",
     "InvalidSourceName",
     "InvalidSubjectName",
     "LeftoverSubjectData",
@@ -95,6 +98,7 @@ __all__ = [
     "SubjectExists",
     "SubjectName",
     "SubjectNotFound",
+    "SwitchIndex",
     "TreeNode",
     "broken",
     "build_outline",

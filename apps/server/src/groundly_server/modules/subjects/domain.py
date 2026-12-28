@@ -86,6 +86,23 @@ class IndexChanged(RuntimeError):
         super().__init__(f"the index of {subject} changed meanwhile — try again")
 
 
+class IndexNotSearchable(RuntimeError):
+    """RAG can't search the index. `cause` is what it named, when building alone can't help."""
+
+    def __init__(self, subject: str, index: str, cause: str | None, active: bool) -> None:
+        build = f"`groundly index {subject} --index {index}`"
+        if cause is None:
+            then = f"build it again with {build}"
+        elif active:  # it can't be deleted
+            then = cause
+        else:
+            then = (
+                f"{cause}. To build it again, run `groundly indexes delete {subject} {index}` "
+                f"and then {build}"
+            )
+        super().__init__(f"the index `{index}` of {subject} can't be searched — {then}")
+
+
 class SubjectName:
     @staticmethod
     def parse(raw: str) -> str:

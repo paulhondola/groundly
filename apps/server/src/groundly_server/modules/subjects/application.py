@@ -20,21 +20,27 @@ from groundly_contracts.api import (
     SubjectList,
     SubjectOutline,
 )
+from groundly_contracts.rag import RagIndexedFile
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.infra.threads import run_to_end
+from groundly_server.infra.workers import IndexNotBuilt, IndexRefused
 from groundly_server.modules.subjects.domain import (
     CourseFiles,
     CourseIndex,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
+    IndexChanged,
+    IndexNotFound,
+    IndexNotSearchable,
     InvalidSourceName,
     InvalidSubjectName,
     LeftoverSubjectData,
     Manifest,
     Material,
     NotAFolder,
+    NothingSearchable,
     Source,
     SourceIsCopied,
     SourceIsLinked,
@@ -51,6 +57,7 @@ from groundly_server.modules.subjects.domain import (
     check_link,
     coverage,
     failed_files,
+    own_spelling,
     within,
 )
 from groundly_server.modules.subjects.ports import (
@@ -61,6 +68,7 @@ from groundly_server.modules.subjects.ports import (
     RagAdmin,
     SubjectRegistry,
     SubjectStore,
+    SwitchLookup,
 )
 
 # ponytail: one process-wide lock around every read-modify-write of manifest.json and
@@ -348,6 +356,18 @@ class ListSubjectsHandler:
         return SubjectList(subjects=subjects, broken=unread)
 
 
+def _index_info(index: CourseIndex, materials: list[Material]) -> IndexInfo:
+    unread = coverage(materials)
+    return IndexInfo(
+        name=index.name,
+        title=index.title,
+        active=index.active,
+        searchable=sum(m.searchable for m in materials),
+        waiting=unread.waiting,
+        failed=unread.failed,
+    )
+
+
 @query
 @dataclass(frozen=True)
 class ListIndexes(Query[IndexList]):
@@ -365,20 +385,59 @@ class ListIndexesHandler:
         subject = SubjectName.parse(q.subject)
         if await asyncio.to_thread(self._registry.manifest, subject) is None:
             return IndexList(items=[])
-        items = []
-        for index, materials in await self._store.indexes(subject):
-            unread = coverage(materials)
-            items.append(
-                IndexInfo(
-                    name=index.name,
-                    title=index.title,
-                    active=index.active,
-                    searchable=sum(m.searchable for m in materials),
-                    waiting=unread.waiting,
-                    failed=unread.failed,
-                )
-            )
+        items = [_index_info(index, files) for index, files in await self._store.indexes(subject)]
         return IndexList(items=items)
+
+
+@command
+@dataclass(frozen=True)
+class SwitchIndex(Command[IndexInfo]):
+    subject: str
+    index: str
+
+
+class SwitchIndexHandler:
+    def __init__(
+        self,
+        registry: SubjectRegistry,
+        store: SubjectStore,
+        jobs: ActiveJobs,
+        lookup: SwitchLookup,
+    ) -> None:
+        self._registry = registry
+        self._store = store
+        self._jobs = jobs
+        self._lookup = lookup
+
+    async def handle(self, cmd: SwitchIndex) -> IndexInfo:
+        """RAG is asked before the admission, because starting it takes long. What it was asked
+        about is checked again under the admission, which a removal, an import's placing, an
+        export's reading and a deletion hold too."""
+        manifest = await asyncio.to_thread(_manifest, self._registry, cmd.subject)
+        subject = own_spelling(cmd.subject, manifest.name)
+        await self._jobs.refuse_busy(subject, "index")
+        listed = {i.name: (i, files) for i, files in await self._store.indexes(subject)}
+        if cmd.index not in listed:
+            raise IndexNotFound(subject, cmd.index, sorted(listed))
+        index, materials = listed[cmd.index]
+        file = next((m for m in materials if m.searchable), None)
+        if file is None:
+            raise NothingSearchable(subject, index.name)
+        asked = RagIndexedFile(
+            source=file.source, relative_path=file.relative_path, sha256=file.sha256
+        )
+        try:
+            await self._lookup.before_switch(subject, index.name, asked)
+        except IndexNotBuilt as exc:
+            raise IndexNotSearchable(subject, index.name, None, index.active) from exc
+        except IndexRefused as exc:
+            raise IndexNotSearchable(subject, index.name, str(exc), index.active) from exc
+        async with self._jobs.admission(subject):
+            await self._jobs.refuse_busy(subject, "index")
+            now = await asyncio.to_thread(_manifest, self._registry, subject)
+            if now.created_at != manifest.created_at:
+                raise IndexChanged(subject)
+            return _index_info(*await self._store.switch(subject, index.name))
 
 
 @command

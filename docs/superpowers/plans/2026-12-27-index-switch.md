@@ -350,12 +350,12 @@ class IndexNotSearchable(RuntimeError):
         super().__init__(f"the index `{index}` of {subject} can't be searched — {then}")
 ```
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_subject_commands.py`, with a real store and a recording lookup: `test_a_switch_asks_rag_also_without_citations` (one call, with a searchable file of the new index at its revision); `test_a_switch_works_beside_an_index_job_and_an_agent_run`; `test_a_switch_is_refused_beside_an_import`, one queued before the lookup, so that RAG isn't asked, and one queued during it, so that the check under the admission refuses, both naming the job; `test_an_index_rag_cannot_search_is_not_switched_to`, for `IndexNotBuilt` and `IndexRefused`, naming the command; `test_a_course_replaced_during_the_lookup_is_not_switched` (`IndexChanged`), and one removed during it, before a later file is looked up (`SubjectNotFound`, and the course's folder isn't made again); `test_an_index_deleted_during_the_lookup_is_not_switched_to`; `test_switching_to_the_active_index_is_checked_too`: it succeeds without a change, and is refused when that index has no searchable file or RAG can't search it, without advice to delete it; `test_a_switch_keeps_to_the_course_it_was_asked_for`, with a manifest edited to hold another course's name; the reply counts the files that wait.
   - `test_citation_lookup.py`: `test_a_switch_goes_on_when_the_lookup_fails`: for `RagUnavailable`, `RagFailed` and an unexpected error, at the probe and at the second file, `before_switch` returns, asks nothing more and logs the type only. `IndexNotBuilt` and `IndexRefused` are raised from the probe and from a later file.
   - `test_citation_store.py`: `test_two_lookups_at_once_agree`: one lookup for each of two indexes reads the same changed citation, and they answer with different pages. The first to store sets the page. The second changes neither the page nor stores a handle from its own page. With equal pages both handles are stored, each under its index.
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Implement.** The handler:
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Implement.** The handler:
 
 ```python
 async def handle(self, cmd: SwitchIndex) -> IndexInfo:
@@ -392,8 +392,8 @@ async def handle(self, cmd: SwitchIndex) -> IndexInfo:
   `CitationLookup.before_switch` sends a `RagCitationsRequest` for `file` with an empty list of citations first, and then runs `_look_up` for each of `store.files(subject, index)`. Any other failure ends it with a warning, as in `revalidate`: the first one, because each further file could take RAG's whole 60 s to fail again. The command an `IndexNotSearchable` names is itself refused when the index's preset is no longer offered. That is accepted: its refusal names the offered ones. Never use RAG's `/indexed` as the probe: it refuses a preset that is no longer offered and answers an empty list for outdated settings, and both must stay switchable.
 
   In `container.py`, `citation_lookup` also provides `SwitchLookup`, and `_register` registers the command. `IndexChanged`, `IndexNotFound`, `IndexNotSearchable`, `IndexIsActive`, `NothingSearchable` and `SwitchIndex` go into `subjects.__all__`.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_commands.py tests/server/test_citation_lookup.py tests/server/test_citation_store.py tests/server/test_handlers.py tests/architecture/test_import_contracts.py tests/architecture/test_module_api.py tests/architecture/test_core_imports.py tests/architecture/test_storage_ownership.py`. All pass.
-- [ ] **Step 5: Commit** `feat: switch a course to another of its indexes`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_commands.py tests/server/test_citation_lookup.py tests/server/test_citation_store.py tests/server/test_handlers.py tests/architecture/test_import_contracts.py tests/architecture/test_module_api.py tests/architecture/test_core_imports.py tests/architecture/test_storage_ownership.py`. All pass.
+- [x] **Step 5: Commit** `feat: switch a course to another of its indexes`.
 
 ---
 

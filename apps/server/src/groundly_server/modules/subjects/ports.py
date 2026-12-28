@@ -3,6 +3,8 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
+from groundly_contracts.rag import RagIndexedFile
+
 from groundly_server.modules.subjects.domain import (
     CourseFiles,
     CourseIndex,
@@ -195,7 +197,19 @@ class ActiveJobs(Protocol):
         state); None when it has none."""
         ...
 
+    async def refuse_busy(self, subject: str, kind: str) -> None:
+        """Refuse beside a queued or running import, or another spelling of a busy subject."""
+        ...
+
     def admission(self, subject: str) -> AbstractAsyncContextManager[object]:
         """Held while a job for the subject is admitted (linked, queued or retried) and while
         the subject is removed, so the two never interleave."""
+        ...
+
+
+class SwitchLookup(Protocol):
+    async def before_switch(self, subject: str, index: str, file: RagIndexedFile) -> None:
+        """Looks up the citations without a handle that counts in `index`, one of whose searchable
+        files is `file`. Raises IndexNotBuilt or IndexRefused when RAG can't search the index, and
+        nothing else."""
         ...
