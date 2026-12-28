@@ -315,7 +315,12 @@ def create_app(
             docling, engine_model, active_chunker, store = await run_in_threadpool(_prepare)
         except ModelMissing as exc:
             _release(req)
-            raise HTTPException(502, str(exc)) from exc
+            detail = (
+                without_path(str(exc), f"{engine.title}'s model couldn't be loaded")
+                if engine is not None
+                else str(exc)
+            )
+            raise HTTPException(502, detail) from exc
         except BaseException:
             _release(req)
             raise

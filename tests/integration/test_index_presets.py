@@ -682,15 +682,19 @@ async def test_a_cancel_during_another_indexs_scan_keeps_the_recorded_one(
 
 
 class Removes(httpx.AsyncBaseTransport):
-    """The RAG app; while `folder` is set, it is removed as an /index request arrives."""
+    """The RAG app; while `folder` is set, it is removed as an /index request arrives
+    (and replaced with a symlink to `symlink_to`, when set)."""
 
     def __init__(self, app) -> None:
         self._inner = httpx.ASGITransport(app)
         self.folder: Path | None = None
+        self.symlink_to: Path | None = None
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/index" and self.folder is not None:
             shutil.rmtree(self.folder)
+            if self.symlink_to is not None:
+                self.folder.symlink_to(self.symlink_to)
         return await self._inner.handle_async_request(request)
 
 
@@ -783,3 +787,20 @@ async def test_a_model_removed_after_the_check_names_no_command(tmp_path):
         job = await indexed(client, "demo", path=str(course(tmp_path)), index="throwaway")
         assert job["state"] == "failed", job
         assert job["error"] == "Throwaway's model isn't installed"
+
+
+@pytest.mark.parametrize("after_check", [False, True], ids=["on_indexed", "on_index"])
+async def test_a_symlinked_model_redacts_its_path(tmp_path, after_check):
+    async with optional_model_core(tmp_path) as (_app, client, _causes, model, transport):
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        if after_check:
+            transport.folder = model
+            transport.symlink_to = sibling
+        else:
+            shutil.rmtree(model)
+            model.symlink_to(sibling)
+        job = await indexed(client, "demo", path=str(course(tmp_path)), index="throwaway")
+        assert job["state"] == "failed", job
+        assert job["error"] == "Throwaway's model couldn't be loaded"
+        assert str(tmp_path) not in job["error"]

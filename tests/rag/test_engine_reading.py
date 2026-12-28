@@ -349,6 +349,29 @@ async def test_the_child_is_given_the_folder_of_the_engines_model(
     assert texts == {f"throwaway {cached_models.path('docling')}"}
 
 
+async def test_the_child_drops_an_ambient_engine_model_when_none_is_given(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROUNDLY_ENGINE_MODEL", str(tmp_path / "ambient"))
+    app = create_app(
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=[sys.executable, str(WORKER)],
+        extra_presets=[THROWAWAY_PRESET],
+        extra_engines=[replace(THROWAWAY, model=None)],
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as client:
+        [outcome] = await _index(client, _file(_pdf(tmp_path, "model")))
+        assert outcome["status"] == "indexed", outcome
+        texts = {text for _, _, text in await _hits(client)}
+    assert texts == {"throwaway None"}
+    assert all("ambient" not in text for text in texts)
+
+
 async def test_a_model_that_cant_load_is_named_by_the_engine_that_reads(
     client, tmp_path, monkeypatch
 ):
