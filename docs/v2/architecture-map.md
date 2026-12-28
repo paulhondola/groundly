@@ -113,7 +113,7 @@ flowchart TB
 | `system` (status, model operations, idle stop) | 4 |
 | `grounding` (evidence, topic gate and map) | 6a |
 | `grounding` questions (question gate and bank) | 6b |
-| `grounding` citation lookup, after each completed run (for `indexing`) and in an import (for `sharing`) | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
+| `grounding` citation lookup, after each completed run (for `indexing`), before a switch (for `subjects`) and in an import (for `sharing`) | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md), [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | `practice` (tests, attempts, mastery, reviews; reads the bank through `QuestionBank`, the subject's existence through `Subjects` and holds a subject's admission through `Admissions`) | 7 |
 | `sharing` (the bundle format, export and import; holds no SQL: `subjects`, `grounding` and RAG read and write their own rows as data files, and its own zip adapter reads and writes the file) | 9a |
 | runs | 8 |
@@ -245,7 +245,7 @@ flowchart TB
 | Files left out of each channel before ranking | 5b1 |
 | Named presets and the active index | [`index-presets`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | `/citations`: a file's pages rebuilt from its stored passages, and each citation's text found in them, in the course's index or a staged one | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
-| Several representations at once, and switching the active one | 5b2 |
+| Several representations at once, switching the active one, and deleting one index (`POST /subjects/{subject}/representations/{representation}/drop`) | [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | Retrieval profiles, fusion methods `rrf` and `score-sum`, scores from each channel | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) |
 | OCR extensions, experimental semantic chunker | 5d–5e |
 
@@ -548,7 +548,7 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | [5b1](../superpowers/specs/2026-12-22-v2-phase-5b1-current-files-design.md) | Search only files at their last scanned revision, count the files left out, and read ignore rules. |
 | [`index-presets`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Choose the chunker of a course's index by preset. |
 | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep a citation while its exact text is in its file, however an index splits it. |
-| [5b2](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | `index-switch`: keep several indexes and switch the active one. |
+| [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes, switch the active one (`POST /api/subjects/{subject}/indexes/{index}/use`) after looking up its citations, and delete an inactive one (`POST /api/subjects/{subject}/indexes/{index}/delete`). |
 | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) | Select and explain an alternative to RRF on a compatible index. |
 | 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |

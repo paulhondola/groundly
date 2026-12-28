@@ -206,6 +206,7 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | [`search-fusion`](2026-12-25-v2-search-fusion-design.md) | Choose how search combines its rankings | Made fusion exchangeable with RRF as the default, added `score-sum` and retrieval profiles for a single search, gave `--explain` every method's place and total, and had both gates name their own search settings. |
 | [`index-presets`](2026-12-22-v2-phase-5b2-several-indexes-design.md) | Build a course's index from a named preset | Registered chunkers as presets with recorded settings, added the preset `fixed` after both gate benchmarks passed on it, made every read, gate, job and bundle use the course's index, and listed it with `groundly indexes`. |
 | [`citations-by-text`](2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep a citation while its text is in the file | Looked for each citation's exact text in its file's new revision however the index splits it, after each run and in an import, kept a handle for each citation and index that counts only under the outcome it was found with, and gave imported citations keys of their own. |
+| [`index-switch`](2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes and switch between them | Built a second index beside the active one, switched the active one from the terminal and on Material after looking up its citations, deleted an inactive one in steps that can be repeated, and had searches and gates say when their index was deleted. |
 
 ### Merged from Phase 6
 
@@ -243,7 +244,6 @@ Phase numbers name what has merged. Unbuilt work has card names instead: a card 
 
 | Old phase | Cards, in order | Planned behavior |
 | --- | --- | --- |
-| [5b2](2026-12-22-v2-phase-5b2-several-indexes-design.md) | [`index-switch`](https://github.com/paulhondola/groundly/issues/108) | Switch the active index. |
 | [5d](2026-12-27-v2-extraction-design.md) | [`granite-engine`](https://github.com/paulhondola/groundly/issues/110), [`mineru-engine`](https://github.com/paulhondola/groundly/issues/111), [`engine-choice`](https://github.com/paulhondola/groundly/issues/112) | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. |
 | 5e | [`semantic-chunking`](https://github.com/paulhondola/groundly/issues/113) (optional) | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. |
 | 5f | [`research-lab`](https://github.com/paulhondola/groundly/issues/129) (parked) | Add the research lab: every build and search choice above one table of results, each run compared with the others. Hidden until it is turned on in Settings. |
@@ -255,10 +255,10 @@ Phase numbers name what has merged. Unbuilt work has card names instead: a card 
 | 10 | [`install-any-platform`](https://github.com/paulhondola/groundly/issues/126), [`release-2-0`](https://github.com/paulhondola/groundly/issues/127) | Close the parity matrix, review the security of the final routes and tools, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. Every item in a `later` issue is fixed or dropped by Paul. |
 | none | [`material-reader`](https://github.com/paulhondola/groundly/issues/130) (parked) | Read course files inside Groundly. |
 
-The cards of Indexes, Search, Extraction and Chunking start on **1 March 2027 at the latest**, and never wait for Agents, Backup and sharing or Remote devices. From that date `index-switch` takes the next free page slot before any other page card.
+The cards of Indexes, Search, Extraction and Chunking start on **1 March 2027 at the latest**, and never wait for Agents, Backup and sharing or Remote devices.
 
 - **Why.** One index with standard Docling and its default settings is enough for the study loop. Finishing the page, the map, tests and agent runs first gives the thesis a complete system to show, and the experiments a system to run in. The date protects the experiments, which are the research result.
-- **Cost.** 5b2 will have to add several indexes to subjects that already hold maps and questions. Evidence records its representation from 6a, so that migration has what it needs.
+- **Cost.** 5b2 had to add several indexes to subjects that already held maps and questions. Evidence recorded its representation from 6a, so that migration had what it needed.
 - **Alternative.** 5b–5e before 6, as first planned. It delays everything a student sees for options that only the experiments need.
 - **Phase 8 in parts.** 8a carries every new pattern with one agent on one platform, so the page's loop is whole on macOS before the date. 8d rebuilds the page around the sidebar. 8b adds agents, and 8c adds Linux. The cost was that 8a's page runs did not reach Linux; 8c brought them. The alternative, one Phase 8 with both sandboxes and every agent, puts the least certain part (bubblewrap and an egress proxy) in front of the experiments.
 
