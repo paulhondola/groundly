@@ -15,6 +15,10 @@ __all__ = [
     "DOCLING_MODELS_REVISION",
     "EMBEDDING_DIM",
     "EMBEDDING_MODEL",
+    "GRANITE_MLX_MODEL",
+    "GRANITE_MLX_REVISION",
+    "GRANITE_MODEL",
+    "GRANITE_REVISION",
     "HF_REVISION",
     "RERANKER_HF_REVISION",
     "RERANKER_MODEL",
@@ -34,6 +38,11 @@ DOCLING_LAYOUT_MODEL = "docling-project/docling-layout-heron"
 DOCLING_LAYOUT_REVISION = "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"
 DOCLING_MODELS_MODEL = "docling-project/docling-models"
 DOCLING_MODELS_REVISION = "fc0f2d45e2218ea24bce5045f58a389aed16dc23"
+# Granite-Docling's two forms: MLX weights on Apple Silicon, transformers elsewhere.
+GRANITE_MLX_MODEL = "ibm-granite/granite-docling-258M-mlx"
+GRANITE_MLX_REVISION = "e9939db25d2f296c8678d0491c4609a8c596c50a"
+GRANITE_MODEL = "ibm-granite/granite-docling-258M"
+GRANITE_REVISION = "cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a"
 
 _OCR_LANG = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 

@@ -17,6 +17,7 @@ class BuiltWith:
     chunker: str
     version: int
     settings: Mapping[str, int]
+    engine: str = "docling"  # what reads PDFs and images; a record without one means Docling
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,14 @@ PRESETS: tuple[Preset, ...] = (
         BuiltWith("fixed", 1, {"size": 512, "overlap": 64}),
         lambda tokenizer, _embedder: FixedChunker(tokenizer, size=512, overlap=64),
     ),
+    # Splits as `default` does; Granite reads its PDFs and images.
+    Preset(
+        "granite",
+        "Granite",
+        BuiltWith("structural", 1, {"size": 512, "overlap": 64}, engine="granite"),
+        lambda tokenizer, _embedder: StructuralChunker(tokenizer, size=512, overlap=64),
+        offered=False,
+    ),
 )
 
 # What an index that records nothing was built with.
@@ -56,8 +65,17 @@ def recorded(manifest: Mapping[str, Any]) -> BuiltWith | None:
     if "built_with" not in manifest:
         return UNRECORDED
     match manifest["built_with"]:
-        case {"chunker": str(chunker), "version": int(version), "settings": dict(settings)}:
-            return BuiltWith(chunker, version, settings)
+        case {
+            "chunker": str(chunker),
+            "version": int(version),
+            "settings": dict(settings),
+        } as found:
+            # The pattern ignores keys it doesn't name, so an engine's index would pass for
+            # Docling's without this.
+            engine = found.get("engine", "docling")
+            return (
+                BuiltWith(chunker, version, settings, engine) if isinstance(engine, str) else None
+            )
     return None
 
 
@@ -65,10 +83,11 @@ def same(record: BuiltWith | None, wanted: BuiltWith) -> bool:
     if record is None:
         return False
     before = {key: SETTINGS_BEFORE[key] for key in wanted.settings if key in SETTINGS_BEFORE}
-    return (record.chunker, record.version, {**before, **record.settings}) == (
+    return (record.chunker, record.version, {**before, **record.settings}, record.engine) == (
         wanted.chunker,
         wanted.version,
         dict(wanted.settings),
+        wanted.engine,
     )
 
 

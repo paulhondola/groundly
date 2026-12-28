@@ -2,14 +2,20 @@
 
 import asyncio
 import json
+import shutil
 import sqlite3
+import sys
 import zipfile
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from pathlib import Path
 
 import httpx
 import pytest
 from fastmcp import Client
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.models.store import ModelStore
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.infra.workers import RagStartFailed, RagUnavailable
@@ -19,7 +25,14 @@ from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
 from tests.integration.test_import_http import _export, _hits, _imported, _post, _transfers, _tree
-from tests.presets import BY_LINE
+from tests.presets import (
+    BY_LINE,
+    MARK,
+    THROWAWAY,
+    THROWAWAY_MODEL,
+    THROWAWAY_PRESET,
+    write_pdf,
+)
 from tests.server.bundles import sound_bundle
 from tests.worker import FixedWorker, no_agents
 
@@ -31,8 +44,13 @@ LINES = (
 # The passages of `course()` in each index: by line, or the whole short file in one window.
 PASSAGES = {"by-line": ["Notes", *LINES], "fixed": ["\n".join(["Notes", *LINES])]}
 BUILT_WITH = {
-    "by-line": {"chunker": "lines", "version": 1, "settings": {}},
-    "fixed": {"chunker": "fixed", "version": 1, "settings": {"size": 512, "overlap": 64}},
+    "by-line": {"chunker": "lines", "version": 1, "settings": {}, "engine": "docling"},
+    "fixed": {
+        "chunker": "fixed",
+        "version": 1,
+        "settings": {"size": 512, "overlap": 64},
+        "engine": "docling",
+    },
 }
 both = pytest.mark.parametrize("index", ["by-line", "fixed"])
 
@@ -130,6 +148,48 @@ async def test_a_third_chunker_is_built_and_searched_through_core(presets_core, 
     hit = found.json()["hits"][0]
     assert hit["text"] == LINES[1]
     assert ["Notes", *LINES] in embedder.encoded  # the call made while splitting
+
+
+async def test_a_third_engine_is_built_and_searched_through_core(tmp_path, cached_models):
+    repository = Path(__file__).parents[2]
+    rag_app = create_rag(
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=[sys.executable, str(repository / "tests/rag/engine_worker.py")],
+        extra_presets=[THROWAWAY_PRESET],
+        extra_engines=[THROWAWAY],
+    )
+    rag_client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(rag_app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
+    folder = tmp_path / "slides"
+    folder.mkdir()
+    write_pdf(folder / "ok.pdf", [MARK])
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        job = await indexed(client, "demo", path=str(folder), index="throwaway")
+        assert job["state"] == "succeeded", job
+        found = await client.get("/api/subjects/demo/search", params={"q": "throwaway"})
+        [hit] = found.json()["hits"]
+        assert (hit["text"], hit["uri"].endswith("ok.pdf#page=1")) == ("throwaway alpha", True)
+
+    # Adding an engine changes nothing outside RAG.
+    for part in ("apps", "packages", "services/bridge", "services/sandbox"):
+        for path in (repository / part).rglob("*.py"):
+            text = path.read_text(encoding="utf-8").casefold()
+            assert "throwaway" not in text and "granite" not in text, path
 
 
 @pytest.mark.parametrize("asked", ["nope", "../x", "fixed size", ""])
@@ -619,3 +679,128 @@ async def test_a_cancel_during_another_indexs_scan_keeps_the_recorded_one(
     await _cancel_during_the_scan(client, monkeypatch, "demo", index="default")
 
     assert _indexes(tmp_path, "demo") == [("fixed", 0)]
+
+
+class Removes(httpx.AsyncBaseTransport):
+    """The RAG app; while `folder` is set, it is removed as an /index request arrives
+    (and replaced with a symlink to `symlink_to`, when set)."""
+
+    def __init__(self, app) -> None:
+        self._inner = httpx.ASGITransport(app)
+        self.folder: Path | None = None
+        self.symlink_to: Path | None = None
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/index" and self.folder is not None:
+            shutil.rmtree(self.folder)
+            if self.symlink_to is not None:
+                self.folder.symlink_to(self.symlink_to)
+        return await self._inner.handle_async_request(request)
+
+
+@asynccontextmanager
+async def optional_model_core(tmp_path):
+    """Core over a RAG whose throwaway engine needs an optional model, installed by hand. Yields
+    the app, its client, the engine's causes, the model's folder and the transport."""
+    repository = Path(__file__).parents[2]
+    models = tmp_path / "models"
+    stub = [sys.executable, str(repository / "tests/rag/stub_fetcher.py")]
+    store = ModelStore(models, {"throwaway": THROWAWAY_MODEL}, stub)
+    folder = models / "throwaway" / THROWAWAY_MODEL.folder
+    folder.mkdir(parents=True)
+    causes: list[str] = []
+    engine = replace(THROWAWAY, model="throwaway", cannot_run=lambda: next(iter(causes), None))
+    rag_app = create_rag(
+        models=store,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=[sys.executable, str(repository / "tests/rag/engine_worker.py")],
+        extra_presets=[THROWAWAY_PRESET],
+        extra_engines=[engine],
+    )
+    transport = Removes(rag_app)
+    rag_client = httpx.AsyncClient(
+        transport=transport, base_url="http://rag", headers={"Authorization": "Bearer t"}
+    )
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        yield app, client, causes, folder, transport
+    assert not (models / "calls").exists()  # nothing was ever fetched
+
+
+def _state(tmp_path) -> tuple:
+    """What a refused job must leave as it was: the scans, the map, the questions, the index."""
+    subject = tmp_path / "home" / "subjects" / "demo"
+    tables = ("materials", "index_outcomes", "indexes", "topics", "questions")
+    with sqlite3.connect(subject / "subject.db") as c:
+        rows = [c.execute(f"SELECT * FROM {table}").fetchall() for table in tables]
+    index = subject / "representations" / "throwaway"
+    return rows, {p.name: p.read_bytes() for p in index.iterdir() if p.is_file()}
+
+
+@pytest.mark.parametrize("platform", ["Throwaway needs another computer", None])
+async def test_a_job_is_refused_before_anything_changes(tmp_path, platform):
+    async with optional_model_core(tmp_path) as (app, client, causes, model, _transport):
+        await _mapped_course(app, client, tmp_path, "throwaway")
+        (tmp_path / "notes" / "added.md").write_text("# Added\n\nA file no scan has seen.\n")
+        before = _state(tmp_path)
+        shutil.rmtree(model)
+        causes[:] = [platform] if platform else []
+
+        job = await indexed(client, "demo", index="throwaway")
+
+        assert job["state"] == "failed", job
+        assert job["error"] == (platform or "Throwaway's model isn't installed")
+        assert _state(tmp_path) == before
+
+
+async def test_everything_but_a_job_works_without_the_engine(tmp_path):
+    async with optional_model_core(tmp_path) as (app, client, causes, model, _transport):
+        topic_id = await _mapped_course(app, client, tmp_path, "throwaway")
+        shutil.rmtree(model)
+        causes.append("Throwaway needs another computer")
+
+        found = await client.get("/api/subjects/demo/search", params={"q": "zebrafish quorum"})
+        hit = found.json()["hits"][0]
+        assert (await client.get("/api/page", params={"uri": hit["uri"]})).status_code == 200
+        async with Client(app.state.mcp) as mcp:
+            remapped = await _call(mcp, "submit_tree", tree=[{**_topic(LINES[0]), "id": topic_id}])
+            assert remapped["accepted"], remapped
+            question = await _question(mcp, topic_id, LINES[0], 11)
+            written = await _call(mcp, "submit_questions", topic_id=topic_id, questions=[question])
+            assert written["rejected"] == [] and len(written["accepted"]) == 1, written
+        assert (await _export(client, tmp_path)).stat().st_size > 0
+
+
+async def test_a_model_removed_after_the_check_names_no_command(tmp_path):
+    async with optional_model_core(tmp_path) as (_app, client, _causes, model, transport):
+        transport.folder = model
+        job = await indexed(client, "demo", path=str(course(tmp_path)), index="throwaway")
+        assert job["state"] == "failed", job
+        assert job["error"] == "Throwaway's model isn't installed"
+
+
+@pytest.mark.parametrize("after_check", [False, True], ids=["on_indexed", "on_index"])
+async def test_a_symlinked_model_redacts_its_path(tmp_path, after_check):
+    async with optional_model_core(tmp_path) as (_app, client, _causes, model, transport):
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        if after_check:
+            transport.folder = model
+            transport.symlink_to = sibling
+        else:
+            shutil.rmtree(model)
+            model.symlink_to(sibling)
+        job = await indexed(client, "demo", path=str(course(tmp_path)), index="throwaway")
+        assert job["state"] == "failed", job
+        assert job["error"] == "Throwaway's model couldn't be loaded"
+        assert str(tmp_path) not in job["error"]

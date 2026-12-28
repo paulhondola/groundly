@@ -21,7 +21,10 @@ PACKAGES = {
 }
 ANY = " ".join(PACKAGES)
 RUNS = "tests/runs.py tests/fake_agent.py"
-STUBS = "tests/rag/conftest.py tests/rag/stub_fetcher.py tests/rag/stub_worker.py"
+STUBS = (
+    "tests/rag/conftest.py tests/rag/engine_worker.py"
+    " tests/rag/stub_fetcher.py tests/rag/stub_worker.py"
+)
 
 # A job to the packages and the other paths it depends on.
 JOBS = {
@@ -78,12 +81,16 @@ JOBS = {
         (
             "tests/bridge tests/cli tests/e2e tests/integration tests/sandbox tests/fixtures"
             " tests/linux_bridge.py tests/rag/test_engine.py tests/rag/test_retrieval.py"
-            f" {RUNS} {STUBS}"
+            " tests/rag/test_granite.py"
+            f" tests/presets.py {RUNS} {STUBS}"
         ),
     ),
     "macos-models": (
         ANY,
-        "tests/e2e/test_acceptance.py tests/rag/conftest.py tests/rag/test_engine.py tests/fixtures",
+        (
+            "tests/e2e/test_acceptance.py tests/rag/conftest.py tests/rag/test_engine.py"
+            " tests/rag/test_granite.py tests/fixtures"
+        ),
     ),
     "windows": (
         ANY,

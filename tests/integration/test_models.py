@@ -1,16 +1,29 @@
 """Integration tests for model listing, install, uninstall, and fetch-before-index."""
 
 import contextlib
+import json
 import os
 import signal
 import socket
 import subprocess
+import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
+import httpx
 import pytest
+from groundly_cli.app import app as cli
 from groundly_client import Client
 from groundly_contracts import runtime
+from groundly_contracts.api import ModelList
+from groundly_rag.app import create_app as create_rag
+from groundly_rag.embedding.mlx_xlmr import mlx_available
+from groundly_rag.models.catalog import catalog
+from groundly_rag.models.store import ModelStore
+from typer.testing import CliRunner
+
+from tests.presets import THROWAWAY, THROWAWAY_MODEL, THROWAWAY_PRESET
 
 pytestmark = pytest.mark.slow
 
@@ -170,3 +183,44 @@ def test_a_failed_install_names_the_model_and_exits_1(models_core):
     assert r.returncode == 1
     assert "docling" in r.stderr
     assert "no network" in r.stderr
+
+
+async def test_no_request_fetches_an_optional_model(tmp_path, monkeypatch):
+    """The requests Core sends for an index job on each preset, and for `models install`."""
+    root = tmp_path / "models"
+    pinned = catalog(mlx=mlx_available())  # the folders the stub fetcher makes
+    required = ["bge-m3", "bge-reranker-v2-m3", "docling"]
+    specs = {**pinned, "throwaway": THROWAWAY_MODEL}
+    store = ModelStore(root, specs, [sys.executable, str(STUB_FETCHER)])
+    rag = create_rag(
+        models=store,
+        token="t",
+        home=tmp_path / "home",
+        extra_presets=[THROWAWAY_PRESET],
+        extra_engines=[replace(THROWAWAY, model="throwaway")],
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(rag),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as client:
+        for preset, status in (("default", 200), ("throwaway", 409)):
+            asked = {"subject": "s", "representation": preset}
+            assert (await client.post("/indexed", json=asked)).status_code == status
+            reply = await client.post("/models/install", json={"purpose": "index"})
+            assert reply.status_code == 200, reply.text
+        reply = await client.post("/models/install", json={"purpose": "all"})
+        assert reply.status_code == 200, reply.text
+
+    fetched = [json.loads(call.read_text())["name"] for call in (root / "calls").iterdir()]
+    assert sorted(fetched) == sorted(required)
+
+    listing = ModelList.model_validate(reply.json())
+
+    class Listed:
+        def models(self) -> ModelList:
+            return listing
+
+    monkeypatch.setattr("groundly_cli.app.Client", Listed)
+    said = CliRunner().invoke(cli, ["models", "install"])
+    assert said.output.splitlines() == ["all models are installed"], said.output

@@ -9,6 +9,7 @@ written during the current file is read."""
 import json
 import os
 import queue
+import signal
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from groundly_telemetry import traced
 
 from groundly_rag.document import DocumentKey, InvalidDocument
 from groundly_rag.document_io import MAX_COMPRESSED_BYTES, read_document
+from groundly_rag.engines import Engine
 from groundly_rag.extraction.extract_worker import (
     PROTOCOL_VERSION,
     validate_reader_id,
@@ -30,6 +32,10 @@ from groundly_rag.pins import DEFAULT_READER, IngestionSettings, validate_ocr_la
 
 STDERR_TAIL_BYTES = 4096
 REAP_SECONDS = 5  # a worker given EOF or found dead gets this long to exit before a kill
+# How a process ends when Metal or the memory gives out under it, without raising.
+_GPU_DEATHS = frozenset(
+    -s for s in (signal.SIGABRT, getattr(signal, "SIGKILL", None)) if s is not None
+)
 
 
 @dataclass
@@ -98,7 +104,11 @@ class SubprocessExtractor:
         *,
         reader: str = DEFAULT_READER,
         docling: Path | None = None,
+        engine: Engine | None = None,
+        engine_model: Path | None = None,
     ) -> None:
+        """`engine` is the one whose PDFs and images this run reads, and `engine_model` the
+        folder of its model."""
         settings = settings or IngestionSettings()
         self.timeout = settings.timeout_seconds
         self.max_image_pixels = settings.max_image_pixels
@@ -106,6 +116,8 @@ class SubprocessExtractor:
         self.max_file_size_mb = settings.max_file_size_mb
         self.reader = validate_reader_id(reader)
         self._docling = docling
+        self._engine = engine
+        self._engine_model = engine_model
         self.argv = argv or [
             sys.executable,
             "-P",
@@ -143,6 +155,9 @@ class SubprocessExtractor:
                 env["GROUNDLY_DOCLING"] = str(self._docling)
                 env["HF_HUB_OFFLINE"] = "1"
                 env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+            env.pop("GROUNDLY_ENGINE_MODEL", None)
+            if self._engine_model is not None:
+                env["GROUNDLY_ENGINE_MODEL"] = str(self._engine_model)
             # Never let the worker turn on logging: this parent reads only the *last line* of
             # its stderr to name the failure cause, so a log line written after the cause
             # would silently replace it.
@@ -240,6 +255,7 @@ class SubprocessExtractor:
                 document_key=document_key,
             )
             paged = False  # a page line proves the worker read this request
+            page_no = 0  # the last page it reported
             reply_msg: dict[str, Any] | None = None
             try:
                 proc.stdin.write(json.dumps(request) + "\n")
@@ -292,6 +308,12 @@ class SubprocessExtractor:
             # worker read it: resend once to a fresh worker. A file that kills workers
             # silently still fails on the second try.
             if tail or attempt or paged:
+                engine = self._engine
+                if engine is not None and reader == engine.name and rc in _GPU_DEATHS:
+                    raise ModelUnavailable(
+                        f"{engine.title} stopped while reading page {page_no + 1}, "
+                        "probably because the GPU failed or ran out of memory"
+                    )
                 raise ExtractionFailure(f"parser failed: {tail or f'exit code {rc}'}")
         raise AssertionError("unreachable: the second attempt returns or raises")
 
@@ -308,6 +330,8 @@ class SubprocessExtractor:
     def _raise_for_status(status: str, path: Path, tail: str) -> None:
         if status == "model_unavailable":
             raise ModelUnavailable(tail or "extractor model unavailable")
+        if status == "page_failed":
+            raise ExtractionFailure(tail or "the engine didn't finish a page")
         if status == "input_too_large":
             raise ExtractionFailure(tail or "image too large to process")
         if status == "no_text":

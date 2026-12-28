@@ -3,6 +3,7 @@
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from groundly_rag.pins import (
@@ -11,6 +12,10 @@ from groundly_rag.pins import (
     DOCLING_MODELS_MODEL,
     DOCLING_MODELS_REVISION,
     EMBEDDING_MODEL,
+    GRANITE_MLX_MODEL,
+    GRANITE_MLX_REVISION,
+    GRANITE_MODEL,
+    GRANITE_REVISION,
     HF_REVISION,
     RERANKER_HF_REVISION,
     RERANKER_MODEL,
@@ -34,6 +39,8 @@ class ModelSpec:
     finish: Callable[[Path, Path], None]  # (downloaded, out): write exactly what runtime reads
     form: str = ""  # "mlx", "torch", or "" when it is the same everywhere
     scratch: int = 0  # bytes the conversion writes: half the weights' size on MLX, else 0
+    # Set for an engine's optional model, which only a request by name installs.
+    engine_title: str = ""
 
     @property
     def revision(self) -> str:
@@ -225,6 +232,218 @@ _DOCLING_FILES: tuple[ModelFile, ...] = (
 )
 
 
+def _granite_dest(repo: str, path: str) -> str:
+    """Docling looks for a model in `<artifacts_path>/<organisation>--<name>/`."""
+    return f"{repo.replace('/', '--')}/{path}"
+
+
+_GRANITE_MLX_FILES: tuple[ModelFile, ...] = (
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "added_tokens.json",
+        35,
+        "882e49757a3bea90e00df1d2dc8c18b2b526ff77380db20439feeb1f053a63cd",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "added_tokens.json"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "chat_template.jinja",
+        588,
+        "a4b0bf4348b014acca131da664d05b61e39d5dc8af980f1913846a57ccc6d289",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "chat_template.jinja"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "config.json",
+        6873,
+        "e5bfa734fb892953ee7eb69a378ad7cb52a66e046d46efc8987c450cfa122009",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "config.json"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "generation_config.json",
+        169,
+        "e90fc149327adfa563401b852408345a7f8415e576878e016de778b38818cac0",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "generation_config.json"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "merges.txt",
+        916646,
+        "b6fe424e334903f7fb84d3a106d9730455f4744b9fe3c21ee136d97a00e72502",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "merges.txt"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "model.safetensors",
+        630696724,
+        "b0891fbbf7a634d3e778e2dadb9c972fa1a516eff88cb1b09452ed7f32c962ae",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "model.safetensors"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "model.safetensors.index.json",
+        38105,
+        "576c0aaed5b79fc9d6dda76a5388c42026c4e9176f196c6df68f512a84a42f7c",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "model.safetensors.index.json"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "preprocessor_config.json",
+        486,
+        "6cb6e36d6fcb88ca1502c4a26750715dc3e7dedddc9a8f17b27d8d167d1457e7",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "preprocessor_config.json"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "processor_config.json",
+        68,
+        "e7bff42da73ae9eec9042ef20e066e11f1ee20f025358ff79131e3c0fb549b46",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "processor_config.json"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "special_tokens_map.json",
+        1078,
+        "3e1c6950fd5624d1e6d60eea7110882c9743e37fa643364e17094466331e1cb5",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "special_tokens_map.json"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "tokenizer.json",
+        7153329,
+        "43de7f0b77e8ac9d1d39f21780281e209f6d4c3b2b18ab4c5c8eba66827ce8cd",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "tokenizer.json"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "tokenizer_config.json",
+        17985,
+        "ef21bfa4e14b96b54e9358a4a8e48a0aa1e07256304c9f51a088ce13dfd3105b",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "tokenizer_config.json"),
+    ),
+    _hf_file(
+        GRANITE_MLX_MODEL,
+        GRANITE_MLX_REVISION,
+        "vocab.json",
+        1612698,
+        "e2bad0ce74e6ddfece426ef99e18067f4a6c3d4e65bb6dd9cfd638450cca0142",
+        dest=_granite_dest(GRANITE_MLX_MODEL, "vocab.json"),
+    ),
+)
+
+_GRANITE_TORCH_FILES: tuple[ModelFile, ...] = (
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "added_tokens.json",
+        35,
+        "882e49757a3bea90e00df1d2dc8c18b2b526ff77380db20439feeb1f053a63cd",
+        dest=_granite_dest(GRANITE_MODEL, "added_tokens.json"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "chat_template.jinja",
+        588,
+        "a4b0bf4348b014acca131da664d05b61e39d5dc8af980f1913846a57ccc6d289",
+        dest=_granite_dest(GRANITE_MODEL, "chat_template.jinja"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "config.json",
+        1641,
+        "4fbb5d2ad9549663e5740b36a5f45cb3d861d20d2e1c158af8569765f9864f30",
+        dest=_granite_dest(GRANITE_MODEL, "config.json"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "generation_config.json",
+        169,
+        "369256b622c73d709b248da31ba4332ef19c01dec6e311d8e4b671bc1321bc06",
+        dest=_granite_dest(GRANITE_MODEL, "generation_config.json"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "merges.txt",
+        916646,
+        "b6fe424e334903f7fb84d3a106d9730455f4744b9fe3c21ee136d97a00e72502",
+        dest=_granite_dest(GRANITE_MODEL, "merges.txt"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "model.safetensors",
+        515093104,
+        "1cdad234deb1cde18ee6a586f849057f19851daf1fedce2e40aff791dbe46f61",
+        dest=_granite_dest(GRANITE_MODEL, "model.safetensors"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "preprocessor_config.json",
+        486,
+        "6cb6e36d6fcb88ca1502c4a26750715dc3e7dedddc9a8f17b27d8d167d1457e7",
+        dest=_granite_dest(GRANITE_MODEL, "preprocessor_config.json"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "processor_config.json",
+        68,
+        "e7bff42da73ae9eec9042ef20e066e11f1ee20f025358ff79131e3c0fb549b46",
+        dest=_granite_dest(GRANITE_MODEL, "processor_config.json"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "special_tokens_map.json",
+        812,
+        "45c073d82ba37a1fc69c8d6a772d17a8e4f78b64b63c0fce2c77d18a3259d18e",
+        dest=_granite_dest(GRANITE_MODEL, "special_tokens_map.json"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "tokenizer.json",
+        7153134,
+        "673ef3c60759806916ebf37c5d9b79f7ffd53a1419f1ebd75bfec8f177c2b1b3",
+        dest=_granite_dest(GRANITE_MODEL, "tokenizer.json"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "tokenizer_config.json",
+        17774,
+        "261f9491897226589c131a4ac5993c495eec2104dace144f69c397682865a3a0",
+        dest=_granite_dest(GRANITE_MODEL, "tokenizer_config.json"),
+    ),
+    _hf_file(
+        GRANITE_MODEL,
+        GRANITE_REVISION,
+        "vocab.json",
+        1612698,
+        "e2bad0ce74e6ddfece426ef99e18067f4a6c3d4e65bb6dd9cfd638450cca0142",
+        dest=_granite_dest(GRANITE_MODEL, "vocab.json"),
+    ),
+)
+
+
 def _move_files(files: tuple[ModelFile, ...], source: Path, out: Path) -> None:
     for f in files:
         dst = out / f.dest
@@ -267,7 +486,8 @@ def _finish_docling(source: Path, out: Path) -> None:
 
 
 def catalog(*, mlx: bool) -> dict[str, ModelSpec]:
-    """Return the pinned model specs in installation order: bge-m3, bge-reranker-v2-m3, docling."""
+    """Return the pinned model specs in installation order: bge-m3, bge-reranker-v2-m3, docling,
+    then the optional granite."""
     bge_m3 = ModelSpec(
         name="bge-m3",
         files=_BGE_M3_MLX_FILES if mlx else _BGE_M3_TORCH_FILES,
@@ -289,8 +509,17 @@ def catalog(*, mlx: bool) -> dict[str, ModelSpec]:
         form="",
         scratch=0,
     )
+    granite_files = _GRANITE_MLX_FILES if mlx else _GRANITE_TORCH_FILES
+    granite = ModelSpec(
+        name="granite",
+        files=granite_files,
+        finish=partial(_move_files, granite_files),
+        form="mlx" if mlx else "torch",
+        engine_title="Granite",
+    )
     return {
         "bge-m3": bge_m3,
         "bge-reranker-v2-m3": reranker,
         "docling": docling,
+        "granite": granite,
     }
