@@ -8,10 +8,13 @@ from groundly_contracts.rag import (
     RagHeadingsRequest,
     RagHeadingsResponse,
 )
+from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.retrieval import GetHeadings, UnknownPath
 from groundly_server.modules.retrieval.application import GetHeadingsHandler
 from groundly_server.modules.retrieval.domain import HEADINGS_BUDGET
-from groundly_server.modules.subjects import Material, SubjectNotFound
+from groundly_server.modules.subjects import IndexChanged, Material, SubjectNotFound
+from groundly_server.modules.subjects.adapters import SqlSubjectStore
 
 from tests.server.test_handlers import World
 
@@ -276,3 +279,66 @@ async def test_an_unlisted_source_is_listed_until_the_next_scan(tmp_path):
     w.rag.add("a.md")
     (tmp_path / "home" / "subjects" / "demo" / "sources.toml").write_text("")
     assert [f.path for f in (await _headings(w, "corpus")).files] == ["corpus/a.md"]
+
+
+async def _sql_headings_demo(tmp_path):
+    (tmp_path / "corpus").mkdir()
+    store = SqlSubjectStore(SubjectDatabase(tmp_path / "home"))
+    w = World(tmp_path, HeadingsRag(), store=store)
+    await w.link("demo", tmp_path / "corpus")
+    m = Material("corpus", "a.md", SHA, 1, 1, "indexed", True, 1, 1, None, "now")
+    for name, title in (("default", "Standard"), ("by-line", "By line")):
+        await store.record_scan("demo", name, title, [replace(m, status=None)], set())
+        await store.save("demo", name, [m])
+    w.rag.add("a.md")
+    return w
+
+
+@pytest.mark.parametrize("moment", ["step1-ok", "step2-404", "step2-failed", "step3"])
+async def test_headings_whose_index_is_deleted_says_so(tmp_path, moment):
+    w = await _sql_headings_demo(tmp_path)
+    answer = w.rag.headings
+
+    async def delete_during(request):
+        await w.store.switch("demo", "by-line")
+        await w.store.begin_delete("demo", "default")
+        if moment == "step3":
+            await w.store.finish_delete("demo", "default")
+        if moment == "step2-404":
+            raise IndexNotBuilt("demo")
+        if moment == "step2-failed":
+            raise RagFailed("corrupt")
+        return await answer(request)
+
+    w.rag.headings = delete_during
+    with pytest.raises(IndexChanged) as exc:
+        await _headings(w, "corpus")
+    assert "changed meanwhile" in str(exc.value)
+    assert "index it with" not in str(exc.value)
+
+
+async def test_a_switch_meanwhile_changes_nothing_for_headings(tmp_path):
+    w = await _sql_headings_demo(tmp_path)
+    baseline = await _headings(w, "corpus")
+    answer = w.rag.headings
+
+    async def switch_during(request):
+        await w.store.switch("demo", "by-line")
+        return await answer(request)
+
+    w.rag.headings = switch_during
+    result = await _headings(w, "corpus")
+    assert result == baseline and w.rag.requests[-1].representation == "default"
+
+
+@pytest.mark.parametrize("error", [IndexNotBuilt("demo"), RagFailed("bad"), RagUnavailable("down")])
+async def test_other_failures_keep_their_cause_in_headings(tmp_path, error):
+    w = await _sql_headings_demo(tmp_path)
+
+    async def fail(_request):
+        raise error
+
+    w.rag.headings = fail
+    with pytest.raises(type(error)) as exc:
+        await _headings(w, "corpus")
+    assert str(exc.value) == str(error)

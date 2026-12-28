@@ -50,6 +50,7 @@ from groundly_server.modules.subjects.domain import (
     build_outline,
     check_link,
     coverage,
+    index_kept,
     own_spelling,
     unread_cause,
 )
@@ -106,6 +107,7 @@ __all__ = [
     "build_outline",
     "check_link",
     "coverage",
+    "index_kept",
     "own_spelling",
     "unread_cause",
 ]

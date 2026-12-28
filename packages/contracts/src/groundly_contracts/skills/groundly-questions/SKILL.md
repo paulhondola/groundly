@@ -63,9 +63,9 @@ Write questions from a course's own material and store them in Groundly's questi
     - `wrong_citation_count`: cite 1 to 5 different handles.
     - `duplicate_question`: the stem already exists in this topic or earlier in this call. Write a different question.
     - `bank_full`: the topic holds the most it can. Stop writing for it.
-    - `unknown_passage`: a handle isn't in the course's index, often a typo or a changed letter case. `search` for the passage's text and copy the handle of the hit.
+    - `unknown_passage`: a handle isn't in the course's index, often a typo or a changed letter case. The course's index may have changed since you read the handle: call `topic` again. `search` for the passage's text and copy the handle of the hit.
     - `sources_outdated`: a cited passage can't be used as its file is now, and `detail` gives the file's name in quotes, then says why. Rewording will not help. Do what it says after the name: tell the student to run `groundly index <subject>` only when it asks for that, wait for it to finish, then call `topic` again. Otherwise `search` or call `topic` again for a passage to cite.
-    - `index_incomplete`: files of the course are waiting to be indexed, and the passage may be in them. Index the waiting files first: tell the student to connect any unplugged source, run `groundly index <subject>` and let it finish, then call `topic` again for new handles.
+    - `index_incomplete`: files of the course are waiting to be indexed, and the passage may be in them. The course's index may have changed since you read the handle: call `topic` again. Index the waiting files first: tell the student to connect any unplugged source, run `groundly index <subject>` and let it finish, then call `topic` again for new handles.
     - `not_answerable_from_sources`: the question's own text doesn't find any passage it cites. Cite the passages it is drawn from, or rewrite it from them. Drop a question the course does not support.
 23. **If the call itself fails:**
     - With "was removed or given subtopics", nothing was stored for that topic. Call `outline` and choose again.

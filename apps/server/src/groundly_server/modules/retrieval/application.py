@@ -43,6 +43,7 @@ from groundly_server.modules.subjects import (
     SubjectName,
     SubjectNotFound,
     coverage,
+    index_kept,
     unread_cause,
 )
 
@@ -71,24 +72,25 @@ class SearchHandler:
             raise SubjectNotFound(subject)
         course = await self._catalog.course(subject)
         before = course.materials
-        response = await self._rag.search(
-            RagSearchRequest(
-                subject=subject,
-                representation=course.index,
-                query=q.query,
-                k=q.k,
-                explain=q.explain,
-                rerank=q.rerank,
-                profile=q.profile,
-                leave_out=[
-                    RelativeFile(source=m.source, relative_path=m.relative_path)
-                    for m in before
-                    if not m.searchable
-                ],
+        async with index_kept(self._catalog, subject, course):
+            response = await self._rag.search(
+                RagSearchRequest(
+                    subject=subject,
+                    representation=course.index,
+                    query=q.query,
+                    k=q.k,
+                    explain=q.explain,
+                    rerank=q.rerank,
+                    profile=q.profile,
+                    leave_out=[
+                        RelativeFile(source=m.source, relative_path=m.relative_path)
+                        for m in before
+                        if not m.searchable
+                    ],
+                )
             )
-        )
+        after = await self._catalog.reread(subject, course)
         present = await self._catalog.source_availability(subject)
-        after = await self._catalog.materials(subject, course.index)
         rows = {(m.source, m.relative_path): m for m in after}
         hits: list[SearchHit] = []
         explain: list[HitExplain] | None = [] if q.explain else None
@@ -156,17 +158,18 @@ class GetPageHandler:
             raise SubjectNotFound(c.subject)
         course = await self._catalog.course(c.subject)
         row = _readable(c, course.materials)
-        response = await self._rag.page(
-            RagPageRequest(
-                subject=c.subject,
-                representation=course.index,
-                source=c.source,
-                relative_path=c.relative_path,
-                page=c.page,
+        async with index_kept(self._catalog, c.subject, course):
+            response = await self._rag.page(
+                RagPageRequest(
+                    subject=c.subject,
+                    representation=course.index,
+                    source=c.source,
+                    relative_path=c.relative_path,
+                    page=c.page,
+                )
             )
-        )
         # Again, also for an empty reply: an empty list means "past the end".
-        now = _readable(c, await self._catalog.materials(c.subject, course.index))
+        now = _readable(c, await self._catalog.reread(c.subject, course))
         if now.sha256 != row.sha256 or any(ch.sha256 != row.sha256 for ch in response.chunks):
             raise NotSearchable(
                 c.source, c.relative_path, unread_cause(c.subject, None, True, None)
@@ -245,15 +248,16 @@ class GetHeadingsHandler:
         response = RagHeadingsResponse(files=[])
         # With nothing to list there may be no index to ask.
         if any(m.searchable for m in rows.values()):
-            response = await self._rag.headings(
-                RagHeadingsRequest(
-                    subject=subject,
-                    representation=course.index,
-                    source=source,
-                    prefix=prefix if separator else None,
+            async with index_kept(self._catalog, subject, course):
+                response = await self._rag.headings(
+                    RagHeadingsRequest(
+                        subject=subject,
+                        representation=course.index,
+                        source=source,
+                        prefix=prefix if separator else None,
+                    )
                 )
-            )
-            rows = found(await self._catalog.materials(subject, course.index))
+            rows = found(await self._catalog.reread(subject, course))
         files: list[FileHeadings] = []
         omitted: list[str] = []
         used = 0

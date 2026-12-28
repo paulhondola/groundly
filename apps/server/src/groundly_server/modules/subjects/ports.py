@@ -10,6 +10,7 @@ from groundly_server.modules.subjects.domain import (
     CourseIndex,
     Manifest,
     Material,
+    Rereads,
     Source,
     SourcesFileInvalid,
     Unreadable,
@@ -218,3 +219,16 @@ class SwitchLookup(Protocol):
         files is `file`. Raises IndexNotBuilt or IndexRefused when RAG can't search the index, and
         nothing else."""
         ...
+
+
+__all__ = [
+    "ActiveJobs",
+    "MapPresence",
+    "MaterialFiles",
+    "MaterialUnreadable",
+    "RagAdmin",
+    "Rereads",
+    "SubjectRegistry",
+    "SubjectStore",
+    "SwitchLookup",
+]

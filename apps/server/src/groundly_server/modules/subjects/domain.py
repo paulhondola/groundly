@@ -3,12 +3,15 @@
 import errno
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from groundly_contracts.api import BrokenSubject
+
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed
 
 logger = logging.getLogger(__name__)
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -165,6 +168,21 @@ class CourseFiles:
     index: str
     materials: list[Material]
     recorded: bool = False  # the index had a row when this was read
+
+
+class Rereads(Protocol):
+    async def reread(self, subject: str, course: CourseFiles) -> list[Material]: ...
+
+
+@asynccontextmanager
+async def index_kept(catalog: Rereads, subject: str, course: CourseFiles) -> AsyncIterator[None]:
+    """Around a request to RAG about `course.index`. What RAG says of an index that was deleted
+    meanwhile, such as that none is built, would mislead: IndexChanged is raised in its place."""
+    try:
+        yield
+    except (IndexNotBuilt, RagFailed):
+        await catalog.reread(subject, course)
+        raise
 
 
 @dataclass(frozen=True)

@@ -7,6 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
+    index_lost,
     index_name,
     topic_evidence_table,
     topics_table,
@@ -29,6 +30,7 @@ from groundly_server.modules.grounding.domain import (
     lost_questions,
     shape,
 )
+from groundly_server.modules.subjects import IndexChanged
 
 _topics = topics_table.c
 
@@ -102,12 +104,14 @@ def _replace(
     expected: MapShape,
     first_map: bool,
 ) -> None:
+    passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}
+    if passages and index_lost(conn, index):
+        raise IndexChanged(subject)
     stored = read_map(conn)
     if first_map and stored:
         raise MapExists()
     if shape(stored) != expected or lost_questions(stored, topics):
         raise MapChanged()
-    passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}
     check_stored(conn, list(passages.values()))
     check_files(conn, subject, index, list(passages.values()))
     evidence_ids = store_evidence(conn, list(passages.values()), PROFILE, index)

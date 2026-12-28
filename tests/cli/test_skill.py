@@ -418,3 +418,12 @@ def test_the_map_skill_has_no_outdated_sources():
 def test_an_outdated_source_sends_the_agent_to_the_detail():
     [entry] = [s for s in _text(QUESTIONS).splitlines() if s.startswith("    - `sources_outdated`")]
     assert "`detail`" in entry and "only when it asks" in entry
+
+
+@pytest.mark.parametrize("reason", ["unknown_passage", "index_incomplete"])
+def test_questions_skill_tells_agent_index_may_have_changed(reason):
+    [entry] = [s for s in _text(QUESTIONS).splitlines() if s.startswith(f"    - `{reason}`")]
+    assert (
+        "The course's index may have changed since you read the handle: call `topic` again."
+        in entry
+    )

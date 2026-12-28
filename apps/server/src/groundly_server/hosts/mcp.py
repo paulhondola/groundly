@@ -81,6 +81,7 @@ from groundly_server.modules.runs import (
     run_token,
 )
 from groundly_server.modules.subjects import (
+    IndexChanged,
     InvalidSubjectName,
     ListSubjects,
     Outline,
@@ -95,6 +96,7 @@ _DOMAIN_ERRORS = (
     InvalidCitation,
     UnknownMaterial,
     NotSearchable,
+    IndexChanged,
     IndexNotBuilt,
     SourcesFileInvalid,
     StoreTooNew,

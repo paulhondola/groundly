@@ -22,7 +22,7 @@ from groundly_contracts.rag import (
     RagSearchResponse,
 )
 from groundly_server.infra.subject_db import SubjectDatabase
-from groundly_server.infra.workers import RagFailed, RagUnavailable
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.indexing import IgnoreRulesFaulty, UnknownSource, application
 from groundly_server.modules.indexing.application import SourceIndexer
 from groundly_server.modules.jobs.ports import JobStore
@@ -44,9 +44,11 @@ from groundly_server.modules.subjects import (
     Coverage,
     FolderNotFound,
     FolderOverlapsHome,
+    IndexChanged,
     InvalidSubjectName,
     LeftoverSubjectData,
     LinkResult,
+    Material,
     NotAFolder,
     SourceNested,
     SubjectNotFound,
@@ -1891,3 +1893,111 @@ async def test_a_plain_run_continues_a_recorded_index(tmp_path):
     course = await w.store.course("os")
     assert course.index == "by-line"
     assert coverage(course.materials) == Coverage(waiting=2, failed=0)
+
+
+async def _two_indexes_for_readers(tmp_path):
+    w = _sql_world(tmp_path)
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    (folder / "Lectures").mkdir()
+    (folder / "Lectures/01 processes.pdf").write_text("x")
+    await w.link("os", folder)
+    m = Material(
+        "corpus",
+        "Lectures/01 processes.pdf",
+        X_SHA,
+        1,
+        1,
+        "indexed",
+        True,
+        3,
+        4,
+        None,
+        "now",
+    )
+    for name, title in (("default", "Standard"), ("by-line", "By line")):
+        await w.store.record_scan("os", name, title, [replace(m, status=None)], set())
+        await w.store.save("os", name, [m])
+    return w
+
+
+@pytest.mark.parametrize("reader", ["search", "page"])
+@pytest.mark.parametrize("moment", ["step1-ok", "step2-404", "step2-failed", "step3"])
+async def test_search_and_page_whose_index_is_deleted_say_so(tmp_path, reader, moment):
+    w = await _two_indexes_for_readers(tmp_path)
+
+    async def delete_during(request):
+        await w.store.switch("os", "by-line")
+        await w.store.begin_delete("os", "default")
+        if moment == "step3":
+            await w.store.finish_delete("os", "default")
+        if moment == "step2-404":
+            raise IndexNotBuilt("os")
+        if moment == "step2-failed":
+            raise RagFailed("database disk image is malformed")
+        if reader == "search":
+            return await FakeRag.search(w.rag, request)
+        return await FakeRag.page(w.rag, request)
+
+    if reader == "search":
+        w.rag.search = delete_during
+        call = SearchHandler(w.catalog, w.rag).handle(Search("os", "deadlock"))
+    else:
+        w.rag.page = delete_during
+        uri = citation_uri("os", "corpus", "Lectures/01 processes.pdf", 3)
+        call = GetPageHandler(w.catalog, w.rag).handle(GetPage(uri))
+
+    with pytest.raises(IndexChanged) as exc:
+        await call
+    assert "changed meanwhile" in str(exc.value)
+    assert "index it with" not in str(exc.value)
+
+
+@pytest.mark.parametrize("reader", ["search", "page"])
+async def test_a_switch_meanwhile_changes_nothing_for_search_and_page(tmp_path, reader):
+    w = await _two_indexes_for_readers(tmp_path)
+    uri = citation_uri("os", "corpus", "Lectures/01 processes.pdf", 3)
+    if reader == "search":
+        baseline = await SearchHandler(w.catalog, w.rag).handle(Search("os", "deadlock"))
+
+        async def switch_during(request):
+            await w.store.switch("os", "by-line")
+            return await FakeRag.search(w.rag, request)
+
+        w.rag.search = switch_during
+        result = await SearchHandler(w.catalog, w.rag).handle(Search("os", "deadlock"))
+        assert result == baseline and w.rag.search_requests[-1].representation == "default"
+    else:
+        baseline = await GetPageHandler(w.catalog, w.rag).handle(GetPage(uri))
+
+        async def switch_during(request):
+            await w.store.switch("os", "by-line")
+            return await FakeRag.page(w.rag, request)
+
+        w.rag.page = switch_during
+        result = await GetPageHandler(w.catalog, w.rag).handle(GetPage(uri))
+        assert result == baseline and w.rag.page_requests[-1].representation == "default"
+
+
+@pytest.mark.parametrize("reader", ["search", "page"])
+@pytest.mark.parametrize(
+    "error",
+    [IndexNotBuilt("os"), RagFailed("bad reply"), RagUnavailable("rag down")],
+)
+async def test_other_failures_keep_their_cause_in_search_and_page(tmp_path, reader, error):
+    w = await _two_indexes_for_readers(tmp_path)
+
+    async def fail(_request):
+        raise error
+
+    if reader == "search":
+        w.rag.search = fail
+        call = SearchHandler(w.catalog, w.rag).handle(Search("os", "deadlock"))
+    else:
+        w.rag.page = fail
+        uri = citation_uri("os", "corpus", "Lectures/01 processes.pdf", 3)
+        call = GetPageHandler(w.catalog, w.rag).handle(GetPage(uri))
+
+    with pytest.raises(type(error)) as exc:
+        await call
+    assert str(exc.value) == str(error)
