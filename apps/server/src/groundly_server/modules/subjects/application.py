@@ -270,14 +270,25 @@ class SubjectCatalog:
     async def course(self, subject: str) -> CourseFiles:
         return await self._store.course(subject)
 
+    async def reread(self, subject: str, course: CourseFiles) -> list[Material]:
+        return await self._store.reread(subject, course)
+
     async def materials(self, subject: str, index: str) -> list[Material]:
         return await self._store.materials(subject, index)
+
+    async def records(self, subject: str, index: str) -> bool:
+        if not await asyncio.to_thread(self.exists, subject):
+            return False
+        return await self._store.records(subject, index)
 
     async def course_index(self, subject: str) -> CourseIndex | None:
         # A folder that isn't listed may still hold a subject.db.
         if not await asyncio.to_thread(self.exists, subject):
             return None
         return await self._store.course_index(subject)
+
+    async def drop_removed(self, subject: str, removed: Collection[tuple[str, str]]) -> None:
+        await self._store.drop_removed(subject, removed)
 
     async def save(self, subject: str, index: str, materials: list[Material]) -> None:
         await self._store.save(subject, index, materials)

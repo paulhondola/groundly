@@ -23,6 +23,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     and_,
+    delete,
     or_,
     select,
     update,
@@ -217,8 +218,8 @@ def index_name(conn: Connection) -> str:
 
 def activate(conn: Connection, index: str) -> None:
     """Makes the recorded `index` active once the course holds an `indexed` outcome of it, at any
-    revision, or any stored evidence. An active index is never changed. Nothing else decides
-    activity."""
+    revision, or any stored evidence. An active index is never changed here: only a switch does
+    that. Nothing else decides activity."""
     others = indexes_table.alias()
     indexed = select(index_outcomes_table.c.material_id).where(
         index_outcomes_table.c.representation == index,
@@ -232,6 +233,23 @@ def activate(conn: Connection, index: str) -> None:
             or_(indexed.exists(), select(evidence_table.c.id).exists()),
         )
         .values(active=True)
+    )
+
+
+def index_lost(conn: Connection, index: str) -> bool:
+    """`index` isn't active and holds no outcome: it was deleted, a deletion of it has begun, or it
+    never held anything. Only a reader that got something from it before can tell which."""
+    columns, outcomes = indexes_table.c, index_outcomes_table.c
+    active = select(columns.name).where(columns.name == index, columns.active)
+    held = select(outcomes.material_id).where(outcomes.representation == index)
+    return not conn.scalar(select(or_(active.exists(), held.exists())))
+
+
+def clear_index(conn: Connection, index: str) -> None:
+    """Drops what every module stored for `index`. Its row stays."""
+    conn.execute(delete(index_outcomes_table).where(index_outcomes_table.c.representation == index))
+    conn.execute(
+        delete(evidence_handles_table).where(evidence_handles_table.c.representation == index)
     )
 
 

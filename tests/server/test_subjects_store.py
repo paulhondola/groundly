@@ -2,9 +2,26 @@ import sqlite3
 from dataclasses import replace
 
 import pytest
-from groundly_server.infra.subject_db import SCHEMA_VERSION, SubjectDatabase
-from groundly_server.modules.subjects import Manifest, Material, StoreTooNew, SubjectNotFound
+from groundly_server.infra.subject_db import (
+    SCHEMA_VERSION,
+    SubjectDatabase,
+    evidence_confirmations_table,
+    evidence_handles_table,
+    evidence_table,
+)
+from groundly_server.modules.subjects import (
+    CourseIndex,
+    IndexChanged,
+    IndexIsActive,
+    IndexNotFound,
+    Manifest,
+    Material,
+    NothingSearchable,
+    StoreTooNew,
+    SubjectNotFound,
+)
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from sqlalchemy import insert
 
 from tests.server.fakes import InMemorySubjectStore
 from tests.server.material_rows import record_index
@@ -242,3 +259,225 @@ async def test_the_first_indexed_file_activates_through_the_store(sql, tmp_path,
     await _scan(sql, "by-line", _m("a", "x", status=None))
     await sql.save("os", "by-line", [_m("a", "x", status=status)])
     assert _indexes(tmp_path) == [("by-line", "By line", active)]
+
+
+def _handles(tmp_path):
+    with sqlite3.connect(tmp_path / "subjects" / "os" / "subject.db") as c:
+        return c.execute(
+            "SELECT evidence_id, representation, handle FROM evidence_handles ORDER BY 1, 2"
+        ).fetchall()
+
+
+def _table(tmp_path, name):
+    with sqlite3.connect(tmp_path / "subjects" / "os" / "subject.db") as c:
+        return c.execute(f"SELECT * FROM {name} ORDER BY 1").fetchall()
+
+
+async def test_a_switch_leaves_one_active_index(sql, tmp_path):
+    await _scan(sql, "default", _m("a", "x", status=None))
+    await sql.save("os", "default", [_m("a", "x")])
+    await _scan(sql, "by-line", _m("a", "x", status=None), _m("a", "y", status=None))
+    await sql.save("os", "by-line", [_m("a", "x"), _m("a", "y")])
+
+    before = await sql.course("os")
+    assert before.index == "default" and before.recorded is True
+
+    switched, materials = await sql.switch("os", "by-line")
+    assert switched == CourseIndex("by-line", "By line", True)
+    assert _indexes(tmp_path) == [("by-line", "By line", 1), ("default", "Standard", 0)]
+    after = await sql.course("os")
+    assert after.index == "by-line" and after.recorded is True and after.materials == materials
+    assert [m.status for m in after.materials] == ["indexed", "indexed"]
+
+    await sql.switch("os", "default")
+    assert await sql.course("os") == before
+
+
+async def test_a_switch_is_refused_and_changes_nothing(sql, tmp_path):
+    # Subject without subject.db raises IndexNotFound without creating a file.
+    with pytest.raises(IndexNotFound, match="os has no index `by-line`$"):
+        await sql.switch("os", "by-line")
+    assert not (tmp_path / "subjects" / "os" / "subject.db").exists()
+
+    await _scan(sql, "default", _m("a", "x", status=None))
+    await sql.save("os", "default", [_m("a", "x")])
+    # Index with only failed files.
+    await _scan(sql, "by-line", _m("a", "x", status=None))
+    await sql.save("os", "by-line", [_m("a", "x", status="failed")])
+    before = _indexes(tmp_path)
+
+    with pytest.raises(IndexNotFound, match="`by-line`, `default`"):
+        await sql.switch("os", "missing")
+    with pytest.raises(NothingSearchable, match="groundly index os --index by-line"):
+        await sql.switch("os", "by-line")
+    assert _indexes(tmp_path) == before
+
+    # Index with only an outcome of an earlier revision.
+    await sql.save("os", "by-line", [_m("a", "x", sha256="old")])
+    await sql.save("os", "default", [_m("a", "x", sha256="new")])
+    with pytest.raises(NothingSearchable):
+        await sql.switch("os", "by-line")
+    assert _indexes(tmp_path) == before
+
+    # Index whose deletion has begun.
+    await sql.save("os", "by-line", [_m("a", "x", sha256="new")])
+    await sql.begin_delete("os", "by-line")
+    with pytest.raises(NothingSearchable):
+        await sql.switch("os", "by-line")
+    assert _indexes(tmp_path) == before
+
+
+async def test_a_deletion_can_stop_after_any_step(sql, tmp_path):
+    database = SubjectDatabase(tmp_path)
+    await _scan(sql, "default", _m("a", "x", status=None))
+    await sql.save("os", "default", [_m("a", "x")])
+    await _scan(sql, "by-line", _m("a", "x", status=None))
+    await sql.save("os", "by-line", [_m("a", "x")])
+
+    with database.engine("os").begin() as conn:
+        ev_id = conn.execute(
+            insert(evidence_table).values(
+                handle="h1",
+                source="a",
+                relative_path="x",
+                sha256="s",
+                page=1,
+                heading_path=None,
+                text="text",
+                representation="by-line",
+                profile="p",
+                created_at="t",
+            )
+        ).inserted_primary_key[0]
+        conn.execute(
+            insert(evidence_confirmations_table).values(evidence_id=ev_id, sha256="s2", page=2)
+        )
+        conn.execute(
+            insert(evidence_handles_table).values(
+                evidence_id=ev_id, representation="default", handle="hd", indexed_at="t"
+            )
+        )
+        conn.execute(
+            insert(evidence_handles_table).values(
+                evidence_id=ev_id, representation="by-line", handle="hb", indexed_at="t"
+            )
+        )
+
+    evidence_before = _table(tmp_path, "evidence")
+    confirmations_before = _table(tmp_path, "evidence_confirmations")
+
+    await sql.begin_delete("os", "by-line")
+    listed = {i.name: files for i, files in await sql.indexes("os")}
+    assert "by-line" in listed and not any(m.searchable for m in listed["by-line"])
+    assert _handles(tmp_path) == [(ev_id, "default", "hd")]
+    with pytest.raises(NothingSearchable):
+        await sql.switch("os", "by-line")
+
+    # Repeating begin_delete and then finish_delete completes the deletion.
+    await sql.begin_delete("os", "by-line")
+    await sql.finish_delete("os", "by-line")
+    assert _indexes(tmp_path) == [("default", "Standard", 1)]
+    assert _outcomes(tmp_path) == [("x", "default", "indexed")]
+    assert _handles(tmp_path) == [(ev_id, "default", "hd")]
+    assert _table(tmp_path, "evidence") == evidence_before
+    assert _table(tmp_path, "evidence_confirmations") == confirmations_before
+
+
+async def test_the_active_index_is_never_deleted(sql, tmp_path):
+    await _scan(sql, "default", _m("a", "x", status=None))
+    await sql.save("os", "default", [_m("a", "x")])
+
+    with pytest.raises(IndexIsActive, match="Standard is active — switch to another index first"):
+        await sql.begin_delete("os", "default")
+    await sql.finish_delete("os", "default")
+    assert _indexes(tmp_path) == [("default", "Standard", 1)]
+
+
+async def test_removed_files_lose_their_outcome_in_every_index(sql, tmp_path):
+    await _scan(sql, "default", _m("a", "x", status=None), _m("a", "y", status=None))
+    await sql.save("os", "default", [_m("a", "x"), _m("a", "y")])
+    await _scan(sql, "by-line", _m("a", "x", status=None), _m("a", "y", status=None))
+    await sql.save("os", "by-line", [_m("a", "x", status="failed"), _m("a", "y")])
+
+    await sql.drop_removed("os", [("a", "x")])
+    assert _outcomes(tmp_path) == [
+        ("x", "by-line", "failed"),
+        ("y", "by-line", "indexed"),
+        ("y", "default", "indexed"),
+    ]
+
+    # When both held `indexed`, dropping `y` leaves it waiting in both when available again.
+    await sql.drop_removed("os", [("a", "y")])
+    await sql.save("os", "default", [_m("a", "y", status=None)])
+    for index in ("default", "by-line"):
+        by_path = {m.relative_path: m for m in await sql.materials("os", index)}
+        assert by_path["y"].waiting and not by_path["y"].searchable
+
+
+async def test_reread_tells_a_deletion_from_a_switch(sql, tmp_path):
+    # Subject without subject.db returns [] without creating a file.
+    empty = await sql.course("os")
+    assert not empty.recorded
+    assert await sql.reread("os", empty) == []
+    assert not (tmp_path / "subjects" / "os" / "subject.db").exists()
+
+    # Course that never had an index (materials saved without recording an index).
+    await sql.save("os", "default", [_m("a", "x", status=None)])
+    unrecorded = await sql.course("os")
+    assert not unrecorded.recorded
+    assert [m.relative_path for m in await sql.reread("os", unrecorded)] == ["x"]
+
+    # Active index with an outcome: switch keeps it readable; begin_delete and finish_delete raise.
+    await _scan(sql, "default", _m("a", "x", status=None))
+    await sql.save("os", "default", [_m("a", "x")])
+    await _scan(sql, "by-line", _m("a", "x", status=None))
+    await sql.save("os", "by-line", [_m("a", "x")])
+
+    default_course = await sql.course("os")
+    assert default_course.index == "default" and default_course.recorded is True
+
+    await sql.switch("os", "by-line")
+    assert [m.status for m in await sql.reread("os", default_course)] == ["indexed"]
+
+    await sql.begin_delete("os", "default")
+    with pytest.raises(IndexChanged, match="index of os changed meanwhile"):
+        await sql.reread("os", default_course)
+
+    await sql.finish_delete("os", "default")
+    with pytest.raises(IndexChanged, match="index of os changed meanwhile"):
+        await sql.reread("os", default_course)
+
+    # Active index without any outcome (as after an import without files), also after a switch.
+    home2 = tmp_path / "import_no_files"
+    FileRegistry(home2).write_manifest(Manifest("imp", None, "t"))
+    db2 = SubjectDatabase(home2)
+    store2 = SqlSubjectStore(db2)
+    await store2.record_import("imp", "default", "Standard", [])
+    with db2.engine("imp").begin() as conn:
+        conn.execute(
+            insert(evidence_table).values(
+                handle="h2",
+                source="a",
+                relative_path="x",
+                sha256="s",
+                page=1,
+                heading_path=None,
+                text="t",
+                representation="default",
+                profile="p",
+                created_at="t",
+            )
+        )
+    # Activate default through stored evidence, as record_import does when mapped.
+    await store2.record_import("imp", "default", "Standard", [])
+    imp_course = await store2.course("imp")
+    assert (
+        imp_course.index == "default" and imp_course.recorded is True and imp_course.materials == []
+    )
+    assert await store2.reread("imp", imp_course) == []
+
+    await store2.record_scan("imp", "by-line", "By line", [_m("a", "x", status=None)], [])
+    await store2.save("imp", "by-line", [_m("a", "x")])
+    await store2.switch("imp", "by-line")
+    # Default had no outcome, and its row is still present, so reread still succeeds after switch.
+    assert [m.relative_path for m in await store2.reread("imp", imp_course)] == ["x"]

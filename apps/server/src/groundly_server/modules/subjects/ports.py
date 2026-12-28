@@ -45,6 +45,36 @@ class SubjectStore(Protocol):
         subject.db."""
         ...
 
+    async def records(self, subject: str, index: str) -> bool:
+        """True when the course has a row for `index`; false for a subject with no subject.db."""
+        ...
+
+    async def reread(self, subject: str, course: CourseFiles) -> list[Material]:
+        """`materials` of the course's index, in one transaction with the check that it is still
+        there. Raises IndexChanged when its row was there and is gone, or when it had an outcome
+        and is `index_lost` now, which means that its deletion has begun. A plain switch never
+        raises it."""
+        ...
+
+    async def switch(self, subject: str, index: str) -> tuple[CourseIndex, list[Material]]:
+        """One transaction: `index` becomes the active one. Raises IndexNotFound or
+        NothingSearchable."""
+        ...
+
+    async def begin_delete(self, subject: str, index: str) -> None:
+        """One transaction: drops the outcomes and handles of `index`, so nothing can switch to it.
+        Raises IndexNotFound or IndexIsActive. Repeating it is harmless."""
+        ...
+
+    async def finish_delete(self, subject: str, index: str) -> None:
+        """Removes the row of an index that isn't active."""
+        ...
+
+    async def drop_removed(self, subject: str, removed: Collection[tuple[str, str]]) -> None:
+        """One transaction: deletes the `indexed` outcomes of these (source, relative path) in
+        every index."""
+        ...
+
     async def save(self, subject: str, index: str, materials: list[Material]) -> None:
         """Create the db on first use; upsert on (source, relative_path), and each status as an
         outcome of `index`, in one unit of work. The first file `index` read makes it active, if

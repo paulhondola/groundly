@@ -62,6 +62,30 @@ class SubjectExists(RuntimeError):
             )
 
 
+class IndexNotFound(LookupError):
+    def __init__(self, subject: str, index: str, present: list[str]) -> None:
+        has = f" — it has {', '.join(f'`{name}`' for name in present)}" if present else ""
+        super().__init__(f"{subject} has no index `{index}`{has}")
+
+
+class NothingSearchable(RuntimeError):
+    def __init__(self, subject: str, index: str) -> None:
+        super().__init__(
+            f"the index `{index}` of {subject} has no file that can be searched — run "
+            f"`groundly index {subject} --index {index}`"
+        )
+
+
+class IndexIsActive(RuntimeError):
+    def __init__(self, title: str) -> None:
+        super().__init__(f"{title} is active — switch to another index first")
+
+
+class IndexChanged(RuntimeError):
+    def __init__(self, subject: str) -> None:
+        super().__init__(f"the index of {subject} changed meanwhile — try again")
+
+
 class SubjectName:
     @staticmethod
     def parse(raw: str) -> str:
@@ -123,6 +147,7 @@ class CourseFiles:
 
     index: str
     materials: list[Material]
+    recorded: bool = False  # the index had a row when this was read
 
 
 @dataclass(frozen=True)

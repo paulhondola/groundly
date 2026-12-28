@@ -160,15 +160,15 @@ async def drop_removed(self, subject: str, removed: Collection[tuple[str, str]])
 
   `SubjectCatalog` passes `reread` and `drop_removed` through, and gets `async def records(self, subject: str, index: str) -> bool`, true when the course has a row for that index. All five and `records` also go into `InMemorySubjectStore` of `tests/server/fakes.py` as far as its users need them: it needs `reread` and `drop_removed`, where `reread` returns `materials`.
 
-- [ ] **Step 1: Write the failing tests.** In `test_subjects_store.py`, on a real `subject.db`:
+- [x] **Step 1: Write the failing tests.** In `test_subjects_store.py`, on a real `subject.db`:
   - `test_a_switch_leaves_one_active_index`: `default` active and `by-line` built; after `switch` only `by-line` is active and `course()` reads its files; switching back gives the first `course()` again, equal in every field.
   - `test_a_switch_is_refused_and_changes_nothing`, for a missing index (the message names the present ones), one with only failed files, one with only an outcome of an earlier revision, and one whose deletion has begun.
   - `test_a_deletion_can_stop_after_any_step`: after `begin_delete` the index is listed, holds nothing searchable and no handle of it is left, and `switch` raises `NothingSearchable`; `begin_delete` and `finish_delete` again remove the row; the other index's outcomes and handles, `evidence` and `evidence_confirmations` are equal to before.
   - `test_the_active_index_is_never_deleted`: `begin_delete` raises `IndexIsActive` with the title, and `finish_delete` leaves the row.
   - `test_removed_files_lose_their_outcome_in_every_index`: two indexes hold two files; `drop_removed` of one leaves the other file's outcomes and a `failed` outcome of the removed one. When the file is available again at the same revision it is waiting in both.
   - `test_reread_tells_a_deletion_from_a_switch`: with `course` read while `default` was active: after a switch `reread` returns its files; after `begin_delete` and after `finish_delete` it raises `IndexChanged`. For an active index without any outcome, as after an import without files, it returns the files, also after a switch to another index. For a course that never had an index it returns them too. For a subject without a `subject.db` it returns `[]`.
-- [ ] **Step 2: Watch them fail,** because the methods don't exist.
-- [ ] **Step 3: Implement.** `course()` sets `recorded` in its own transaction. Whether the index had an outcome is read from `course.materials`: a status, or `changed`. `switch` and `begin_delete` run `conn.exec_driver_sql("BEGIN IMMEDIATE")` before they read. The switch sets the active row to false first and then the new one to true, because the partial unique index allows only one:
+- [x] **Step 2: Watch them fail,** because the methods don't exist.
+- [x] **Step 3: Implement.** `course()` sets `recorded` in its own transaction. Whether the index had an outcome is read from `course.materials`: a status, or `changed`. `switch` and `begin_delete` run `conn.exec_driver_sql("BEGIN IMMEDIATE")` before they read. The switch sets the active row to false first and then the new one to true, because the partial unique index allows only one:
 
 ```python
 def work(check) -> tuple[CourseIndex, list[Material]]:
@@ -185,8 +185,8 @@ def work(check) -> tuple[CourseIndex, list[Material]]:
 ```
 
   A subject without a `subject.db` raises `IndexNotFound` with no present names, and no file is created. Change `activate`'s docstring: "An active index is never changed here: only a switch does that."
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_db.py tests/server/test_subjects_store.py tests/server/test_subject_catalog.py tests/architecture/test_storage_ownership.py`. All pass.
-- [ ] **Step 5: Commit** `feat: store which of several indexes is active`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server/test_subject_db.py tests/server/test_subjects_store.py tests/server/test_subject_catalog.py tests/architecture/test_storage_ownership.py`. All pass.
+- [x] **Step 5: Commit** `feat: store which of several indexes is active`.
 
 ---
 

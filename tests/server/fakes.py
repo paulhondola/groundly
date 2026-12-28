@@ -45,6 +45,33 @@ class InMemorySubjectStore:
             key=lambda m: (m.source, m.relative_path),
         )
 
+    async def records(self, subject: str, index: str) -> bool:
+        return self.indexes.get(subject) == index
+
+    async def reread(self, subject: str, course: CourseFiles) -> list[Material]:
+        return await InMemorySubjectStore.materials(self, subject, course.index)
+
+    async def switch(self, subject: str, index: str) -> tuple[CourseIndex, list[Material]]:
+        raise NotImplementedError
+
+    async def begin_delete(self, subject: str, index: str) -> None:
+        raise NotImplementedError
+
+    async def finish_delete(self, subject: str, index: str) -> None:
+        raise NotImplementedError
+
+    async def drop_removed(self, subject: str, removed: Collection[tuple[str, str]]) -> None:
+        gone = set(removed)
+        for key, outcome in list(self._outcomes.items()):
+            if (
+                key[0] == subject
+                and outcome.status == "indexed"
+                and (outcome.source, outcome.relative_path) in gone
+            ):
+                del self._outcomes[key]
+        for m in list(self.rows.get(subject, {}).values()):
+            self._put(subject, m)
+
     async def save(self, subject: str, index: str, materials: list[Material]) -> None:
         for m in materials:
             if m.status is not None:
