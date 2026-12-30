@@ -100,6 +100,8 @@ const ERRORS = new Map([
   ["UnknownPath", "no such file or folder"],
   ["NotSearchable", "that file can't be searched now"],
   ["IndexNotBuilt", "the course isn't indexed yet"],
+  ["IndexChanged", "the course's index changed meanwhile"],
+  ["IndexRefused", "the search service couldn't open the index"],
   ["SourcesFileInvalid", "the course's list of folders is damaged"],
   ["StoreTooNew", "the course needs a newer Groundly"],
   ["ProgressUnreadable", "the progress can't be read"],
