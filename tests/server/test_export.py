@@ -41,7 +41,7 @@ from groundly_server.modules.subjects import (
 )
 from groundly_server.modules.subjects.adapters import FileRegistry
 
-from tests.server.bundles import FILE, PATH, SHA, SOURCE, sound_bundle
+from tests.server.bundles import FILE, PATH, SHA, SOURCE, named_pipe, needs_pipes, sound_bundle
 
 
 def _material(path: str, content: bytes, **over) -> Material:
@@ -369,6 +369,29 @@ async def test_a_missing_file_an_unplugged_source_and_a_changed_file_refuse_mate
     assert f"{cause}course/{named[0]}" in message
     assert [n for n in ("a.pdf", "b.pdf", "c.pdf") if f"course/{n}" in message] == named
     assert course.staging() == []
+
+
+@needs_pipes
+async def test_a_named_pipe_in_place_of_a_course_file_refuses_materials(tmp_path):
+    course = _Course(tmp_path)
+    path = course.folder / "b.pdf"
+    path.unlink()
+    with (
+        named_pipe(path) as waited,
+        pytest.raises(MaterialsUnavailable, match=r"missing: course/b\.pdf"),
+    ):
+        await _export(course)
+    assert not waited.is_set() and course.staging() == []
+
+
+async def test_course_files_are_stored_and_data_files_compressed(tmp_path):
+    course = _Course(tmp_path, "a.pdf", "scan.png", "notes.md")
+    exported = await _export(course)
+    with zipfile.ZipFile(exported.path) as bundle:
+        kinds = {i.filename: i.compress_type for i in bundle.infolist()}
+    stored = {name for name, kind in kinds.items() if kind == zipfile.ZIP_STORED}
+    assert stored == {f"materials/course/{name}" for name in ("a.pdf", "scan.png", "notes.md")}
+    assert {kinds[name] for name in kinds.keys() - stored} == {zipfile.ZIP_DEFLATED}
 
 
 async def test_each_file_that_cannot_be_copied_is_listed_under_its_own_cause(tmp_path):

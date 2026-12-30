@@ -224,7 +224,7 @@ def _relative_path(value: Any) -> str:
     # Counted before the split: a hostile path holds millions of segments.
     if (depth := path.count("/") + 1) > _MAX_SEGMENTS:
         raise InvalidBundle(
-            f"a path of {depth} segments, over {_MAX_SEGMENTS}: it starts {path[:80]!r}"
+            f"a path of {depth} segments, over {_MAX_SEGMENTS}: it starts {quoted(path[:80])}"
         )
     if "\\" in path or "\0" in path:
         raise InvalidBundle(f"{quoted(path)} holds a backslash or a NUL")

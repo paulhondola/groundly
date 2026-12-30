@@ -18,6 +18,18 @@ _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
 UNREADABLE = "This course's data can't be read"
+_MAX_SHOWN = 80
+
+
+def short_name(name: str) -> str:
+    """A subject's name as a refusal shows it: a bundle can bring one of 255 characters. No name
+    holds a dot, so a command copied with a cut one is refused and never meets another subject."""
+    return name if len(name) <= _MAX_SHOWN else f"{name[:_MAX_SHOWN]}..."
+
+
+def _short_path(path: Path) -> Path:
+    """`path` with each long part cut, as one can be a subject's name."""
+    return Path(*map(short_name, path.parts))
 
 
 class InvalidSubjectName(ValueError):
@@ -27,6 +39,7 @@ class InvalidSubjectName(ValueError):
 
 class SubjectNotFound(LookupError):
     def __init__(self, name: str) -> None:
+        name = short_name(name)
         super().__init__(
             f"no subject named {name} — index it first: groundly index {name} <folder>"
         )
@@ -47,20 +60,23 @@ class SubjectBeingIndexed(RuntimeError):
 class SubjectBusy(RuntimeError):
     def __init__(self, subject: str, job_id: int, state: str) -> None:
         super().__init__(
-            f"{subject} has job {job_id} {state} — wait for it or run `groundly jobs cancel {job_id}`"
+            f"{short_name(subject)} has job {job_id} {state} — wait for it or run "
+            f"`groundly jobs cancel {job_id}`"
         )
 
 
 class SubjectExists(RuntimeError):
     def __init__(self, subject: str, asked: str | None = None) -> None:
-        if asked is None or asked == subject:
+        same = asked is None or asked == subject
+        subject = short_name(subject)
+        if same:
             super().__init__(
                 f"{subject} already exists — import it under another name with `--as`, "
                 "or replace it with `--replace`"
             )
         else:
             super().__init__(
-                f"{subject} already exists, and {asked} differs from it only in case — pass "
+                f"{subject} already exists, and {short_name(asked)} differs from it only in case — pass "
                 f"`--as {subject} --replace` to replace it, or another name with `--as`"
             )
 
@@ -300,6 +316,7 @@ class ReplacedSubjectSetAside(OSError):
     """A replace failed and could not put the old subject back: the next start does."""
 
     def __init__(self, subject: str, error: OSError) -> None:
+        subject = short_name(subject)
         super().__init__(_set_aside(subject, subject, error))
 
 
@@ -313,14 +330,14 @@ class ReplacedCopySetAside(OSError):
 class LeftoverSubjectData(RuntimeError):
     def __init__(self, folder: Path) -> None:
         super().__init__(
-            f"{folder} holds data from an earlier development build of Groundly — "
+            f"{_short_path(folder)} holds data from an earlier development build of Groundly — "
             "remove that folder first"
         )
 
 
 class SourcesFileInvalid(ValueError):
     def __init__(self, path: Path, entry: str, fault: str) -> None:
-        super().__init__(f"{path}: {entry}: {fault}")
+        super().__init__(f"{_short_path(path)}: {entry}: {fault}")
         self.path, self.entry, self.fault = path, entry, fault
 
 

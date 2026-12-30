@@ -73,7 +73,7 @@ from groundly_server.infra.workers import (
     UnknownProfile,
     WorkerBusy,
 )
-from groundly_server.modules.subjects import SubjectBeingIndexed
+from groundly_server.modules.subjects import SubjectBeingIndexed, short_name
 from groundly_server.modules.system import WorkerState
 from groundly_server.settings import Settings
 
@@ -427,7 +427,8 @@ class HttpRag:
             f"importing {request.subject}", "/transfer/build", request, timeout=None
         )
         if response.status_code != 200:
-            raise self._fail(response)
+            cause = str(self._fail(response))  # may name the subject, as a bundle spelled it
+            raise RagFailed(cause.replace(request.subject, short_name(request.subject)))
         result = _reply(RagTransferBuild, response)
         built = [(f.source, f.relative_path) for f in result.files]
         if not result.cancelled and built != [(f.source, f.relative_path) for f in request.files]:

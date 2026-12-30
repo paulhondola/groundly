@@ -50,10 +50,12 @@ from groundly_server.modules.subjects import (
     InvalidSubjectName,
     LeftoverSubjectData,
     Manifest,
+    ReplacedSubjectSetAside,
     Source,
     SourcesFileInvalid,
     SubjectBusy,
     SubjectExists,
+    SubjectNotFound,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog
@@ -349,6 +351,84 @@ async def test_a_damaged_manifest_name_is_refused_and_replaced_under_the_subject
     assert await _enqueue(rig, path, replace=True) == "job"
     assert await _run(rig, path, replace=True) is False
     assert rig.registry.manifest("apd").name == "apd"
+
+
+LONG_NAME = "a" * 255  # the longest a bundle's subject can have
+
+
+@pytest.mark.parametrize("existing", [LONG_NAME, LONG_NAME.upper()], ids=["same", "other case"])
+async def test_a_long_name_that_is_taken_is_cut_in_the_refusal(tmp_path, existing):
+    rig = _Rig(tmp_path)
+    rig.registry = CaseTellingRegistry(rig.home)
+    rig.catalog = SubjectCatalog(rig.registry, rig.store)
+    rig.make_subject(existing)
+    path = sound_bundle(tmp_path, subject=LONG_NAME)
+    for attempt in (_enqueue(rig, path), _run(rig, path, LONG_NAME)):
+        with pytest.raises(SubjectExists, match="already exists") as refused:
+            await attempt
+        assert existing not in str(refused.value) and len(str(refused.value)) < 500
+
+
+@pytest.mark.parametrize(
+    ("refusal", "short"),
+    [
+        (
+            lambda name: SubjectExists(name),
+            (
+                "apd already exists — import it under another name with `--as`, or replace it with "
+                "`--replace`"
+            ),
+        ),
+        (
+            lambda name: SubjectExists(name, name.upper()),
+            (
+                "apd already exists, and APD differs from it only in case — pass `--as apd "
+                "--replace` to replace it, or another name with `--as`"
+            ),
+        ),
+        (
+            lambda name: SubjectBusy(name, 7, "running"),
+            "apd has job 7 running — wait for it or run `groundly jobs cancel 7`",
+        ),
+        (
+            lambda name: SubjectNotFound(name),
+            "no subject named apd — index it first: groundly index apd <folder>",
+        ),
+        (
+            lambda name: LeftoverSubjectData(Path("subjects") / name),
+            (
+                f"{Path('subjects/apd')} holds data from an earlier development build of Groundly — "
+                "remove that folder first"
+            ),
+        ),
+        (
+            lambda name: SourcesFileInvalid(Path("subjects") / name / "m.json", "manifest", "bad"),
+            f"{Path('subjects/apd/m.json')}: manifest: bad",
+        ),
+        (
+            lambda name: ReplacedSubjectSetAside(name, OSError(errno.EACCES, "denied")),
+            (
+                "apd is set aside: it could not be put back (EACCES) — run `groundly stop`, then "
+                "`groundly start` to bring it back, before you import or index apd again"
+            ),
+        ),
+    ],
+    ids=[
+        "exists",
+        "other case",
+        "busy",
+        "not found",
+        "leftover",
+        "unreadable",
+        "set aside",
+    ],
+)
+def test_a_refusal_cuts_a_long_name_and_leaves_a_short_one(refusal, short):
+    assert str(refusal("apd")) == short
+    for name in ("a" * 80, "a-Z_9" * 16):
+        assert name in str(refusal(name))
+    message = str(refusal(LONG_NAME))
+    assert "a" * 80 + "..." in message and "a" * 81 not in message and len(message) < 500
 
 
 async def test_the_job_checks_the_name_again(tmp_path):

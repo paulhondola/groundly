@@ -886,6 +886,25 @@ async def test_an_import_retry_refusal_never_names_a_damaged_manifest_name(tmp_p
     await runner.shutdown()
 
 
+async def test_an_import_retry_refusal_cuts_a_long_name(tmp_path):
+    from groundly_server.modules.jobs.application import RetryJobHandler
+
+    async def broken(_cancel):
+        raise JobFailed("no")
+
+    name = "a" * 255
+    registry = FileRegistry(tmp_path / "home")
+    runner, store, _ = await make(importer=ScriptedImporter(broken))
+    handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
+    job = await runner.enqueue_import(name, "/b", True)
+    await finished(store, job.id)
+    registry.write_manifest(Manifest(name, None, "t"))
+    with pytest.raises(ReplaceRetryRefused, match=r"--as a{80}\.\.\. --replace`$") as refused:
+        await handler.handle(RetryJob(job.id))
+    assert "a" * 81 not in str(refused.value)
+    await runner.shutdown()
+
+
 async def test_an_import_retry_for_a_busy_subject_is_refused_as_busy(tmp_path):
     from groundly_server.modules.jobs.application import RetryJobHandler
 

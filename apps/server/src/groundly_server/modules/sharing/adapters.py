@@ -198,7 +198,7 @@ def _save(
                 digest.update(chunk)
                 out.write(chunk)
         if (read, digest.hexdigest()) != (size, expected):
-            raise InvalidBundle(f"entry {info.orig_filename!r} has the wrong size or digest")
+            raise InvalidBundle(f"entry {quoted(info.orig_filename)} has the wrong size or digest")
         saved = True
     finally:
         if not saved:
@@ -218,7 +218,10 @@ def _copy(bundle: zipfile.ZipFile, file: BundleFile, root: Path | None) -> str |
     except OSError:
         return "cannot be read"
     digest, size = hashlib.sha256(), 0
-    with source, bundle.open(material_entry(file), "w", force_zip64=True) as entry:
+    # Stored as it is: course files are mostly PDFs and images, compressed already.
+    info = zipfile.ZipInfo(material_entry(file))
+    info.compress_type = zipfile.ZIP_STORED
+    with source, bundle.open(info, "w", force_zip64=True) as entry:
         while True:
             try:
                 # One byte past the listed size is enough to know a file grew.

@@ -759,10 +759,20 @@ def test_a_start_clears_transfers_and_restores_a_subject_and_a_copy_moved_aside(
         core.wait(20)
 
 
+# An export that takes a second over each file, so that its folder is seen.
+PAUSING_EXPORT = """
+import time
+from groundly_server.modules.sharing import adapters
+copy = adapters._copy
+adapters._copy = lambda *args: time.sleep(1) or copy(*args)
+from groundly_server.__main__ import main
+main()
+"""
+
+
 def test_a_client_gone_before_the_first_byte_leaves_no_staging_folder(tmp_path, monkeypatch):
     home = tmp_path / "home"
-    # Long enough to compress for the folder to be seen.
-    _seed_course(tmp_path, home, os.urandom(32 * 1024 * 1024))
+    _seed_course(tmp_path, home, b"a lecture")
     port = _free_port()
     env = {
         **os.environ,
@@ -771,7 +781,7 @@ def test_a_client_gone_before_the_first_byte_leaves_no_staging_folder(tmp_path, 
         "GROUNDLY_RAG_EMBEDDER": "hash",
     }
     monkeypatch.setenv("GROUNDLY_HOME", str(home))
-    core = subprocess.Popen([sys.executable, "-m", "groundly_server"], env=env)
+    core = subprocess.Popen([sys.executable, "-c", PAUSING_EXPORT], env=env)
     try:
         _until(runtime.read_start, "start.json")
         with socket.create_connection(("127.0.0.1", port)) as connection:

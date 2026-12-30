@@ -815,7 +815,7 @@ Items 2, 4 (the quoted path) and 7 (named pipes), and the spec's rule that every
 
 A bundle's own subject name can have 255 characters. These refusals of an import, or of its retry, repeat it, and now cut it with `short_name`: `SubjectExists`, `SubjectBusy`, `SubjectNotFound`, `LeftoverSubjectData` and `SourcesFileInvalid` (in their path), `ReplacedSubjectSetAside`, `ReplaceRetryRefused`, and what RAG answers to a refused build. `ReplaceRetryRefused` is cut where it is raised, because a domain imports no other module. A name of up to 80 characters keeps today's message and command exactly. A command that shows a cut name can't be copied, but no name holds a dot, so it is refused and never replaces another subject. `sound_bundle` cuts its file name, because a file name has at most 255 characters too.
 
-- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=2 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -1210,7 +1210,7 @@ diff --git a/tests/server/test_job_runner.py b/tests/server/test_job_runner.py
 
 ```
 
-- [ ] **Step 2: Watch them fail.**
+- [x] **Step 2: Watch them fail.**
 
 ```sh
 uv run --locked pytest -q --continue-on-collection-errors tests/server/test_bundle_reader.py tests/server/test_bundle_format.py tests/server/test_export.py tests/server/test_import.py tests/server/test_job_runner.py tests/contracts/test_http_rag.py
@@ -1220,7 +1220,7 @@ Expected: 14 failed: `test_a_long_path_with_a_wrong_digest_is_cut`, `test_a_refu
 
 The two named-pipe tests pass at once, because today's code already refuses a pipe. To see each fail, remove the check for a regular file that it guards, in the bundle's opening and in `_copy`, run it, and restore the check.
 
-- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=2 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -1407,7 +1407,7 @@ diff --git a/apps/server/src/groundly_server/modules/subjects/domain.py b/apps/s
 
 ```
 
-- [ ] **Step 4: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
+- [x] **Step 4: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
 
 ```sh
 uv run --locked pytest -q tests/server/test_bundle_reader.py tests/server/test_bundle_format.py tests/server/test_export.py tests/server/test_import.py tests/server/test_job_runner.py tests/contracts/test_http_rag.py tests/security/test_bundle_import.py
@@ -1421,7 +1421,7 @@ uv run --locked --all-packages lint-imports --no-cache
 
 Expected: all pass.
 
-- [ ] **Step 5: Commit.** Stage the files named above.
+- [x] **Step 5: Commit.** Stage the files named above.
 
 ```sh
 git commit -m "fix: store course files uncompressed and cut every quoted path and name"

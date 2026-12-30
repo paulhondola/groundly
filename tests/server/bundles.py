@@ -1,14 +1,17 @@
 """Hand-built bundles for tests: a zip written entry by entry, and one small consistent bundle."""
 
+import contextlib
 import dataclasses
 import hashlib
 import json
 import os
+import threading
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
+import pytest
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.index_store import passage_handle
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
@@ -164,7 +167,29 @@ def sound_bundle(tmp_path: Path, **changes) -> Path:
     content = {name: data[name] for name in entries}
     if "materials" in manifest.parts:
         content[f"materials/{SOURCE}/{PATH}"] = FILE
-    return write_bundle(tmp_path / f"{manifest.subject}.groundly", manifest, content)
+    return write_bundle(tmp_path / f"{manifest.subject[:80]}.groundly", manifest, content)
+
+
+needs_pipes = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes in folders")
+
+
+@contextlib.contextmanager
+def named_pipe(path: Path) -> Iterator[threading.Event]:
+    """A named pipe at `path`, which nobody writes to: whoever opens it to read waits. After 5 s
+    such a wait is ended, and the event is set, so that a test fails instead of hanging."""
+    waited = threading.Event()
+    os.mkfifo(path)
+
+    def end_the_wait() -> None:
+        waited.set()
+        os.close(os.open(path, os.O_RDWR))
+
+    timer = threading.Timer(5, end_the_wait)
+    timer.start()
+    try:
+        yield waited
+    finally:
+        timer.cancel()
 
 
 class CaseTellingRegistry(FileRegistry):

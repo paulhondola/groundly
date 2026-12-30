@@ -73,6 +73,7 @@ from groundly_server.modules.subjects import (
     SubjectName,
     SubjectNotFound,
     own_spelling,
+    short_name,
 )
 
 log = logging.getLogger(__name__)
@@ -992,7 +993,7 @@ class RetryJobHandler:
                 assert manifest is not None  # it exists
                 name = own_spelling(job.subject, manifest.name)
                 if (job.params or {}).get("replace"):
-                    raise ReplaceRetryRefused(cmd.job_id, name)
+                    raise ReplaceRetryRefused(cmd.job_id, short_name(name))
                 raise SubjectExists(name, job.subject)
             return await self._runner.retry(cmd.job_id)
 
