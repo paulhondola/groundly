@@ -1612,8 +1612,10 @@ class FakeExporter:
             failed=self.counts[1],
         )
 
-    def export(self, subject, to, parts=None, replace=False):
+    def export(self, subject, to, parts=None, replace=False, on_progress=None):
         self.calls.append((subject, to, parts, replace))
+        for done in (1_000_000, 1_500_000, 1_900_000, 10_000_000):
+            on_progress(done, 10_000_000)
         to.write_bytes(b"new")
 
 
@@ -1634,6 +1636,17 @@ def test_export_prints_what_the_bundle_holds_and_writes_it_here(exporter):
     assert re.search(r"materials\s+2\.5 MB\s+12 files", r.output)
     assert re.search(r"index\s+340 passages", r.output)
     assert exporter.calls == [("apd", Path("apd.groundly"), "materials", False)]
+
+
+def test_export_says_it_is_preparing_and_then_how_much_has_arrived(exporter):
+    r = CliRunner().invoke(app, ["export", "apd"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines()[-4:] == [
+        "preparing the bundle",
+        "received 10% of 10.0 MB",
+        "received 100% of 10.0 MB",
+        "wrote apd.groundly",
+    ]
 
 
 def test_an_existing_file_is_replaced_only_after_a_yes(exporter, tmp_path):
@@ -1718,6 +1731,21 @@ def test_import_prints_what_the_bundle_holds_and_follows_the_job(importer, tmp_p
         assert text in r.output
     assert "job 7 queued" in r.output and r.output.splitlines()[-1] == "job 7 succeeded"
     assert "groundly index" not in r.output
+
+
+def test_import_shows_how_much_is_unpacked(importer):
+    def at(done):
+        return _job(state="running", items=[], progress={"done": done, "total": 2_000_000})
+
+    importer.script += [_job(state="running", items=[]), at(0), at(500_000), at(500_001)]
+    importer.script += [at(2_000_000), _job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly"])
+    assert r.exit_code == 0, r.output
+    assert [line for line in r.output.splitlines() if line.startswith("unpacked")] == [
+        "unpacked 0% of 2.0 MB",
+        "unpacked 20% of 2.0 MB",
+        "unpacked 100% of 2.0 MB",
+    ]
 
 
 def test_a_materials_only_import_ends_by_naming_the_index_command(importer):

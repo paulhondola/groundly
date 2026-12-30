@@ -3411,7 +3411,7 @@ Items 6 and 47 (the client and the parity rows of `groundly export` and `groundl
 
 Each transfer prints at most one line per tenth, so the output stays short in a log too. An import that is over before the first poll prints none.
 
-- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=6 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -3501,7 +3501,7 @@ diff --git a/tests/client/test_client.py b/tests/client/test_client.py
 
 ```
 
-- [ ] **Step 2: Watch them fail.**
+- [x] **Step 2: Watch them fail.**
 
 ```sh
 uv run --locked pytest -q --continue-on-collection-errors tests/cli/test_cli.py tests/client/test_client.py
@@ -3509,7 +3509,7 @@ uv run --locked pytest -q --continue-on-collection-errors tests/cli/test_cli.py 
 
 Expected: 9 failed: `export` takes no `on_progress`, and nothing prints `preparing the bundle` or `unpacked`.
 
-- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=6 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -3628,7 +3628,7 @@ diff --git a/packages/client/src/groundly_client/__init__.py b/packages/client/s
              if replace:
 ```
 
-- [ ] **Step 4: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
+- [x] **Step 4: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
 
 ```sh
 uv run --locked pytest -q tests/cli/test_cli.py tests/client/test_client.py
@@ -3641,7 +3641,7 @@ uv run --locked --all-packages lint-imports --no-cache
 
 Expected: all pass.
 
-- [ ] **Step 5: Commit.** Stage the files named above.
+- [x] **Step 5: Commit.** Stage the files named above.
 
 ```sh
 git commit -m "feat: show how far an export and an import are"
