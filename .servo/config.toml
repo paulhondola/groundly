@@ -1,0 +1,84 @@
+schema_version = 1
+name = "groundly"
+default_branch = "main"
+branch_kinds = ["feat", "fix", "bug", "docs", "design", "web", "ci", "test", "chore"]
+invariants = ["main path", "study data", "citations", "privacy", "security"]
+
+[paths]
+specs_dir = "docs/superpowers/specs"
+plans_dir = "docs/superpowers/plans"
+retros_dir = "factory/retros"
+protected_rules = ["AGENTS.md", "CLAUDE.md", ".claude/rules", ".github", ".servo/config.toml"]
+forbidden_delivery = [".servo/hooks", ".mcp.json"]
+
+[ci]
+workflow = "ci.yml"
+fast_workflow = ""
+slow_jobs = ["workspace", "browser", "macos", "macos-models", "windows"]
+early_review_on_short_jobs = true
+
+[reviewers]
+preset = "full"
+extra = ["grounding", "usability"]
+prompts_dir = ".servo/reviewers"
+follow_up_whole_pr = ["requirements", "security"]
+hold_roles = ["correctness", "requirements", "testing"]
+max_parallel = 4
+
+[agents]
+default = "claude"
+failover = "antigravity"
+plan_checkers = ["claude:opus", "antigravity"]
+
+[agents.roles]
+planner = "claude:opus"
+reviewer = "claude:opus"
+implementer = "claude:sonnet"
+fixer = "claude:sonnet"
+retro = "claude:opus"
+
+[verification]
+surfaces = ["browser", "benchmark"]
+allowed_app_bundle_ids = []
+emulators = []
+ports_per_worktree = 10
+
+[hooks]
+pre_plan_check = []
+pre_ready = ["bun .servo/hooks/ponytail-debt.ts", "bun .servo/hooks/ui-anti-slop.ts"]
+pre_land = ["bun .servo/hooks/schema-clash.ts"]
+
+[skills]
+ui_globs = ["apps/ui/**", "web/**", "**/*.svelte", "**/*.css"]
+[skills.required]
+phase_grill = ["mattpocock:grilling"]
+phase_ui_direction = ["design-taste-frontend"]
+planner = ["superpowers:writing-plans"]
+implementer = [
+  "superpowers:test-driven-development",
+  "ponytail",
+  "superpowers:verification-before-completion",
+]
+implementer_ui = ["impeccable", "modern-web-guidance"]
+fixer = ["superpowers:systematic-debugging", "superpowers:verification-before-completion"]
+reviewer_simplicity = ["ponytail-review"]
+reviewer_testing = ["mattpocock:tdd", "superpowers:test-driven-development"]
+reviewer_usability_ui = ["impeccable", "break-ui"]
+[skills.recommended]
+reviewer_architecture = ["mattpocock:codebase-design", "mattpocock:domain-modeling"]
+reviewer_correctness = ["ponytail-review", "superpowers:systematic-debugging"]
+reviewer_requirements = ["mattpocock:code-review"]
+reviewer_usability_ui = ["review-animations"]
+
+[github]
+public_repo = true
+later_label = "later"
+bug_label = "bug"
+upgrade_label = "enhancement"
+
+[github.board]
+enabled = true
+project_number = 6
+owner = "paulhondola"
+component_label = "component"
+exclusive_labels = ["page"]
