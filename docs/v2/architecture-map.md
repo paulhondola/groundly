@@ -539,7 +539,7 @@ Traces serve debugging. Every process writes its own spans to the one file; no c
 
 ## What this changes in the phases
 
-See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status.
+The [board](https://github.com/users/paulhondola/projects/6) has the delivery status.
 
 | Phase | Added by these decisions |
 | --- | --- |

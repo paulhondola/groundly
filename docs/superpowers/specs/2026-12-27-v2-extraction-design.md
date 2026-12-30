@@ -2,6 +2,8 @@
 
 **Approved by Paul · 27 December 2026** · [Component](https://github.com/paulhondola/groundly/issues/99) · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) · [Phase 5a](2026-12-14-v2-phase-5a-pipeline-design.md) · [Indexes](2026-12-22-v2-phase-5b2-several-indexes-design.md)
 
+**Rule files changed:** `.claude/rules/architecture.md`, `.claude/rules/grounding-and-privacy.md`, `.github/workflows/ci.yml`
+
 ## Intent and scope
 
 Groundly reads PDFs and images with Docling, which copies the text a PDF holds and runs RapidOCR on pictures. This component adds two engines that work differently: a vision model looks at the picture of a page and writes down what it says. The thesis compares the three, and shows what one more engine costs in code.
@@ -231,18 +233,7 @@ Then `granite-engine` lands in this order, each step in commits of its own:
 
 **What the claim must not hide:** letting a student *use* engines that read one file differently does cost Core something, once. `engine-choice` changes the export, the import, the stored state of a citation and `subject.db`, because of [saved citations](#saved-citations). That change names no engine and isn't repeated for the next one. It isn't free either, so the table gives it a row of its own.
 
-| | Commit | Files | Lines added / removed |
-| --- | --- | --- | --- |
-| Benchmarks, counted apart | `f6180714`, `36b6796c`, `ce23a395`, `99c04a53`, `ebca817a`, `375813cb`, `6a4a6df2` | 7 files under `bench/` | +829 −136 |
-| Supporting: exchangeable engines | `ee7164b0`, `bc15f152`, `f2eba12c`, `54e6cb8e` (CI table: `abeb45c5`) | 9 files in `services/rag` (plus `tooling/ci_jobs.py`; 0 in Core or `packages/`) | +286 −54 (`tooling/ci_jobs.py`: +9 −3) |
-| Extension: Granite, adapter and registration | `07fd56f5` | 3 files in `services/rag` (`extraction/granite.py`, `engines.py`, `presets.py`) | +170 −3 |
-| Extension: Granite, pins and packaging | `dc7e1a2d` | 4 files (`models/catalog.py`, `pins.py`, `services/rag/pyproject.toml`, `pyproject.toml`), plus `uv.lock` and `tooling/ci_jobs.py` | +240 −3 (`uv.lock`: +106 −0; `tooling/ci_jobs.py`: +1 −0) |
-| Extension: MinerU, adapter and registration | *to be filled in* | | |
-| Extension: MinerU, pins and packaging | *to be filled in* | | |
-| Core: citations two engines read differently | *to be filled in* | | |
-| Offering: the switch and the help, for each engine | *to be filled in* | | |
-| Core and hosts: installing one model by name | *to be filled in* | | |
-| Tests of each row, and later fixes | tests in the commits above plus `cfb94a60`, `258742a2`, `5dd63c5c`, `79806d29`; later fixes `7b71296e`, `70f7781e`; review fix `e9ed1c9c` | tests: 4 benchmark, 9 supporting, 5 Granite pins, 2 Granite adapter; later fixes: 1 shared file (`extraction/extract_worker.py`) and 5 test files; review fix: 1 shared file (`app.py`) and 2 test files | tests: benchmarks +828 −20, supporting +882 −38, Granite pins +77 −6, Granite adapter +510 −4; later fixes (`7b71296e`, `70f7781e`): +59 −8 shared code, +200 −27 tests (+6 −5 spec); review fix (`e9ed1c9c`): +6 −1 shared code, +45 −1 tests |
+The table is in [What one more engine costs](../../v2/engine-costs.md). Each card fills in its own rows there.
 
 ## What holds between the cards
 
@@ -272,7 +263,7 @@ Then `granite-engine` lands in this order, each step in commits of its own:
 11. `mineru-engine`: Items 2 to 6 hold for MinerU, with the output limit reached in one block of a page.
 12. `mineru-engine`: Without the extra, a job on `mineru` fails with that cause, and Groundly starts and works as before. A plain install contains neither `mineru-vl-utils` nor the `mineru` package. The extra installs from the lockfile, without the `mineru` package.
 13. `mineru-engine`: A table becomes rows and cells, a `|` in a cell doesn't split it, and headers, footers and page numbers are left out.
-14. `mineru-engine`: The table [above](#proving-the-extension) has the rows of both engines and says whether the claim held. If product code outside `services/rag` and packaging, or the shared pipeline, had to change, it says that the claim failed and where.
+14. `mineru-engine`: [What one more engine costs](../../v2/engine-costs.md) has the rows of both engines and says whether the claim held. If product code outside `services/rag` and packaging, or the shared pipeline, had to change, it says that the claim failed and where.
 
 **Benchmarks**
 

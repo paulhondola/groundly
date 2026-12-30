@@ -12,7 +12,7 @@ This repo does not use the generic `CONTEXT.md` / `docs/adr/` convention. Read t
 
 ## Recording a new decision
 
-Update the architecture spec's group section in the same change set. Don't create ad-hoc ADR files.
+Update the architecture spec's group section in the same change set. For a component with several cards, that is the PR for its spec, never a card's PR. Don't create ad-hoc ADR files.
 
 ## Use the spec's vocabulary
 

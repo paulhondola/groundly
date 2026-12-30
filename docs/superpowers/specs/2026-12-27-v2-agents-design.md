@@ -2,6 +2,8 @@
 
 **Design approved · 27 December 2026** · [Component](https://github.com/paulhondola/groundly/issues/101) · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 8a, agent runs](2026-12-21-v2-phase-8a-agent-runs-design.md) · [Phase 8c, Linux](2026-12-24-v2-phase-8c-linux-sandbox-design.md) · [Parity matrix](../../v2/parity.md)
 
+**Rule files changed:** `.claude/rules/architecture.md`, `.claude/rules/grounding-and-privacy.md`, `.github/workflows/ci.yml`
+
 ## Intent and scope
 
 A student starts a run from the page with the agent, model and effort they want. They see how much of the agent's limit is left before they start, and what the agent is doing while it works. Codex becomes a second agent, held by the same sandbox, token and gates as Claude.
@@ -236,7 +238,7 @@ When `remote-pairing` adds the Tailscale socket, every route here answers 404 on
 40. `codex-runs`: A question to the student doesn't hold up a run.
 41. `codex-runs`: On Linux, a run reaches its named hosts and no other. A `node-22` under `/opt` with a link named `node` runs the adapter.
 42. `codex-runs`: One real run each of map, write and grade finishes on macOS, and the student's Codex is still signed in after them. The first comes before the first review.
-43. `codex-runs`: `.claude/rules/architecture.md` says that on both systems the bridge starts Codex's own server outside the sandbox to renew the sign-in, and names what Codex's profile opens. The architecture spec and [architecture map](../../v2/architecture-map.md) then say the same as done.
+43. `codex-runs`: `.claude/rules/architecture.md` says that on both systems the bridge starts Codex's own server outside the sandbox to renew the sign-in, and names what Codex's profile opens. The [architecture map](../../v2/architecture-map.md) then says the same as done.
 
 ## Acceptance: Later
 
@@ -270,7 +272,7 @@ When `remote-pairing` adds the Tailscale socket, every route here answers 404 on
 - **[Architecture spec](2026-12-09-v2-architecture-design.md):** the bridge's paragraph names the readings, the limit and Codex's renewal, each "from" its card.
 - **[Architecture map](../../v2/architecture-map.md):** the rows that said 8b name the cards, and the bridge's routes gain the options.
 
-No row of section 7 changes. Rule files change with `codex-runs`.
+Rule files change with `codex-runs`. The other cards may change those in this spec's header if they have to.
 
 ## Left to the builder
 

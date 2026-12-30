@@ -2,6 +2,8 @@
 
 **Design approved · 26 December 2026** · [Component](https://github.com/paulhondola/groundly/issues/102) · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 9a, bundles](2026-12-21-v2-phase-9a-bundles-design.md) · [Phase 7, tests](2026-12-18-v2-phase-7-tests-and-mastery-design.md) · [Parity matrix](../../v2/parity.md)
 
+**Rule files changed:** `.claude/rules/architecture.md`, `.claude/rules/grounding-and-privacy.md`, `.github/workflows/ci.yml`
+
 ## Intent and scope
 
 A student shares a course with a classmate as one file, without their test history. The same student backs up every course with its test history to a folder, and picks up on another computer where they left off. The two never blur: sharing is `export` and Share, a backup has its own verb, its own folder and its own screen.
