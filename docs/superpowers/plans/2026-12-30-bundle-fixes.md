@@ -46,7 +46,7 @@
 - **`fail_fast` on every list of a line.** Without it, Pydantic keeps one error for each wrong item, and a 4 MiB line of wrong items took over 1 GB of memory.
 - **`progress` is a field of the domain `Job`** that the table doesn't map, so the answer to a cancel carries it like the list and the detail do.
 - **An import records 500 files at a time** and checks for a cancel before each batch.
-- **A build that breaks after a cancel was asked for** ends the job as cancelled, not failed.
+- **A build or a citation lookup that breaks after a cancel was asked for** ends the job as cancelled, not failed.
 - **A frozen RAG has no time limit in this card.** If neither the cancel nor the build ever returns, the job keeps waiting, as today. The owner decided this; [#182](https://github.com/paulhondola/groundly/issues/182) follows it up.
 - **A long subject name is cut in every refusal of an import,** by one function in the `subjects` module (Task 2). Names of up to 80 characters read as before.
 
@@ -1527,7 +1527,7 @@ diff --git a/tests/server/test_bank_transfer.py b/tests/server/test_bank_transfe
 
 
  def _evidence(n, **changes):
-@@ -725,16 +725,18 @@ async def test_evidence_for_an_unlisted_file_loads_and_reads_as_removed(database
+@@ -723,16 +723,18 @@ async def test_evidence_for_an_unlisted_file_loads_and_reads_as_removed(database
      assert [s.state for s in topic.sources] == ["current", "removed"]
 
 
@@ -2195,7 +2195,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
  from groundly_server.infra.subject_db import SubjectDatabase
 -from groundly_server.infra.workers import RagFailed
 -from groundly_server.modules.grounding import MapCounts
-+from groundly_server.infra.workers import RagFailed, RagUnavailable
++from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 +from groundly_server.modules.grounding import InvalidMapData, MapCounts
  from groundly_server.modules.grounding.adapters import SqlBankStore, SqlTransferStore
  from groundly_server.modules.grounding.application import BankTransfer, CitationLookup
@@ -2223,7 +2223,32 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
 
      return await _job(rig).handle(
          RunImportJob(
-@@ -663,6 +667,25 @@ async def test_a_stopping_core_cancels_the_build_and_leaves_the_staging(tmp_path
+@@ -562,6 +566,24 @@ async def test_a_cancel_between_two_files_places_nothing(tmp_path):
+     assert not _placed(rig) and rig.staging() == []
+
+
++@pytest.mark.parametrize(
++    "failure",
++    [RagFailed("no answer within 60 s"), RagUnavailable(), IndexNotBuilt("apd")],
++    ids=lambda failure: type(failure).__name__,
++)
++async def test_a_lookup_that_breaks_after_a_cancel_reads_cancelled(tmp_path, failure):
++    rig = _Rig(tmp_path)
++    cancel = asyncio.Event()
++
++    def fail():
++        cancel.set()
++        raise failure
++
++    rig.hooks["citations"] = fail
++    assert await _run(rig, sound_bundle(tmp_path), cancel=cancel) is True
++    assert not _placed(rig) and rig.staging() == []
++
++
+ STEPS = ["extract", "stage", "load", "build", "rows", "citations", "place"]
+
+
+@@ -663,6 +685,25 @@ async def test_a_stopping_core_cancels_the_build_and_leaves_the_staging(tmp_path
      assert rig.staging() == []
 
 
@@ -2249,7 +2274,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
  async def test_the_items_are_the_file_list(tmp_path):
      rig = _Rig(tmp_path)
      outcomes: list = []
-@@ -728,6 +751,15 @@ class _Container:
+@@ -728,6 +769,15 @@ class _Container:
          return await _job(self.rig).handle(message)
 
 
@@ -2265,7 +2290,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
  async def _as_job(rig: _Rig, path: Path, caplog, replace: bool = False) -> str:
      """The error jobs.db keeps for an import of `path` run by the real executor and runner."""
      store = SqlJobStore(rig.home / "jobs.db")
-@@ -735,16 +767,70 @@ async def _as_job(rig: _Rig, path: Path, caplog, replace: bool = False) -> str:
+@@ -735,16 +785,70 @@ async def _as_job(rig: _Rig, path: Path, caplog, replace: bool = False) -> str:
      await runner.start()
      with caplog.at_level(logging.DEBUG):
          job = await runner.enqueue_import("apd", str(path), replace)
@@ -2341,7 +2366,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
  async def test_a_full_disk_fails_the_job_and_places_nothing(tmp_path, caplog):
      rig = _Rig(tmp_path)
 
-@@ -830,15 +916,36 @@ async def test_a_subject_that_could_not_be_put_back_is_said_to_be_set_aside(
+@@ -830,15 +934,36 @@ async def test_a_subject_that_could_not_be_put_back_is_said_to_be_set_aside(
      assert rig.registry.manifest("apd").title == "Mine"
 
 
@@ -2493,7 +2518,7 @@ diff --git a/tests/server/test_run_lane.py b/tests/server/test_run_lane.py
 uv run --locked pytest -q --continue-on-collection-errors tests/server/test_import.py tests/server/test_jobs_store.py tests/server/test_job_runner.py tests/server/test_run_lane.py
 ```
 
-Expected: 23 failed: `add_items` doesn't exist, the build that breaks after a cancel reads failed, and the deletion blocks the event loop.
+Expected: 26 failed: `add_items` doesn't exist, the build or lookup that breaks after a cancel reads failed, and the deletion blocks the event loop.
 
 `test_a_failed_import_keeps_the_named_sentence` passes at once. To see it fail, remove `BundleNotFound` from `_IMPORT_CAUSES` in `container.py`, run it together with `test_every_named_import_failure_is_tested`, and restore the line.
 
@@ -2663,6 +2688,15 @@ diff --git a/apps/server/src/groundly_server/modules/jobs/ports.py b/apps/server
 diff --git a/apps/server/src/groundly_server/modules/sharing/application.py b/apps/server/src/groundly_server/modules/sharing/application.py
 --- a/apps/server/src/groundly_server/modules/sharing/application.py
 +++ b/apps/server/src/groundly_server/modules/sharing/application.py
+@@ -27,7 +27,7 @@ from mediary.cqrs import Command, Query, command, query
+ from opentelemetry import trace
+
+ from groundly_server.infra.threads import run_to_end
+-from groundly_server.infra.workers import RagFailed, RagUnavailable
++from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
+ from groundly_server.modules.grounding import CitationNotFound, MapCounts, UnexportableEvidence
+ from groundly_server.modules.jobs import Job, JobFailed
+ from groundly_server.modules.sharing.domain import (
 @@ -296,6 +296,8 @@ class ExportBundleHandler:
 
  # A cancel RAG gets before it has registered the build is lost, so it is sent again this often.
@@ -2737,6 +2771,13 @@ diff --git a/apps/server/src/groundly_server/modules/sharing/application.py b/ap
 
      async def _check_citations(self, cmd: RunImportJob, home: Path, index: str) -> None:
          """Every current citation's text is on the page it names in the built index."""
+@@ -625,3 +634,6 @@ class RunImportJobHandler:
+                 f"a citation of {path} holds a text the bundle's index doesn't have on the page "
+                 "it names"
+             ) from None
++        except (RagFailed, RagUnavailable, IndexNotBuilt):
++            _check(cmd.cancel)  # a lookup that broke after the cancel was cancelled
++            raise
 ```
 
 - [ ] **Step 4: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
@@ -2880,7 +2921,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
          )
      )
 
-@@ -988,9 +989,9 @@ async def test_a_cancel_stops_a_running_extraction_between_entries(tmp_path):
+@@ -1006,9 +1007,9 @@ async def test_a_cancel_stops_a_running_extraction_between_entries(tmp_path):
      cancel = asyncio.Event()
      written: list[Path] = []
 
@@ -2892,7 +2933,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
          written.extend(p for p in (*data.rglob("*"), *materials.rglob("*")) if p.is_file())
 
      rig.extract = extract  # pyrefly: ignore
-@@ -1002,7 +1003,7 @@ async def test_a_stopping_core_stops_a_running_extraction(tmp_path):
+@@ -1020,7 +1021,7 @@ async def test_a_stopping_core_stops_a_running_extraction(tmp_path):
      rig = _Rig(tmp_path)
      started, stopped = threading.Event(), []
 
@@ -2901,7 +2942,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
          started.set()
          deadline = time.monotonic() + 3
          while not stop() and time.monotonic() < deadline:
-@@ -1033,7 +1034,9 @@ async def test_a_map_whose_index_lists_no_file_is_active(tmp_path):
+@@ -1051,7 +1052,9 @@ async def test_a_map_whose_index_lists_no_file_is_active(tmp_path):
      parts = ("index", "map", "questions")
      path = sound_bundle(tmp_path, parts=parts, files=(), passages=0, representation="by-line")
      job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig), rig)
