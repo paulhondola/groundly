@@ -2691,3 +2691,16 @@ async def test_deleting_an_index_hides_paths_when_rmtree_fails(tmp_path, monkeyp
         assert r.status_code == 500
         assert str(tmp_path) not in r.json()["detail"]
         assert r.json()["detail"] == "could not delete an index of demo"
+
+
+async def test_deleting_an_index_refuses_junction_detected_by_is_link(tmp_path, monkeypatch):
+    folder = tmp_path / "subjects/demo/representations/fixed"
+    folder.mkdir(parents=True)
+    marker = folder / "keep.txt"
+    marker.write_text("keep")
+
+    monkeypatch.setattr(rag_app, "is_link", lambda path: path == folder)
+    async with _client(_two_index_app(tmp_path)) as c:
+        r = await c.post("/subjects/demo/representations/fixed/drop")
+        assert r.status_code == 409
+    assert marker.read_text() == "keep"

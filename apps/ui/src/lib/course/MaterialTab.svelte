@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { api, UNREACHABLE } from "#lib/api/client.js";
   import { message } from "#lib/api/errors.js";
   import type { components } from "#lib/api/schema.js";
@@ -69,8 +70,8 @@
   let since: string | undefined;
   let sinceIndex: string | undefined;
   let switchRefused = $state<string | null>(null);
-  let choosingFor = $state<Record<string, boolean>>({});
-  const choosing = $derived(Boolean(choosingFor[subject]));
+  const choosingFor = new SvelteSet<string>();
+  const choosing = $derived(choosingFor.has(subject));
   $effect(() => {
     void subject;
     switchRefused = null;
@@ -120,8 +121,8 @@
     const control = event.currentTarget;
     const target = subject;
     const index = control.value;
-    if (!choosingFor[target]) {
-      choosingFor[target] = true;
+    if (!choosingFor.has(target)) {
+      choosingFor.add(target);
       switchRefused = null;
       try {
         const refusal = await act(
@@ -135,7 +136,7 @@
         if (subject === target) switchRefused = refusal;
         await client.invalidateQueries({ queryKey: indexesQuery(target).queryKey });
       } finally {
-        delete choosingFor[target];
+        choosingFor.delete(target);
       }
       if (subject !== target) return;
     }

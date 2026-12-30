@@ -122,7 +122,7 @@ def _index_path(home: Path, subject: str, representation: str) -> Path:
     folder = home
     for part in ("subjects", subject, "representations", representation):
         folder /= part
-        if folder.is_symlink() or (hasattr(folder, "is_junction") and folder.is_junction()):
+        if is_link(folder):
             raise HTTPException(409, "the representation path contains a symlink or junction")
     return folder / "index.db"
 

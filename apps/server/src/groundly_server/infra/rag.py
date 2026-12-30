@@ -3,6 +3,7 @@ anything uses it."""
 
 import asyncio
 import logging
+import re
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
@@ -80,6 +81,7 @@ log = logging.getLogger(__name__)
 
 
 _Reply = TypeVar("_Reply", bound=BaseModel)
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 # First search may download, convert, and load bge-reranker-v2-m3 or bge-m3.
 SEARCH_TIMEOUT = 600
@@ -538,6 +540,9 @@ class HttpRag:
             raise RagFailed("the RAG service confirmed removal of a different subject")
 
     async def drop_index(self, subject: str, index: str) -> None:
+        for name in (subject, index):
+            if not _NAME.fullmatch(name):
+                raise RagFailed(f"invalid name {name!r}")
         response = await self._post(
             "removing an index",
             f"/subjects/{subject}/representations/{index}/drop",
