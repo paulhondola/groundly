@@ -42,11 +42,13 @@
 
 ## Decisions
 
-- **The heading limit holds in every reader.** Evidence and passages both carry an imported heading path, so both refuse one over 1,000 characters. Export refuses such a heading too, because 9a's rule is that a subject exports only what import takes. The spec also says that export refusals stay as in 9a; this is that rule applied to the new limit.
+- **The heading limit holds in every reader.** Evidence and passages both carry an imported heading path, so both refuse one over 1,000 characters. Export refuses such a heading too, because 9a's rule is that a subject exports only what import takes. The spec says that export refusals stay as in 9a; the owner approved this one addition to them.
 - **`fail_fast` on every list of a line.** Without it, Pydantic keeps one error for each wrong item, and a 4 MiB line of wrong items took over 1 GB of memory.
 - **`progress` is a field of the domain `Job`** that the table doesn't map, so the answer to a cancel carries it like the list and the detail do.
 - **An import records 500 files at a time** and checks for a cancel before each batch.
 - **A build that breaks after a cancel was asked for** ends the job as cancelled, not failed.
+- **A frozen RAG has no time limit in this card.** If neither the cancel nor the build ever returns, the job keeps waiting, as today. The owner decided this; [#182](https://github.com/paulhondola/groundly/issues/182) follows it up.
+- **A long subject name is cut in every refusal of an import,** by one function in the `subjects` module (Task 2). Names of up to 80 characters read as before.
 
 ## Review Focus
 
@@ -63,7 +65,7 @@
 | 1 | 3, 7 | 5 | 4, 7 |
 | 2 | 2, 7 | 6 | 5, 6, 7 |
 | 3 | 1 | 7 | 2 (pipes), 4 (sentences, silent cancel) |
-| 4 | 1 (heading), 2 (quoted path) | 47 | 3, 5, 6 |
+| 4 | 1 (heading), 2 (quoted path and name) | 47 | 3, 5, 6 |
 
 No item needs Paul.
 
@@ -789,19 +791,22 @@ Expected: all pass.
 git commit -m "fix: check each line of a bundle with a strict model"
 ```
 
-### Task 2: Store course files as they are, cut every quoted path, refuse named pipes
+### Task 2: Store course files as they are, cut every quoted path and name, refuse named pipes
 
-Items 2, 4 (the quoted path) and 7 (named pipes).
+Items 2, 4 (the quoted path) and 7 (named pipes), and the spec's rule that every refusal shortens a path or a name from the bundle.
 
 **Files:**
-- Modify: `apps/server/src/groundly_server/modules/sharing/adapters.py`, `apps/server/src/groundly_server/modules/sharing/domain.py`
-- Test: `tests/server/bundles.py`, `tests/server/test_bundle_reader.py`, `tests/server/test_bundle_format.py`, `tests/server/test_export.py`, `tests/integration/test_core_process.py`; run also `tests/integration/test_import_http.py`
+- Modify: `apps/server/src/groundly_server/modules/sharing/adapters.py`, `apps/server/src/groundly_server/modules/sharing/domain.py`, `apps/server/src/groundly_server/modules/subjects/{domain,__init__}.py`, `apps/server/src/groundly_server/modules/jobs/application.py`, `apps/server/src/groundly_server/infra/rag.py`
+- Test: `tests/server/bundles.py`, `tests/server/test_bundle_reader.py`, `tests/server/test_bundle_format.py`, `tests/server/test_export.py`, `tests/server/test_import.py`, `tests/server/test_job_runner.py`, `tests/contracts/test_http_rag.py`, `tests/integration/test_core_process.py`; run also `tests/integration/test_import_http.py`
 
 **Interfaces:**
 - Produces, in `tests/server/bundles.py`: the mark `needs_pipes` and the context manager `named_pipe(path)`, which yields an event that is set when something waited on the pipe.
+- Produces, in the `subjects` package: `short_name(name: str) -> str`, which keeps a name of up to 80 characters and cuts a longer one to its first 80 and `...`.
 - `adapters._copy` keeps its name and arguments: `tests/integration/test_core_process.py` replaces it.
 
 `sound_bundle` writes every entry compressed, as 9a did, so `test_a_bundle_of_9a_imports_with_its_confirmations` in `test_import_http.py` is the check that a 9a bundle still imports. A stored file is copied so fast that the test of a client that leaves needs a Core that pauses in the copy; the diff adds one.
+
+A bundle's own subject name can have 255 characters. These refusals of an import, or of its retry, repeat it, and now cut it with `short_name`: `SubjectExists`, `SubjectBusy`, `SubjectNotFound`, `LeftoverSubjectData` and `SourcesFileInvalid` (in their path), `ReplacedSubjectSetAside`, `ReplaceRetryRefused`, and what RAG answers to a refused build. `ReplaceRetryRefused` is cut where it is raised, because a domain imports no other module. A name of up to 80 characters keeps today's message and command exactly. A command that shows a cut name can't be copied, but no name holds a dot, so it is refused and never replaces another subject. `sound_bundle` cuts its file name, because a file name has at most 255 characters too.
 
 - [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
@@ -810,6 +815,24 @@ awk -v t=2 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);
 ```
 
 ```diff
+diff --git a/tests/contracts/test_http_rag.py b/tests/contracts/test_http_rag.py
+--- a/tests/contracts/test_http_rag.py
++++ b/tests/contracts/test_http_rag.py
+@@ -1063,6 +1063,14 @@ async def test_a_transfer_sends_its_request_and_validates_the_reply(
+         await getattr(refused, call)(request_)
+
+
++async def test_a_refused_build_cuts_a_long_subject_name():
++    name = "a" * 255
++    rag, _ = _replying(409, {"detail": f"subject {name} is busy (importing)"})
++    with pytest.raises(RagFailed) as refused:
++        await rag.build_index(_BUILD.model_copy(update={"subject": name}))
++    assert str(refused.value) == f"subject {'a' * 80}... is busy (importing)"
++
++
+ @pytest.mark.parametrize(
+     ("call", "request_", "body"),
+     [
 diff --git a/tests/integration/test_core_process.py b/tests/integration/test_core_process.py
 --- a/tests/integration/test_core_process.py
 +++ b/tests/integration/test_core_process.py
@@ -867,10 +890,14 @@ diff --git a/tests/server/bundles.py b/tests/server/bundles.py
  from groundly_rag.embedder import HashEmbedder
  from groundly_rag.index_store import passage_handle
  from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
-@@ -167,6 +170,28 @@ def sound_bundle(tmp_path: Path, **changes) -> Path:
-     return write_bundle(tmp_path / f"{manifest.subject}.groundly", manifest, content)
-
-
+@@ -164,7 +167,29 @@ def sound_bundle(tmp_path: Path, **changes) -> Path:
+     content = {name: data[name] for name in entries}
+     if "materials" in manifest.parts:
+         content[f"materials/{SOURCE}/{PATH}"] = FILE
+-    return write_bundle(tmp_path / f"{manifest.subject}.groundly", manifest, content)
++    return write_bundle(tmp_path / f"{manifest.subject[:80]}.groundly", manifest, content)
++
++
 +needs_pipes = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes in folders")
 +
 +
@@ -891,11 +918,9 @@ diff --git a/tests/server/bundles.py b/tests/server/bundles.py
 +        yield waited
 +    finally:
 +        timer.cancel()
-+
-+
- class CaseTellingRegistry(FileRegistry):
-     """Finds a subject by its exact name only, as a disk that tells case apart does."""
 
+
+ class CaseTellingRegistry(FileRegistry):
 diff --git a/tests/server/test_bundle_format.py b/tests/server/test_bundle_format.py
 --- a/tests/server/test_bundle_format.py
 +++ b/tests/server/test_bundle_format.py
@@ -1046,15 +1071,145 @@ diff --git a/tests/server/test_export.py b/tests/server/test_export.py
  async def test_each_file_that_cannot_be_copied_is_listed_under_its_own_cause(tmp_path):
      course = _Course(tmp_path)
      _missing(course)
+diff --git a/tests/server/test_import.py b/tests/server/test_import.py
+--- a/tests/server/test_import.py
++++ b/tests/server/test_import.py
+@@ -50,10 +50,12 @@ from groundly_server.modules.subjects import (
+     InvalidSubjectName,
+     LeftoverSubjectData,
+     Manifest,
++    ReplacedSubjectSetAside,
+     Source,
+     SourcesFileInvalid,
+     SubjectBusy,
+     SubjectExists,
++    SubjectNotFound,
+ )
+ from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+ from groundly_server.modules.subjects.application import SubjectCatalog
+@@ -351,6 +353,84 @@ async def test_a_damaged_manifest_name_is_refused_and_replaced_under_the_subject
+     assert rig.registry.manifest("apd").name == "apd"
+
+
++LONG_NAME = "a" * 255  # the longest a bundle's subject can have
++
++
++@pytest.mark.parametrize("existing", [LONG_NAME, LONG_NAME.upper()], ids=["same", "other case"])
++async def test_a_long_name_that_is_taken_is_cut_in_the_refusal(tmp_path, existing):
++    rig = _Rig(tmp_path)
++    rig.registry = CaseTellingRegistry(rig.home)
++    rig.catalog = SubjectCatalog(rig.registry, rig.store)
++    rig.make_subject(existing)
++    path = sound_bundle(tmp_path, subject=LONG_NAME)
++    for attempt in (_enqueue(rig, path), _run(rig, path, LONG_NAME)):
++        with pytest.raises(SubjectExists, match="already exists") as refused:
++            await attempt
++        assert existing not in str(refused.value) and len(str(refused.value)) < 500
++
++
++@pytest.mark.parametrize(
++    ("refusal", "short"),
++    [
++        (
++            lambda name: SubjectExists(name),
++            (
++                "apd already exists — import it under another name with `--as`, or replace it with "
++                "`--replace`"
++            ),
++        ),
++        (
++            lambda name: SubjectExists(name, name.upper()),
++            (
++                "apd already exists, and APD differs from it only in case — pass `--as apd "
++                "--replace` to replace it, or another name with `--as`"
++            ),
++        ),
++        (
++            lambda name: SubjectBusy(name, 7, "running"),
++            "apd has job 7 running — wait for it or run `groundly jobs cancel 7`",
++        ),
++        (
++            lambda name: SubjectNotFound(name),
++            "no subject named apd — index it first: groundly index apd <folder>",
++        ),
++        (
++            lambda name: LeftoverSubjectData(Path("subjects") / name),
++            (
++                f"{Path('subjects/apd')} holds data from an earlier development build of Groundly — "
++                "remove that folder first"
++            ),
++        ),
++        (
++            lambda name: SourcesFileInvalid(Path("subjects") / name / "m.json", "manifest", "bad"),
++            f"{Path('subjects/apd/m.json')}: manifest: bad",
++        ),
++        (
++            lambda name: ReplacedSubjectSetAside(name, OSError(errno.EACCES, "denied")),
++            (
++                "apd is set aside: it could not be put back (EACCES) — run `groundly stop`, then "
++                "`groundly start` to bring it back, before you import or index apd again"
++            ),
++        ),
++    ],
++    ids=[
++        "exists",
++        "other case",
++        "busy",
++        "not found",
++        "leftover",
++        "unreadable",
++        "set aside",
++    ],
++)
++def test_a_refusal_cuts_a_long_name_and_leaves_a_short_one(refusal, short):
++    assert str(refusal("apd")) == short
++    for name in ("a" * 80, "a-Z_9" * 16):
++        assert name in str(refusal(name))
++    message = str(refusal(LONG_NAME))
++    assert "a" * 80 + "..." in message and "a" * 81 not in message and len(message) < 500
++
++
+ async def test_the_job_checks_the_name_again(tmp_path):
+     rig = _Rig(tmp_path)
+     path = sound_bundle(tmp_path)
+diff --git a/tests/server/test_job_runner.py b/tests/server/test_job_runner.py
+--- a/tests/server/test_job_runner.py
++++ b/tests/server/test_job_runner.py
+@@ -886,6 +886,25 @@ async def test_an_import_retry_refusal_never_names_a_damaged_manifest_name(tmp_p
+     await runner.shutdown()
+
+
++async def test_an_import_retry_refusal_cuts_a_long_name(tmp_path):
++    from groundly_server.modules.jobs.application import RetryJobHandler
++
++    async def broken(_cancel):
++        raise JobFailed("no")
++
++    name = "a" * 255
++    registry = FileRegistry(tmp_path / "home")
++    runner, store, _ = await make(importer=ScriptedImporter(broken))
++    handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
++    job = await runner.enqueue_import(name, "/b", True)
++    await finished(store, job.id)
++    registry.write_manifest(Manifest(name, None, "t"))
++    with pytest.raises(ReplaceRetryRefused, match=r"--as a{80}\.\.\. --replace`$") as refused:
++        await handler.handle(RetryJob(job.id))
++    assert "a" * 81 not in str(refused.value)
++    await runner.shutdown()
++
++
+ async def test_an_import_retry_for_a_busy_subject_is_refused_as_busy(tmp_path):
+     from groundly_server.modules.jobs.application import RetryJobHandler
+
 ```
 
 - [ ] **Step 2: Watch them fail.**
 
 ```sh
-uv run --locked pytest -q --continue-on-collection-errors tests/server/test_bundle_reader.py tests/server/test_bundle_format.py tests/server/test_export.py
+uv run --locked pytest -q --continue-on-collection-errors tests/server/test_bundle_reader.py tests/server/test_bundle_format.py tests/server/test_export.py tests/server/test_import.py tests/server/test_job_runner.py tests/contracts/test_http_rag.py
 ```
 
-Expected: 3 failed: `test_a_long_path_with_a_wrong_digest_is_cut`, `test_a_refusal_over_a_path_of_5000_characters_stays_under_500[deep]` and `test_course_files_are_stored_and_data_files_compressed`.
+Expected: 14 failed: `test_a_long_path_with_a_wrong_digest_is_cut`, `test_a_refusal_over_a_path_of_5000_characters_stays_under_500[deep]`, `test_course_files_are_stored_and_data_files_compressed`, both cases of `test_a_long_name_that_is_taken_is_cut_in_the_refusal`, all 7 of `test_a_refusal_cuts_a_long_name_and_leaves_a_short_one`, `test_an_import_retry_refusal_cuts_a_long_name` and `test_a_refused_build_cuts_a_long_subject_name`.
 
 The two named-pipe tests pass at once, because today's code already refuses a pipe. To see each fail, remove the check for a regular file that it guards, in the bundle's opening and in `_copy`, run it, and restore the check.
 
@@ -1065,6 +1220,48 @@ awk -v t=2 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);
 ```
 
 ```diff
+diff --git a/apps/server/src/groundly_server/infra/rag.py b/apps/server/src/groundly_server/infra/rag.py
+--- a/apps/server/src/groundly_server/infra/rag.py
++++ b/apps/server/src/groundly_server/infra/rag.py
+@@ -73,7 +73,7 @@ from groundly_server.infra.workers import (
+     UnknownProfile,
+     WorkerBusy,
+ )
+-from groundly_server.modules.subjects import SubjectBeingIndexed
++from groundly_server.modules.subjects import SubjectBeingIndexed, short_name
+ from groundly_server.modules.system import WorkerState
+ from groundly_server.settings import Settings
+
+@@ -427,7 +427,8 @@ class HttpRag:
+             f"importing {request.subject}", "/transfer/build", request, timeout=None
+         )
+         if response.status_code != 200:
+-            raise self._fail(response)
++            cause = str(self._fail(response))  # may name the subject, as a bundle spelled it
++            raise RagFailed(cause.replace(request.subject, short_name(request.subject)))
+         result = _reply(RagTransferBuild, response)
+         built = [(f.source, f.relative_path) for f in result.files]
+         if not result.cancelled and built != [(f.source, f.relative_path) for f in request.files]:
+diff --git a/apps/server/src/groundly_server/modules/jobs/application.py b/apps/server/src/groundly_server/modules/jobs/application.py
+--- a/apps/server/src/groundly_server/modules/jobs/application.py
++++ b/apps/server/src/groundly_server/modules/jobs/application.py
+@@ -73,6 +73,7 @@ from groundly_server.modules.subjects import (
+     SubjectName,
+     SubjectNotFound,
+     own_spelling,
++    short_name,
+ )
+
+ log = logging.getLogger(__name__)
+@@ -992,7 +993,7 @@ class RetryJobHandler:
+                 assert manifest is not None  # it exists
+                 name = own_spelling(job.subject, manifest.name)
+                 if (job.params or {}).get("replace"):
+-                    raise ReplaceRetryRefused(cmd.job_id, name)
++                    raise ReplaceRetryRefused(cmd.job_id, short_name(name))
+                 raise SubjectExists(name, job.subject)
+             return await self._runner.retry(cmd.job_id)
+
 diff --git a/apps/server/src/groundly_server/modules/sharing/adapters.py b/apps/server/src/groundly_server/modules/sharing/adapters.py
 --- a/apps/server/src/groundly_server/modules/sharing/adapters.py
 +++ b/apps/server/src/groundly_server/modules/sharing/adapters.py
@@ -1101,16 +1298,116 @@ diff --git a/apps/server/src/groundly_server/modules/sharing/domain.py b/apps/se
          )
      if "\\" in path or "\0" in path:
          raise InvalidBundle(f"{quoted(path)} holds a backslash or a NUL")
+diff --git a/apps/server/src/groundly_server/modules/subjects/__init__.py b/apps/server/src/groundly_server/modules/subjects/__init__.py
+--- a/apps/server/src/groundly_server/modules/subjects/__init__.py
++++ b/apps/server/src/groundly_server/modules/subjects/__init__.py
+@@ -52,6 +52,7 @@ from groundly_server.modules.subjects.domain import (
+     coverage,
+     index_kept,
+     own_spelling,
++    short_name,
+     unread_cause,
+ )
+ from groundly_server.modules.subjects.ports import MaterialUnreadable
+@@ -109,5 +110,6 @@ __all__ = [
+     "coverage",
+     "index_kept",
+     "own_spelling",
++    "short_name",
+     "unread_cause",
+ ]
+diff --git a/apps/server/src/groundly_server/modules/subjects/domain.py b/apps/server/src/groundly_server/modules/subjects/domain.py
+--- a/apps/server/src/groundly_server/modules/subjects/domain.py
++++ b/apps/server/src/groundly_server/modules/subjects/domain.py
+@@ -18,6 +18,18 @@ _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+ UNREADABLE = "This course's data can't be read"
++_MAX_SHOWN = 80
++
++
++def short_name(name: str) -> str:
++    """A subject's name as a refusal shows it: a bundle can bring one of 255 characters. No name
++    holds a dot, so a command copied with a cut one is refused and never meets another subject."""
++    return name if len(name) <= _MAX_SHOWN else f"{name[:_MAX_SHOWN]}..."
++
++
++def _short_path(path: Path) -> Path:
++    """`path` with each long part cut, as one can be a subject's name."""
++    return Path(*map(short_name, path.parts))
+
+
+ class InvalidSubjectName(ValueError):
+@@ -27,6 +39,7 @@ class InvalidSubjectName(ValueError):
+
+ class SubjectNotFound(LookupError):
+     def __init__(self, name: str) -> None:
++        name = short_name(name)
+         super().__init__(
+             f"no subject named {name} — index it first: groundly index {name} <folder>"
+         )
+@@ -47,20 +60,23 @@ class SubjectBeingIndexed(RuntimeError):
+ class SubjectBusy(RuntimeError):
+     def __init__(self, subject: str, job_id: int, state: str) -> None:
+         super().__init__(
+-            f"{subject} has job {job_id} {state} — wait for it or run `groundly jobs cancel {job_id}`"
++            f"{short_name(subject)} has job {job_id} {state} — wait for it or run "
++            f"`groundly jobs cancel {job_id}`"
+         )
+
+
+ class SubjectExists(RuntimeError):
+     def __init__(self, subject: str, asked: str | None = None) -> None:
+-        if asked is None or asked == subject:
++        same = asked is None or asked == subject
++        subject = short_name(subject)
++        if same:
+             super().__init__(
+                 f"{subject} already exists — import it under another name with `--as`, "
+                 "or replace it with `--replace`"
+             )
+         else:
+             super().__init__(
+-                f"{subject} already exists, and {asked} differs from it only in case — pass "
++                f"{subject} already exists, and {short_name(asked)} differs from it only in case — pass "
+                 f"`--as {subject} --replace` to replace it, or another name with `--as`"
+             )
+
+@@ -300,6 +316,7 @@ class ReplacedSubjectSetAside(OSError):
+     """A replace failed and could not put the old subject back: the next start does."""
+
+     def __init__(self, subject: str, error: OSError) -> None:
++        subject = short_name(subject)
+         super().__init__(_set_aside(subject, subject, error))
+
+
+@@ -313,14 +330,14 @@ class ReplacedCopySetAside(OSError):
+ class LeftoverSubjectData(RuntimeError):
+     def __init__(self, folder: Path) -> None:
+         super().__init__(
+-            f"{folder} holds data from an earlier development build of Groundly — "
++            f"{_short_path(folder)} holds data from an earlier development build of Groundly — "
+             "remove that folder first"
+         )
+
+
+ class SourcesFileInvalid(ValueError):
+     def __init__(self, path: Path, entry: str, fault: str) -> None:
+-        super().__init__(f"{path}: {entry}: {fault}")
++        super().__init__(f"{_short_path(path)}: {entry}: {fault}")
+         self.path, self.entry, self.fault = path, entry, fault
+
+
 ```
 
 - [ ] **Step 4: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
 
 ```sh
-uv run --locked pytest -q tests/server/test_bundle_reader.py tests/server/test_bundle_format.py tests/server/test_export.py tests/security/test_bundle_import.py
+uv run --locked pytest -q tests/server/test_bundle_reader.py tests/server/test_bundle_format.py tests/server/test_export.py tests/server/test_import.py tests/server/test_job_runner.py tests/contracts/test_http_rag.py tests/security/test_bundle_import.py
 uv run --locked pytest -q tests/integration/test_core_process.py -k 'export or client_gone'
 uv run --locked pytest -q tests/integration/test_import_http.py -k '9a or round_trip'
 uv run --locked --all-packages ruff check src apps packages services tests
-uv run --locked ruff format --check apps/server/src/groundly_server/modules/sharing/adapters.py apps/server/src/groundly_server/modules/sharing/domain.py tests/integration/test_core_process.py tests/server/bundles.py tests/server/test_bundle_format.py tests/server/test_bundle_reader.py tests/server/test_export.py
+uv run --locked ruff format --check apps/server/src/groundly_server/infra/rag.py apps/server/src/groundly_server/modules/jobs/application.py apps/server/src/groundly_server/modules/sharing/adapters.py apps/server/src/groundly_server/modules/sharing/domain.py apps/server/src/groundly_server/modules/subjects/__init__.py apps/server/src/groundly_server/modules/subjects/domain.py tests/contracts/test_http_rag.py tests/integration/test_core_process.py tests/server/bundles.py tests/server/test_bundle_format.py tests/server/test_bundle_reader.py tests/server/test_export.py tests/server/test_import.py tests/server/test_job_runner.py
 uv run --locked --all-packages pyrefly check
 uv run --locked --all-packages lint-imports --no-cache
 ```
@@ -1120,7 +1417,7 @@ Expected: all pass.
 - [ ] **Step 5: Commit.** Stage the files named above.
 
 ```sh
-git commit -m "fix: store course files uncompressed and cut every quoted path"
+git commit -m "fix: store course files uncompressed and cut every quoted path and name"
 ```
 
 ### Task 3: Answer the info request from the rows
@@ -1336,7 +1633,7 @@ diff --git a/tests/server/test_export.py b/tests/server/test_export.py
 diff --git a/tests/server/test_import.py b/tests/server/test_import.py
 --- a/tests/server/test_import.py
 +++ b/tests/server/test_import.py
-@@ -85,7 +85,7 @@ class _Rig:
+@@ -87,7 +87,7 @@ class _Rig:
          self.lock = asyncio.Lock()
          self.job: tuple[str, int, str] | None = None
          self.enqueued: list[tuple] = []
@@ -1345,7 +1642,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
          self.existing_questions = 0
          # what the lookup asks about, and whether the built index holds a text there
          self.cited_files = [LookupFile(SOURCE, PATH, SHA, "t")]
-@@ -138,7 +138,7 @@ class _Rig:
+@@ -140,7 +140,7 @@ class _Rig:
      async def load(self, staged_home, subject, folder, parts, index):
          self._step("load")
          self.loaded = (subject, tuple(parts))
@@ -1354,7 +1651,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
 
      # CitationCheck: the real lookup over a store that wants one current citation of each file
      async def check_import(self, staged_home, subject, index, check):
-@@ -152,8 +152,8 @@ class _Rig:
+@@ -154,8 +154,8 @@ class _Rig:
              for c in request.citations
          ]
 
@@ -1365,7 +1662,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
 
      # Passages
      async def build_index(self, request):
-@@ -436,9 +436,9 @@ async def test_the_admission_is_held_for_the_recheck_and_for_placing_only(tmp_pa
+@@ -516,9 +516,9 @@ async def test_the_admission_is_held_for_the_recheck_and_for_placing_only(tmp_pa
  async def test_counts_that_differ_from_the_manifest_refuse_the_import(tmp_path, count):
      rig = _Rig(tmp_path)
      if count == "topics":
@@ -1377,7 +1674,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
      else:
          rig.chunks = 2
      with pytest.raises(InvalidBundle, match=count):
-@@ -596,7 +596,7 @@ async def test_the_items_are_the_file_list(tmp_path):
+@@ -676,7 +676,7 @@ async def test_the_items_are_the_file_list(tmp_path):
  async def test_the_material_rows_are_the_file_list(tmp_path, materials):
      rig = _Rig(tmp_path)
      parts = ("materials", "index") if materials else ("index",)
@@ -1386,7 +1683,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
      await _run(rig, sound_bundle(tmp_path, parts=parts))
      (row,) = await rig.store.materials("apd", "default")
      assert (row.source, row.relative_path, row.sha256, row.size) == (SOURCE, PATH, SHA, len(FILE))
-@@ -858,7 +858,7 @@ async def test_materials_without_an_index_record_none(tmp_path):
+@@ -938,7 +938,7 @@ async def test_materials_without_an_index_record_none(tmp_path):
 
  async def test_an_empty_map_and_no_file_record_none(tmp_path):
      rig = _Rig(tmp_path)
@@ -1908,15 +2205,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
  )
  from groundly_server.modules.sharing.adapters import ZipBundles
  from groundly_server.modules.sharing.application import (
-@@ -50,6 +54,7 @@ from groundly_server.modules.subjects import (
-     InvalidSubjectName,
-     LeftoverSubjectData,
-     Manifest,
-+    ReplacedSubjectSetAside,
-     Source,
-     SourcesFileInvalid,
-     SubjectBusy,
-@@ -224,8 +229,8 @@ def _job(rig: _Rig) -> RunImportJobHandler:
+@@ -226,8 +230,8 @@ def _job(rig: _Rig) -> RunImportJobHandler:
 
 
  async def _run(rig: _Rig, path: Path, subject="apd", replace=False, cancel=None, outcomes=None):
@@ -1927,7 +2216,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
 
      return await _job(rig).handle(
          RunImportJob(
-@@ -583,6 +588,25 @@ async def test_a_stopping_core_cancels_the_build_and_leaves_the_staging(tmp_path
+@@ -663,6 +667,25 @@ async def test_a_stopping_core_cancels_the_build_and_leaves_the_staging(tmp_path
      assert rig.staging() == []
 
 
@@ -1953,7 +2242,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
  async def test_the_items_are_the_file_list(tmp_path):
      rig = _Rig(tmp_path)
      outcomes: list = []
-@@ -648,6 +672,15 @@ class _Container:
+@@ -728,6 +751,15 @@ class _Container:
          return await _job(self.rig).handle(message)
 
 
@@ -1969,7 +2258,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
  async def _as_job(rig: _Rig, path: Path, caplog, replace: bool = False) -> str:
      """The error jobs.db keeps for an import of `path` run by the real executor and runner."""
      store = SqlJobStore(rig.home / "jobs.db")
-@@ -655,16 +688,70 @@ async def _as_job(rig: _Rig, path: Path, caplog, replace: bool = False) -> str:
+@@ -735,16 +767,70 @@ async def _as_job(rig: _Rig, path: Path, caplog, replace: bool = False) -> str:
      await runner.start()
      with caplog.at_level(logging.DEBUG):
          job = await runner.enqueue_import("apd", str(path), replace)
@@ -2045,7 +2334,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
  async def test_a_full_disk_fails_the_job_and_places_nothing(tmp_path, caplog):
      rig = _Rig(tmp_path)
 
-@@ -750,15 +837,36 @@ async def test_a_subject_that_could_not_be_put_back_is_said_to_be_set_aside(
+@@ -830,15 +916,36 @@ async def test_a_subject_that_could_not_be_put_back_is_said_to_be_set_aside(
      assert rig.registry.manifest("apd").title == "Mine"
 
 
@@ -2307,7 +2596,7 @@ diff --git a/apps/server/src/groundly_server/modules/jobs/application.py b/apps/
  from dataclasses import dataclass, field, replace
  from datetime import UTC, datetime
  from pathlib import Path
-@@ -680,10 +680,13 @@ class JobRunner:
+@@ -681,10 +681,13 @@ class JobRunner:
                  del self._queued[job.subject.casefold()]
              link = self._links.pop(job_id, None)
 
@@ -2323,7 +2612,7 @@ diff --git a/apps/server/src/groundly_server/modules/jobs/application.py b/apps/
          links = (link,) if link is not None else ()
          with traced(
              "job",
-@@ -711,7 +714,7 @@ class JobRunner:
+@@ -712,7 +715,7 @@ class JobRunner:
                              job.subject,
                              index_of(job),
                              job.sources,
@@ -2564,7 +2853,7 @@ diff --git a/tests/server/test_bundle_reader.py b/tests/server/test_bundle_reade
 diff --git a/tests/server/test_import.py b/tests/server/test_import.py
 --- a/tests/server/test_import.py
 +++ b/tests/server/test_import.py
-@@ -194,9 +194,9 @@ class _Rig:
+@@ -195,9 +195,9 @@ class _Rig:
          return "job"
 
      # Bundles
@@ -2576,7 +2865,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
 
 
  class _Citations:
-@@ -239,6 +239,7 @@ async def _run(rig: _Rig, path: Path, subject="apd", replace=False, cancel=None,
+@@ -240,6 +240,7 @@ async def _run(rig: _Rig, path: Path, subject="apd", replace=False, cancel=None,
              replace,
              None if outcomes is None else record,
              cancel or asyncio.Event(),
@@ -2584,7 +2873,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
          )
      )
 
-@@ -909,9 +910,9 @@ async def test_a_cancel_stops_a_running_extraction_between_entries(tmp_path):
+@@ -988,9 +989,9 @@ async def test_a_cancel_stops_a_running_extraction_between_entries(tmp_path):
      cancel = asyncio.Event()
      written: list[Path] = []
 
@@ -2596,7 +2885,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
          written.extend(p for p in (*data.rglob("*"), *materials.rglob("*")) if p.is_file())
 
      rig.extract = extract  # pyrefly: ignore
-@@ -923,7 +924,7 @@ async def test_a_stopping_core_stops_a_running_extraction(tmp_path):
+@@ -1002,7 +1003,7 @@ async def test_a_stopping_core_stops_a_running_extraction(tmp_path):
      rig = _Rig(tmp_path)
      started, stopped = threading.Event(), []
 
@@ -2605,7 +2894,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
          started.set()
          deadline = time.monotonic() + 3
          while not stop() and time.monotonic() < deadline:
-@@ -954,7 +955,9 @@ async def test_a_map_whose_index_lists_no_file_is_active(tmp_path):
+@@ -1033,7 +1034,9 @@ async def test_a_map_whose_index_lists_no_file_is_active(tmp_path):
      parts = ("index", "map", "questions")
      path = sound_bundle(tmp_path, parts=parts, files=(), passages=0, representation="by-line")
      job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig), rig)
@@ -2761,7 +3050,7 @@ diff --git a/apps/server/src/groundly_server/hosts/api.py b/apps/server/src/grou
 diff --git a/apps/server/src/groundly_server/modules/jobs/application.py b/apps/server/src/groundly_server/modules/jobs/application.py
 --- a/apps/server/src/groundly_server/modules/jobs/application.py
 +++ b/apps/server/src/groundly_server/modules/jobs/application.py
-@@ -472,6 +472,11 @@ class JobRunner:
+@@ -473,6 +473,11 @@ class JobRunner:
          """What each working run has written so far, by job id."""
          return {job_id: self._so_far(run)[0] for job_id, run in self._working.items()}
 
@@ -2773,7 +3062,7 @@ diff --git a/apps/server/src/groundly_server/modules/jobs/application.py b/apps/
      def _so_far(self, run: _Run) -> tuple[dict[str, int], str]:
          """What a working run has written: its outcome once the executor returned it."""
          if run.outcome is not None:
-@@ -684,6 +689,9 @@ class JobRunner:
+@@ -685,6 +690,9 @@ class JobRunner:
              await self._store.add_items(job_id, outcomes, self._now())
              await self._announce(job)
 
@@ -2783,7 +3072,7 @@ diff --git a/apps/server/src/groundly_server/modules/jobs/application.py b/apps/
          async def record_one(outcome: FileOutcome) -> None:
              await record([outcome])
 
-@@ -707,7 +715,12 @@ class JobRunner:
+@@ -708,7 +716,12 @@ class JobRunner:
                          if self._importer is None:
                              raise JobFailed("import is not available")
                          stopped = await self._importer.run(
@@ -2797,7 +3086,7 @@ diff --git a/apps/server/src/groundly_server/modules/jobs/application.py b/apps/
                          )
                      else:
                          run = await self._executor.run(
-@@ -1001,16 +1014,21 @@ class RetryJobHandler:
+@@ -1002,16 +1015,21 @@ class RetryJobHandler:
 
 
  async def _listed(
@@ -2822,7 +3111,7 @@ diff --git a/apps/server/src/groundly_server/modules/jobs/application.py b/apps/
          counts = files.get(job.id or 0, (0, 0)) if job.kind == "index" else None
          listed.append(ListedJob(job, counts))
      return listed
-@@ -1022,8 +1040,8 @@ class ListJobsHandler:
+@@ -1023,8 +1041,8 @@ class ListJobsHandler:
          self._runner = runner
 
      async def handle(self, q: ListJobs) -> list[ListedJob]:
@@ -2833,7 +3122,7 @@ diff --git a/apps/server/src/groundly_server/modules/jobs/application.py b/apps/
 
 
  class GetJobHandler:
-@@ -1032,9 +1050,9 @@ class GetJobHandler:
+@@ -1033,9 +1051,9 @@ class GetJobHandler:
          self._runner = runner
 
      async def handle(self, q: GetJob) -> tuple[ListedJob, list[FileOutcome]]:
