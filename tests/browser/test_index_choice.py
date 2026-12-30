@@ -3,6 +3,7 @@ against the committed build."""
 
 import asyncio
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from groundly_server.modules.jobs import Job
 from groundly_server.modules.jobs.ports import JobStore
@@ -390,3 +391,65 @@ async def test_reading_stopped_early_and_jobs_panel_name_non_default_index(site,
     await page.reload()
     await expect(banner).to_be_visible()
     await expect(banner).not_to_contain_text("This was the index")
+
+
+async def test_navigating_to_another_course_triggers_no_spurious_outline_reread(site, page):
+    await index(site, "a", **{"a.md": TWO_PARAS})
+    assert (await indexed(site.client, "a", index="fixed"))["state"] == "succeeded"
+    used = await site.client.post("/api/subjects/a/indexes/fixed/use", json={})
+    assert used.status_code == 200, used.text
+    await index(site, "b", **{"b.md": f"# B\n\n{LEDGER}\n"})
+
+    await page.goto(f"{site.url}/s/a?tab=material")
+    await expect(index_select(page)).to_have_value("fixed")
+    await page.wait_for_load_state("networkidle")
+
+    b_outlines: list[str] = []
+    page.on(
+        "request",
+        lambda r: (
+            b_outlines.append(r.url) if urlsplit(r.url).path == "/api/subjects/b/outline" else None
+        ),
+    )
+    await page.evaluate("window.__spa = true")
+    await page.get_by_role("navigation", name="Courses").get_by_role("link", name="b").click()
+    await expect(page.get_by_role("heading", name="b", exact=True)).to_be_visible()
+    await page.wait_for_load_state("networkidle")
+    await page.wait_for_timeout(300)
+    assert await page.evaluate("window.__spa") is True
+    assert len(b_outlines) == 1
+
+
+async def test_navigating_between_material_tabs_clears_switch_refusal(site, page):
+    await index(site, "a", **{"a.md": TWO_PARAS})
+    assert (await indexed(site.client, "a", index="fixed"))["state"] == "succeeded"
+    await index(site, "b", **{"b.md": f"# B\n\n{LEDGER}\n"})
+
+    await page.route(
+        "**/api/subjects/a/indexes/fixed/use",
+        lambda route: route.fulfill(status=409, json={"detail": "course a refused switch"}),
+    )
+    await page.goto(f"{site.url}/s/a?tab=material")
+    control = index_select(page)
+    await expect(control).to_have_value("default")
+    await control.select_option("fixed")
+    alert = files(page).get_by_role("alert")
+    await expect(alert).to_contain_text("course a refused switch")
+
+    await page.evaluate(
+        """() => {
+            window.__spa = true;
+            const link = document.createElement("a");
+            link.href = "/s/b?tab=material";
+            link.textContent = "Go to b material";
+            link.id = "direct-b-material";
+            document.body.appendChild(link);
+        }"""
+    )
+    await page.locator("#direct-b-material").click()
+    await expect(files(page)).to_contain_text("b.md")
+    assert await page.evaluate("window.__spa") is True
+    assert urlsplit(page.url).path == "/s/b"
+    assert urlsplit(page.url).query == "tab=material"
+    await expect(files(page).get_by_role("alert")).to_have_count(0)
+    await expect(index_select(page)).to_have_count(0)

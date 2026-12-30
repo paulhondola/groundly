@@ -68,6 +68,14 @@
   // The same when the search was last asked; undefined while nobody could tell.
   let since: string | undefined;
   let sinceIndex: string | undefined;
+  let switchRefused = $state<string | null>(null);
+  let choosingFor = $state<Record<string, boolean>>({});
+  const choosing = $derived(Boolean(choosingFor[subject]));
+  $effect(() => {
+    void subject;
+    switchRefused = null;
+    sinceIndex = undefined;
+  });
   $effect(() => {
     const latest = finished;
     const currentIndex = active;
@@ -103,8 +111,6 @@
   let retryRefused = $state<{ id: number; text: string } | null>(null);
   let stopRefused = $state<{ id: number; text: string } | null>(null);
   let readRefused = $state<string | null>(null);
-  let switchRefused = $state<string | null>(null);
-  let choosing = $state(false);
 
   function indexOption(item: Schemas["IndexInfo"]): string {
     return item.waiting ? `${item.title} (${item.waiting} waiting)` : item.title;
@@ -112,24 +118,30 @@
 
   async function choose(event: Event & { currentTarget: HTMLSelectElement }) {
     const control = event.currentTarget;
+    const target = subject;
     const index = control.value;
-    if (!choosing) {
-      choosing = true;
+    if (!choosingFor[target]) {
+      choosingFor[target] = true;
       switchRefused = null;
-      switchRefused = await act(
-        () =>
-          api.POST("/api/subjects/{subject}/indexes/{index}/use", {
-            params: { path: { subject, index } },
-            body: {},
-          }),
-        `could not switch the index of ${subject}`,
-      );
-      await client.invalidateQueries({ queryKey: indexesQuery(subject).queryKey });
-      choosing = false;
+      try {
+        const refusal = await act(
+          () =>
+            api.POST("/api/subjects/{subject}/indexes/{index}/use", {
+              params: { path: { subject: target, index } },
+              body: {},
+            }),
+          `could not switch the index of ${target}`,
+        );
+        if (subject === target) switchRefused = refusal;
+        await client.invalidateQueries({ queryKey: indexesQuery(target).queryKey });
+      } finally {
+        delete choosingFor[target];
+      }
+      if (subject !== target) return;
     }
     // The browser keeps what was chosen: put back what is active. `active` may not have followed
     // the reread yet, so it is taken from what the reread stored.
-    const list = client.getQueryData<Schemas["IndexList"]>(indexesQuery(subject).queryKey);
+    const list = client.getQueryData<Schemas["IndexList"]>(indexesQuery(target).queryKey);
     control.value = list?.items.find((i) => i.active)?.name ?? "";
   }
 

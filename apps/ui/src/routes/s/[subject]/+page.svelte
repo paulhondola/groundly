@@ -38,7 +38,7 @@
   const status = createQuery(() => statusSeen());
 
   const activeIndex = $derived(indexes.data?.items.find((i) => i.active)?.name);
-  let knownIndex: string | undefined;
+  let knownIndex: { subject: string; index: string } | undefined;
   async function rereadCourse() {
     const courseName = params.subject.toLowerCase();
     const filters = {
@@ -54,11 +54,14 @@
     await client.invalidateQueries(filters);
   }
   $effect(() => {
+    const currentSubject = params.subject;
     const now = activeIndex;
     if (now === undefined) return;
-    // The first name read isn't a change.
-    if (knownIndex !== undefined && now !== knownIndex) untrack(() => void rereadCourse());
-    knownIndex = now;
+    // The first name read for this course isn't a change.
+    if (knownIndex?.subject === currentSubject && knownIndex.index !== now) {
+      untrack(() => void rereadCourse());
+    }
+    knownIndex = { subject: currentSubject, index: now };
   });
 
   const course = $derived(subjects.data?.subjects.find((s) => s.name === params.subject));

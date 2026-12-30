@@ -2664,3 +2664,30 @@ async def test_deleting_an_index_follows_no_link(tmp_path, where):
         assert bad.status_code == 422
         bad_subject = await c.post("/subjects/bad.name/representations/by-line/drop")
         assert bad_subject.status_code == 422
+
+
+async def test_deleting_an_index_refuses_non_directory_and_leaves_it_untouched(tmp_path):
+    target = tmp_path / "subjects/demo/representations/fixed"
+    target.parent.mkdir(parents=True)
+    target.write_text("not an index directory")
+
+    async with _client(_two_index_app(tmp_path)) as c:
+        r = await c.post("/subjects/demo/representations/fixed/drop")
+        assert r.status_code == 409
+        assert "is not a directory" in r.json()["detail"]
+    assert target.read_text() == "not an index directory"
+
+
+async def test_deleting_an_index_hides_paths_when_rmtree_fails(tmp_path, monkeypatch):
+    folder = tmp_path / "subjects/demo/representations/fixed"
+    folder.mkdir(parents=True)
+
+    def fail_remove(_path):
+        raise OSError(f"Permission denied: '{tmp_path}/secret'")
+
+    monkeypatch.setattr(rag_app.shutil, "rmtree", fail_remove)
+    async with _client(_two_index_app(tmp_path)) as c:
+        r = await c.post("/subjects/demo/representations/fixed/drop")
+        assert r.status_code == 500
+        assert str(tmp_path) not in r.json()["detail"]
+        assert r.json()["detail"] == "could not delete an index of demo"
