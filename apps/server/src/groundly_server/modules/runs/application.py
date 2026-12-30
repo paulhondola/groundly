@@ -359,12 +359,14 @@ async def _check_agent(agents: Agents, sandbox: SandboxSupport, agent: str) -> P
 
 
 class OptionLists:
-    """Each agent's models as last read, one instance per Core. One reading of an agent runs at
-    a time, and every caller meanwhile gets its result."""
+    """Each agent's models as last read, one instance per Core. Callers for the same adapter
+    install share one in-flight reading; a newer install starts its own without being overwritten
+    by an older one."""
 
     def __init__(self) -> None:
         self._held: dict[str, tuple[str | None, AgentOptions]] = {}  # with the adapter read
-        self._reading: dict[str, asyncio.Task[AgentOptions]] = {}
+        self._reading: dict[str, tuple[str | None, asyncio.Task[AgentOptions]]] = {}
+        self._tasks: set[asyncio.Task[AgentOptions]] = set()
 
     async def get(
         self,
@@ -373,16 +375,20 @@ class OptionLists:
         refresh: bool = False,
     ) -> AgentOptions:
         agent = provider.id
-        task = self._reading.get(agent)
-        if task is None:
+        reading = self._reading.get(agent)
+        if reading is not None and reading[0] == provider.install:
+            task = reading[1]
+        else:
             held = self._held.get(agent)
             if held and not refresh and held[0] == provider.install:
                 return held[1]
             self._held.pop(agent, None)
             task = asyncio.create_task(self._read(agent, provider.install, read))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
             # Retrieved even if everyone left: asyncio would log it with the agent's words.
             task.add_done_callback(lambda done: done.cancelled() or done.exception())
-            self._reading[agent] = task
+            self._reading[agent] = provider.install, task
         # Not awaited itself: a caller who leaves must not cancel the others' reading.
         await asyncio.wait([task])
         return task.result()
@@ -390,12 +396,15 @@ class OptionLists:
     async def _read(
         self, agent: str, install: str | None, read: Callable[[], Awaitable[AgentOptions]]
     ) -> AgentOptions:
+        current = (install, asyncio.current_task())
         try:
             found = await read()
-            self._held[agent] = install, found
+            if self._reading.get(agent) == current:
+                self._held[agent] = install, found
             return found
         finally:
-            del self._reading[agent]
+            if self._reading.get(agent) == current:
+                del self._reading[agent]
 
     def drop(self, agent: str) -> None:
         self._held.pop(agent, None)
