@@ -399,6 +399,32 @@ def test_a_long_value_is_cut_and_the_cause_stays(change, cause):
     assert cause in message and len(message) < 600, message[:600]
 
 
+WIDE = "/".join(["n" * 249] * 20)  # 4,999 characters, and allowed
+DEEP = "\U000e0001" * 4_935 + "/x" * 64  # a character `repr` writes as ten
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ("n" * 5_000,),
+        (DEEP,),
+        (WIDE + "\\",),
+        ("." + WIDE,),
+        ("dist/" + WIDE,),
+        (WIDE, WIDE),
+        (WIDE, WIDE.upper()),
+        (WIDE, WIDE + "/x"),
+    ],
+    ids=["segment", "deep", "backslash", "hidden", "ignored", "twice", "case", "file and folder"],
+)
+def test_a_refusal_over_a_path_of_5000_characters_stays_under_500(paths):
+    files = tuple(sharing.BundleFile("slides", path, SHA, 1, None) for path in paths)
+    raw = sharing.manifest_bytes(dataclasses.replace(manifest(), files=files))
+    with pytest.raises(sharing.InvalidBundle) as refused:
+        sharing.read_manifest(raw)
+    assert len(str(refused.value)) < 500
+
+
 @pytest.mark.parametrize("name", ["../x", "", ".", "a/b", "é", "-a", "a" * 65, "x" * 300, 3, None])
 def test_a_malformed_index_name_is_refused(name):
     raw = sharing.manifest_bytes(dataclasses.replace(manifest(), representation=name))

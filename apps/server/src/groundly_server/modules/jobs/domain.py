@@ -133,6 +133,8 @@ class Job:
     # Assign a new dict, never mutate: a retry shares it.
     params: dict[str, Any] | None = None
     id: int | None = None
+    # Bytes done and in all while a job works, None while that isn't known. Never stored.
+    progress: tuple[int, int] | None = None
 
     def _require(self, action: str, *allowed: str) -> None:
         if self.state not in allowed:
@@ -162,13 +164,14 @@ class Job:
     ) -> None:
         self._require("finish", "running", "cancelling")
         self.state = "cancelled" if stopped_on_cancel else "succeeded"
-        self.finished_at = now
+        self.finished_at, self.progress = now, None
         self.unavailable_sources = unavailable_sources
         self.cache_warnings = list(cache_warnings) if cache_warnings else None
 
     def fail(self, now: str, error: str) -> None:
         self._require("fail", "running", "cancelling")
         self.state, self.finished_at, self.error = "failed", now, error
+        self.progress = None
 
     def finish_run(self, now: str, outcome: RunOutcome) -> None:
         self._require("finish", "running", "cancelling")
@@ -183,6 +186,7 @@ class Job:
         self._require("be interrupted", "queued", "running", "cancelling")
         self._never_started()
         self.state, self.finished_at, self.reason = "interrupted", now, reason
+        self.progress = None
 
 
 def index_of(job: Job) -> str:

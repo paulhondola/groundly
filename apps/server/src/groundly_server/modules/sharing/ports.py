@@ -64,7 +64,10 @@ class MapData(Protocol):
         index: str | None,
     ) -> MapCounts: ...
 
-    async def question_count(self, subject: str) -> int: ...
+    async def counts(self, subject: str) -> MapCounts:
+        """What the course's rows hold. A course without a map counts nothing, and no file is
+        created for it."""
+        ...
 
 
 class Passages(Protocol):
@@ -106,9 +109,11 @@ class Bundles(Protocol):
         data: Path,
         materials: Path,
         stop: Callable[[], bool],
+        progress: Callable[[int, int], None],
     ) -> None:
         """Check the zip against the manifest, then extract its data entries under `data` and
-        its files under `materials`, until `stop` says so. Blocking."""
+        its files under `materials`, until `stop` says so. `progress` takes the bytes written
+        and in all, and never falls. Blocking."""
         ...
 
     def write(

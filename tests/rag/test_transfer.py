@@ -238,6 +238,7 @@ async def test_an_export_leaves_index_db_unchanged(home):
         ("MAX_PASSAGES", 5, "more than 5 passages"),
         ("MAX_TEXT_CHARS", 10, "a passage too long"),
         ("MAX_LINE_BYTES", 100, "a passage too long"),
+        ("MAX_HEADING_PATH", 5, "a heading too long"),
     ],
 )
 async def test_an_export_a_build_would_refuse_is_refused(home, monkeypatch, limit, value, cause):
@@ -379,6 +380,7 @@ FAULTS = {
     "token count too large": ([_line(token_count=2**63)], None, "token_count"),
     "empty text": ([_line(text="")], None, "text"),
     "long text": ([_line(text="x" * 100_001)], None, "text"),
+    "long heading": ([_line(heading_path="x" * 1001)], None, "heading_path"),
     "lone surrogate": ([_line(text="\ud800")], None, "passage 1"),
     "short vectors": ([_line()], VECTOR[:-4], "vectors"),
     "fewer vectors": ([_line(), _line(position=1)], VECTOR, "vectors"),

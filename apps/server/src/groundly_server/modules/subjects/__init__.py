@@ -52,6 +52,7 @@ from groundly_server.modules.subjects.domain import (
     coverage,
     index_kept,
     own_spelling,
+    short_name,
     unread_cause,
 )
 from groundly_server.modules.subjects.ports import MaterialUnreadable
@@ -109,5 +110,6 @@ __all__ = [
     "coverage",
     "index_kept",
     "own_spelling",
+    "short_name",
     "unread_cause",
 ]

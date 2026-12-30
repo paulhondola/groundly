@@ -1,6 +1,7 @@
 """Reading a bundle from a stranger: every zip fault is refused before a byte is written, and an
 entry is never read past what the manifest declares."""
 
+import dataclasses
 import hashlib
 import shutil
 import stat
@@ -18,6 +19,7 @@ from groundly_server.modules.sharing import (
     MAX_MANIFEST_BYTES,
     PARTS,
     SPARE_BYTES,
+    BundleFile,
     BundleNotFound,
     InvalidBundle,
     adapters,
@@ -26,7 +28,16 @@ from groundly_server.modules.sharing import (
 )
 from groundly_server.modules.sharing.adapters import ZipBundles
 
-from tests.server.bundles import FILE, PATH, SOURCE, sound_bundle, write_bundle
+from tests.server.bundles import (
+    FILE,
+    PATH,
+    SHA,
+    SOURCE,
+    named_pipe,
+    needs_pipes,
+    sound_bundle,
+    write_bundle,
+)
 
 PASSAGES = "index/passages.jsonl"
 ENTRIES = [name for part in PARTS for name in DATA_ENTRIES.get(part, ())]
@@ -41,10 +52,10 @@ def _content(path: Path) -> dict[str, bytes]:
         return {name: bundle.read(name) for name in bundle.namelist() if name != "bundle.json"}
 
 
-def _extract(path: Path, tmp_path: Path, stop=_never) -> Path:
+def _extract(path: Path, tmp_path: Path, stop=_never, progress=lambda _done, _total: None) -> Path:
     out = tmp_path / "out"
     manifest = ZipBundles().manifest(path)
-    ZipBundles().extract(path, manifest, out / "data", out / "materials", stop)
+    ZipBundles().extract(path, manifest, out / "data", out / "materials", stop, progress)
     return out
 
 
@@ -194,6 +205,14 @@ def test_the_path_must_be_an_absolute_path_of_a_file(tmp_path):
         ZipBundles().manifest(tmp_path / "a\0b")
 
 
+@needs_pipes
+def test_a_named_pipe_in_place_of_a_bundle_is_refused(tmp_path):
+    path = tmp_path / "apd.groundly"
+    with named_pipe(path) as waited, pytest.raises(InvalidBundle, match="not a file"):
+        ZipBundles().manifest(path)
+    assert not waited.is_set()
+
+
 _End = namedtuple("_End", "entries size offset")
 
 
@@ -274,6 +293,19 @@ def test_a_wrong_digest_is_refused(tmp_path):
     assert not (tmp_path / "out/data" / PASSAGES).exists()
 
 
+def test_a_long_path_with_a_wrong_digest_is_cut(tmp_path):
+    long = "/".join(["n" * 200] * 3)
+    manifest = ZipBundles().manifest(sound_bundle(tmp_path))
+    manifest = dataclasses.replace(manifest, files=(BundleFile(SOURCE, long, SHA, len(FILE), 3),))
+    data = _content(tmp_path / "apd.groundly")
+    del data[f"materials/{SOURCE}/{PATH}"]
+    data[f"materials/{SOURCE}/{long}"] = FILE[:-1] + b"!"
+    path = write_bundle(tmp_path / "long.groundly", manifest, data)
+    with pytest.raises(InvalidBundle, match="has the wrong size or digest") as refused:
+        _extract(path, tmp_path)
+    assert len(str(refused.value)) < 500
+
+
 def test_a_groundly_1_bundle_is_refused_by_name(tmp_path):
     path = tmp_path / "old.groundly"
     with zipfile.ZipFile(path, "w") as bundle:
@@ -310,6 +342,17 @@ def test_extraction_never_follows_a_link_already_in_staging(tmp_path, planted):
         assert outside.read_bytes() == b"mine"
     else:
         assert list(outside.iterdir()) == []
+
+
+def test_the_progress_of_an_extraction_never_falls_and_ends_at_the_whole(tmp_path, monkeypatch):
+    monkeypatch.setattr(adapters, "_CHUNK", 7)  # several steps within one entry
+    path, seen = sound_bundle(tmp_path), []
+    _extract(path, tmp_path, progress=lambda *step: seen.append(step))
+    total = sum(size for _, size in expected_entries(ZipBundles().manifest(path)).values())
+    assert {whole for _, whole in seen} == {total}
+    done = [read for read, _ in seen]
+    assert done == sorted(done) and (done[0], done[-1]) == (0, total)
+    assert len(done) > len(expected_entries(ZipBundles().manifest(path))) + 1
 
 
 def test_a_cancel_between_entries_stops_the_extraction(tmp_path):

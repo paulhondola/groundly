@@ -483,6 +483,22 @@ def test_an_export_whose_last_move_fails_deletes_only_its_own_file(tmp_path, mon
     assert [p.read_bytes() for p in tmp_path.iterdir()] == [b"theirs"]
 
 
+@pytest.mark.parametrize("sized", [True, False])
+def test_export_tells_how_much_has_arrived_when_the_whole_is_known(tmp_path, sized):
+    chunks, seen = [b"abc", b"de"], []
+    headers = {"content-length": "5"} if sized else {}
+    client = Client(
+        "http://127.0.0.1:1",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, headers=headers, content=iter(chunks))
+        ),
+    )
+    target = tmp_path / "apd.groundly"
+    client.export("apd", target, on_progress=lambda *step: seen.append(step))
+    assert target.read_bytes() == b"abcde"
+    assert seen == ([(3, 5), (5, 5)] if sized else [])
+
+
 def test_export_info_asks_for_the_parts_without_a_timeout():
     seen: list[httpx.Request] = []
 

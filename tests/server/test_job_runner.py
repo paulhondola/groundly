@@ -31,7 +31,7 @@ from groundly_server.modules.jobs import (
     RetryRefused,
     StaleCopyRetry,
 )
-from groundly_server.modules.jobs.application import JobRunner
+from groundly_server.modules.jobs.application import GetJobHandler, JobRunner, ListJobsHandler
 from groundly_server.modules.subjects import (
     CopyFromElsewhere,
     CourseIndex,
@@ -90,8 +90,9 @@ class ScriptedImporter:
         self.calls: list[tuple] = []
         self.entered = asyncio.Event()
 
-    async def run(self, subject, path, replace, on_outcome, cancel) -> bool:
+    async def run(self, subject, path, replace, on_outcomes, cancel, on_progress) -> bool:
         self.calls.append((subject, path, replace))
+        self.on_progress = on_progress
         self.entered.set()
         return False if self.step is None else await self.step(cancel)
 
@@ -696,6 +697,38 @@ async def test_an_import_job_runs_through_the_importer_with_its_path_and_replace
     await runner.shutdown()
 
 
+@pytest.mark.parametrize("end", ["succeeded", "failed", "cancelled", "interrupted"])
+async def test_the_progress_of_an_import_is_shown_until_it_ends(end):
+    gate = asyncio.Event()
+
+    async def step(cancel):
+        importer.on_progress(3, 10)
+        await gate.wait()
+        if end == "failed":
+            raise JobFailed("broken")
+        return cancel.is_set()
+
+    importer = ScriptedImporter(step)
+    runner, store, _ = await make(importer=importer)
+    job = await runner.enqueue_import("os", "/b/os.zip", False)
+    await asyncio.wait_for(importer.entered.wait(), 5)
+    assert runner.progress() == {job.id: (3, 10)}
+    for listed in (
+        (await GetJobHandler(store, runner).handle(GetJob(job.id)))[0],
+        *await ListJobsHandler(store, runner).handle(ListJobs()),
+    ):
+        assert listed.job.progress == (3, 10)
+    if end == "cancelled":
+        assert (await runner.cancel(job.id)).progress == (3, 10)
+    if end == "interrupted":
+        await runner.shutdown()
+    gate.set()
+    await finished(store, job.id)
+    ended, _ = await GetJobHandler(store, runner).handle(GetJob(job.id))
+    assert (ended.job.state, ended.job.progress) == (end, None)
+    await runner.shutdown()
+
+
 async def test_an_import_on_a_runner_without_an_importer_fails():
     runner, store, _ = await make()
     job = await runner.enqueue_import("os", "/b/os.zip", False)
@@ -883,6 +916,25 @@ async def test_an_import_retry_refusal_never_names_a_damaged_manifest_name(tmp_p
         await handler.handle(RetryJob(keeping.id))
     with pytest.raises(ReplaceRetryRefused, match="^db exists.*--as db --replace`$"):
         await handler.handle(RetryJob(replacing.id))
+    await runner.shutdown()
+
+
+async def test_an_import_retry_refusal_cuts_a_long_name(tmp_path):
+    from groundly_server.modules.jobs.application import RetryJobHandler
+
+    async def broken(_cancel):
+        raise JobFailed("no")
+
+    name = "a" * 255
+    registry = FileRegistry(tmp_path / "home")
+    runner, store, _ = await make(importer=ScriptedImporter(broken))
+    handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
+    job = await runner.enqueue_import(name, "/b", True)
+    await finished(store, job.id)
+    registry.write_manifest(Manifest(name, None, "t"))
+    with pytest.raises(ReplaceRetryRefused, match=r"--as a{80}\.\.\. --replace`$") as refused:
+        await handler.handle(RetryJob(job.id))
+    assert "a" * 81 not in str(refused.value)
     await runner.shutdown()
 
 

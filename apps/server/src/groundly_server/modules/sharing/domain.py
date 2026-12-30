@@ -224,7 +224,7 @@ def _relative_path(value: Any) -> str:
     # Counted before the split: a hostile path holds millions of segments.
     if (depth := path.count("/") + 1) > _MAX_SEGMENTS:
         raise InvalidBundle(
-            f"a path of {depth} segments, over {_MAX_SEGMENTS}: it starts {path[:80]!r}"
+            f"a path of {depth} segments, over {_MAX_SEGMENTS}: it starts {quoted(path[:80])}"
         )
     if "\\" in path or "\0" in path:
         raise InvalidBundle(f"{quoted(path)} holds a backslash or a NUL")
@@ -463,10 +463,11 @@ class NotExportable(RuntimeError):
 
 @dataclass(frozen=True)
 class ExportPart:
-    """What one part adds to a bundle: its bytes before compression, and how many things."""
+    """What one part adds to a bundle: how many things and, for the course files, their bytes.
+    Another part's size is known only once it is prepared."""
 
     name: str
-    size: int
+    size: int | None
     count: int
 
 
@@ -476,7 +477,7 @@ class ExportSummary:
     subject: str
     parts: tuple[ExportPart, ...]
     sentence: str
-    waiting: int  # files the bundle lacks, counted when it was gathered
+    waiting: int  # files the bundle lacks, counted when its rows were read
     failed: int
 
 

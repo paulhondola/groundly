@@ -27,8 +27,8 @@ from mediary.cqrs import Command, Query, command, query
 from opentelemetry import trace
 
 from groundly_server.infra.threads import run_to_end
-from groundly_server.infra.workers import RagFailed, RagUnavailable
-from groundly_server.modules.grounding import CitationNotFound, UnexportableEvidence
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.modules.grounding import CitationNotFound, MapCounts, UnexportableEvidence
 from groundly_server.modules.jobs import Job, JobFailed
 from groundly_server.modules.sharing.domain import (
     DATA_ENTRIES,
@@ -111,42 +111,129 @@ def _entries(folder: Path, parts: Sequence[str]) -> tuple[Entry, ...]:
     return tuple(found)
 
 
-class _Export:
+@dataclass(frozen=True)
+class _Course:
+    subject: str  # as the course spells it
+    title: str | None
+    index: str
+    files: tuple[BundleFile, ...]
+    passages: int
+    left_out: Coverage
+
+
+async def _course(subjects: SubjectFiles, admissions: Admissions, subject: str) -> _Course:
+    """What the course's rows say of a bundle, or the refusal they already show. The caller holds
+    the subject's admission."""
+    manifest = subjects.manifest(subject)
+    if manifest is None:
+        raise SubjectNotFound(subject)
+    # A disk that ignores case answers to any spelling.
+    subject = own_spelling(subject, manifest.name)
+    if (active := admissions.active(subject)) is not None:
+        raise SubjectBusy(*active)
+    course = await subjects.course(subject)
+    materials = sorted(
+        (m for m in course.materials if m.searchable), key=lambda m: (m.source, m.relative_path)
+    )
+    files = tuple(
+        BundleFile(m.source, m.relative_path, m.sha256, m.size, m.pages) for m in materials
+    )
+    # A file name import refuses can still be indexed on this computer.
+    refuse_unimportable(subject, files)
+    return _Course(
+        subject,
+        manifest.title,
+        course.index,
+        files,
+        sum(m.chunks for m in materials),
+        coverage(course.materials),
+    )
+
+
+def _record(files: int, passages: int, size: int) -> None:
+    span = trace.get_current_span()
+    if span.is_recording():
+        span.set_attribute("groundly.count", files)
+        span.set_attribute("groundly.chunks", passages)
+        span.set_attribute("groundly.bytes", size)
+        span.set_attribute("groundly.outcome", "succeeded")
+
+
+class GetExportInfoHandler:
+    """Answers from the course's rows alone: it prepares nothing and asks RAG nothing. What only
+    the data shows, such as an index that lost a file, the export itself refuses."""
+
+    def __init__(self, subjects: SubjectFiles, map_data: MapData, admissions: Admissions) -> None:
+        self._subjects = subjects
+        self._map = map_data
+        self._admissions = admissions
+
+    async def handle(self, q: GetExportInfo) -> ExportSummary:
+        parts, subject = parse_parts(q.parts), SubjectName.parse(q.subject)
+        async with self._admissions.admission(subject):
+            course = await _course(self._subjects, self._admissions, subject)
+            bank = await self._map.counts(course.subject) if "map" in parts else MapCounts(0, 0)
+        size = sum(f.size for f in course.files)
+        counts = {
+            "materials": len(course.files),
+            "index": course.passages,
+            "map": bank.topics,
+            "questions": bank.questions,
+        }
+        _record(len(course.files), course.passages, size)
+        return ExportSummary(
+            f"{course.subject}.groundly",
+            course.subject,
+            tuple(ExportPart(p, size if p == "materials" else None, counts[p]) for p in parts),
+            sentence(course.subject, parts),
+            course.left_out.waiting,
+            course.left_out.failed,
+        )
+
+
+class ExportBundleHandler:
     def __init__(
         self,
         subjects: SubjectFiles,
         map_data: MapData,
         passages: Passages,
         admissions: Admissions,
+        bundles: Bundles,
     ) -> None:
         self._subjects = subjects
         self._map = map_data
         self._passages = passages
         self._admissions = admissions
+        self._bundles = bundles
+
+    async def handle(self, q: ExportBundle) -> Exported:
+        parts, subject = parse_parts(q.parts), SubjectName.parse(q.subject)
+        try:
+            folder, bundle, roots = await self._gather(subject, parts)
+            # The admission is released: copying the files can take long.
+            try:
+                target = folder / f"{bundle.subject}.groundly"
+                failed = await run_to_end(self._bundles.write, target, bundle, folder, roots)
+                if failed:
+                    raise MaterialsUnavailable(subject, failed)
+                size = target.stat().st_size
+            except BaseException:
+                _remove(folder)
+                raise
+        except OSError as e:
+            raise _write_failure(subject, e) from None
+        _record(len(bundle.files), bundle.passages, size)
+        return Exported(target, target.name, size, partial(_remove, folder))
 
     async def _gather(
         self, subject: str, parts: tuple[str, ...]
-    ) -> tuple[Path, BundleManifest, dict[str, Path], Coverage]:
-        """A new staging folder holding the data entries, the manifest, each source's folder and
-        the count of files left out, all read under the subject's admission. A refusal leaves
-        no folder."""
+    ) -> tuple[Path, BundleManifest, dict[str, Path]]:
+        """A new staging folder holding the data entries, the manifest and each source's folder,
+        all read under the subject's admission. A refusal leaves no folder."""
         async with self._admissions.admission(subject):
-            manifest = self._subjects.manifest(subject)
-            if manifest is None:
-                raise SubjectNotFound(subject)
-            # A disk that ignores case answers to any spelling.
-            subject = own_spelling(subject, manifest.name)
-            if (active := self._admissions.active(subject)) is not None:
-                raise SubjectBusy(*active)
-            course = await self._subjects.course(subject)
-            rows = course.materials
-            materials = sorted(
-                (m for m in rows if m.searchable), key=lambda m: (m.source, m.relative_path)
-            )
+            course = await _course(self._subjects, self._admissions, subject)
+            subject, files = course.subject, course.files
             roots = {s.name: s.path for s in self._subjects.sources(subject)}
-            files = tuple(
-                BundleFile(m.source, m.relative_path, m.sha256, m.size, m.pages) for m in materials
-            )
             folder = self._subjects.transfer("export")
             try:
                 reply = await self._export_passages(subject, course.index, folder, files, parts)
@@ -159,7 +246,7 @@ class _Export:
                         raise NotExportable(subject, cause) from None
                 bundle = BundleManifest(
                     subject=subject,
-                    title=manifest.title,
+                    title=course.title,
                     parts=parts,
                     files=files,
                     entries=await run_to_end(_entries, folder, parts),
@@ -172,8 +259,6 @@ class _Export:
                     written_at=datetime.now(UTC).isoformat(),
                     groundly_version=VERSION,
                 )
-                # A file name import refuses can still be indexed on this computer.
-                refuse_unimportable(subject, files)
                 try:
                     read_manifest(manifest_bytes(bundle))
                 except InvalidBundle as e:
@@ -181,7 +266,7 @@ class _Export:
             except BaseException:
                 _remove(folder)
                 raise
-        return folder, bundle, roots, coverage(rows)
+        return folder, bundle, roots
 
     async def _export_passages(
         self,
@@ -209,90 +294,10 @@ class _Export:
         return reply
 
 
-def _record(bundle: BundleManifest, size: int) -> None:
-    span = trace.get_current_span()
-    if span.is_recording():
-        span.set_attribute("groundly.count", len(bundle.files))
-        span.set_attribute("groundly.chunks", bundle.passages)
-        span.set_attribute("groundly.bytes", size)
-        span.set_attribute("groundly.outcome", "succeeded")
-
-
-def _summary(bundle: BundleManifest, left_out: Coverage) -> ExportSummary:
-    counts = {
-        "materials": len(bundle.files),
-        "index": bundle.passages,
-        "map": bundle.topics,
-        "questions": bundle.questions,
-    }
-    sizes = {e.path: e.size for e in bundle.entries}
-    parts = tuple(
-        ExportPart(
-            part,
-            sum(f.size for f in bundle.files)
-            if part == "materials"
-            else sum(sizes[path] for path in DATA_ENTRIES[part]),
-            counts[part],
-        )
-        for part in bundle.parts
-    )
-    return ExportSummary(
-        f"{bundle.subject}.groundly",
-        bundle.subject,
-        parts,
-        sentence(bundle.subject, bundle.parts),
-        left_out.waiting,
-        left_out.failed,
-    )
-
-
-class GetExportInfoHandler(_Export):
-    async def handle(self, q: GetExportInfo) -> ExportSummary:
-        parts, subject = parse_parts(q.parts), SubjectName.parse(q.subject)
-        try:
-            folder, bundle, _, left_out = await self._gather(subject, parts)
-        except OSError as e:
-            raise _write_failure(subject, e) from None
-        _remove(folder)
-        summary = _summary(bundle, left_out)
-        _record(bundle, sum(p.size for p in summary.parts))
-        return summary
-
-
-class ExportBundleHandler(_Export):
-    def __init__(
-        self,
-        subjects: SubjectFiles,
-        map_data: MapData,
-        passages: Passages,
-        admissions: Admissions,
-        bundles: Bundles,
-    ) -> None:
-        super().__init__(subjects, map_data, passages, admissions)
-        self._bundles = bundles
-
-    async def handle(self, q: ExportBundle) -> Exported:
-        parts, subject = parse_parts(q.parts), SubjectName.parse(q.subject)
-        try:
-            folder, bundle, roots, _ = await self._gather(subject, parts)
-            # The admission is released: copying the files can take long.
-            try:
-                target = folder / f"{bundle.subject}.groundly"
-                failed = await run_to_end(self._bundles.write, target, bundle, folder, roots)
-                if failed:
-                    raise MaterialsUnavailable(subject, failed)
-                size = target.stat().st_size
-            except BaseException:
-                _remove(folder)
-                raise
-        except OSError as e:
-            raise _write_failure(subject, e) from None
-        _record(bundle, size)
-        return Exported(target, target.name, size, partial(_remove, folder))
-
-
 # A cancel RAG gets before it has registered the build is lost, so it is sent again this often.
 _CANCEL_AGAIN_SECONDS = 0.5
+# A cancel is noticed between two batches of recorded files.
+_RECORDED_AT_ONCE = 500
 # A stopping Core waits half a second for the job; a cancel to RAG must fit in that.
 _STOPPING_SECONDS = 0.3
 
@@ -320,8 +325,9 @@ class RunImportJob(Command[bool]):
     subject: str
     path: str
     replace: bool
-    on_outcome: Callable[[FileOutcome], Awaitable[None]] | None
+    on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None
     cancel: asyncio.Event
+    on_progress: Callable[[int, int], None]  # bytes extracted and in all, from another thread
 
 
 def _target(manifest: BundleManifest, name: str | None) -> str:
@@ -363,7 +369,7 @@ class GetImportInfoHandler:
             written_at=bundle.written_at,
             groundly_version=bundle.groundly_version,
             exists=exists,
-            existing_questions=await self._map.question_count(target) if exists else 0,
+            existing_questions=(await self._map.counts(target)).questions if exists else 0,
         )
 
 
@@ -475,7 +481,7 @@ class RunImportJobHandler:
         finally:
             # A begun placing has run to its end, so what it left behind can go.
             if placing or not stopping:
-                shutil.rmtree(home, ignore_errors=True)
+                await run_to_end(_remove, home)
 
     async def _build(self, cmd: RunImportJob, home: Path, manifest: BundleManifest) -> None:
         subject, data = cmd.subject, home / "bundle"
@@ -529,6 +535,7 @@ class RunImportJobHandler:
                 data,
                 materials,
                 lambda: stopping.is_set() or cmd.cancel.is_set(),
+                cmd.on_progress,
             )
         )
         try:
@@ -561,7 +568,11 @@ class RunImportJobHandler:
             dimensions=pin.dimensions,
             kind=manifest.representation_kind,
         )
-        built = await self._cancellable(request, cmd.cancel)
+        try:
+            built = await self._cancellable(request, cmd.cancel)
+        except (RagFailed, RagUnavailable):
+            _check(cmd.cancel)  # a build that broke after the cancel was cancelled
+            raise
         _check(cmd.cancel)  # a cancel can reach RAG too late to show in its reply
         if built.cancelled:
             raise JobFailed("the index build was stopped before it finished")
@@ -598,19 +609,22 @@ class RunImportJobHandler:
         manifest: BundleManifest,
         chunks: dict[tuple[str, str], int] | None,
     ) -> None:
-        if cmd.on_outcome is None:
+        if cmd.on_outcomes is None:
             return
-        for f in manifest.files:
-            await cmd.on_outcome(
-                FileOutcome(
-                    source=f.source,
-                    relative_path=f.relative_path,
-                    status="skipped" if chunks is None else "indexed",
-                    pages=f.pages,
-                    chunks=0 if chunks is None else chunks[f.source, f.relative_path],
-                    error=None,
-                )
+        outcomes = [
+            FileOutcome(
+                source=f.source,
+                relative_path=f.relative_path,
+                status="skipped" if chunks is None else "indexed",
+                pages=f.pages,
+                chunks=0 if chunks is None else chunks[f.source, f.relative_path],
+                error=None,
             )
+            for f in manifest.files
+        ]
+        for start in range(0, len(outcomes), _RECORDED_AT_ONCE):
+            _check(cmd.cancel)
+            await cmd.on_outcomes(outcomes[start : start + _RECORDED_AT_ONCE])
 
     async def _check_citations(self, cmd: RunImportJob, home: Path, index: str) -> None:
         """Every current citation's text is on the page it names in the built index."""
@@ -622,3 +636,6 @@ class RunImportJobHandler:
                 f"a citation of {path} holds a text the bundle's index doesn't have on the page "
                 "it names"
             ) from None
+        except (RagFailed, RagUnavailable, IndexNotBuilt):
+            _check(cmd.cancel)  # a lookup that broke after the cancel was cancelled
+            raise

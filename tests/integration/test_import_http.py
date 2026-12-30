@@ -367,6 +367,39 @@ async def _held_build(monkeypatch):
             release.set()
 
 
+async def test_a_working_import_says_how_far_it_is_and_an_ended_one_does_not(
+    core, tmp_path, monkeypatch
+):
+    _app, client = core
+    held, release = asyncio.Event(), threading.Event()
+    loop, extract = asyncio.get_running_loop(), ZipBundles.extract
+
+    def slowly(self, path, manifest, data, materials, stop, progress):
+        def step(done, total):
+            progress(done, total)
+            if done:
+                loop.call_soon_threadsafe(held.set)
+                release.wait(10)
+
+        extract(self, path, manifest, data, materials, stop, step)
+
+    monkeypatch.setattr(ZipBundles, "extract", slowly)
+    job = (await _post(client, sound_bundle(tmp_path))).json()
+    try:
+        await asyncio.wait_for(held.wait(), 10)
+        route = f"/api/jobs/{job['id']}"
+        detail = (await client.get(route)).json()
+        [listed] = (await client.get("/api/jobs")).json()["jobs"]
+        cancelled = (await client.post(f"{route}/cancel", json={})).json()
+    finally:
+        release.set()
+    assert 0 < detail["progress"]["done"] < detail["progress"]["total"]
+    assert listed["progress"] == cancelled["progress"] == detail["progress"]
+    assert cancelled["state"] == "cancelling"
+    ended = await wait_job(client, job["id"])
+    assert (ended["state"], ended["progress"]) == ("cancelled", None)
+
+
 async def test_an_index_request_is_refused_while_an_import_is_queued_or_running(
     core, tmp_path, monkeypatch
 ):

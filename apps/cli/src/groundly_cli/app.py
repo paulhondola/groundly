@@ -8,6 +8,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -262,13 +263,28 @@ def _after_reading(client: Client, job: JobInfo) -> list[str]:
     return lines
 
 
+def _steps(verb: str) -> Callable[[int, int], None]:
+    """Prints how far a transfer is, once for every tenth."""
+    shown = -1
+
+    def show(done: int, total: int) -> None:
+        nonlocal shown
+        if total and (tenth := done * 10 // total) > shown:
+            shown = tenth
+            _echo(f"{verb} {tenth * 10}% of {_format_bytes(total)}")
+
+    return show
+
+
 def _follow(client: Client, job_id: int, verbose: bool) -> None:
     """Print each file as the job records it, then its summary and final state. Exits 0 only
     for a job that succeeded with no failed file; Ctrl-C leaves the job running."""
-    seen = 0
+    seen, unpacked = 0, _steps("unpacked")
     try:
         while True:
             job = client.job(job_id)
+            if job.progress is not None:
+                unpacked(job.progress.done, job.progress.total)
             for f in job.items[seen:]:
                 _print_outcome(f, verbose)
             seen = len(job.items)
@@ -628,14 +644,16 @@ def export(
         _echo(info.sentence)
         for part in info.parts:
             unit = _EXPORT_UNITS.get(part.name, "")
-            _echo(f"  {part.name:<9}  {_format_bytes(part.size):>9}  {part.count} {unit}")
+            size = "" if part.size is None else _format_bytes(part.size)
+            _echo(f"  {part.name:<9}  {size:>9}  {part.count} {unit}")
         if note := _left_out(info.waiting, info.failed):
             _echo(f"{note} They are not in this bundle. Run `groundly index {info.subject}`.")
         replace = yes
         if not yes and os.path.lexists(target):
             typer.confirm(_inert(f"Replace {target}?"), abort=True)
             replace = True
-        client.export(subject, target, parts, replace)
+        _echo("preparing the bundle")
+        client.export(subject, target, parts, replace, on_progress=_steps("received"))
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     _echo(f"wrote {target}")

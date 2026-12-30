@@ -9,6 +9,7 @@ import sqlite3
 import zipfile
 
 import pytest
+from groundly_server.infra.rag import HttpRag
 from groundly_server.modules.sharing import DATA_ENTRIES, PARTS, read_manifest
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
@@ -41,9 +42,29 @@ async def test_an_export_is_a_zip_of_the_expected_entries(core, tmp_path):
         assert list(entries) == ["bundle.json", *DATA, *materials] and materials
         assert manifest.questions == len(ids) and manifest.topics and manifest.passages
         assert _staged(tmp_path) == []
-        info = (await client.get(f"{ROUTE}/info")).json()
-        assert [p["name"] for p in info["parts"]] == list(PARTS)
+
+
+async def test_info_counts_what_the_bundle_holds_without_asking_rag(core, tmp_path, monkeypatch):
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        manifest = read_manifest((await _export(client))["bundle.json"])
+
+        async def refused(*_args):
+            raise AssertionError("info asked RAG")
+
+        monkeypatch.setattr(HttpRag, "export_passages", refused)
+        r = await client.get(f"{ROUTE}/info")
+        assert r.status_code == 200, r.text
+        info = r.json()
         assert info["file_name"] == "demo.groundly" and _staged(tmp_path) == []
+        assert {p["name"]: p["count"] for p in info["parts"]} == {
+            "materials": len(manifest.files),
+            "index": manifest.passages,
+            "map": manifest.topics,
+            "questions": manifest.questions,
+        }
+        assert [p["size"] for p in info["parts"]] == [sum(f.size for f in manifest.files)] + [
+            None
+        ] * 3
 
 
 async def test_a_second_export_has_the_same_data_entries(core, tmp_path):

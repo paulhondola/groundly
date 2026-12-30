@@ -6,7 +6,7 @@ working job across both, the index lane first. Jobs never restart on their own."
 import asyncio
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -73,6 +73,7 @@ from groundly_server.modules.subjects import (
     SubjectName,
     SubjectNotFound,
     own_spelling,
+    short_name,
 )
 
 log = logging.getLogger(__name__)
@@ -472,6 +473,11 @@ class JobRunner:
         """What each working run has written so far, by job id."""
         return {job_id: self._so_far(run)[0] for job_id, run in self._working.items()}
 
+    def progress(self) -> dict[int, tuple[int, int]]:
+        """How far the working index or import job is, by job id."""
+        job = self._current
+        return {} if job is None or not job.id or job.progress is None else {job.id: job.progress}
+
     def _so_far(self, run: _Run) -> tuple[dict[str, int], str]:
         """What a working run has written: its outcome once the executor returned it."""
         if run.outcome is not None:
@@ -680,9 +686,15 @@ class JobRunner:
                 del self._queued[job.subject.casefold()]
             link = self._links.pop(job_id, None)
 
-        async def record(outcome: FileOutcome) -> None:
-            await self._store.add_item(job_id, outcome, self._now())
+        async def record(outcomes: Sequence[FileOutcome]) -> None:
+            await self._store.add_items(job_id, outcomes, self._now())
             await self._announce(job)
+
+        def progressed(done: int, total: int) -> None:
+            job.progress = (done, total)
+
+        async def record_one(outcome: FileOutcome) -> None:
+            await record([outcome])
 
         links = (link,) if link is not None else ()
         with traced(
@@ -704,14 +716,19 @@ class JobRunner:
                         if self._importer is None:
                             raise JobFailed("import is not available")
                         stopped = await self._importer.run(
-                            job.subject, params["path"], params["replace"], record, self._cancel
+                            job.subject,
+                            params["path"],
+                            params["replace"],
+                            record,
+                            self._cancel,
+                            progressed,
                         )
                     else:
                         run = await self._executor.run(
                             job.subject,
                             index_of(job),
                             job.sources,
-                            record,
+                            record_one,
                             self._cancel,
                             mirror=params.get("mirror"),
                         )
@@ -992,22 +1009,27 @@ class RetryJobHandler:
                 assert manifest is not None  # it exists
                 name = own_spelling(job.subject, manifest.name)
                 if (job.params or {}).get("replace"):
-                    raise ReplaceRetryRefused(cmd.job_id, name)
+                    raise ReplaceRetryRefused(cmd.job_id, short_name(name))
                 raise SubjectExists(name, job.subject)
             return await self._runner.retry(cmd.job_id)
 
 
 async def _listed(
-    store: JobStore, live: dict[int, dict[str, int]], jobs: list[Job]
+    store: JobStore,
+    live: dict[int, dict[str, int]],
+    progress: dict[int, tuple[int, int]],
+    jobs: list[Job],
 ) -> list[ListedJob]:
-    """`live` must have been taken before `jobs` were read: a run that ended in between then
-    shows its stored counts, never none."""
+    """`live` and `progress` must have been taken before `jobs` were read: a run that ended in
+    between then shows its stored counts, never none, and an ended job no progress."""
     files = await store.file_counts([j.id for j in jobs if j.kind == "index" and j.id])
     listed = []
     for job in jobs:
         assert job.id is not None
         if job.state in _ACTIVE and job.id in live:
             job = replace(job, gate_writes=live[job.id])
+        if job.state in _ACTIVE and job.id in progress:
+            job = replace(job, progress=progress[job.id])
         counts = files.get(job.id or 0, (0, 0)) if job.kind == "index" else None
         listed.append(ListedJob(job, counts))
     return listed
@@ -1019,8 +1041,8 @@ class ListJobsHandler:
         self._runner = runner
 
     async def handle(self, q: ListJobs) -> list[ListedJob]:
-        live = self._runner.live_counts()
-        return await _listed(self._store, live, await self._store.listed(q.limit))
+        live, progress = self._runner.live_counts(), self._runner.progress()
+        return await _listed(self._store, live, progress, await self._store.listed(q.limit))
 
 
 class GetJobHandler:
@@ -1029,9 +1051,9 @@ class GetJobHandler:
         self._runner = runner
 
     async def handle(self, q: GetJob) -> tuple[ListedJob, list[FileOutcome]]:
-        live = self._runner.live_counts()
+        live, progress = self._runner.live_counts(), self._runner.progress()
         job = await self._store.get(q.job_id)
         if job is None:
             raise JobNotFound(q.job_id)
-        (listed,) = await _listed(self._store, live, [job])
+        (listed,) = await _listed(self._store, live, progress, [job])
         return listed, await self._store.items(q.job_id)

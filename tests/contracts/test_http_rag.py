@@ -1063,6 +1063,14 @@ async def test_a_transfer_sends_its_request_and_validates_the_reply(
         await getattr(refused, call)(request_)
 
 
+async def test_a_refused_build_cuts_a_long_subject_name():
+    name = "a" * 255
+    rag, _ = _replying(409, {"detail": f"subject {name} is busy (importing)"})
+    with pytest.raises(RagFailed) as refused:
+        await rag.build_index(_BUILD.model_copy(update={"subject": name}))
+    assert str(refused.value) == f"subject {'a' * 80}... is busy (importing)"
+
+
 @pytest.mark.parametrize(
     ("call", "request_", "body"),
     [

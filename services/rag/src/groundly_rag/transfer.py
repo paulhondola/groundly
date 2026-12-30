@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Annotated
 
 from groundly_contracts.rag import (
+    MAX_HEADING_PATH,
     RagBuiltFile,
     RagFile,
     RagIndexedFile,
@@ -71,7 +72,7 @@ class _Line(_Strict):
     sha256: str
     position: _Count
     page: _Page | None
-    heading_path: str | None
+    heading_path: Annotated[str, Field(max_length=MAX_HEADING_PATH)] | None
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
     ranking_text: str
     source_spans: list[_Span]
@@ -199,6 +200,8 @@ def _write(conn: sqlite3.Connection, index: Path, files: list[RagIndexedFile]) -
                         f"the index holds more than {MAX_PASSAGES} passages, the most a bundle "
                         "carries"
                     )
+                if heading is not None and len(heading) > MAX_HEADING_PATH:
+                    raise TransferRefused("the index holds a heading too long for a bundle")
                 encoded = json.dumps(
                     line,
                     sort_keys=True,

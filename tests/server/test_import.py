@@ -7,6 +7,7 @@ import dataclasses
 import errno
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -21,13 +22,15 @@ from groundly_contracts.rag import (
     RagCitationPlace,
     RagTransferBuild,
 )
+from groundly_server import container
 from groundly_server.container import DispatchingImporter
 from groundly_server.infra.subject_db import SubjectDatabase
-from groundly_server.infra.workers import RagFailed
-from groundly_server.modules.grounding import MapCounts
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.modules.grounding import InvalidMapData, MapCounts
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlTransferStore
 from groundly_server.modules.grounding.application import BankTransfer, CitationLookup
 from groundly_server.modules.grounding.domain import LookupFile, Wanted
+from groundly_server.modules.jobs import JobFailed
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.sharing import (
@@ -37,6 +40,7 @@ from groundly_server.modules.sharing import (
     GetImportInfo,
     InvalidBundle,
     adapters,
+    application,
 )
 from groundly_server.modules.sharing.adapters import ZipBundles
 from groundly_server.modules.sharing.application import (
@@ -50,10 +54,12 @@ from groundly_server.modules.subjects import (
     InvalidSubjectName,
     LeftoverSubjectData,
     Manifest,
+    ReplacedSubjectSetAside,
     Source,
     SourcesFileInvalid,
     SubjectBusy,
     SubjectExists,
+    SubjectNotFound,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog
@@ -85,7 +91,7 @@ class _Rig:
         self.lock = asyncio.Lock()
         self.job: tuple[str, int, str] | None = None
         self.enqueued: list[tuple] = []
-        self.counts = MapCounts(2, 1)
+        self.held = MapCounts(2, 1)
         self.existing_questions = 0
         # what the lookup asks about, and whether the built index holds a text there
         self.cited_files = [LookupFile(SOURCE, PATH, SHA, "t")]
@@ -138,7 +144,7 @@ class _Rig:
     async def load(self, staged_home, subject, folder, parts, index):
         self._step("load")
         self.loaded = (subject, tuple(parts))
-        return self.counts
+        return self.held
 
     # CitationCheck: the real lookup over a store that wants one current citation of each file
     async def check_import(self, staged_home, subject, index, check):
@@ -152,8 +158,8 @@ class _Rig:
             for c in request.citations
         ]
 
-    async def question_count(self, subject):
-        return self.existing_questions
+    async def counts(self, subject):
+        return MapCounts(0, self.existing_questions)
 
     # Passages
     async def build_index(self, request):
@@ -189,9 +195,9 @@ class _Rig:
         return "job"
 
     # Bundles
-    def extract(self, path, manifest, data, materials, stop):
+    def extract(self, path, manifest, data, materials, stop, progress):
         self._step("extract")
-        self.zip.extract(path, manifest, data, materials, stop)
+        self.zip.extract(path, manifest, data, materials, stop, progress)
 
 
 class _Citations:
@@ -224,8 +230,8 @@ def _job(rig: _Rig) -> RunImportJobHandler:
 
 
 async def _run(rig: _Rig, path: Path, subject="apd", replace=False, cancel=None, outcomes=None):
-    async def record(outcome):
-        outcomes.append(outcome)
+    async def record(batch):
+        outcomes.extend(batch)
 
     return await _job(rig).handle(
         RunImportJob(
@@ -234,6 +240,7 @@ async def _run(rig: _Rig, path: Path, subject="apd", replace=False, cancel=None,
             replace,
             None if outcomes is None else record,
             cancel or asyncio.Event(),
+            lambda _done, _total: None,
         )
     )
 
@@ -351,6 +358,84 @@ async def test_a_damaged_manifest_name_is_refused_and_replaced_under_the_subject
     assert rig.registry.manifest("apd").name == "apd"
 
 
+LONG_NAME = "a" * 255  # the longest a bundle's subject can have
+
+
+@pytest.mark.parametrize("existing", [LONG_NAME, LONG_NAME.upper()], ids=["same", "other case"])
+async def test_a_long_name_that_is_taken_is_cut_in_the_refusal(tmp_path, existing):
+    rig = _Rig(tmp_path)
+    rig.registry = CaseTellingRegistry(rig.home)
+    rig.catalog = SubjectCatalog(rig.registry, rig.store)
+    rig.make_subject(existing)
+    path = sound_bundle(tmp_path, subject=LONG_NAME)
+    for attempt in (_enqueue(rig, path), _run(rig, path, LONG_NAME)):
+        with pytest.raises(SubjectExists, match="already exists") as refused:
+            await attempt
+        assert existing not in str(refused.value) and len(str(refused.value)) < 500
+
+
+@pytest.mark.parametrize(
+    ("refusal", "short"),
+    [
+        (
+            lambda name: SubjectExists(name),
+            (
+                "apd already exists — import it under another name with `--as`, or replace it with "
+                "`--replace`"
+            ),
+        ),
+        (
+            lambda name: SubjectExists(name, name.upper()),
+            (
+                "apd already exists, and APD differs from it only in case — pass `--as apd "
+                "--replace` to replace it, or another name with `--as`"
+            ),
+        ),
+        (
+            lambda name: SubjectBusy(name, 7, "running"),
+            "apd has job 7 running — wait for it or run `groundly jobs cancel 7`",
+        ),
+        (
+            lambda name: SubjectNotFound(name),
+            "no subject named apd — index it first: groundly index apd <folder>",
+        ),
+        (
+            lambda name: LeftoverSubjectData(Path("subjects") / name),
+            (
+                f"{Path('subjects/apd')} holds data from an earlier development build of Groundly — "
+                "remove that folder first"
+            ),
+        ),
+        (
+            lambda name: SourcesFileInvalid(Path("subjects") / name / "m.json", "manifest", "bad"),
+            f"{Path('subjects/apd/m.json')}: manifest: bad",
+        ),
+        (
+            lambda name: ReplacedSubjectSetAside(name, OSError(errno.EACCES, "denied")),
+            (
+                "apd is set aside: it could not be put back (EACCES) — run `groundly stop`, then "
+                "`groundly start` to bring it back, before you import or index apd again"
+            ),
+        ),
+    ],
+    ids=[
+        "exists",
+        "other case",
+        "busy",
+        "not found",
+        "leftover",
+        "unreadable",
+        "set aside",
+    ],
+)
+def test_a_refusal_cuts_a_long_name_and_leaves_a_short_one(refusal, short):
+    assert str(refusal("apd")) == short
+    for name in ("a" * 80, "a-Z_9" * 16):
+        assert name in str(refusal(name))
+    message = str(refusal(LONG_NAME))
+    assert "a" * 80 + "..." in message and "a" * 81 not in message and len(message) < 500
+
+
 async def test_the_job_checks_the_name_again(tmp_path):
     rig = _Rig(tmp_path)
     path = sound_bundle(tmp_path)
@@ -436,9 +521,9 @@ async def test_the_admission_is_held_for_the_recheck_and_for_placing_only(tmp_pa
 async def test_counts_that_differ_from_the_manifest_refuse_the_import(tmp_path, count):
     rig = _Rig(tmp_path)
     if count == "topics":
-        rig.counts = MapCounts(1, 1)
+        rig.held = MapCounts(1, 1)
     elif count == "questions":
-        rig.counts = MapCounts(2, 0)
+        rig.held = MapCounts(2, 0)
     else:
         rig.chunks = 2
     with pytest.raises(InvalidBundle, match=count):
@@ -479,6 +564,24 @@ async def test_a_cancel_between_two_files_places_nothing(tmp_path):
     rig.hooks["citations"] = cancel.set  # during the first file's request
     assert await _run(rig, sound_bundle(tmp_path), cancel=cancel) is True
     assert rig.log.count("citations") == 1
+    assert not _placed(rig) and rig.staging() == []
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [RagFailed("no answer within 60 s"), RagUnavailable(), IndexNotBuilt("apd")],
+    ids=lambda failure: type(failure).__name__,
+)
+async def test_a_lookup_that_breaks_after_a_cancel_reads_cancelled(tmp_path, failure):
+    rig = _Rig(tmp_path)
+    cancel = asyncio.Event()
+
+    def fail():
+        cancel.set()
+        raise failure
+
+    rig.hooks["citations"] = fail
+    assert await _run(rig, sound_bundle(tmp_path), cancel=cancel) is True
     assert not _placed(rig) and rig.staging() == []
 
 
@@ -583,6 +686,25 @@ async def test_a_stopping_core_cancels_the_build_and_leaves_the_staging(tmp_path
     assert rig.staging() == []
 
 
+async def test_core_answers_while_staging_is_deleted(tmp_path, monkeypatch):
+    rig = _Rig(tmp_path)
+    deleting, release = threading.Event(), threading.Event()
+    real = shutil.rmtree
+
+    def slow(path, **options):
+        deleting.set()
+        assert release.wait(5), "the event loop was blocked"
+        real(path, **options)
+
+    monkeypatch.setattr(application.shutil, "rmtree", slow)
+    run = asyncio.create_task(_run(rig, sound_bundle(tmp_path)))
+    assert await asyncio.to_thread(deleting.wait, 5)
+    assert not run.done()
+    release.set()
+    assert await run is False
+    assert _placed(rig) and rig.staging() == []
+
+
 async def test_the_items_are_the_file_list(tmp_path):
     rig = _Rig(tmp_path)
     outcomes: list = []
@@ -596,7 +718,7 @@ async def test_the_items_are_the_file_list(tmp_path):
 async def test_the_material_rows_are_the_file_list(tmp_path, materials):
     rig = _Rig(tmp_path)
     parts = ("materials", "index") if materials else ("index",)
-    rig.counts = MapCounts(0, 0)
+    rig.held = MapCounts(0, 0)
     await _run(rig, sound_bundle(tmp_path, parts=parts))
     (row,) = await rig.store.materials("apd", "default")
     assert (row.source, row.relative_path, row.sha256, row.size) == (SOURCE, PATH, SHA, len(FILE))
@@ -648,6 +770,15 @@ class _Container:
         return await _job(self.rig).handle(message)
 
 
+async def _ended(store: SqlJobStore, job_id: int):
+    for _ in range(1000):
+        found = await store.get(job_id)
+        if found.state not in ("queued", "running", "cancelling"):
+            break
+        await asyncio.sleep(0.01)
+    return found
+
+
 async def _as_job(rig: _Rig, path: Path, caplog, replace: bool = False) -> str:
     """The error jobs.db keeps for an import of `path` run by the real executor and runner."""
     store = SqlJobStore(rig.home / "jobs.db")
@@ -655,14 +786,68 @@ async def _as_job(rig: _Rig, path: Path, caplog, replace: bool = False) -> str:
     await runner.start()
     with caplog.at_level(logging.DEBUG):
         job = await runner.enqueue_import("apd", str(path), replace)
-        for _ in range(1000):
-            found = await store.get(job.id)
-            if found.state not in ("queued", "running"):
-                break
-            await asyncio.sleep(0.01)
+        found = await _ended(store, job.id)
         await runner.shutdown()
     assert found.state == "failed", found
     return found.error
+
+
+@pytest.mark.parametrize("silent", ["fails", "hangs"])
+async def test_a_cancel_rag_never_answers_still_ends_the_job_as_cancelled(tmp_path, silent):
+    rig = _Rig(tmp_path)
+    building, broken = asyncio.Event(), asyncio.Event()
+    asked: list[str] = []
+
+    async def build(request):
+        building.set()
+        await broken.wait()
+        raise RagUnavailable("the RAG service stopped answering")
+
+    async def cancel(operation):
+        asked.append(operation)
+        if len(asked) == 2:
+            broken.set()
+        if silent == "hangs":
+            await asyncio.sleep(3600)
+        raise RagFailed("no answer")
+
+    rig.build_index, rig.cancel = build, cancel  # pyrefly: ignore
+    store = SqlJobStore(rig.home / "jobs.db")
+    runner = JobRunner(store, None, DispatchingImporter(_Container(rig)))
+    await runner.start()
+    job = await runner.enqueue_import("apd", str(sound_bundle(tmp_path)), False)
+    await asyncio.wait_for(building.wait(), 10)
+    await runner.cancel(job.id)
+    found = await _ended(store, job.id)
+    await runner.shutdown()
+    assert (found.state, found.error) == ("cancelled", None)
+    assert not _placed(rig) and rig.staging() == []
+
+
+async def test_a_cancel_while_the_items_are_recorded_places_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(application, "_RECORDED_AT_ONCE", 2)
+    rig = _Rig(tmp_path)
+
+    class CancelledAtTheSecondBatch(SqlJobStore):
+        batches = 0
+
+        async def add_items(self, job_id, outcomes, at):
+            await super().add_items(job_id, outcomes, at)
+            self.batches += 1
+            if self.batches == 2:
+                await runner.cancel(job_id)
+
+    store = CancelledAtTheSecondBatch(rig.home / "jobs.db")
+    runner = JobRunner(store, None, DispatchingImporter(_Container(rig)))
+    await runner.start()
+    files = tuple(BundleFile(SOURCE, f"n{n}.md", SHA, len(FILE), None) for n in range(7))
+    path = sound_bundle(tmp_path, parts=("index",), files=files, passages=7 * len(TEXTS))
+    job = await runner.enqueue_import("apd", str(path), False)
+    found = await _ended(store, job.id)
+    await runner.shutdown()
+    assert found.state == "cancelled"
+    assert [o.relative_path for o in await store.items(job.id)] == [f"n{n}.md" for n in range(4)]
+    assert not _placed(rig) and rig.staging() == []
 
 
 async def test_a_full_disk_fails_the_job_and_places_nothing(tmp_path, caplog):
@@ -750,15 +935,36 @@ async def test_a_subject_that_could_not_be_put_back_is_said_to_be_set_aside(
     assert rig.registry.manifest("apd").title == "Mine"
 
 
-async def test_a_named_failure_keeps_its_sentence(tmp_path, caplog):
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        InvalidBundle("bundle.json says 3 topics; the bundle holds 2"),
+        InvalidMapData("map/topics.jsonl", 2, "position: Field required"),
+        BundleNotFound(Path("/b/apd.groundly")),
+        SubjectExists("apd", "APD"),
+        LeftoverSubjectData(Path("subjects/apd")),
+        ReplacedSubjectSetAside("apd", OSError(13, "denied")),
+        SourcesFileInvalid(Path("manifest.json"), "manifest", "not JSON"),
+        SubjectBusy("apd", 7, "running"),
+        RagFailed("built with bge-m3 at revision X; this Groundly uses revision Y"),
+        RagUnavailable("the RAG service did not start"),
+        JobFailed("the index build was stopped before it finished"),
+    ],
+    ids=lambda refusal: type(refusal).__name__,
+)
+async def test_a_failed_import_keeps_the_named_sentence(tmp_path, caplog, refusal):
     rig = _Rig(tmp_path)
 
     def refuse():
-        raise RagFailed("built with bge-m3 at revision X; this Groundly uses revision Y")
+        raise refusal
 
     rig.hooks["build"] = refuse
-    error = await _as_job(rig, sound_bundle(tmp_path), caplog)
-    assert error == "built with bge-m3 at revision X; this Groundly uses revision Y"
+    assert await _as_job(rig, sound_bundle(tmp_path), caplog) == str(refusal)
+
+
+def test_every_named_import_failure_is_tested():
+    [mark] = test_a_failed_import_keeps_the_named_sentence.pytestmark
+    assert {type(r) for r in mark.args[1]} == set(container._IMPORT_CAUSES)
 
 
 async def test_another_case_of_a_subject_is_refused_on_a_disk_that_tells_case_apart(tmp_path):
@@ -801,9 +1007,9 @@ async def test_a_cancel_stops_a_running_extraction_between_entries(tmp_path):
     cancel = asyncio.Event()
     written: list[Path] = []
 
-    def extract(path, manifest, data, materials, stop):
+    def extract(path, manifest, data, materials, stop, progress):
         cancel.set()  # arrives while the thread is at work
-        rig.zip.extract(path, manifest, data, materials, stop)
+        rig.zip.extract(path, manifest, data, materials, stop, progress)
         written.extend(p for p in (*data.rglob("*"), *materials.rglob("*")) if p.is_file())
 
     rig.extract = extract  # pyrefly: ignore
@@ -815,7 +1021,7 @@ async def test_a_stopping_core_stops_a_running_extraction(tmp_path):
     rig = _Rig(tmp_path)
     started, stopped = threading.Event(), []
 
-    def extract(path, manifest, data, materials, stop):
+    def extract(path, manifest, data, materials, stop, progress):
         started.set()
         deadline = time.monotonic() + 3
         while not stop() and time.monotonic() < deadline:
@@ -846,7 +1052,9 @@ async def test_a_map_whose_index_lists_no_file_is_active(tmp_path):
     parts = ("index", "map", "questions")
     path = sound_bundle(tmp_path, parts=parts, files=(), passages=0, representation="by-line")
     job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig), rig)
-    await job.handle(RunImportJob("apd", str(path), False, None, asyncio.Event()))
+    await job.handle(
+        RunImportJob("apd", str(path), False, None, asyncio.Event(), lambda _done, _total: None)
+    )
     assert _indexes(rig) == [("by-line", "Rig's own", 1)]
 
 
@@ -858,7 +1066,7 @@ async def test_materials_without_an_index_record_none(tmp_path):
 
 async def test_an_empty_map_and_no_file_record_none(tmp_path):
     rig = _Rig(tmp_path)
-    rig.counts, rig.cited_files = MapCounts(0, 0), []
+    rig.held, rig.cited_files = MapCounts(0, 0), []
     path = sound_bundle(
         tmp_path, parts=("index", "map"), files=(), passages=0, topics=0, questions=0
     )

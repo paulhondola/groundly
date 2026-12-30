@@ -365,6 +365,8 @@ def _job_data(job: Job, **detail: object) -> dict[str, object]:
     data: dict[str, object] = {**asdict(job)}
     data["index"] = index_of(job) if job.kind == "index" else None
     data.pop("params")  # holds folders and bundle paths; no reply carries them
+    progress = job.progress
+    data["progress"] = progress and {"done": progress[0], "total": progress[1]}
     run = {name: data.pop(name) for name in _RUN_FIELDS}
     data["run"] = {**run, **detail} if job.kind == "run" else None
     return data
@@ -514,7 +516,8 @@ async def clear_cache(body: CacheClearBody, mediator: FromDishka[Mediator]) -> C
 async def export_info(
     subject: str, mediator: FromDishka[Mediator], parts: str | None = None
 ) -> ExportInfo:
-    """What a bundle of these parts would hold, with each part's size and count."""
+    """What a bundle of these parts would hold: each part's count and the size of the course
+    files. It prepares nothing."""
     found = await mediator.send(GetExportInfo(subject, parts))
     return ExportInfo.model_validate(asdict(found))
 

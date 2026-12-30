@@ -41,7 +41,7 @@ from groundly_server.modules.subjects import (
 )
 from groundly_server.modules.subjects.adapters import FileRegistry
 
-from tests.server.bundles import FILE, PATH, SHA, SOURCE, sound_bundle
+from tests.server.bundles import FILE, PATH, SHA, SOURCE, named_pipe, needs_pipes, sound_bundle
 
 
 def _material(path: str, content: bytes, **over) -> Material:
@@ -108,6 +108,9 @@ class _Course:
         return folder
 
     # MapData
+    async def counts(self, subject: str) -> MapCounts:
+        return MapCounts(2, 1)
+
     async def dump(self, subject: str, folder: Path, parts) -> MapCounts:
         self.dumped.append(tuple(parts))
         if self.unexportable:
@@ -186,7 +189,7 @@ async def test_a_damaged_manifest_name_reaches_no_path_of_the_export(tmp_path, d
 
 
 async def _info(course: _Course, parts: str | None = None):
-    handler = GetExportInfoHandler(course, course, course, course)
+    handler = GetExportInfoHandler(course, course, course)
     return await handler.handle(GetExportInfo("apd", parts))
 
 
@@ -204,7 +207,7 @@ async def test_a_bundle_lists_only_searchable_files(tmp_path):
     course.add("replaced.pdf", status=None, changed=True)
     summary = await _info(course)
     assert (summary.waiting, summary.failed) == (2, 1)
-    course.asked.clear()
+    assert [p.count for p in summary.parts[:2]] == [1, 1]
     exported = await _export(course)
     entries = _entries(exported.path)
     manifest = read_manifest(entries["bundle.json"])
@@ -371,6 +374,29 @@ async def test_a_missing_file_an_unplugged_source_and_a_changed_file_refuse_mate
     assert course.staging() == []
 
 
+@needs_pipes
+async def test_a_named_pipe_in_place_of_a_course_file_refuses_materials(tmp_path):
+    course = _Course(tmp_path)
+    path = course.folder / "b.pdf"
+    path.unlink()
+    with (
+        named_pipe(path) as waited,
+        pytest.raises(MaterialsUnavailable, match=r"missing: course/b\.pdf"),
+    ):
+        await _export(course)
+    assert not waited.is_set() and course.staging() == []
+
+
+async def test_course_files_are_stored_and_data_files_compressed(tmp_path):
+    course = _Course(tmp_path, "a.pdf", "scan.png", "notes.md")
+    exported = await _export(course)
+    with zipfile.ZipFile(exported.path) as bundle:
+        kinds = {i.filename: i.compress_type for i in bundle.infolist()}
+    stored = {name for name, kind in kinds.items() if kind == zipfile.ZIP_STORED}
+    assert stored == {f"materials/course/{name}" for name in ("a.pdf", "scan.png", "notes.md")}
+    assert {kinds[name] for name in kinds.keys() - stored} == {zipfile.ZIP_DEFLATED}
+
+
 async def test_each_file_that_cannot_be_copied_is_listed_under_its_own_cause(tmp_path):
     course = _Course(tmp_path)
     _missing(course)
@@ -450,8 +476,9 @@ async def test_the_manifest_matches_the_entries(tmp_path):
     assert course.staging() == []
 
 
-async def test_info_reports_sizes_and_counts_and_leaves_nothing_behind(tmp_path):
+async def test_info_answers_from_the_rows_alone(tmp_path):
     course = _Course(tmp_path)
+    course.stale = ["b.pdf"]  # only preparing the bundle finds it
     summary = await _info(course)
     assert (summary.file_name, summary.subject) == ("apd.groundly", "apd")
     assert summary.sentence.startswith("this bundle contains everything indexed in apd")
@@ -461,9 +488,41 @@ async def test_info_reports_sizes_and_counts_and_leaves_nothing_behind(tmp_path)
         ("map", 2),
         ("questions", 1),
     ]
-    assert summary.parts[0].size == sum(m.size for m in course.rows)
-    assert summary.parts[1].size == len(b"{}\n") + 8
-    assert course.staging() == []
+    assert [p.size for p in summary.parts] == [sum(m.size for m in course.rows), None, None, None]
+    assert course.asked == [] and course.dumped == []
+    assert not (course.home / "transfers").exists()
+
+
+async def test_info_counts_no_map_it_was_not_asked_for(tmp_path):
+    course = _Course(tmp_path)
+
+    async def unread(_subject):
+        raise AssertionError("the map was read")
+
+    course.counts = unread  # pyrefly: ignore
+    assert [p.name for p in (await _info(course, "materials,index")).parts] == [
+        "materials",
+        "index",
+    ]
+
+
+async def test_info_and_an_export_prepare_the_bundle_once(tmp_path):
+    course = _Course(tmp_path)
+    await _info(course)
+    await _export(course)
+    assert len(course.asked) == len(course.dumped) == 1
+
+
+async def test_info_refuses_what_the_rows_already_show(tmp_path):
+    course = _Course(tmp_path, "x.pdf")
+    course.job = ("apd", 7, "running")
+    with pytest.raises(SubjectBusy, match="7"):
+        await _info(course)
+    course.job = None
+    course.rows = [_material("a\\b.pdf", b"x")]
+    with pytest.raises(NotExportable):
+        await _info(course)
+    assert course.asked == [] and course.dumped == []
 
 
 async def test_the_sound_bundle_is_sound(tmp_path):

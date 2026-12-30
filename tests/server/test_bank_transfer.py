@@ -24,7 +24,7 @@ from groundly_server.modules.grounding.adapters import (
     SqlQuestionStore,
     SqlTransferStore,
 )
-from groundly_server.modules.grounding.application import BankTransfer
+from groundly_server.modules.grounding.application import BankTransfer, transfer
 from groundly_server.modules.grounding.domain import (
     Checked,
     Option,
@@ -35,6 +35,7 @@ from groundly_server.modules.grounding.domain import (
 )
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from pydantic import ValidationError
 from sqlalchemy import update
 
 from tests.server.material_rows import change_material, confirm, insert_material
@@ -282,7 +283,7 @@ async def test_an_empty_map_loads_back(tmp_path, staged, has_database):
     assert await SqlMapStore(staged).read("os") == []
 
 
-@pytest.mark.parametrize("handle", [None, _handle(40), "junk", 7])
+@pytest.mark.parametrize("handle", [None, _handle(40), "junk"])
 async def test_a_confirmation_travels_without_a_handle(database, staged, tmp_path, handle):
     await _fill(database)
     with database.engine("os").begin() as conn:
@@ -314,7 +315,7 @@ async def test_a_part_is_written_and_read_only_when_named(database, staged, tmp_
         tmp_path / "staged", "os", tmp_path / "data", ("map",), "default"
     )
     assert loaded == MapCounts(4, 0)
-    assert await _transfer(staged).question_count("os") == 0
+    assert await _transfer(staged).counts("os") == MapCounts(4, 0)
 
 
 def _evidence(n, **changes):
@@ -425,16 +426,12 @@ def _confirmation(**changes):
     return _evidence_(confirmation={k: v for k, v in value.items() if v is not ...})
 
 
-# Valid JSON, so the case fails unless the parser really is made to give up on it.
-PARSER_GIVES_UP = b'"the parser gives up here"'
-
 FAULTS = {
     "not an object": _line("map/evidence", b"[1]"),
     "not json": _line("map/evidence", b"{secret"),
     "not utf-8": _line("map/evidence", b'{"a": "\xff"}'),
     "a blank line": _add("map/evidence", b""),
     "nested too deep": _line("map/evidence", b"[" * 100_000 + b"]" * 100_000),
-    "the parser gives up": _line("map/evidence", PARSER_GIVES_UP),
     "unknown key": _evidence_(secret_key=1),
     "missing key": _drop("map/evidence", "page"),
     "no header": lambda d: d["map/topics"].pop(0),
@@ -483,6 +480,7 @@ FAULTS = {
     "a bad sha256": _evidence_(sha256="secret"),
     "empty text": _evidence_(text=""),
     "long text": _evidence_(text="x" * 100_001),
+    "a long heading": _evidence_(heading_path="x" * 1001),
     "a bad handle": _evidence_(handle="secret"),
     "a page of 0": _evidence_(page=0),
     "a handle twice": _add("map/evidence", _evidence(1)),
@@ -503,18 +501,16 @@ FAULTS = {
 
 # What each refusal must say, so none passes for another's reason.
 CAUSES = {
-    "not an object": "must be a JSON object",
+    "not an object": "should be an object",
     "not json": "not JSON",
     "not utf-8": "not JSON",
     "a blank line": "not JSON",
-    # Whether this depth parses depends on the interpreter build and the thread's stack size.
-    "nested too deep": ("not JSON", "must be a JSON object"),
-    "the parser gives up": "not JSON",
-    "unknown key": "unknown key",
-    "missing key": "has no 'page'",
-    "no header": "unknown key",
-    "wrong type": "position: must be a whole number",
-    "a bool for a number": "id: must be a whole number",
+    "nested too deep": "not JSON",
+    "unknown key": "line 1: Extra inputs are not permitted",
+    "missing key": "page: Field required",
+    "no header": "highest_id: Field required",
+    "wrong type": "position: Input should be a valid integer",
+    "a bool for a number": "id: Input should be a valid integer",
     "a line over 4 MiB": "over 4 MiB",
     "151 topics": "more than 150 topics",
     "a third level": "cannot have subtopics",
@@ -523,7 +519,7 @@ CAUSES = {
     "its own parent": "cannot have subtopics",
     "a long title": "the title is 201",
     "a long summary": "the summary is 501",
-    "a lone surrogate": "title: is not valid UTF-8",
+    "a lone surrogate": "not JSON",
     "a topic with no evidence": "a topic cites 1 to 5",
     "a topic with six": "a topic cites 1 to 5",
     "a topic citing one twice": "a topic cites 1 to 5",
@@ -541,27 +537,28 @@ CAUSES = {
     "a question on no topic": "topic 8 is not a topic without subtopics",
     "201 questions": "the most it can",
     "two same stems": "already has this question",
-    "an invalid source": "not a valid source name",
+    "an invalid source": "source: String should match",
     "a path with dots": "not a relative path",
     "an absolute path": "not a relative path",
     "a path with a backslash": "not a relative path",
-    "a bad sha256": "sha256: must be 64",
-    "empty text": "text: must be 1 to",
-    "long text": "text: must be 1 to",
-    "a bad handle": "handle: must be 16",
-    "a page of 0": "page: must be a whole number",
+    "a bad sha256": "sha256: String should match",
+    "empty text": "text: String should have at least 1",
+    "long text": "text: String should have at most 100000",
+    "a long heading": "heading_path: String should have at most 1000 characters",
+    "a bad handle": "handle: String should match",
+    "a page of 0": "page: Input should be greater than or equal to 1",
     "a handle twice": "listed twice",
     "a handle in both files": "listed twice",
     "evidence nothing cites": "nothing cites",
     "a cited handle without evidence": "no evidence line holds",
-    "a confirmation without a handle": "has no 'handle'",
+    "a confirmation without a handle": "confirmation.handle: Field required",
     "a confirmation of the same revision": "other than the passage's own",
     "a topic id twice": "id 1 is used twice",
     "a question id twice": "id 1 is used twice",
-    "an id below 1": "id: must be a whole number",
-    "an id too large": "id: must be a whole number",
-    "a highest id below 0": "highest_id: must be",
-    "a highest id too large": "highest_id: must be",
+    "an id below 1": "id: Input should be greater than or equal to 1",
+    "an id too large": "id: Input should be less than or equal to 2147483647",
+    "a highest id below 0": "highest_id: Input should be greater",
+    "a highest id too large": "highest_id: Input should be less",
     "a highest id below a topic": "above the highest id",
     "a highest id below a question": "above the highest id",
 }
@@ -577,28 +574,92 @@ async def test_the_hand_built_data_is_sound(staged, tmp_path):
 
 
 @pytest.mark.parametrize("fault", FAULTS)
-async def test_a_fault_refuses_the_whole_load(staged, tmp_path, monkeypatch, fault):
+async def test_a_fault_refuses_the_whole_load(staged, tmp_path, fault):
     data = _good()
     FAULTS[fault](data)
     _write(tmp_path / "data", data)
-    parse = json.loads
-
-    def loads(text, *args, **kwargs):
-        if text.strip() == PARSER_GIVES_UP.decode():
-            raise RecursionError
-        return parse(text, *args, **kwargs)
-
-    monkeypatch.setattr(json, "loads", loads)
     with pytest.raises(InvalidMapData) as refused:
         await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
     message = str(refused.value)
     assert ".jsonl, line " in message
-    causes = CAUSES[fault]
-    assert any(c in message for c in ([causes] if isinstance(causes, str) else causes))
+    assert CAUSES[fault] in message
     assert "secret" not in message.lower()
     with sqlite3.connect(staged._path("os")) as conn:
         for table in ("topics", "questions", "evidence"):
             assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+
+
+# Where one object of each kind stands in the sound data: file, line index, and the way inside it.
+KINDS = {
+    "the map's header": ("map/topics", 0, ()),
+    "a topic": ("map/topics", 1, ()),
+    "a topic's citation": ("map/topics", 1, ("evidence", 0)),
+    "the bank's header": ("questions/questions", 0, ()),
+    "a question": ("questions/questions", 1, ()),
+    "an option": ("questions/questions", 1, ("options", 0)),
+    "evidence": ("map/evidence", 0, ()),
+    "a confirmation": ("map/evidence", 0, ("confirmation",)),
+}
+
+
+@pytest.mark.parametrize("fault", ["missing", "unknown", "wrong type"])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_every_field_of_every_kind_of_line_is_checked(staged, tmp_path, kind, fault):
+    name, index, way = KINDS[kind]
+
+    def spoiled(field):
+        data = _good()
+        _confirmation()(data)
+        found = data[name][index]
+        for step in way:
+            found = found[step]
+        if fault == "missing":
+            del found[field]
+        else:
+            found[field] = {"secret": 1}
+        return data
+
+    data = _good()
+    _confirmation()(data)
+    row = data[name][index]
+    for step in way:
+        row = row[step]
+    fields = ["secret_field"] if fault == "unknown" else list(row)
+    for field in fields:
+        _write(tmp_path / "data", spoiled(field))
+        with pytest.raises(InvalidMapData) as refused:
+            await _transfer(staged).load(
+                tmp_path / "staged", "os", tmp_path / "data", BOTH, "default"
+            )
+        message = str(refused.value)
+        assert message.startswith(f"{name}.jsonl, line {index + 1}: "), message
+        assert "secret" not in message.lower()
+        assert fault == "unknown" or field in message
+
+
+async def test_a_heading_of_1000_characters_loads(staged, tmp_path):
+    data = _good()
+    _evidence_(heading_path="x" * 1000)(data)
+    _write(tmp_path / "data", data)
+    loaded = await _transfer(staged).load(
+        tmp_path / "staged", "os", tmp_path / "data", BOTH, "default"
+    )
+    assert loaded == MapCounts(1, 1)
+
+
+@pytest.mark.parametrize(
+    ("shape", "field"),
+    [
+        (transfer._Topic, "evidence"),
+        (transfer._Question, "options"),
+        (transfer._Question, "evidence"),
+    ],
+)
+def test_a_list_of_wrong_items_stops_at_the_first(shape, field):
+    """Every error is kept in memory: a million of them take over 1 GB."""
+    with pytest.raises(ValidationError) as refused:
+        shape.model_validate_json(json.dumps({field: [1] * 1000}))
+    assert len([e for e in refused.value.errors() if e["loc"][0] == field]) == 1
 
 
 async def test_the_refusal_names_the_file_and_line(staged, tmp_path):
@@ -662,26 +723,33 @@ async def test_evidence_for_an_unlisted_file_loads_and_reads_as_removed(database
     assert [s.state for s in topic.sources] == ["current", "removed"]
 
 
-async def test_the_question_count_of_a_subject_without_a_bank_is_zero(tmp_path):
+async def test_a_subject_without_a_bank_counts_nothing(tmp_path):
     FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
     database = SubjectDatabase(tmp_path)
-    assert await _transfer(database).question_count("os") == 0
+    assert await _transfer(database).counts("os") == MapCounts(0, 0)
     assert not database.exists("os")
 
 
-async def test_the_question_count_counts_every_topic(database):
+async def test_the_counts_are_those_of_a_dump(database, tmp_path):
     await _fill(database)
-    assert await _transfer(database).question_count("os") == 3
+    counts = await _transfer(database).counts("os")
+    assert counts == await _transfer(database).dump("os", tmp_path / "data", BOTH)
+    assert counts.topics and counts.questions == 3
 
 
-async def test_evidence_a_load_would_refuse_is_not_dumped(database, tmp_path):
+@pytest.mark.parametrize(
+    ("change", "named"),
+    [
+        ({"relative_path": "old\\b.pdf"}, r"course/old\\b\.pdf"),
+        ({"heading_path": "x" * 1001}, r"heading .* course/b\.pdf"),
+    ],
+)
+async def test_evidence_a_load_would_refuse_is_not_dumped(database, tmp_path, change, named):
     """Old evidence can cite a file no bundle lists, so only this check sees its name."""
     await _fill(database)
     with database.engine("os").begin() as conn:
         conn.execute(
-            update(evidence_table)
-            .where(evidence_table.c.relative_path == "b.pdf")
-            .values(relative_path="old\\b.pdf")
+            update(evidence_table).where(evidence_table.c.relative_path == "b.pdf").values(**change)
         )
-    with pytest.raises(UnexportableEvidence, match=r"course/old\\b\.pdf"):
+    with pytest.raises(UnexportableEvidence, match=named):
         await _transfer(database).dump("os", tmp_path / "data", BOTH)

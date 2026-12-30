@@ -1,6 +1,7 @@
 """Typed Python client for Core's HTTP API, found through start.json."""
 
 import os
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import TypeVar
@@ -220,10 +221,16 @@ class Client:
         return self._call(ExportInfo, "GET", path, params=params, timeout=None)
 
     def export(
-        self, subject: str, to: Path, parts: str | None = None, replace: bool = False
+        self,
+        subject: str,
+        to: Path,
+        parts: str | None = None,
+        replace: bool = False,
+        on_progress: Callable[[int, int], None] | None = None,
     ) -> None:
         """Write the subject's bundle to `to`, which gets it only once it is complete. Without
-        `replace`, whatever is at `to` by then is left alone."""
+        `replace`, whatever is at `to` by then is left alone. `on_progress` takes the bytes
+        received and in all, once Core has prepared the bundle."""
         if self._http is None:
             raise NotRunning()
         params = None if parts is None else {"parts": parts}
@@ -234,10 +241,14 @@ class Client:
                 if r.status_code != 200:
                     r.read()
                     raise _refusal(r)
+                total, received = int(r.headers.get("content-length", 0)), 0
                 try:
                     with temporary.open("xb") as out:
                         for chunk in r.iter_bytes():
                             out.write(chunk)
+                            received += len(chunk)
+                            if on_progress is not None and total:
+                                on_progress(received, total)
                 except httpx.TransportError as exc:
                     raise GroundlyError("the export was cut off — try again") from exc
             if replace:
