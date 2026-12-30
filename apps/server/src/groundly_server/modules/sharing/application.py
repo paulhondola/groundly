@@ -327,6 +327,7 @@ class RunImportJob(Command[bool]):
     replace: bool
     on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None
     cancel: asyncio.Event
+    on_progress: Callable[[int, int], None]  # bytes extracted and in all, from another thread
 
 
 def _target(manifest: BundleManifest, name: str | None) -> str:
@@ -534,6 +535,7 @@ class RunImportJobHandler:
                 data,
                 materials,
                 lambda: stopping.is_set() or cmd.cancel.is_set(),
+                cmd.on_progress,
             )
         )
         try:

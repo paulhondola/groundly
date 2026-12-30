@@ -182,7 +182,12 @@ def _new_file(base: Path, name: str) -> tuple[Path, BinaryIO]:
 
 
 def _save(
-    bundle: zipfile.ZipFile, info: zipfile.ZipInfo, base: Path, name: str, listed: tuple[str, int]
+    bundle: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    base: Path,
+    name: str,
+    listed: tuple[str, int],
+    written: Callable[[int], None],
 ) -> None:
     expected, size = listed
     path, out = _new_file(base, name)
@@ -197,6 +202,7 @@ def _save(
                     break
                 digest.update(chunk)
                 out.write(chunk)
+                written(read)
         if (read, digest.hexdigest()) != (size, expected):
             raise InvalidBundle(f"entry {quoted(info.orig_filename)} has the wrong size or digest")
         saved = True
@@ -263,11 +269,13 @@ class ZipBundles:
         data: Path,
         materials: Path,
         stop: Callable[[], bool],
+        progress: Callable[[int, int], None],
     ) -> None:
         """Extract every entry the manifest lists: the data entries under `data`, the files as
         `<source>/<relative path>` under `materials`. Returns early once `stop` says so.
         Blocking."""
         expected = expected_entries(manifest)
+        total = sum(size for _, size in expected.values())
         where = {name: (data, name) for name in expected}
         if "materials" in manifest.parts:
             where |= {
@@ -277,16 +285,24 @@ class ZipBundles:
         with _opened(path) as bundle:
             found = _directory(bundle, expected)
             data.mkdir(parents=True, exist_ok=True)
-            if (
-                sum(size for _, size in expected.values()) + SPARE_BYTES
-                > shutil.disk_usage(data).free
-            ):
+            if total + SPARE_BYTES > shutil.disk_usage(data).free:
                 raise InvalidBundle("there is not enough free space for what the bundle holds")
+            done = 0
+            progress(done, total)
             for name, listed in expected.items():
                 if stop():
                     return
                 base, relative = where[name]
-                _save(bundle, found[name], base, relative, listed)
+                before = done
+                _save(
+                    bundle,
+                    found[name],
+                    base,
+                    relative,
+                    listed,
+                    lambda read, before=before: progress(before + read, total),
+                )
+                done += listed[1]
 
     def write(
         self,

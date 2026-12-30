@@ -40,6 +40,17 @@ async def test_store_round_trip_and_unfinished(tmp_path):
     assert await store.items(b.id) == []
 
 
+async def test_progress_is_never_stored(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    job = await store.add(Job("import", "os", None, created_at="t"))
+    job.start("t")
+    job.progress = (3, 10)
+    await store.save(job)
+    assert (await store.get(job.id)).progress is None
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        assert "progress" not in {r[1] for r in c.execute("PRAGMA table_info(jobs)")}
+
+
 async def test_a_newer_schema_is_refused(tmp_path):
     path = tmp_path / "jobs.db"
     await SqlJobStore(path).recent()

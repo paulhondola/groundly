@@ -1281,6 +1281,8 @@ export interface components {
       kind: "index" | "import" | "run";
       /** Linked */
       linked?: string | null;
+      /** @description How far a working import is with its files; null while that isn't known and once the job has ended. */
+      progress?: components["schemas"]["JobProgress"] | null;
       /** Reason */
       reason: string | null;
       /** Retry Of */
@@ -1358,6 +1360,8 @@ export interface components {
       kind: "index" | "import" | "run";
       /** Linked */
       linked?: string | null;
+      /** @description How far a working import is with its files; null while that isn't known and once the job has ended. */
+      progress?: components["schemas"]["JobProgress"] | null;
       /** Reason */
       reason: string | null;
       /** Retry Of */
@@ -1394,6 +1398,16 @@ export interface components {
     JobList: {
       /** Jobs */
       jobs: components["schemas"]["JobInfo"][];
+    };
+    /**
+     * JobProgress
+     * @description Bytes done and in all.
+     */
+    JobProgress: {
+      /** Done */
+      done: number;
+      /** Total */
+      total: number;
     };
     /** ModelInfo */
     ModelInfo: {

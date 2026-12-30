@@ -1609,6 +1609,17 @@
             ],
             "title": "Linked"
           },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobProgress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far a working import is with its files; null while that isn't known and once the job has ended."
+          },
           "reason": {
             "anyOf": [
               {
@@ -1834,6 +1845,17 @@
             ],
             "title": "Linked"
           },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobProgress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far a working import is with its files; null while that isn't known and once the job has ended."
+          },
           "reason": {
             "anyOf": [
               {
@@ -1956,6 +1978,26 @@
           "jobs"
         ],
         "title": "JobList",
+        "type": "object"
+      },
+      "JobProgress": {
+        "additionalProperties": false,
+        "description": "Bytes done and in all.",
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "total"
+        ],
+        "title": "JobProgress",
         "type": "object"
       },
       "ModelInfo": {

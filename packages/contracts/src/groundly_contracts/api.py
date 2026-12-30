@@ -137,6 +137,13 @@ class FileCounts(_Strict):
     failed: int
 
 
+class JobProgress(_Strict):
+    """Bytes done and in all."""
+
+    done: int
+    total: int
+
+
 class JobInfo(_Strict):
     """`sources` None means every source of the subject. `linked` names the source the index
     request created, on that request's answer only."""
@@ -161,6 +168,11 @@ class JobInfo(_Strict):
     index: str | None = None  # the index an index job works on; None for an import or a run
     run: RunInfo | None = None
     files: FileCounts | None = None  # index jobs, in the list and the detail
+    progress: JobProgress | None = Field(
+        default=None,
+        description="How far a working import is with its files; null while that isn't known "
+        "and once the job has ended.",
+    )
 
 
 class JobDetail(JobInfo):

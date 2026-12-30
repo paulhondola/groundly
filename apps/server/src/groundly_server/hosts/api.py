@@ -365,6 +365,8 @@ def _job_data(job: Job, **detail: object) -> dict[str, object]:
     data: dict[str, object] = {**asdict(job)}
     data["index"] = index_of(job) if job.kind == "index" else None
     data.pop("params")  # holds folders and bundle paths; no reply carries them
+    progress = job.progress
+    data["progress"] = progress and {"done": progress[0], "total": progress[1]}
     run = {name: data.pop(name) for name in _RUN_FIELDS}
     data["run"] = {**run, **detail} if job.kind == "run" else None
     return data

@@ -195,9 +195,9 @@ class _Rig:
         return "job"
 
     # Bundles
-    def extract(self, path, manifest, data, materials, stop):
+    def extract(self, path, manifest, data, materials, stop, progress):
         self._step("extract")
-        self.zip.extract(path, manifest, data, materials, stop)
+        self.zip.extract(path, manifest, data, materials, stop, progress)
 
 
 class _Citations:
@@ -240,6 +240,7 @@ async def _run(rig: _Rig, path: Path, subject="apd", replace=False, cancel=None,
             replace,
             None if outcomes is None else record,
             cancel or asyncio.Event(),
+            lambda _done, _total: None,
         )
     )
 
@@ -1006,9 +1007,9 @@ async def test_a_cancel_stops_a_running_extraction_between_entries(tmp_path):
     cancel = asyncio.Event()
     written: list[Path] = []
 
-    def extract(path, manifest, data, materials, stop):
+    def extract(path, manifest, data, materials, stop, progress):
         cancel.set()  # arrives while the thread is at work
-        rig.zip.extract(path, manifest, data, materials, stop)
+        rig.zip.extract(path, manifest, data, materials, stop, progress)
         written.extend(p for p in (*data.rglob("*"), *materials.rglob("*")) if p.is_file())
 
     rig.extract = extract  # pyrefly: ignore
@@ -1020,7 +1021,7 @@ async def test_a_stopping_core_stops_a_running_extraction(tmp_path):
     rig = _Rig(tmp_path)
     started, stopped = threading.Event(), []
 
-    def extract(path, manifest, data, materials, stop):
+    def extract(path, manifest, data, materials, stop, progress):
         started.set()
         deadline = time.monotonic() + 3
         while not stop() and time.monotonic() < deadline:
@@ -1051,7 +1052,9 @@ async def test_a_map_whose_index_lists_no_file_is_active(tmp_path):
     parts = ("index", "map", "questions")
     path = sound_bundle(tmp_path, parts=parts, files=(), passages=0, representation="by-line")
     job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig), rig)
-    await job.handle(RunImportJob("apd", str(path), False, None, asyncio.Event()))
+    await job.handle(
+        RunImportJob("apd", str(path), False, None, asyncio.Event(), lambda _done, _total: None)
+    )
     assert _indexes(rig) == [("by-line", "Rig's own", 1)]
 
 

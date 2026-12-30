@@ -52,10 +52,10 @@ def _content(path: Path) -> dict[str, bytes]:
         return {name: bundle.read(name) for name in bundle.namelist() if name != "bundle.json"}
 
 
-def _extract(path: Path, tmp_path: Path, stop=_never) -> Path:
+def _extract(path: Path, tmp_path: Path, stop=_never, progress=lambda _done, _total: None) -> Path:
     out = tmp_path / "out"
     manifest = ZipBundles().manifest(path)
-    ZipBundles().extract(path, manifest, out / "data", out / "materials", stop)
+    ZipBundles().extract(path, manifest, out / "data", out / "materials", stop, progress)
     return out
 
 
@@ -342,6 +342,17 @@ def test_extraction_never_follows_a_link_already_in_staging(tmp_path, planted):
         assert outside.read_bytes() == b"mine"
     else:
         assert list(outside.iterdir()) == []
+
+
+def test_the_progress_of_an_extraction_never_falls_and_ends_at_the_whole(tmp_path, monkeypatch):
+    monkeypatch.setattr(adapters, "_CHUNK", 7)  # several steps within one entry
+    path, seen = sound_bundle(tmp_path), []
+    _extract(path, tmp_path, progress=lambda *step: seen.append(step))
+    total = sum(size for _, size in expected_entries(ZipBundles().manifest(path)).values())
+    assert {whole for _, whole in seen} == {total}
+    done = [read for read, _ in seen]
+    assert done == sorted(done) and (done[0], done[-1]) == (0, total)
+    assert len(done) > len(expected_entries(ZipBundles().manifest(path))) + 1
 
 
 def test_a_cancel_between_entries_stops_the_extraction(tmp_path):

@@ -81,8 +81,10 @@ class ImportExecutor(Protocol):
         replace: bool,
         on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None,
         cancel: asyncio.Event,
+        on_progress: Callable[[int, int], None],
     ) -> bool:
-        """True when it stopped on the cancel. Raises JobFailed with the cause."""
+        """True when it stopped on the cancel. Raises JobFailed with the cause. `on_progress`
+        takes the bytes extracted and in all, and is called from another thread."""
         ...
 
 

@@ -2814,7 +2814,7 @@ Items 6 (`progress`) and 47 (the job's DTO).
 
 The extraction's thread calls `on_progress`. It replaces one tuple, so a reader never sees half of a step. No event is sent and nothing is written per step.
 
-- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=5 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -3050,7 +3050,7 @@ diff --git a/tests/server/test_run_lane.py b/tests/server/test_run_lane.py
          return False
 ```
 
-- [ ] **Step 2: Watch them fail.**
+- [x] **Step 2: Watch them fail.**
 
 ```sh
 uv run --locked pytest -q --continue-on-collection-errors tests/server/test_bundle_reader.py tests/server/test_jobs_store.py tests/server/test_job_runner.py tests/integration/test_import_http.py -k 'progress or how_far or cancel_between_entries'
@@ -3058,7 +3058,7 @@ uv run --locked pytest -q --continue-on-collection-errors tests/server/test_bund
 
 Expected: 8 failed, because `extract` and the job know no progress. Run only these: without the new argument, some tests of `test_import.py` wait for a build that never starts.
 
-- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=5 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -3368,7 +3368,7 @@ diff --git a/packages/contracts/src/groundly_contracts/api.py b/packages/contrac
  class JobDetail(JobInfo):
 ```
 
-- [ ] **Step 4: Regenerate the API document and its types.** Only `openapi.json` and `schema.d.ts` may change; the page isn't rebuilt.
+- [x] **Step 4: Regenerate the API document and its types.** Only `openapi.json` and `schema.d.ts` may change; the page isn't rebuilt.
 
 ```sh
 uv run --locked python -m tooling.export_openapi
@@ -3377,7 +3377,7 @@ uv run --locked python -m tooling.export_openapi
 
 Expected: 0 errors from `svelte-check`.
 
-- [ ] **Step 5: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
+- [x] **Step 5: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
 
 ```sh
 uv run --locked pytest -q tests/server/test_bundle_reader.py tests/server/test_import.py tests/server/test_jobs_store.py tests/server/test_job_runner.py tests/server/test_run_lane.py
@@ -3391,7 +3391,7 @@ uv run --locked --all-packages lint-imports --no-cache
 
 Expected: all pass.
 
-- [ ] **Step 6: Commit.** Stage the files named above.
+- [x] **Step 6: Commit.** Stage the files named above.
 
 ```sh
 git commit -m "feat: say how far a working import is"

@@ -489,12 +489,13 @@ class DispatchingImporter:
         replace: bool,
         on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None,
         cancel: asyncio.Event,
+        on_progress: Callable[[int, int], None],
     ) -> bool:
         try:
             async with self._container() as scope:
                 mediator = await scope.get(Mediator)
                 return await mediator.send(
-                    RunImportJob(subject, path, replace, on_outcomes, cancel)
+                    RunImportJob(subject, path, replace, on_outcomes, cancel, on_progress)
                 )
         except _IMPORT_CAUSES as error:
             raise JobFailed(str(error)) from None
