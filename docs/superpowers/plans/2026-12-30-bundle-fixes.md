@@ -83,7 +83,7 @@ Items 3 and 4 (the heading limit).
 
 The models replace the hand-written checks. `_fault` builds the refusal from the field and Pydantic's rule only, and leaves an unknown key out, so nothing of the content is quoted.
 
-- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=1 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -371,7 +371,7 @@ diff --git a/tests/server/test_bank_transfer.py b/tests/server/test_bank_transfe
          await _transfer(database).dump("os", tmp_path / "data", BOTH)
 ```
 
-- [ ] **Step 2: Watch them fail.**
+- [x] **Step 2: Watch them fail.**
 
 ```sh
 uv run --locked pytest -q --continue-on-collection-errors tests/server/test_bank_transfer.py tests/rag/test_transfer.py
@@ -379,7 +379,7 @@ uv run --locked pytest -q --continue-on-collection-errors tests/server/test_bank
 
 Expected: `test_bank_transfer.py` fails at its import of what doesn't exist yet, and two tests of `test_transfer.py` fail for the heading and its constant.
 
-- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=1 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -780,7 +780,7 @@ diff --git a/services/rag/src/groundly_rag/transfer.py b/services/rag/src/ground
                      sort_keys=True,
 ```
 
-- [ ] **Step 4: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
+- [x] **Step 4: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
 
 ```sh
 uv run --locked pytest -q tests/server/test_bank_transfer.py tests/rag/test_transfer.py tests/security/test_bundle_import.py
@@ -792,7 +792,7 @@ uv run --locked --all-packages lint-imports --no-cache
 
 Expected: all pass.
 
-- [ ] **Step 5: Commit.** Stage the files named above.
+- [x] **Step 5: Commit.** Stage the files named above.
 
 ```sh
 git commit -m "fix: check each line of a bundle with a strict model"

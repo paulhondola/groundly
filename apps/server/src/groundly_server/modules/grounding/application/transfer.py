@@ -7,15 +7,15 @@ structural checks, never their searches, and one fault refuses everything. No me
 from a line."""
 
 import json
-import math
-import re
 import secrets
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, TypeVar
 
-from groundly_contracts.rag import HANDLE_PATTERN
+from groundly_contracts.rag import MAX_HEADING_PATH, Handle, Sha256, SourceName
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic_core import PydanticCustomError
 
 from groundly_server.modules.grounding.domain import (
     MAX_SOURCES,
@@ -36,13 +36,10 @@ from groundly_server.modules.grounding.ports import (
     TransferStore,
     TransferWriter,
 )
-from groundly_server.modules.subjects import InvalidSourceName, SourceName
 
 _MAX_LINE = 4 * 2**20
 _MAX_ID = 2**31 - 1
 _MAX_TEXT, _MAX_SHORT = 100_000, 100
-_HANDLE = re.compile(HANDLE_PATTERN)
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 class UnexportableEvidence(ValueError):
@@ -50,7 +47,7 @@ class UnexportableEvidence(ValueError):
 
     def __init__(self, paths: Sequence[str]) -> None:
         super().__init__(
-            f"stored evidence holds a name or passage import refuses, for {', '.join(paths[:10])}"
+            f"stored evidence holds a name, heading or passage import refuses, for {', '.join(paths[:10])}"
         )
 
 
@@ -89,8 +86,8 @@ def _importable(rows: Iterable[Row], refused: set[str]) -> Iterator[Row]:
     evidence can cite a file no bundle lists, so the manifest's check never sees its name."""
     for row in rows:
         try:
-            _EVIDENCE(row)
-        except ValueError:
+            _Evidence.model_validate(row)
+        except ValidationError:
             refused.add(f"{row['source']}/{row['relative_path']}")
         yield row
 
@@ -118,153 +115,91 @@ def _dump(snapshot: TransferSnapshot | None, folder: Path, parts: Sequence[str])
     return MapCounts(counts["map"], counts["questions"])
 
 
-# A check takes a value from a line and gives it back as stored, or raises ValueError.
-Check = Callable[[Any], Any]
-
-
-def _int(low: int = 0, high: int = _MAX_ID) -> Check:
-    def check(value: Any) -> int:
-        # bool compares equal to integers, so the type itself is checked
-        if type(value) is not int or not low <= value <= high:
-            raise ValueError(f"must be a whole number from {low} to {high}")
-        return value
-
-    return check
-
-
-def _str(value: Any) -> str:
-    if not isinstance(value, str):
-        raise ValueError("must be text")  # noqa: TRY004 - one refusal type
-    try:
-        value.encode()
-    except UnicodeEncodeError:
-        raise ValueError("is not valid UTF-8") from None
+def _relative_path(value: str) -> str:
+    if "\\" in value or "\0" in value or any(s in ("", ".", "..") for s in value.split("/")):
+        # its text reaches the refusal, so it never quotes the value
+        raise PydanticCustomError("relative_path", "is not a relative path")
     return value
 
 
-def _sized(limit: int) -> Check:
-    def check(value: Any) -> str:
-        if not 0 < len(_str(value)) <= limit:
-            raise ValueError(f"must be 1 to {limit} characters")
-        return value
-
-    return check
-
-
-def _matching(pattern: re.Pattern[str], what: str) -> Check:
-    def check(value: Any) -> str:
-        if not pattern.fullmatch(_str(value)):
-            raise ValueError(f"must be {what}")
-        return value
-
-    return check
+_T = TypeVar("_T")
+_Id = Annotated[int, Field(ge=1, le=_MAX_ID)]
+_Count = Annotated[int, Field(ge=0, le=_MAX_ID)]
+_Short = Annotated[str, Field(min_length=1, max_length=_MAX_SHORT)]
+# A line of 4 MiB holds a million wrong items: without `fail_fast` each becomes an error kept in
+# memory, over 1 GB in all.
+_List = Annotated[list[_T], Field(fail_fast=True)]
 
 
-def _optional(inner: Check) -> Check:
-    return lambda value: None if value is None else inner(value)
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
 
 
-def _list(inner: Check) -> Check:
-    def check(value: Any) -> list[Any]:
-        if not isinstance(value, list):
-            raise ValueError("must be a list")  # noqa: TRY004 - one refusal type
-        return [inner(item) for item in value]
-
-    return check
+class _Header(_Strict):
+    highest_id: _Count
 
 
-def _bool(value: Any) -> bool:
-    if type(value) is not bool:
-        raise ValueError("must be true or false")
-    return value
+class _TopicCitation(_Strict):
+    handle: Handle
+    score: float = Field(allow_inf_nan=False)
 
 
-def _score(value: Any) -> float:
-    try:
-        finite = type(value) in (int, float) and math.isfinite(value)
-    except OverflowError:  # an integer no float holds
-        finite = False
-    if not finite:
-        raise ValueError("must be a finite number")
-    return float(value)
+class _Topic(_Strict):
+    id: _Id
+    parent_id: _Id | None
+    position: _Count
+    title: str
+    summary: str
+    evidence: _List[_TopicCitation]
 
 
-def _source(value: Any) -> str:
-    try:
-        return SourceName.parse(_str(value))
-    except InvalidSourceName:
-        raise ValueError("is not a valid source name") from None
+class _Option(_Strict):
+    text: str
+    correct: bool
 
 
-def _relative_path(value: Any) -> str:
-    path = _str(value)
-    if "\\" in path or "\0" in path or any(s in ("", ".", "..") for s in path.split("/")):
-        raise ValueError("is not a relative path")
-    return path
+class _Question(_Strict):
+    id: _Id
+    topic_id: _Id
+    kind: str
+    stem: str
+    code: str | None
+    reference_answer: str | None
+    created_at: _Short
+    options: _List[_Option]
+    evidence: _List[Handle]
 
 
-def _object(fields: Mapping[str, Check]) -> Check:
-    def check(value: Any) -> dict[str, Any]:
-        if not isinstance(value, dict):
-            raise ValueError("must be a JSON object")  # noqa: TRY004 - one refusal type
-        if not value.keys() <= fields.keys():
-            raise ValueError("has an unknown key")
-        found = {}
-        for name, inner in fields.items():
-            if name not in value:
-                raise ValueError(f"has no {name!r}")
-            try:
-                found[name] = inner(value[name])
-            except ValueError as e:
-                raise ValueError(f"{name}: {e}") from None
-        return found
-
-    return check
+class _Confirmation(_Strict):
+    sha256: Sha256
+    page: _Id | None
+    handle: str | None  # another computer's, or empty: never stored
 
 
-_sha256 = _matching(_SHA256, "64 lowercase hex characters")
-_handle = _matching(_HANDLE, "16 lowercase hex characters")
-_HEADER = _object({"highest_id": _int()})
-_TOPIC = _object(
-    {
-        "id": _int(1),
-        "parent_id": _optional(_int(1)),
-        "position": _int(),
-        "title": _str,
-        "summary": _str,
-        "evidence": _list(_object({"handle": _handle, "score": _score})),
-    }
-)
-_QUESTION = _object(
-    {
-        "id": _int(1),
-        "topic_id": _int(1),
-        "kind": _str,
-        "stem": _str,
-        "code": _optional(_str),
-        "reference_answer": _optional(_str),
-        "created_at": _sized(_MAX_SHORT),
-        "options": _list(_object({"text": _str, "correct": _bool})),
-        "evidence": _list(_handle),
-    }
-)
-_EVIDENCE = _object(
-    {
-        "handle": _handle,
-        "source": _source,
-        "relative_path": _relative_path,
-        "sha256": _sha256,
-        "page": _optional(_int(1)),
-        "heading_path": _optional(_str),
-        "text": _sized(_MAX_TEXT),
-        "profile": _sized(_MAX_SHORT),
-        "created_at": _sized(_MAX_SHORT),
-        # The `handle` of a confirmation is another computer's, or empty: any value, ignored.
-        "confirmation": _optional(
-            _object({"sha256": _sha256, "page": _optional(_int(1)), "handle": lambda _: None})
-        ),
-    }
-)
+class _Evidence(_Strict):
+    handle: Handle
+    source: SourceName
+    relative_path: Annotated[str, AfterValidator(_relative_path)]
+    sha256: Sha256
+    page: _Id | None
+    heading_path: Annotated[str, Field(max_length=MAX_HEADING_PATH)] | None
+    text: str = Field(min_length=1, max_length=_MAX_TEXT)
+    profile: _Short
+    created_at: _Short
+    confirmation: _Confirmation | None
+
+
+_Shape = TypeVar("_Shape", bound=_Strict)
+
+
+def _fault(error: ValidationError) -> str:
+    """The first fault, by field and rule: never a value, nor a key that isn't Groundly's own."""
+    first = error.errors(include_url=False, include_input=False, include_context=False)[0]
+    if first["type"] == "json_invalid":
+        return "not JSON Groundly can read"
+    loc = first["loc"][:-1] if first["type"] == "extra_forbidden" else first["loc"]
+    where = ".".join(map(str, loc))
+    return f"{where}: {first['msg']}" if where else first["msg"]
 
 
 @dataclass(frozen=True)
@@ -282,17 +217,13 @@ class _Line:
     def refuse(self, cause: str) -> InvalidMapData:
         return InvalidMapData(self.file, self.number, cause)
 
-    def read(self, shape: Check) -> Any:
+    def read(self, shape: type[_Shape]) -> _Shape:
         if len(self.raw) > _MAX_LINE:
             raise self.refuse(f"the line is over {_MAX_LINE // 2**20} MiB")
         try:
-            value = json.loads(self.raw.decode("utf-8"))
-        except (ValueError, RecursionError):
-            raise self.refuse("not JSON Groundly can read") from None
-        try:
-            return shape(value)
-        except ValueError as e:
-            raise self.refuse(str(e)) from None
+            return shape.model_validate_json(self.raw)
+        except ValidationError as e:
+            raise self.refuse(_fault(e)) from None
 
 
 def _lines(folder: Path, name: str) -> Iterator[_Line]:
@@ -303,15 +234,15 @@ def _lines(folder: Path, name: str) -> Iterator[_Line]:
             yield _Line(name, number, raw)
 
 
-def _rows(folder: Path, name: str, shape: Check) -> Iterator[tuple[_Line, dict[str, Any]]]:
+def _rows(folder: Path, name: str, shape: type[_Strict]) -> Iterator[tuple[_Line, dict[str, Any]]]:
     """The rows of a file that starts with the highest id ever given: each id once, none above
     it. An empty file has no rows."""
     lines = _lines(folder, name)
     first = next(lines, None)
-    highest = 0 if first is None else first.read(_HEADER)["highest_id"]
+    highest = 0 if first is None else first.read(_Header).highest_id
     seen: set[int] = set()
     for line in lines:
-        row = line.read(shape)
+        row = line.read(shape).model_dump()
         if row["id"] in seen:
             raise line.refuse(f"id {row['id']} is used twice")
         if row["id"] > highest:
@@ -322,12 +253,12 @@ def _rows(folder: Path, name: str, shape: Check) -> Iterator[tuple[_Line, dict[s
 
 def _highest(folder: Path, name: str) -> int:
     first = next(_lines(folder, name), None)
-    return 0 if first is None else first.read(_HEADER)["highest_id"]
+    return 0 if first is None else first.read(_Header).highest_id
 
 
 def _read_topics(folder: Path) -> dict[int, tuple[_Line, dict[str, Any]]]:
     topics: dict[int, tuple[_Line, dict[str, Any]]] = {}
-    for line, row in _rows(folder, "map/topics.jsonl", _TOPIC):
+    for line, row in _rows(folder, "map/topics.jsonl", _Topic):
         if len(topics) >= MAX_TOPICS:
             raise line.refuse(f"the map has more than {MAX_TOPICS} topics")
         (draft,) = clean((TopicDraft(row["title"], row["summary"]),))
@@ -363,7 +294,7 @@ def _load(writer: TransferWriter, folder: Path, parts: Sequence[str]) -> MapCoun
     if "questions" in parts:
         parents = {row["parent_id"] for _, row in topics.values()}
         stems: dict[int, set[str]] = {}
-        for line, row in _rows(folder, "questions/questions.jsonl", _QUESTION):
+        for line, row in _rows(folder, "questions/questions.jsonl", _Question):
             topic = row["topic_id"]
             if topic not in topics or topic in parents:
                 raise line.refuse(f"topic {topic} is not a topic without subtopics")
@@ -407,7 +338,7 @@ def _load(writer: TransferWriter, folder: Path, parts: Sequence[str]) -> MapCoun
         if part not in parts:
             continue
         for line in _lines(folder, f"{part}/evidence.jsonl"):
-            row = line.read(_EVIDENCE)
+            row = line.read(_Evidence).model_dump()
             if row["handle"] in ids:
                 raise line.refuse("this handle is listed twice")
             if row["handle"] not in cited:

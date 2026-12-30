@@ -11,6 +11,8 @@ Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # Names one indexed passage of one revision; public as the id a question cites.
 HANDLE_PATTERN: str = r"^[0-9a-f]{16}$"
 Handle = Annotated[str, Field(pattern=HANDLE_PATTERN)]
+# The longest heading path a bundle carries, in characters.
+MAX_HEADING_PATH = 1000
 
 
 def _relative(value: str) -> str:
