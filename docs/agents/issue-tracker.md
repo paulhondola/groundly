@@ -38,7 +38,7 @@ Run `gh issue view <number> --comments`.
 Unbuilt v2 work is on the [board](https://github.com/users/paulhondola/projects/6). The repository is public, so leave security and privacy holes, private paths, course text and student data out of every issue.
 
 - **Component:** an issue labelled `component`. Its key is its title in lower case with hyphens, such as `backup-and-sharing`. Its **Spec:** line links its spec once that is on `main`.
-- **Card:** an issue titled `<key>: ...` under a component, with the label `page` if it changes the page. Its key is its ID everywhere: `/phase <key>`, the worktree, the branch after its kind (`feat/<key>`) and `**Lands after:**`.
+- **Card:** an issue titled `<key>: ...` under a component, with the label `page` if it changes the page and `database` if it raises the version of an existing database. Its key is its ID everywhere: `/phase <key>`, the worktree, the branch after its kind (`feat/<key>`) and `**Lands after:**`.
 - **Not a card:** an issue whose body starts with `**Parked`, and one titled `<key>: later` or `Later: ...`. Don't go by the label `later`, because the card `sandbox-leftovers` has it.
 
 | Status | Meaning | Set by |
@@ -56,7 +56,7 @@ gh project item-edit 6 --owner paulhondola --url <issue URL> --field Status --va
 gh issue view <number> --json projectItems --jq '.projectItems[0].status.name'
 ```
 
-The second command reads it back. If the first fails, say so and go on: the board never stops a delivery. When Paul gives up a card or its PR, set it back to `Ready` or `Backlog`, because a `page` card left at work blocks the others.
+The second command reads it back. If the first fails, say so and go on: the board never stops a delivery. When Paul gives up a card or its PR, set it back to `Ready` or `Backlog`, because a `page` or `database` card left at work blocks the others.
 
 ### What can start
 
@@ -74,7 +74,7 @@ gh api 'repos/{owner}/{repo}/issues/<component>/sub_issues' --jq '.[] | {number,
 gh project item-list 6 --owner paulhondola --query 'status:Ready' --limit 100 --format json --jq '[.items[] | "\(.priority) \(.title)" + (if ((.labels // []) | index("page")) then " (page)" else "" end)] | sort | .[]'
 ```
 
-Look up a card, what it blocks, and the `page` cards at work:
+Look up a card, what it blocks, and the `page` cards at work. For `database` cards, change the label in the last command:
 
 ```sh
 gh issue list --state all --limit 500 --json number,state,title,body,labels,parent,blockedBy,projectItems --jq '.[] | select(.title | startswith("<key>: ") and (endswith(": later") | not)) | {number, state, parked: (.body | startswith("**Parked")), parent: .parent.number, page: any(.labels[]; .name=="page"), blockedBy: [.blockedBy.nodes[] | select(.state=="OPEN") | .number], status: .projectItems[0].status.name}'
@@ -85,7 +85,7 @@ gh issue list --label page --state open --json number,title,projectItems --jq '.
 Two rules say what may run together:
 
 - At most one card labelled `page` is in progress or in review.
-- Two cards that raise the same database version never run together.
+- At most one card labelled `database` is in progress or in review, because two cards that raise the same database version would clash.
 
 ## Wayfinding operations
 

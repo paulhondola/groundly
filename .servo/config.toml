@@ -81,4 +81,4 @@ enabled = true
 project_number = 6
 owner = "paulhondola"
 component_label = "component"
-exclusive_labels = ["page"]
+exclusive_labels = ["page", "database"]

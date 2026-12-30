@@ -185,76 +185,9 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 ## 7. Phases
 
-Each phase leaves a running system. Check each increment end to end against v1 where a counterpart exists. The [parity matrix](../../v2/parity.md) links migrated capabilities to tests. The tables distinguish merged features from later targets.
+Each phase or card leaves a running system. Check it end to end against v1 where a counterpart exists. The [parity matrix](../../v2/parity.md) links migrated capabilities to tests.
 
-### Merged: Phases 0 to 4
-
-| Phase | Feature | Delivered behavior |
-| --- | --- | --- |
-| [0](2026-12-09-v2-phase-0-baseline-design.md) | v1 parity inventory and APD benchmark | Record the v1 capability matrix, high-risk tests, indexing time, memory, retrieval quality and latency. Establish v2 agent rules. |
-| [1](2026-12-09-v2-phase-1-end-to-end-path-design.md) | Index a PDF and search it from every host | Start and stop one Core server. Return the same cited dense-search hits through HTTP, CLI, MCP, the stdio relay and the page. Trace the request into RAG. |
-| [2](2026-12-09-v2-phase-2-subjects-sources-jobs-design.md) | Link folders and manage incremental indexing jobs | List, title and remove subjects. Track source-relative paths and file revisions, retain unavailable hits and skip unchanged files. Persist jobs across refresh, cancel, interruption and explicit retry. |
-| [3](2026-12-11-v2-phase-3-hybrid-retrieval-design.md) | Rank hybrid search results and open cited pages | Fuse dense, learned sparse and BM25 rankings with RRF. Rerank by default, expose `--explain` and `--no-rerank`, resolve `get_page` and `groundly://`, and browse the source tree and PDFs. Check MLX/torch agreement and APD quality. |
-| [4](2026-12-13-v2-phase-4-services-on-demand-design.md) | Install offline models and release idle RAG memory | Start RAG on first use. Configure idle timers, install, list, uninstall and unload models, and inspect process memory and job counts. Link request and job traces, retain them for seven days and measure offline operation and memory release. |
-
-### Merged from Phase 5
-
-| Phase | Feature | Delivered behavior |
-| --- | --- | --- |
-| [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Reuse verified extraction across chunkers | Stage verified input bytes. Cache structured pages per subject. Inspect and clear the cache with `groundly cache`. Structural chunking passed its quality and cost gate and is the default. Fixed-size windows run through tests and benchmarks. |
-| [5b1](2026-12-22-v2-phase-5b1-current-files-design.md) | Search only current files | Left changed, deleted and ignored files out of search, page reads and headings, counted waiting and failed files for the student and the agent, and read `.groundly/ignore`. |
-| [`search-fusion`](2026-12-25-v2-search-fusion-design.md) | Choose how search combines its rankings | Made fusion exchangeable with RRF as the default, added `score-sum` and retrieval profiles for a single search, gave `--explain` every method's place and total, and had both gates name their own search settings. |
-| [`index-presets`](2026-12-22-v2-phase-5b2-several-indexes-design.md) | Build a course's index from a named preset | Registered chunkers as presets with recorded settings, added the preset `fixed` after both gate benchmarks passed on it, made every read, gate, job and bundle use the course's index, and listed it with `groundly indexes`. |
-| [`citations-by-text`](2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep a citation while its text is in the file | Looked for each citation's exact text in its file's new revision however the index splits it, after each run and in an import, kept a handle for each citation and index that counts only under the outcome it was found with, and gave imported citations keys of their own. |
-| [`granite-engine`](2026-12-27-v2-extraction-design.md) | Read a course with a second engine | Made the engine that reads PDFs and images part of a preset, added Granite-Docling with an optional model for benchmarks only, refused a job whose engine can't run, and measured accuracy, search, time and memory against docling. |
-| [`index-switch`](2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes and switch between them | Built a second index beside the active one, switched the active one from the terminal and on Material after looking up its citations, deleted an inactive one in steps that can be repeated, and had searches and gates say when their index was deleted. |
-
-### Merged from Phase 6
-
-| Phase | Feature | Delivered behavior |
-| --- | --- | --- |
-| [6a](2026-12-17-v2-phase-6a-topic-map-design.md) | Map a course into topics with evidence | Added `submit_tree` behind the topic gate, the map and page headings in `outline`, the topic tree API, evidence snapshots with revalidation, the map on the subject page with a file drawer, the mapping skill and `groundly skill install/uninstall`. |
-| [6b](2026-12-17-v2-phase-6b-questions-design.md) | Admit evidence-backed questions | Added passage handles to public results, `topic`, `submit_questions` and `remove_questions` behind the question gate, the question bank, question counts on the map, the question-writing skill and Playwright tests of the page. |
-
-### Merged from Phase 7
-
-| Phase | Feature | Delivered behavior |
-| --- | --- | --- |
-| [7](2026-12-18-v2-phase-7-tests-and-mastery-design.md) | Take tests, review attempts and track mastery | Added tests, answer checks, results and past tests on the page, grading of written answers through `answers_to_review` and `review_answers`, mastery through `progress`, and the grading skill. |
-
-### Merged from Phase 8
-
-| Phase | Feature | Delivered behavior |
-| --- | --- | --- |
-| [8a](2026-12-21-v2-phase-8a-agent-runs-design.md) | Run one sandboxed agent from the page | Added runs as jobs in their own lane, with stop and remove, the run token and the tools each chore may use, the Sandbox service on macOS, the ACP v2 bridge with the Claude profile, `GET /api/events` with the jobs panel on it, and the page's three run buttons. Tested with a fake agent; the real Claude is checked by hand (acceptance 44 and 45). |
-| [8b](2026-12-27-v2-agents-design.md) | Pick the agent, model and effort before a run | Added the picker beside each run button, with Claude alone; the list of models and efforts, read from the agent in the sandbox without a prompt or a token; the choice checked at the click and confirmed by the agent before the prompt; the choice kept with the job and named by the strip and Activity; and a course no longer held while the agent service starts. Tested with a fake agent; the real Claude is checked by hand (acceptance 12). |
-| [8c](2026-12-24-v2-phase-8c-linux-sandbox-design.md) | Run agents on Linux | Added the Linux sandbox (bubblewrap, a system-call filter and an egress proxy), the trial launch that names what is missing and the command that fixes it, Claude's profile on Linux, and the sign-in check that renews the login before a run. Tested with a fake agent on Ubuntu 24.04 and 26.04 in CI, on x86-64 and arm64; Debian 12 and 13 and the real Claude are checked by hand (acceptance 30 to 33). |
-| [8d](2026-12-22-v2-phase-8d-new-page-design.md) | Study from a new page | Replaced the home page with a sidebar of courses with a live line each, split a course into Map, Practice and Material, added Study next on the page and in `progress`, `GET /api/progress`, Groundly's state on the page, and Settings with dark and light. Tested with a fake agent; a run of the real Claude and a study session are checked by hand (acceptance 40 and 41). |
-
-### Merged from Phase 9
-
-| Phase | Feature | Delivered behavior |
-| --- | --- | --- |
-| [safe-files](2026-12-25-v2-phase-safe-files-design.md) | Lose nothing when a drive goes or Groundly stops | A course folder's drive that goes and stays out during a scan or a copy costs no record and no earlier copy, a copy without files is refused, export leaves alone a file that appeared meanwhile, `groundly stop` returns once Core has ended, and a removal survives a stop. |
-| [9a](2026-12-21-v2-phase-9a-bundles-design.md) | Share subjects as bundles and keep managed copies | Added export and import of bundles of data files in parts, import as a job, and indexing of managed copies with `--copy`. No page change. |
-| [9d](2026-12-25-v2-activity-design.md) | See what agents did and where time went | Added a span for each MCP tool call, the agent's own name through the relay, the list of calls in Settings and a tree of times for a call or a job. Dropped `activity.db` and the OTLP export. While Groundly isn't running, the page says it once. |
-
-### Order of the remaining work
-
-Phase numbers name what has merged. Unbuilt work has card names instead: a card is one PR, and a component is a group of cards that share one approved spec. Both are on the [board](https://github.com/users/paulhondola/projects/6), whose "blocked by" links say what a card waits for.
-
-| Old phase | Cards, in order | Planned behavior |
-| --- | --- | --- |
-| [5d](2026-12-27-v2-extraction-design.md) | [`mineru-engine`](https://github.com/paulhondola/groundly/issues/111), [`engine-choice`](https://github.com/paulhondola/groundly/issues/112) | Add MinerU2.5 in `groundly[research]`, let students install an engine's model by name and choose an offered engine, and handle citations that two engines read differently. Keep Docling + RapidOCR as default. |
-| 5e | [`semantic-chunking`](https://github.com/paulhondola/groundly/issues/113) (optional) | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. |
-| 5f | [`research-lab`](https://github.com/paulhondola/groundly/issues/129) (parked) | Add the research lab: every build and search choice above one table of results, each run compared with the others. Hidden until it is turned on in Settings. |
-| 5 | [`thesis-results`](https://github.com/paulhondola/groundly/issues/114) | One record of all measurements and extension diffs, with the same numbers on the website. |
-| 8b | [`codex-runs`](https://github.com/paulhondola/groundly/issues/116), [`usage-limit`](https://github.com/paulhondola/groundly/issues/117), [`run-progress`](https://github.com/paulhondola/groundly/issues/118), [`antigravity-runs`](https://github.com/paulhondola/groundly/issues/128) (parked) | Add Codex, usage, the quota check before each start and live agent text. Add Antigravity when it speaks ACP v2. |
-| 8a, 8c | [`sandbox-leftovers`](https://github.com/paulhondola/groundly/issues/78) | Stop always ends a run and removes its files, and a run on Linux tries every address of its provider. |
-| [9b](2026-12-26-v2-backup-and-sharing-design.md) | [`bundle-fixes`](https://github.com/paulhondola/groundly/issues/119), [`replace-safety`](https://github.com/paulhondola/groundly/issues/120), [`bundles-on-page`](https://github.com/paulhondola/groundly/issues/121), [`backup-restore`](https://github.com/paulhondola/groundly/issues/122), [`backup-hourly-page`](https://github.com/paulhondola/groundly/issues/123) | Make bundles quicker and clearer, and keep a replaced subject apart from its successor. Share and import on the page. Back up every subject with its test history to a folder, every hour, and restore. Add `groundly config`. All five land after `safe-files`. |
-| 9c | [`remote-pairing`](https://github.com/paulhondola/groundly/issues/124) | Serve the page on the Tailscale socket to paired devices, pair and revoke them, limit request bodies there, and check the security of that socket. |
-| 10 | [`install-any-platform`](https://github.com/paulhondola/groundly/issues/126), [`release-2-0`](https://github.com/paulhondola/groundly/issues/127) | Close the parity matrix, review the security of the final routes and tools, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. Every item in a `later` issue is fixed or dropped by Paul. |
-| none | [`material-reader`](https://github.com/paulhondola/groundly/issues/130) (parked) | Read course files inside Groundly. |
+Phase numbers, here and in other documents, name work from before cards. A phase's spec has its number in its file name. Later work has card names instead: a card is one PR, and a component is a group of cards that share one approved spec. The [board](https://github.com/users/paulhondola/projects/6) says which cards are merged, which are left and what each waits for. No document repeats that. A card's issue gives its old phase number, if it had one.
 
 The cards of Indexes, Search, Extraction and Chunking start on **1 March 2027 at the latest**, and never wait for Agents, Backup and sharing or Remote devices.
 
