@@ -78,6 +78,15 @@
   }
 
   let refreshing = $state(false);
+  const status = $derived(
+    refreshing
+      ? agent?.available
+        ? `Reading what ${agent.label} offers…`
+        : "Refreshing agents…"
+      : agent?.available && !list && !cause
+        ? `Reading what ${agent.label} offers…`
+        : null,
+  );
   async function refresh() {
     if (refreshing) return;
     refreshing = true;
@@ -184,13 +193,16 @@
         {#if cause}
           <p class="text-muted-foreground">{cause}</p>
           <p class="text-muted-foreground">Agent's default still works.</p>
-        {:else if !list}
-          <p class="text-muted-foreground" role="status">Reading what {agent.label} offers…</p>
         {/if}
       {/if}
-      <Button variant="outline" size="sm" aria-disabled={refreshing} onclick={refresh}>
-        Refresh
-      </Button>
+      <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 self-stretch">
+        <Button variant="outline" size="sm" aria-disabled={refreshing} onclick={refresh}>
+          Refresh
+        </Button>
+        {#if status}
+          <p class="min-w-0 text-muted-foreground" role="status">{status}</p>
+        {/if}
+      </div>
     </div>
   {/if}
 </div>
