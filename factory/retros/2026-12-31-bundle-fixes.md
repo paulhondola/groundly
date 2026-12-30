@@ -1,6 +1,6 @@
 # Retro: `bundle-fixes` (PR #184)
 
-The first `full` run through `servo`: [PR 184](https://github.com/paulhondola/groundly/pull/184), card #119, merged on 31 December 2026 at 01:05 (`58c640d3`). Written from the run history, commits, CI logs, worker transcripts and Paul's answer. Times are local (EET).
+The first `full` run through `servo` to get a retro: [PR 184](https://github.com/paulhondola/groundly/pull/184), card #119, merged on 31 December 2026 at 01:05 (`58c640d3`). Written from the run history, commits, CI logs, worker transcripts and Paul's answer. Times are local (EET).
 
 **In short:** seven tasks landed in 2 h 17 min with no fix round, and Paul found nothing annoying. Two known faults still reached `main` (#185 and #186). In both cases the planner had looked at the problem and the plan didn't mention it.
 
@@ -67,7 +67,7 @@ The `servo stats` baseline is one `fast` run, so no trend can be read from it ye
 
 **5. A decision reached `main` before its spec.** Origin: `check`. Paul approved at 23:28 that export also refuses a heading over 1,000 characters. `AGENTS.md` says that such a decision lands first, in a PR for the component's spec. The code merged without it. Architecture and requirements both said so.
 
-**6. Each plan check found something in text that an earlier check had passed.** Origin: `check`. The untyped `handle` and the unguarded lookup were both in the first version checked (`f00987a7`). In rounds 2 and 3, one checker found the defect and the other reported none. All three rounds were used, and #185 still passed eight checks.
+**6. Each plan check found something in text that an earlier check had passed.** Origin: `check`. The untyped `handle` and the unguarded lookup were both in the first version checked (`f00987a7`). In rounds 2 and 3, one checker found the defect and the other reported none. All three rounds were used, and #185 still passed all seven finished checks.
 
 **7. The audit gave six wrong verdicts on test-driven development.** Origin: `servo`, not the workers.
 
@@ -117,7 +117,7 @@ Counted per entry. Each was checked against the code. The performance reviewer's
 
 **Gaps in the evidence:**
 
-- The other 16 dispatches aren't in the audit: 4 planner follow-ups, 8 plan checks and 4 reviewers.
+- The other 16 dispatches aren't in the audit: 4 planner follow-ups, 8 plan checks and 4 reviewers. These had no skills assigned or only continued an audited planner session.
 - The transcript of the Antigravity checker that hit its limit was not read.
 - Session search was cut at 20 hits, and Orca's worker discovery returned 0 workers.
 
