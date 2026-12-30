@@ -3653,7 +3653,7 @@ Items 1, 2, 5 and 6 on a running Core. **Files:** none. A fault found here is fi
 
 **Every command below must reach only the Core this task starts.** Shell variables don't last from one call to the next, and without them `groundly` acts on `~/.groundly` and the student's own server. So each block starts by reading `env.sh`, and stops if it can't. Write the absolute path of the scratch folder wherever `<W>` stands, and run each block from the repository root.
 
-- [ ] **Step 1: Prepare.** Make a scratch folder outside the repository, `<W>`. Save the two scripts below in it, and this as `<W>/env.sh`:
+- [x] **Step 1: Prepare.** Make a scratch folder outside the repository, `<W>`. Save the two scripts below in it, and this as `<W>/env.sh`:
 
 ```sh
 export W="<W>"
@@ -3745,7 +3745,7 @@ print(job["state"], job["error"], "| progress at the end:", job["progress"])
 print("never falls:", seen == sorted(seen))
 ```
 
-- [ ] **Step 2: The info request.** Stop and start Core, so that RAG is stopped, then:
+- [x] **Step 2: The info request.** Stop and start Core, so that RAG is stopped, then:
 
 ```sh
 . "<W>/env.sh" || exit 1
@@ -3757,7 +3757,7 @@ ls -A "$GROUNDLY_HOME/transfers"
 
 *Look for:* 4 files and 12 passages, a size for `materials` only, `RAG stopped`, and no export folder in `transfers/`, which may not exist at all.
 
-- [ ] **Step 3: The export.**
+- [x] **Step 3: The export.**
 
 ```sh
 . "<W>/env.sh" || exit 1
@@ -3767,7 +3767,7 @@ uv run --locked python -c "import sys, zipfile; print({(i.filename.split('/')[0]
 
 *Look for:* `preparing the bundle`, then `received` lines that rise to 100%, then the `wrote` line. In the zip, `materials` has compression 0 and everything else 8. The trial took 1.4 s for 240 MB.
 
-- [ ] **Step 4: The import.**
+- [x] **Step 4: The import.**
 
 ```sh
 . "<W>/env.sh" || exit 1
@@ -3777,7 +3777,7 @@ uv run --locked groundly import "$W/many.groundly"
 
 *Look for:* the first succeeds with 4 files. The second shows `unpacked` lines that rise, then fails and names the entry with the wrong digest.
 
-- [ ] **Step 5: Core answers while staging is deleted.**
+- [x] **Step 5: Core answers while staging is deleted.**
 
 ```sh
 . "<W>/env.sh" || exit 1
@@ -3787,7 +3787,7 @@ ls "$GROUNDLY_HOME/transfers"
 
 *Look for:* the slowest answer while deleting is under 200 ms (under 20 ms in the trials), the job failed with the wrong digest, its progress is null at the end and never fell. No `import-` folder is left in `transfers/`.
 
-- [ ] **Step 6: A cancel.** The import runs in the background of the same call, and is cancelled while it unpacks, which takes about 5 seconds:
+- [x] **Step 6: A cancel.** The import runs in the background of the same call, and is cancelled while it unpacks, which takes about 5 seconds:
 
 ```sh
 . "<W>/env.sh" || exit 1
@@ -3802,7 +3802,7 @@ ls "$GROUNDLY_HOME/transfers"
 
 *Look for:* the job ends `cancelled`, `many` isn't among the subjects, and no `import-` folder is left.
 
-- [ ] **Step 7: Clean up.**
+- [x] **Step 7: Clean up.**
 
 ```sh
 . "<W>/env.sh" || exit 1
