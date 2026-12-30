@@ -315,7 +315,7 @@ async def test_a_part_is_written_and_read_only_when_named(database, staged, tmp_
         tmp_path / "staged", "os", tmp_path / "data", ("map",), "default"
     )
     assert loaded == MapCounts(4, 0)
-    assert await _transfer(staged).question_count("os") == 0
+    assert await _transfer(staged).counts("os") == MapCounts(4, 0)
 
 
 def _evidence(n, **changes):
@@ -723,16 +723,18 @@ async def test_evidence_for_an_unlisted_file_loads_and_reads_as_removed(database
     assert [s.state for s in topic.sources] == ["current", "removed"]
 
 
-async def test_the_question_count_of_a_subject_without_a_bank_is_zero(tmp_path):
+async def test_a_subject_without_a_bank_counts_nothing(tmp_path):
     FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
     database = SubjectDatabase(tmp_path)
-    assert await _transfer(database).question_count("os") == 0
+    assert await _transfer(database).counts("os") == MapCounts(0, 0)
     assert not database.exists("os")
 
 
-async def test_the_question_count_counts_every_topic(database):
+async def test_the_counts_are_those_of_a_dump(database, tmp_path):
     await _fill(database)
-    assert await _transfer(database).question_count("os") == 3
+    counts = await _transfer(database).counts("os")
+    assert counts == await _transfer(database).dump("os", tmp_path / "data", BOTH)
+    assert counts.topics and counts.questions == 3
 
 
 @pytest.mark.parametrize(

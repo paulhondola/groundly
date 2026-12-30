@@ -466,7 +466,8 @@ export interface paths {
     };
     /**
      * Export Info
-     * @description What a bundle of these parts would hold, with each part's size and count.
+     * @description What a bundle of these parts would hold: each part's count and the size of the course
+     *     files. It prepares nothing.
      */
     get: operations["export_info_api_subjects__subject__export_info_get"];
     put?: never;
@@ -1050,7 +1051,7 @@ export interface components {
       /** Name */
       name: string;
       /** Size */
-      size: number;
+      size: number | null;
     };
     /** FailedFile */
     FailedFile: {

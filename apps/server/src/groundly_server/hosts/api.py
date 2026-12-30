@@ -514,7 +514,8 @@ async def clear_cache(body: CacheClearBody, mediator: FromDishka[Mediator]) -> C
 async def export_info(
     subject: str, mediator: FromDishka[Mediator], parts: str | None = None
 ) -> ExportInfo:
-    """What a bundle of these parts would hold, with each part's size and count."""
+    """What a bundle of these parts would hold: each part's count and the size of the course
+    files. It prepares nothing."""
     found = await mediator.send(GetExportInfo(subject, parts))
     return ExportInfo.model_validate(asdict(found))
 

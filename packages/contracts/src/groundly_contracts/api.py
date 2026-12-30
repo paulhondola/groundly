@@ -390,7 +390,7 @@ class Removed(_Strict):
 
 class ExportPart(_Strict):
     name: str
-    size: int
+    size: int | None  # the course files' bytes; null for a part that isn't prepared yet
     count: int
 
 

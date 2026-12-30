@@ -991,8 +991,15 @@
             "type": "string"
           },
           "size": {
-            "title": "Size",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
           }
         },
         "required": [
@@ -4589,7 +4596,7 @@
     },
     "/api/subjects/{subject}/export/info": {
       "get": {
-        "description": "What a bundle of these parts would hold, with each part's size and count.",
+        "description": "What a bundle of these parts would hold: each part's count and the size of the course\nfiles. It prepares nothing.",
         "operationId": "export_info_api_subjects__subject__export_info_get",
         "parameters": [
           {

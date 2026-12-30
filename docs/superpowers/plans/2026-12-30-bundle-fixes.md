@@ -1442,7 +1442,7 @@ Items 1 and 47 (the info route).
 
 `_course` is what the info request and the export share: under the admission, it refuses an unknown or busy course and file names that import refuses. An index that lost a file is found by the export only. In `test_import.py` the rig's attribute `counts` becomes `held`, because `counts` is now a method of the port.
 
-- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=3 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -1701,7 +1701,7 @@ diff --git a/tests/server/test_import.py b/tests/server/test_import.py
      )
 ```
 
-- [ ] **Step 2: Watch them fail.**
+- [x] **Step 2: Watch them fail.**
 
 ```sh
 uv run --locked pytest -q --continue-on-collection-errors tests/server/test_export.py tests/server/test_import.py tests/server/test_bank_transfer.py tests/integration/test_export_http.py
@@ -1709,7 +1709,7 @@ uv run --locked pytest -q --continue-on-collection-errors tests/server/test_expo
 
 Expected: 12 failed: the handler still takes four arguments, `counts` doesn't exist, and the HTTP test finds that info asked RAG.
 
-- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=3 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -2110,7 +2110,7 @@ diff --git a/packages/contracts/src/groundly_contracts/api.py b/packages/contrac
 
 ```
 
-- [ ] **Step 4: Regenerate the API document and its types.** Only `openapi.json` and `schema.d.ts` may change; the page isn't rebuilt.
+- [x] **Step 4: Regenerate the API document and its types.** Only `openapi.json` and `schema.d.ts` may change; the page isn't rebuilt.
 
 ```sh
 uv run --locked python -m tooling.export_openapi
@@ -2119,7 +2119,7 @@ uv run --locked python -m tooling.export_openapi
 
 Expected: 0 errors from `svelte-check`.
 
-- [ ] **Step 5: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
+- [x] **Step 5: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
 
 ```sh
 uv run --locked pytest -q tests/server/test_export.py tests/server/test_import.py tests/server/test_bank_transfer.py tests/cli/test_cli.py
@@ -2134,7 +2134,7 @@ uv run --locked --all-packages lint-imports --no-cache
 
 Expected: all pass.
 
-- [ ] **Step 6: Commit.** Stage the files named above.
+- [x] **Step 6: Commit.** Stage the files named above.
 
 ```sh
 git commit -m "fix: answer the export info from the course's rows"

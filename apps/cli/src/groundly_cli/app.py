@@ -628,7 +628,8 @@ def export(
         _echo(info.sentence)
         for part in info.parts:
             unit = _EXPORT_UNITS.get(part.name, "")
-            _echo(f"  {part.name:<9}  {_format_bytes(part.size):>9}  {part.count} {unit}")
+            size = "" if part.size is None else _format_bytes(part.size)
+            _echo(f"  {part.name:<9}  {size:>9}  {part.count} {unit}")
         if note := _left_out(info.waiting, info.failed):
             _echo(f"{note} They are not in this bundle. Run `groundly index {info.subject}`.")
         replace = yes

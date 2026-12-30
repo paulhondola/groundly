@@ -386,6 +386,8 @@ class BankTransfer:
             subject, lambda writer: _load(writer, folder, parts), index
         )
 
-    async def question_count(self, subject: str) -> int:
+    async def counts(self, subject: str) -> MapCounts:
         _, topics = await self._bank.overview(subject)
-        return sum(t.question_count for t in topics)
+        return MapCounts(
+            sum(1 + len(t.subtopics) for t in topics), sum(t.question_count for t in topics)
+        )

@@ -1603,7 +1603,10 @@ class FakeExporter:
         return ExportInfo(
             file_name=f"{subject}.groundly",
             subject=subject,
-            parts=[ExportPart(name="materials", size=2_500_000, count=12)],
+            parts=[
+                ExportPart(name="materials", size=2_500_000, count=12),
+                ExportPart(name="index", size=None, count=340),
+            ],
             sentence=f"this bundle contains only the files indexed in {subject}",
             waiting=self.counts[0],
             failed=self.counts[1],
@@ -1629,6 +1632,7 @@ def test_export_prints_what_the_bundle_holds_and_writes_it_here(exporter):
     assert r.exit_code == 0, r.output
     assert "this bundle contains only the files indexed in apd" in r.output
     assert re.search(r"materials\s+2\.5 MB\s+12 files", r.output)
+    assert re.search(r"index\s+340 passages", r.output)
     assert exporter.calls == [("apd", Path("apd.groundly"), "materials", False)]
 
 

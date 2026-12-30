@@ -87,7 +87,7 @@ class _Rig:
         self.lock = asyncio.Lock()
         self.job: tuple[str, int, str] | None = None
         self.enqueued: list[tuple] = []
-        self.counts = MapCounts(2, 1)
+        self.held = MapCounts(2, 1)
         self.existing_questions = 0
         # what the lookup asks about, and whether the built index holds a text there
         self.cited_files = [LookupFile(SOURCE, PATH, SHA, "t")]
@@ -140,7 +140,7 @@ class _Rig:
     async def load(self, staged_home, subject, folder, parts, index):
         self._step("load")
         self.loaded = (subject, tuple(parts))
-        return self.counts
+        return self.held
 
     # CitationCheck: the real lookup over a store that wants one current citation of each file
     async def check_import(self, staged_home, subject, index, check):
@@ -154,8 +154,8 @@ class _Rig:
             for c in request.citations
         ]
 
-    async def question_count(self, subject):
-        return self.existing_questions
+    async def counts(self, subject):
+        return MapCounts(0, self.existing_questions)
 
     # Passages
     async def build_index(self, request):
@@ -516,9 +516,9 @@ async def test_the_admission_is_held_for_the_recheck_and_for_placing_only(tmp_pa
 async def test_counts_that_differ_from_the_manifest_refuse_the_import(tmp_path, count):
     rig = _Rig(tmp_path)
     if count == "topics":
-        rig.counts = MapCounts(1, 1)
+        rig.held = MapCounts(1, 1)
     elif count == "questions":
-        rig.counts = MapCounts(2, 0)
+        rig.held = MapCounts(2, 0)
     else:
         rig.chunks = 2
     with pytest.raises(InvalidBundle, match=count):
@@ -676,7 +676,7 @@ async def test_the_items_are_the_file_list(tmp_path):
 async def test_the_material_rows_are_the_file_list(tmp_path, materials):
     rig = _Rig(tmp_path)
     parts = ("materials", "index") if materials else ("index",)
-    rig.counts = MapCounts(0, 0)
+    rig.held = MapCounts(0, 0)
     await _run(rig, sound_bundle(tmp_path, parts=parts))
     (row,) = await rig.store.materials("apd", "default")
     assert (row.source, row.relative_path, row.sha256, row.size) == (SOURCE, PATH, SHA, len(FILE))
@@ -938,7 +938,7 @@ async def test_materials_without_an_index_record_none(tmp_path):
 
 async def test_an_empty_map_and_no_file_record_none(tmp_path):
     rig = _Rig(tmp_path)
-    rig.counts, rig.cited_files = MapCounts(0, 0), []
+    rig.held, rig.cited_files = MapCounts(0, 0), []
     path = sound_bundle(
         tmp_path, parts=("index", "map"), files=(), passages=0, topics=0, questions=0
     )

@@ -64,7 +64,10 @@ class MapData(Protocol):
         index: str | None,
     ) -> MapCounts: ...
 
-    async def question_count(self, subject: str) -> int: ...
+    async def counts(self, subject: str) -> MapCounts:
+        """What the course's rows hold. A course without a map counts nothing, and no file is
+        created for it."""
+        ...
 
 
 class Passages(Protocol):
