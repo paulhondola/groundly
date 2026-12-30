@@ -15,10 +15,10 @@ Fix two small follow-up defects from `#170` (`agent-choice: later`):
 - `apps/server/src/groundly_server/modules/runs/application.py` (`OptionLists`)
 - `tests/server/test_run_options.py`
 
-- [ ] Write a failing unit test in `tests/server/test_run_options.py` reproducing the stale in-flight read race: start a slow `lists.get(CLAUDE, read)` for `install="adapter-1"`, then while it is still blocked call `lists.get(newer, read, refresh=True)` with `install="adapter-2"`. Assert that the second caller triggers a fresh read and receives the newer adapter's list (not the older adapter's list), and that when the older read later completes it neither overwrites `self._held` nor drops the newer adapter's cached entry.
-- [ ] Keep concurrent callers for the **same** `provider.install` sharing one in-flight reading (`test_callers_at_once_share_one_reading` must stay green).
-- [ ] Update `OptionLists` in `apps/server/src/groundly_server/modules/runs/application.py` so `self._reading` tracks the in-flight `(install, task)` pair (or checks `task_install == provider.install`), starts a new task when `provider.install` changed, and guards `_read`'s `self._held` write and `self._reading` cleanup so an outdated task never overwrites or removes a newer task's state.
-- [ ] Run targeted checks: `uv run --locked pytest tests/server/test_run_options.py tests/server/test_run_handlers.py && uv run --locked --all-packages ruff check apps/server tests/server/test_run_options.py && uv run --locked --all-packages pyrefly check`.
+- [x] Write a failing unit test in `tests/server/test_run_options.py` reproducing the stale in-flight read race: start a slow `lists.get(CLAUDE, read)` for `install="adapter-1"`, then while it is still blocked call `lists.get(newer, read, refresh=True)` with `install="adapter-2"`. Assert that the second caller triggers a fresh read and receives the newer adapter's list (not the older adapter's list), and that when the older read later completes it neither overwrites `self._held` nor drops the newer adapter's cached entry.
+- [x] Keep concurrent callers for the **same** `provider.install` sharing one in-flight reading (`test_callers_at_once_share_one_reading` must stay green).
+- [x] Update `OptionLists` in `apps/server/src/groundly_server/modules/runs/application.py` so `self._reading` tracks the in-flight `(install, task)` pair (or checks `task_install == provider.install`), starts a new task when `provider.install` changed, and guards `_read`'s `self._held` write and `self._reading` cleanup so an outdated task never overwrites or removes a newer task's state.
+- [x] Run targeted checks: `uv run --locked pytest tests/server/test_run_options.py tests/server/test_run_handlers.py && uv run --locked --all-packages ruff check apps/server tests/server/test_run_options.py && uv run --locked --all-packages pyrefly check`.
 
 ### Task 2: Show live refresh status in `AgentPicker.svelte` and verify in browser
 

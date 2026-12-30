@@ -121,3 +121,61 @@ async def test_a_caller_who_leaves_cancels_nothing(caplog):
     await _turns()
     gc.collect()  # an exception nobody retrieved is logged when its task goes
     assert logged == [] and "SECRET-AGENT-TEXT" not in caplog.text
+
+
+async def test_changed_install_starts_a_new_reading_and_ignores_the_old_one():
+    lists = OptionLists()
+    gates = [asyncio.Event(), asyncio.Event()]
+    reads = 0
+
+    async def read() -> AgentOptions:
+        nonlocal reads
+        reads += 1
+        number = reads
+        await gates[number - 1].wait()
+        return _list(f"model-{number}")
+
+    older = asyncio.create_task(lists.get(CLAUDE, read))
+    await _turns()
+
+    newer_provider = CLAUDE.model_copy(update={"install": "adapter-2"})
+    gates[1].set()
+    newer_result = await asyncio.wait_for(lists.get(newer_provider, read, refresh=True), timeout=1)
+    assert newer_result == _list("model-2")
+    assert reads == 2
+
+    gates[0].set()
+    assert await older == _list("model-1")
+    assert await lists.get(newer_provider, read) == _list("model-2")
+    assert reads == 2
+
+
+async def test_an_older_reading_finishing_first_does_not_clear_the_newer_reading():
+    lists = OptionLists()
+    gates = [asyncio.Event(), asyncio.Event()]
+    reads = 0
+
+    async def read() -> AgentOptions:
+        nonlocal reads
+        reads += 1
+        number = reads
+        await gates[number - 1].wait()
+        return _list(f"model-{number}")
+
+    older = asyncio.create_task(lists.get(CLAUDE, read))
+    await _turns()
+
+    newer_provider = CLAUDE.model_copy(update={"install": "adapter-2"})
+    newer = asyncio.create_task(lists.get(newer_provider, read, refresh=True))
+    await _turns()
+
+    gates[0].set()
+    assert await older == _list("model-1")
+
+    shared = asyncio.create_task(lists.get(newer_provider, read))
+    await _turns()
+    gates[1].set()
+    assert await asyncio.gather(newer, shared) == [_list("model-2")] * 2
+    assert reads == 2
+    assert await lists.get(newer_provider, read) == _list("model-2")
+    assert reads == 2
