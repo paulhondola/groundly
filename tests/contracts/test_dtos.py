@@ -2,6 +2,7 @@ import pytest
 from groundly_contracts.api import (
     FusedPlace,
     HitExplain,
+    JobDetail,
     JobInfo,
     SearchHit,
     SearchResult,
@@ -165,6 +166,9 @@ def test_a_job_is_an_index_an_import_or_a_run():
     fields = dict.fromkeys(("sources", "started_at", "finished_at", "retry_of", "error", "reason"))
     job = {"id": 1, "subject": "os", "state": "queued", "created_at": "t", **fields}
     assert JobInfo(kind="import", **job).kind == "import"
+    assert JobInfo(kind="import", **job).index is None
     assert JobInfo(kind="run", **job).kind == "run"
+    assert JobInfo(kind="index", index="fixed", **job).index == "fixed"
+    assert JobDetail(kind="index", index="fixed", items=[], **job).index == "fixed"
     with pytest.raises(ValidationError):
         JobInfo(kind="search", **job)

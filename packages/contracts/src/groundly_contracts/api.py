@@ -158,6 +158,7 @@ class JobInfo(_Strict):
         "None until the job finishes.",
     )
     linked: str | None = None
+    index: str | None = None  # the index an index job works on; None for an import or a run
     run: RunInfo | None = None
     files: FileCounts | None = None  # index jobs, in the list and the detail
 

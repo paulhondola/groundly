@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { api, UNREACHABLE } from "#lib/api/client.js";
   import { message } from "#lib/api/errors.js";
   import type { components } from "#lib/api/schema.js";
@@ -11,7 +12,7 @@
   import { endedReading, jobWords } from "#lib/courses/line.js";
   import { FINISHED, type JobInfo } from "#lib/jobs/queries.js";
   import { isPdf, materialHref } from "#lib/subjects/material.js";
-  import { searchQuery } from "#lib/subjects/queries.js";
+  import { indexesQuery, searchQuery } from "#lib/subjects/queries.js";
   import SourceTree from "#lib/subjects/SourceTree.svelte";
 
   type Schemas = components["schemas"];
@@ -26,9 +27,10 @@
     failed: FailedFile[];
     outline: Schemas["SubjectOutline"] | undefined;
     outlinePending: boolean;
+    indexes: Schemas["IndexInfo"][] | undefined;
   }
 
-  let { subject, course, jobs, ready, failed, outline, outlinePending }: Props = $props();
+  let { subject, course, jobs, ready, failed, outline, outlinePending, indexes }: Props = $props();
 
   const client = useQueryClient();
   const ended = $derived(endedReading(course, jobs));
@@ -40,6 +42,15 @@
   const copied = $derived(
     (course?.sources ?? []).filter((s) => s.mode === "copied").map((s) => s.name),
   );
+
+  const active = $derived(indexes?.find((i) => i.active)?.name);
+  const stoppedIndex = $derived.by(() => {
+    if (!ended || ended.job.kind !== "index" || indexes === undefined) return null;
+    const courseIndex = indexes.find((i) => i.active)?.name ?? indexes[0]?.name ?? "default";
+    const jobIndex = ended.job.index ?? "default";
+    if (jobIndex === courseIndex) return null;
+    return indexes.find((i) => i.name === jobIndex)?.title ?? jobIndex;
+  });
 
   let query = $state("");
   let asked = $state<string | null>(null);
@@ -57,12 +68,26 @@
   );
   // The same when the search was last asked; undefined while nobody could tell.
   let since: string | undefined;
+  let sinceIndex: string | undefined;
+  let switchRefused = $state<string | null>(null);
+  const choosingFor = new SvelteSet<string>();
+  const choosing = $derived(choosingFor.has(subject));
+  $effect(() => {
+    void subject;
+    switchRefused = null;
+    sinceIndex = undefined;
+  });
   $effect(() => {
     const latest = finished;
+    const currentIndex = active;
     untrack(() => {
-      if (asked === null || latest === undefined) return;
-      if (since !== undefined && latest > since) void again();
-      if (since === undefined || latest > since) since = latest;
+      if (asked === null) return;
+      const jobNewer = latest !== undefined && since !== undefined && latest > since;
+      const indexChanged =
+        currentIndex !== undefined && sinceIndex !== undefined && currentIndex !== sinceIndex;
+      if (jobNewer || indexChanged) void again();
+      if (latest !== undefined && (since === undefined || latest > since)) since = latest;
+      if (currentIndex !== undefined) sinceIndex = currentIndex;
     });
   });
 
@@ -77,6 +102,7 @@
     const next = query.trim();
     if (!next) return;
     since = finished;
+    sinceIndex = active;
     // The same search again is asked afresh: availability may have changed since.
     if (asked === next) void again();
     else asked = next;
@@ -86,6 +112,39 @@
   let retryRefused = $state<{ id: number; text: string } | null>(null);
   let stopRefused = $state<{ id: number; text: string } | null>(null);
   let readRefused = $state<string | null>(null);
+
+  function indexOption(item: Schemas["IndexInfo"]): string {
+    return item.waiting ? `${item.title} (${item.waiting} waiting)` : item.title;
+  }
+
+  async function choose(event: Event & { currentTarget: HTMLSelectElement }) {
+    const control = event.currentTarget;
+    const target = subject;
+    const index = control.value;
+    if (!choosingFor.has(target)) {
+      choosingFor.add(target);
+      switchRefused = null;
+      try {
+        const refusal = await act(
+          () =>
+            api.POST("/api/subjects/{subject}/indexes/{index}/use", {
+              params: { path: { subject: target, index } },
+              body: {},
+            }),
+          `could not switch the index of ${target}`,
+        );
+        if (subject === target) switchRefused = refusal;
+        await client.invalidateQueries({ queryKey: indexesQuery(target).queryKey });
+      } finally {
+        choosingFor.delete(target);
+      }
+      if (subject !== target) return;
+    }
+    // The browser keeps what was chosen: put back what is active. `active` may not have followed
+    // the reread yet, so it is taken from what the reread stored.
+    const list = client.getQueryData<Schemas["IndexList"]>(indexesQuery(target).queryKey);
+    control.value = list?.items.find((i) => i.active)?.name ?? "";
+  }
 
   /** Core's refusal, or null once it took the request. The job list is read again either way. */
   async function act(
@@ -138,6 +197,9 @@
     </p>
     {#if ended.text === "Import stopped early"}
       <p>The course is as it was before.</p>
+    {/if}
+    {#if stoppedIndex}
+      <p>This was the index {stoppedIndex}.</p>
     {/if}
     {#if ended.job.kind === "index"}
       <Button variant="outline" size="sm" onclick={() => retry(ended.job.id)}>Retry</Button>
@@ -223,6 +285,27 @@
   <h2 class="text-sm font-semibold">
     Files{#if course}&nbsp;· {course.materials} {course.materials === 1 ? "material" : "materials"}{/if}
   </h2>
+  {#if (indexes?.length ?? 0) > 1 || switchRefused !== null}
+    <div class="flex max-w-full flex-col items-start gap-1 text-sm">
+      <label class="flex w-full max-w-sm min-w-0 flex-col gap-1">
+        <span class="font-medium">Index</span>
+        <select
+          class="h-9 w-full min-w-0 rounded-md border border-input bg-card px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+          value={active ?? ""}
+          aria-busy={choosing}
+          onchange={choose}
+        >
+          {#each indexes ?? [] as item (item.name)}
+            <option value={item.name}>{indexOption(item)}</option>
+          {/each}
+        </select>
+      </label>
+      <p class="text-xs text-muted-foreground">
+        Searches, statuses and new questions use this index.
+      </p>
+      {#if switchRefused}<p class="text-destructive" role="alert">{switchRefused}</p>{/if}
+    </div>
+  {/if}
   {#if course?.waiting}
     <p class="text-sm text-muted-foreground">{course.waiting} waiting to be indexed</p>
   {/if}

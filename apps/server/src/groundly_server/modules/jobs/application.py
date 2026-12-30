@@ -39,14 +39,15 @@ from groundly_server.modules.jobs.domain import (
     JobNotFound,
     JobState,
     NotRetryable,
+    OtherIndexQueued,
     ReplaceRetryRefused,
     RetryRefused,
     RunNotRetryable,
     RunOutcome,
     RunQueueFull,
-    SecondIndexUnsupported,
     StaleCopyRetry,
     UnknownPreset,
+    index_of,
     merge_sources,
 )
 from groundly_server.modules.jobs.ports import (
@@ -391,22 +392,31 @@ class JobRunner:
             ((j.subject, i, "queued") for i, j in waiting if j.subject.casefold() == key), None
         )
 
+    async def queued_index(self, subject: str) -> tuple[int, str] | None:
+        """The subject's queued index job as (id, index), or None."""
+        if (queued := self._queued.get(subject.casefold())) is None:
+            return None
+        job = await self._get(queued[1])  # a cancel is saved before the job leaves the queue
+        if job.kind != "index" or job.state != "queued":
+            return None
+        assert job.id is not None
+        return job.id, index_of(job)
+
     async def pending_index(self, subject: str) -> str | None:
-        """The index of the subject's unfinished index job: the one that is queued, running or
-        cancelling. Agent runs and imports don't count."""
-        key, current = subject.casefold(), self._current
+        """The index of the subject's unfinished index job: the queued one, else the running or
+        cancelling one. Agent runs and imports don't count."""
+        if (queued := await self.queued_index(subject)) is not None:
+            return queued[1]
+        current = self._current
         # The worker's job stays current for a moment after its end is saved.
         if (
             current is not None
             and current.kind == "index"
-            and current.subject.casefold() == key
+            and current.subject.casefold() == subject.casefold()
             and current.state in _ACTIVE
         ):
             return index_of(current)
-        if (queued := self._queued.get(key)) is None:
-            return None
-        job = await self._get(queued[1])  # a cancel is saved before the job leaves the queue
-        return index_of(job) if job.kind == "index" and job.state == "queued" else None
+        return None
 
     def running(self) -> tuple[int, str] | None:
         """The running or cancelling job as (id, subject), or None."""
@@ -814,20 +824,23 @@ class GetJob(Query[tuple[ListedJob, list[FileOutcome]]]):
 
 
 async def choose_index(
-    runner: JobRunner, subjects: SubjectGate, subject: str, asked: str | None
+    runner: JobRunner,
+    subjects: SubjectGate,
+    subject: str,
+    asked: str | None,
+    retry_of: int | None = None,
 ) -> str:
-    """The index a request works on; refused when `asked` would be the subject's second. The
-    caller holds the subject's admission."""
+    """The index a request works on; refused when another index is already queued. The caller
+    holds the subject's admission."""
     # In this order: a job that ends in between has recorded its index by the second read.
     pending = await runner.pending_index(subject)
     recorded = await subjects.course_index(subject)
     active = recorded.name if recorded is not None and recorded.active else None
-    if asked is None:
-        return active or pending or (recorded.name if recorded else DEFAULT_INDEX)
-    for held in (pending, active):
-        if held is not None and held != asked:
-            raise SecondIndexUnsupported(subject, held)
-    return asked
+    index = asked or active or pending or (recorded.name if recorded else DEFAULT_INDEX)
+    queued = await runner.queued_index(subject)
+    if queued is not None and queued[1] != index:
+        raise OtherIndexQueued(queued[0], subject, index=queued[1], retry_of=retry_of)
+    return index
 
 
 class EnqueueIndexHandler:
@@ -885,11 +898,6 @@ class EnqueueIndexHandler:
         seen = _mirrored_from(jobs, source)
         if not seen or not await asyncio.to_thread(_all_same_folder, folder, seen):
             raise CopyFromElsewhere(subject, source)
-
-
-def index_of(job: Job) -> str:
-    """The index an index job works on; a job stored without one is of the default index."""
-    return (job.params or {}).get("index", DEFAULT_INDEX)
 
 
 def _mirror(job: Job) -> dict[str, str]:
@@ -971,7 +979,9 @@ class RetryJobHandler:
         async with self._runner.admission(job.subject):
             job = await self._runner.retryable(cmd.job_id)
             if job.kind == "index":
-                await choose_index(self._runner, self._subjects, job.subject, index_of(job))
+                await choose_index(
+                    self._runner, self._subjects, job.subject, index_of(job), retry_of=cmd.job_id
+                )
             exists = await asyncio.to_thread(self._subjects.exists, job.subject)
             if job.kind == "index" and not exists:
                 raise SubjectNotFound(job.subject)

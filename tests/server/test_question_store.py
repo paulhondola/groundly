@@ -16,6 +16,7 @@ from groundly_server.modules.grounding.adapters import questions as question_ada
 from groundly_server.modules.grounding.adapters.evidence import evidence_by_owner
 from groundly_server.modules.grounding.domain import (
     Checked,
+    Fault,
     Option,
     Passage,
     PassageMismatch,
@@ -25,8 +26,8 @@ from groundly_server.modules.grounding.domain import (
     UnknownQuestions,
     shape,
 )
-from groundly_server.modules.subjects import Manifest
-from groundly_server.modules.subjects.adapters import FileRegistry
+from groundly_server.modules.subjects import IndexChanged, Manifest
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 
@@ -472,3 +473,47 @@ async def test_one_unknown_id_removes_nothing_and_names_only_the_unknown_ones(
         await store.remove("os", [real, 998, 999])
     assert str(caught.value) == "os has no question 998, 999 — nothing was removed"
     assert _tables(database) == before
+
+
+async def test_add_raises_index_changed_before_other_checks_when_deletion_has_begun(
+    database, maps, store
+):
+    from groundly_server.modules.subjects import Material
+
+    topic = await _leaf(maps)
+    subjects = SqlSubjectStore(database)
+    await subjects.switch("os", "default")
+    m = Material("course", "a.pdf", "s1", 1, 1, "indexed", True, 1, 1, None, "t")
+    await subjects.record_scan("os", "by-line", "By line", [m], set())
+    await subjects.save("os", "by-line", [m])
+    await subjects.switch("os", "by-line")
+    await subjects.begin_delete("os", "default")
+    before = _tables(database)
+
+    # Even with a missing topic id, passages on a deleting index raise IndexChanged first.
+    with pytest.raises(IndexChanged):
+        await store.add("os", "default", 999_999, [_checked(0, "Why?", _passage("h1"))])
+    assert _tables(database) == before
+    assert topic is not None
+
+
+async def test_malformed_handle_on_imported_course_without_index_keeps_unknown_passage(
+    tmp_path,
+):
+    FileRegistry(tmp_path).write_manifest(Manifest("imp", None, "t"))
+    db = SubjectDatabase(tmp_path)
+    subjects = SqlSubjectStore(db)
+    await subjects.record_import("imp", "default", "Standard", [])
+    maps = SqlMapStore(db)
+    # A topic with no passages (e.g. imported map without files).
+    await maps.replace("imp", "default", [PlannedTopic(None, "Leaf", "about", (), ())], ())
+    (topic,) = await maps.read("imp")
+    q_store = SqlQuestionStore(db)
+    draft = QuestionDraft(
+        "single", "Why?", None, (Option("y", True), Option("n", False)), None, ("not-a-handle",)
+    )
+    fault = Fault("unknown_passage", "not in this course's index: not-a-handle")
+    accepted, rejected = await q_store.add(
+        "imp", "default", topic.id, [Checked(0, draft, (), fault, False)]
+    )
+    assert accepted == [] and [(i, f.reason) for i, f in rejected] == [(0, "unknown_passage")]

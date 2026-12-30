@@ -161,6 +161,10 @@ def _folder(w: World, _: dict) -> None:
     w.subjects[0]["sources"][0]["available"] = False
 
 
+def _not_read(w: World, _: dict) -> None:
+    w.subjects[0]["waiting"] = 12
+
+
 def _unmapped(w: World, _: dict) -> None:
     w.subjects[0]["mapped"] = False
 
@@ -193,6 +197,7 @@ TABLE = {
     "awaiting": ("3 answers not graded yet", _standing(awaiting_review=3)),
     "new": ("8 new questions", _new_questions),
     "folder": ("Folder not connected", _folder),
+    "not_read": ("12 files not read yet", _not_read),
     "unmapped": ("No topic map yet", _unmapped),
     "progress": ("Progress can't be read", _no_progress),
     "mastered": ("7 of 16 mastered", _standing(topics=16, mastered=7)),
@@ -201,6 +206,7 @@ TABLE = {
 # the newest or the other is; a course without a standing has neither answers nor topics.
 NEVER = {
     ("broken", "folder"),
+    ("broken", "not_read"),
     ("broken", "unmapped"),
     ("files", "early"),
     ("awaiting", "progress"),
@@ -248,6 +254,15 @@ async def test_each_other_wording_of_a_line(site, page):
         world.jobs = [found]
         await focus(page)
         await expect(line(page)).to_have_text(text)
+    world.jobs = []
+    world.subjects = [info(waiting=1)]
+    await focus(page)
+    await expect(line(page)).to_have_text("1 file not read yet")
+    await expect(courses(page).locator("[data-mark=trouble]")).to_have_count(1)
+    world.subjects = [info(waiting=0)]
+    await focus(page)
+    await expect(line(page)).to_have_text("")
+    await expect(courses(page).locator("[data-mark=trouble]")).to_have_count(0)
 
 
 async def test_a_name_with_a_space_is_still_described_by_its_line(site, page):

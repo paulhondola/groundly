@@ -4,6 +4,7 @@ from tests.worker import no_agents
 test_start_app_mcp_refuses_foreign_host_and_origin."""
 
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
 from groundly_server.settings import Settings
 
-from tests.conftest import running, wait_job
+from tests.conftest import indexed, running, wait_job
 from tests.server.bundles import sound_bundle
 
 
@@ -191,3 +192,44 @@ async def test_the_import_routes_refuse_a_foreign_origin_and_a_form_body(core, t
     assert r.status_code in (200, 202), r.text
     if route == "/api/import":
         await wait_job(client, r.json()["id"])
+
+
+async def test_the_index_routes_refuse_foreign_requests(core, tmp_path):
+    _app, client = core
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    (folder / "a.md").write_text("# A\n\nContent for two indexes.\n")
+    assert (await indexed(client, "demo", path=str(folder)))["state"] == "succeeded"
+    assert (await indexed(client, "demo", index="fixed"))["state"] == "succeeded"
+
+    subject = tmp_path / "home/subjects/demo"
+    fixed_dir = subject / "representations/fixed"
+
+    def table_rows() -> list[tuple[str, str, int]]:
+        with sqlite3.connect(subject / "subject.db") as conn:
+            return conn.execute("SELECT name, title, active FROM indexes ORDER BY name").fetchall()
+
+    before_rows = table_rows()
+    before_files = sorted(p.relative_to(fixed_dir).as_posix() for p in fixed_dir.rglob("*"))
+
+    for route in (
+        "/api/subjects/demo/indexes/fixed/use",
+        "/api/subjects/demo/indexes/fixed/delete",
+    ):
+        r = await client.post(route, json={}, headers={"Host": "evil.example:8765"})
+        assert r.status_code == 400
+        for origin in ("http://evil.example", "null"):
+            r = await client.post(route, json={}, headers={"Origin": origin})
+            assert (r.status_code, r.json()["detail"]) == (403, "foreign origin")
+        for ctype in ("application/x-www-form-urlencoded", "multipart/form-data", "text/plain"):
+            r = await client.post(route, content="{}", headers={"Content-Type": ctype})
+            assert r.status_code == 415, ctype
+
+    assert table_rows() == before_rows
+    assert sorted(p.relative_to(fixed_dir).as_posix() for p in fixed_dir.rglob("*")) == before_files
+
+    # The CLI sends no Origin: both routes exist and work when the request is valid.
+    used = await client.post("/api/subjects/demo/indexes/fixed/use", json={})
+    assert used.status_code == 200 and used.json()["active"] is True
+    deleted = await client.post("/api/subjects/demo/indexes/default/delete", json={})
+    assert deleted.status_code == 200 and [i["name"] for i in deleted.json()["items"]] == ["fixed"]

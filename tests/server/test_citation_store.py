@@ -292,3 +292,35 @@ async def test_a_subject_without_subject_db_has_nothing_to_look_up(tmp_path):
     store = SqlCitationStore(SubjectDatabase(tmp_path))
     assert await store.files("new", "default") == []
     assert not (tmp_path / "subjects" / "new" / "subject.db").exists()
+
+
+async def test_two_lookups_at_once_agree(database, maps, store):
+    files = SqlSubjectStore(database)
+    initial = Material("course", "a.pdf", "s1", 1, 1, "indexed", True, 1, 1, None, "t")
+    await files.record_scan("os", "default", "Standard", [initial], {("course", "a.pdf", "s1")})
+    await files.save("os", "default", [initial])
+    await _map(maps, _topic("One", _passage("h1")))
+
+    edited = Material("course", "a.pdf", "s2", 1, 1, "indexed", True, 1, 1, None, "u1")
+    await files.record_scan("os", "by-line", "By line", [edited], set())
+    await files.save("os", "by-line", [edited])
+    await files.save("os", "default", [edited])
+
+    (file_def,) = await store.files("os", "default")
+    (file_by,) = await store.files("os", "by-line")
+    assert await store.wanted("os", "default", file_def, 0, 500)
+    assert await store.wanted("os", "by-line", file_by, 0, 500)
+
+    # Different pages: first sets the page; second changes neither page nor stores its handle.
+    await store.store("os", "default", file_def, [Found("h1", True, 3, "hd")])
+    await store.store("os", "by-line", file_by, [Found("h1", True, 5, "hb")])
+    assert [row[1:] for row in _rows(database, "evidence_confirmations")] == [("s2", 3)]
+    assert [(r[1], r[2]) for r in _rows(database, "evidence_handles")] == [("default", "hd")]
+
+    # Equal pages: both handles are stored, each under its index.
+    await store.store("os", "by-line", file_by, [Found("h1", True, 3, "hb3")])
+    assert [row[1:] for row in _rows(database, "evidence_confirmations")] == [("s2", 3)]
+    assert sorted((r[1], r[2]) for r in _rows(database, "evidence_handles")) == [
+        ("by-line", "hb3"),
+        ("default", "hd"),
+    ]

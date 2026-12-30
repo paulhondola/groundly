@@ -16,8 +16,8 @@ from groundly_contracts.rag import (
     RagPassagesResponse,
     RelativeFile,
 )
-from groundly_server.infra.subject_db import SubjectDatabase, indexes_table
-from groundly_server.infra.workers import RagCrashed, RagFailed
+from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.workers import IndexNotBuilt, RagCrashed, RagFailed, RagUnavailable
 from groundly_server.modules.grounding import (
     Option,
     QuestionDraft,
@@ -43,14 +43,19 @@ from groundly_server.modules.grounding.domain import (
     shape,
 )
 from groundly_server.modules.jobs.application import JobRunner
-from groundly_server.modules.subjects import Manifest, Material, RemoveSubject, SubjectNotFound
+from groundly_server.modules.subjects import (
+    IndexChanged,
+    Manifest,
+    Material,
+    RemoveSubject,
+    SubjectNotFound,
+)
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import (
     RemoveSubjectHandler,
     SubjectCatalog,
     link_source,
 )
-from sqlalchemy import update
 
 from tests.server.fakes import InMemoryJobStore
 from tests.server.material_rows import replace_by_line, use_by_line
@@ -669,12 +674,13 @@ def _stored(demo, query):
 async def test_a_gate_keeps_the_index_it_started_with(demo):
     topic = await demo.leaf()
     _sql(demo, use_by_line)
+    await demo.files.switch("os", "by-line")
+    for path in ("a.pdf", "b.pdf"):
+        m = Material("course", path, SHA, 1, 1, "indexed", True, 1, 1, None, "now")
+        await demo.files.record_scan("os", "default", "Standard", [m], set())
+        await demo.files.save("os", "default", [m])
 
-    async def the_course_takes_another_index():
-        # only the name changes; by-line's outcomes stay as they were
-        _sql(demo, lambda conn: conn.execute(update(indexes_table).values(name="default")))
-
-    demo.rag.during = the_course_takes_another_index
+    demo.rag.during = lambda: demo.files.switch("os", "default")
     assert (await demo.submit(topic, _q("one", H2))).accepted
     (lookup,), (search,) = demo.rag.lookups, demo.rag.searches
     assert (lookup.representation, search.representation) == ("by-line", "by-line")
@@ -691,9 +697,9 @@ async def test_an_index_replaced_during_the_check_stores_nothing(demo):
         _sql(demo, replace_by_line)
 
     demo.rag.during = replaced
-    result = await demo.submit(topic, _q("one", H2))
+    with pytest.raises(IndexChanged):
+        await demo.submit(topic, _q("one", H2))
     assert len(demo.rag.searches) == 1  # the swap happened
-    assert result.accepted == [] and len(result.rejected) == 1
     assert await demo.bank() == []
     assert _stored(demo, f"SELECT * FROM evidence WHERE handle = '{H2}'") == []
 
@@ -709,3 +715,125 @@ async def test_a_waiting_file_that_fails_meanwhile_counts(demo):
     demo.rag.passages = fails
     (rejected,) = (await demo.submit(topic, _q("one", MISSING))).rejected
     assert rejected.reason == "index_incomplete"
+
+
+async def _add_second_index(demo):
+    for path in ("a.pdf", "b.pdf"):
+        m = Material("course", path, SHA, 1, 1, "indexed", True, 1, 1, None, "now")
+        await demo.files.record_scan("os", "by-line", "By line", [m], set())
+        await demo.files.save("os", "by-line", [m])
+
+
+@pytest.mark.parametrize("stage", ["lookup", "search"])
+@pytest.mark.parametrize("moment", ["step1-ok", "step2-404", "step2-failed", "step3"])
+async def test_question_gate_whose_index_is_deleted_says_so(demo, stage, moment):
+    topic = await demo.leaf()
+    await _add_second_index(demo)
+
+    async def delete_now():
+        await demo.files.switch("os", "by-line")
+        await demo.files.begin_delete("os", "default")
+        if moment == "step3":
+            await demo.files.finish_delete("os", "default")
+        if moment == "step2-404":
+            raise IndexNotBuilt("os")
+        if moment == "step2-failed":
+            raise RagFailed("corrupt")
+
+    if stage == "lookup":
+        demo.rag.during_lookup = delete_now
+    else:
+        demo.rag.during = delete_now
+
+    with pytest.raises(IndexChanged) as exc:
+        await demo.submit(topic, _q("one", H2))
+    assert "changed meanwhile" in str(exc.value)
+    assert "index it with" not in str(exc.value)
+    assert await demo.bank() == []
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["known-handles", "unknown-handles"])
+async def test_question_gate_notices_deletion_before_write(demo, known):
+    topic = await demo.leaf()
+    await _add_second_index(demo)
+    real_add = demo.questions.add
+
+    async def delete_before_add(*args):
+        await demo.files.switch("os", "by-line")
+        await demo.files.begin_delete("os", "default")
+        return await real_add(*args)
+
+    if known:
+        demo.questions.add = delete_before_add
+        handle = H2
+    else:
+        # Delete between _check (no search ran because handle is unknown) and admission/add.
+        orig_check = SubmitQuestionsHandler._check
+        handler = demo.handler()
+
+        async def check_then_delete(*args):
+            checked = await orig_check(handler, *args)
+            await demo.files.switch("os", "by-line")
+            await demo.files.begin_delete("os", "default")
+            return checked
+
+        handler._check = check_then_delete
+        with pytest.raises(IndexChanged):
+            await handler.handle(SubmitQuestions("os", topic, (_q("one", MISSING),)))
+        assert await demo.bank() == []
+        return
+
+    with pytest.raises(IndexChanged):
+        await demo.submit(topic, _q("one", handle))
+    assert await demo.bank() == []
+
+
+async def test_a_switch_meanwhile_changes_nothing_for_question_gate(demo):
+    topic = await demo.leaf()
+    await _add_second_index(demo)
+    demo.rag.during = lambda: demo.files.switch("os", "by-line")
+    result = await demo.submit(topic, _q("one", H2))
+    assert result.accepted and not result.rejected
+    assert _stored(demo, f"SELECT representation FROM evidence_handles WHERE handle = '{H2}'") == [
+        ("default",)
+    ]
+
+
+@pytest.mark.parametrize("error", [IndexNotBuilt("os"), RagFailed("bad"), RagUnavailable("down")])
+async def test_other_failures_keep_their_cause_in_question_gate(demo, error):
+    topic = await demo.leaf()
+
+    async def fail():
+        raise error
+
+    demo.rag.during_lookup = fail
+    with pytest.raises(type(error)) as exc:
+        await demo.submit(topic, _q("one", H2))
+    assert str(exc.value) == str(error)
+
+
+async def test_a_replaced_course_is_still_reported_as_replaced_in_questions(demo):
+    topic = await demo.leaf()
+
+    async def replace_with_other_index():
+        shutil.rmtree(demo.home / "subjects" / "os")
+        demo.registry.write_manifest(Manifest("os", None, "a later time"))
+        link_source(demo.registry, "os", demo.folder, None)
+        m = Material("course", "a.pdf", SHA, 1, 1, "indexed", True, 1, 1, None, "now")
+        await demo.files.record_import("os", "by-line", "By line", [m])
+
+    demo.rag.during_lookup = replace_with_other_index
+    with pytest.raises(TopicChanged, match="replaced"):
+        await demo.submit(topic, _q("one", H2))
+
+
+async def test_question_rejection_details_mention_index_change(demo):
+    topic = await demo.leaf()
+    (r1,) = (await demo.submit(topic, _q("one", MISSING))).rejected
+    assert r1.reason == "unknown_passage"
+    assert "course's index may have changed" in r1.detail and "call `topic` again" in r1.detail
+
+    await demo.file("c.pdf", status=None)
+    (r2,) = (await demo.submit(topic, _q("two", MISSING))).rejected
+    assert r2.reason == "index_incomplete"
+    assert "course's index may have changed" in r2.detail and "call `topic` again" in r2.detail

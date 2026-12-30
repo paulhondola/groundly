@@ -12,6 +12,7 @@ from groundly_server.infra.subject_db import (
     SubjectDatabase,
     evidence_confirmations_table,
     evidence_table,
+    index_lost,
     materials_table,
     question_evidence_table,
     question_options_table,
@@ -36,6 +37,7 @@ from groundly_server.modules.grounding.domain import (
     same_text,
     settle,
 )
+from groundly_server.modules.subjects import IndexChanged
 
 _questions = questions_table.c
 _cited = question_evidence_table.c
@@ -118,11 +120,13 @@ def read_questions(conn: Connection) -> dict[int, tuple[Question, ...]]:
 def _add(
     conn: Connection, subject: str, index: str, topic_id: int, checked: Sequence[Checked]
 ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
+    passages = {p.handle: p for c in checked for p in c.passages}
+    if passages and index_lost(conn, index):
+        raise IndexChanged(subject)
     if conn.scalar(select(_topics.id).where(_topics.id == topic_id)) is None or conn.scalar(
         select(_topics.id).where(_topics.parent_id == topic_id).limit(1)
     ):
         raise TopicChanged(topic_id)
-    passages = {p.handle: p for c in checked for p in c.passages}
     check_stored(conn, list(passages.values()))
     held = list(conn.scalars(select(_questions.stem).where(_questions.topic_id == topic_id)))
     files = read_files(conn, subject, index)

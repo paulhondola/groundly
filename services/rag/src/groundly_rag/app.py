@@ -35,6 +35,7 @@ from groundly_contracts.rag import (
     RagDropResponse,
     RagHeadingsRequest,
     RagHeadingsResponse,
+    RagIndexDropResponse,
     RagIndexedRequest,
     RagIndexedResponse,
     RagIndexEvent,
@@ -121,7 +122,7 @@ def _index_path(home: Path, subject: str, representation: str) -> Path:
     folder = home
     for part in ("subjects", subject, "representations", representation):
         folder /= part
-        if folder.is_symlink() or (hasattr(folder, "is_junction") and folder.is_junction()):
+        if is_link(folder):
             raise HTTPException(409, "the representation path contains a symlink or junction")
     return folder / "index.db"
 
@@ -767,6 +768,34 @@ def create_app(
     @app.post("/subjects/{subject}/drop")
     async def drop(subject: str) -> RagDropResponse:
         return await run_in_threadpool(_drop, subject)
+
+    def _drop_index(subject: str, representation: str) -> RagIndexDropResponse:
+        for name in (subject, representation):
+            if not _NAME.fullmatch(name):
+                raise HTTPException(422, f"invalid name {name!r}")
+        with _reserve_maintenance([subject], "removing an index"):
+            folder = _index_path(home, subject, representation).parent  # refuses names and links
+            try:
+                mode = folder.lstat().st_mode
+            except FileNotFoundError:
+                return RagIndexDropResponse(subject=subject, representation=representation)
+            except OSError as exc:
+                fallback = f"could not inspect an index of {subject}"
+                raise HTTPException(500, without_path(f"{fallback} — {exc}", fallback)) from exc
+            if not stat.S_ISDIR(mode):
+                raise HTTPException(409, f"the index path for {subject} is not a directory")
+            try:
+                shutil.rmtree(folder)
+            except FileNotFoundError:
+                pass  # an earlier deletion got this far
+            except OSError as exc:
+                fallback = f"could not delete an index of {subject}"
+                raise HTTPException(500, without_path(f"{fallback} — {exc}", fallback)) from exc
+        return RagIndexDropResponse(subject=subject, representation=representation)
+
+    @app.post("/subjects/{subject}/representations/{representation}/drop")
+    async def drop_index(subject: str, representation: str) -> RagIndexDropResponse:
+        return await run_in_threadpool(_drop_index, subject, representation)
 
     @app.get("/models")
     async def models_list() -> ModelList:

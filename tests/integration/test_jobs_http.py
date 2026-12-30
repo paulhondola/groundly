@@ -792,3 +792,32 @@ async def test_the_title_comes_from_rag(tmp_path, cached_models):
         assert c.execute("SELECT name, title, active FROM indexes").fetchall() == [
             ("default", "A title of RAG's own", 1)
         ]
+
+
+async def test_job_index_is_reported_for_index_jobs_only(core, tmp_path):
+    app, client = core
+    folder = notes(tmp_path)
+    queued = await client.post(
+        "/api/subjects/demo/index", json={"path": str(folder), "index": "fixed"}
+    )
+    assert queued.status_code == 202, queued.text
+    assert queued.json()["index"] == "fixed"
+    done = await wait_job(client, queued.json()["id"])
+    assert done["index"] == "fixed"
+
+    store = await app.state.dishka_container.get(JobStore)
+    legacy = await store.add(Job("index", "demo", None, state="succeeded", created_at="t"))
+    imp = await store.add(Job("import", "demo", None, state="succeeded", created_at="t"))
+    run = await store.add(
+        Job("run", "demo", None, state="succeeded", created_at="t", flow="map", agent="claude")
+    )
+
+    listed = {j["id"]: j for j in (await client.get("/api/jobs")).json()["jobs"]}
+    assert listed[queued.json()["id"]]["index"] == "fixed"
+    assert listed[legacy.id]["index"] == "default"
+    assert listed[imp.id]["index"] is None
+    assert listed[run.id]["index"] is None
+
+    assert (await client.get(f"/api/jobs/{legacy.id}")).json()["index"] == "default"
+    assert (await client.get(f"/api/jobs/{imp.id}")).json()["index"] is None
+    assert (await client.get(f"/api/jobs/{run.id}")).json()["index"] is None

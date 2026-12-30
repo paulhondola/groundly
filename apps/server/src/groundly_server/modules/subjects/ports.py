@@ -3,11 +3,14 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
+from groundly_contracts.rag import RagIndexedFile
+
 from groundly_server.modules.subjects.domain import (
     CourseFiles,
     CourseIndex,
     Manifest,
     Material,
+    Rereads,
     Source,
     SourcesFileInvalid,
     Unreadable,
@@ -43,6 +46,36 @@ class SubjectStore(Protocol):
     async def materials(self, subject: str, index: str) -> list[Material]:
         """Every recorded material, with what `index` did with it; empty for a subject with no
         subject.db."""
+        ...
+
+    async def records(self, subject: str, index: str) -> bool:
+        """True when the course has a row for `index`; false for a subject with no subject.db."""
+        ...
+
+    async def reread(self, subject: str, course: CourseFiles) -> list[Material]:
+        """`materials` of the course's index, in one transaction with the check that it is still
+        there. Raises IndexChanged when its row was there and is gone, or when it had an outcome
+        and is `index_lost` now, which means that its deletion has begun. A plain switch never
+        raises it."""
+        ...
+
+    async def switch(self, subject: str, index: str) -> tuple[CourseIndex, list[Material]]:
+        """One transaction: `index` becomes the active one. Raises IndexNotFound or
+        NothingSearchable."""
+        ...
+
+    async def begin_delete(self, subject: str, index: str) -> None:
+        """One transaction: drops the outcomes and handles of `index`, so nothing can switch to it.
+        Raises IndexNotFound or IndexIsActive. Repeating it is harmless."""
+        ...
+
+    async def finish_delete(self, subject: str, index: str) -> None:
+        """Removes the row of an index that isn't active."""
+        ...
+
+    async def drop_removed(self, subject: str, removed: Collection[tuple[str, str]]) -> None:
+        """One transaction: deletes the `indexed` outcomes of these (source, relative path) in
+        every index."""
         ...
 
     async def save(self, subject: str, index: str, materials: list[Material]) -> None:
@@ -158,6 +191,11 @@ class RagAdmin(Protocol):
         """Delete the subject's representations; raises SubjectBeingIndexed while it indexes."""
         ...
 
+    async def drop_index(self, subject: str, index: str) -> None:
+        """Delete one representation of the subject; raises SubjectBeingIndexed while it
+        indexes."""
+        ...
+
 
 class ActiveJobs(Protocol):
     def active(self, subject: str) -> tuple[str, int, str] | None:
@@ -165,7 +203,32 @@ class ActiveJobs(Protocol):
         state); None when it has none."""
         ...
 
+    async def refuse_busy(self, subject: str, kind: str) -> None:
+        """Refuse beside a queued or running import, or another spelling of a busy subject."""
+        ...
+
     def admission(self, subject: str) -> AbstractAsyncContextManager[object]:
         """Held while a job for the subject is admitted (linked, queued or retried) and while
         the subject is removed, so the two never interleave."""
         ...
+
+
+class SwitchLookup(Protocol):
+    async def before_switch(self, subject: str, index: str, file: RagIndexedFile) -> None:
+        """Looks up the citations without a handle that counts in `index`, one of whose searchable
+        files is `file`. Raises IndexNotBuilt or IndexRefused when RAG can't search the index, and
+        nothing else."""
+        ...
+
+
+__all__ = [
+    "ActiveJobs",
+    "MapPresence",
+    "MaterialFiles",
+    "MaterialUnreadable",
+    "RagAdmin",
+    "Rereads",
+    "SubjectRegistry",
+    "SubjectStore",
+    "SwitchLookup",
+]

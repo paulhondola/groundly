@@ -32,8 +32,9 @@ _SCOPED = (
     " `progress` where the skill or a tool says `outline`."
 )
 _LEAVE_OUT = (
-    " If `submit_questions` refuses a question with `index_incomplete`, leave it out, submit the"
-    " rest, and tell the student what is missing."
+    " If `submit_questions` refuses a question with `index_incomplete`, call `topic` again,"
+    " submit it once more with the handles it gives, and leave it out if it is refused again,"
+    " submit the rest, and tell the student what is missing."
 )
 _WRITE_LEAF = (
     'Follow the groundly-questions skill for subject "{subject}", topic id {topic_id}:'

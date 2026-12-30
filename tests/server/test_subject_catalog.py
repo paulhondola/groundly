@@ -241,3 +241,25 @@ async def test_a_staged_subject_without_rows_has_no_subject_db(tmp_path: Path) -
     folder = catalog.stage(staged, Manifest("demo", None, "t"), [])
     await catalog.stage_materials(staged, "demo", "default", "Standard", [], mapped=False)
     assert not (folder / "subject.db").exists()
+
+
+async def test_subject_catalog_passes_reread_drop_removed_and_records(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    registry = FileRegistry(home)
+    registry.write_manifest(Manifest("demo", None, "t"))
+    catalog = SubjectCatalog(registry, SqlSubjectStore(SubjectDatabase(home)))
+
+    assert not await catalog.records("demo", "default")
+    assert not await catalog.records("missing", "default")
+
+    await catalog.record_scan(
+        "demo", "default", "Standard", [_material("a", "x.pdf")], [("a", "x.pdf", "x")]
+    )
+    assert await catalog.records("demo", "default")
+    assert not await catalog.records("demo", "by-line")
+
+    course = await catalog.course("demo")
+    assert [m.relative_path for m in await catalog.reread("demo", course)] == ["x.pdf"]
+
+    await catalog.drop_removed("demo", [("a", "x.pdf")])
+    assert [m.status for m in await catalog.materials("demo", "default")] == [None]

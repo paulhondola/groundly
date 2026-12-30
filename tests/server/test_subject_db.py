@@ -750,3 +750,61 @@ def test_the_first_indexed_file_activates(tmp_path, holds):
         _outcome(c, "third")
         subject_db.activate(c, "third")  # one is active already
         assert subject_db.index_name(c) == "by-line"
+
+
+def test_index_lost_is_false_while_active_or_holding_an_outcome(tmp_path):
+    engine = SubjectDatabase(tmp_path).engine("os")
+    with engine.begin() as c:
+        assert subject_db.index_lost(c, "default")
+        _add_index(c, "default", active=True)
+        assert not subject_db.index_lost(c, "default")
+        _add_index(c, "by-line")
+        assert subject_db.index_lost(c, "by-line")
+        _outcome(c, "by-line", "failed")
+        assert not subject_db.index_lost(c, "by-line")
+        subject_db.clear_index(c, "by-line")
+        assert subject_db.index_lost(c, "by-line")
+        subject_db.clear_index(c, "default")
+        assert not subject_db.index_lost(c, "default")
+    assert _query(tmp_path / "subjects/os/subject.db", "SELECT name FROM indexes ORDER BY 1") == [
+        ("by-line",),
+        ("default",),
+    ]
+
+
+def test_clear_index_drops_only_outcomes_and_handles_of_that_index(tmp_path):
+    engine = SubjectDatabase(tmp_path).engine("os")
+    with engine.begin() as c:
+        _add_index(c, "default", active=True)
+        _add_index(c, "by-line")
+        _outcome(c, "default")
+        _outcome(c, "by-line")
+        ev_id = _snapshot(c)
+        c.execute(
+            insert(subject_db.evidence_confirmations_table).values(
+                evidence_id=ev_id, sha256="s2", page=2
+            )
+        )
+        c.execute(
+            insert(subject_db.evidence_handles_table).values(
+                evidence_id=ev_id, representation="default", handle="h-def", indexed_at="t"
+            )
+        )
+        c.execute(
+            insert(subject_db.evidence_handles_table).values(
+                evidence_id=ev_id, representation="by-line", handle="h-by", indexed_at="t"
+            )
+        )
+        subject_db.clear_index(c, "by-line")
+        assert _count(c, subject_db.evidence_table) == 1
+        assert _count(c, subject_db.evidence_confirmations_table) == 1
+        assert c.execute(subject_db.index_outcomes_table.select()).all() == [
+            (1, "default", "old", "indexed", None, 0, None, "t")
+        ]
+        assert c.execute(subject_db.evidence_handles_table.select()).all() == [
+            (ev_id, "default", "h-def", "t")
+        ]
+        assert [r.name for r in c.execute(subject_db.indexes_table.select()).all()] == [
+            "default",
+            "by-line",
+        ]

@@ -47,16 +47,17 @@ from groundly_server.modules.grounding.ports import (
     QuestionStore,
 )
 from groundly_server.modules.subjects import CourseFiles as Course
-from groundly_server.modules.subjects import SubjectNotFound
+from groundly_server.modules.subjects import SubjectNotFound, index_kept
 
 _HANDLE = re.compile(HANDLE_PATTERN)
 _NOT_INDEXED = (
-    "not in this course's index: {handles} — search for the passage's text and copy the handle "
-    "of the result"
+    "not in this course's index: {handles} — the course's index may have changed: call `topic` "
+    "again for its handles, or search for the passage's text and copy the handle of the result"
 )
 _INCOMPLETE = (
-    "some of this course's files are waiting to be indexed — connect any unplugged source, run "
-    "`groundly index {subject}` and let it finish, then submit again"
+    "some of this course's files are waiting to be indexed, or the course's index may have "
+    "changed — call `topic` again for its handles. If that doesn't help, connect any unplugged "
+    "source, run `groundly index {subject}` and let it finish, then submit again"
 )
 
 
@@ -121,21 +122,32 @@ class SubmitQuestionsHandler:
             return _result([], rejected)
 
         course = await self._files.course(subject)
-        checked = await self._check(subject, course, sound)
+        checked = await self._check(subject, course, sound, created, cmd.topic_id)
         async with self._admissions.admission(subject):
             # A removal and an import's placing hold this admission too, so the subject cannot
             # change from here on.
-            if (now := self._files.created(subject)) is None:
-                raise SubjectNotFound(subject)
-            if now != created:  # another subject was put at the name; its topic ids are its own
-                raise TopicChanged(cmd.topic_id, replaced=True)
+            self._check_same(subject, created, cmd.topic_id)
+            # A deletion holds the same admission, so from here on none can begin, and a refusal
+            # of unknown handles can't hide one.
+            await self._files.reread(subject, course)
             stored, refused = await self._questions.add(
                 subject, course.index, cmd.topic_id, checked
             )
         return _result(stored, [*rejected, *refused])
 
+    def _check_same(self, subject: str, created: str | None, topic_id: int) -> None:
+        if (now := self._files.created(subject)) is None:
+            raise SubjectNotFound(subject)
+        if now != created:  # another subject was put at the name; its topic ids are its own
+            raise TopicChanged(topic_id, replaced=True)
+
     async def _check(
-        self, subject: str, course: Course, sound: list[tuple[int, QuestionDraft]]
+        self,
+        subject: str,
+        course: Course,
+        sound: list[tuple[int, QuestionDraft]],
+        created: str | None,
+        topic_id: int,
     ) -> list[Checked]:
         # At most 50 questions cite 5 handles each: one lookup takes them all.
         wanted = list(dict.fromkeys(h for _, q in sound for h in q.handles if _HANDLE.fullmatch(h)))
@@ -143,9 +155,10 @@ class SubmitQuestionsHandler:
         before = course.materials
         times = outcome_times(before)
         if wanted:
-            response = await self._lookup.passages(
-                RagPassagesRequest(subject=subject, representation=course.index, handles=wanted)
-            )
+            async with index_kept(self._files, subject, course):
+                response = await self._lookup.passages(
+                    RagPassagesRequest(subject=subject, representation=course.index, handles=wanted)
+                )
             found = {
                 p.handle: Passage(
                     p.handle,
@@ -159,7 +172,8 @@ class SubmitQuestionsHandler:
                 )
                 for p in response.passages
             }
-        after = await self._files.materials(subject, course.index)
+        self._check_same(subject, created, topic_id)
+        after = await self._files.reread(subject, course)
         files = file_states(subject, after)
         waiting = files_waiting(before, after)
 
@@ -178,19 +192,20 @@ class SubmitQuestionsHandler:
 
         asked = [c for c in checked if c.fault is None]
         if asked:
-            response = await self._search.search_batch(
-                RagBatchSearchRequest(
-                    subject=subject,
-                    representation=course.index,
-                    queries=[question_query(c.question) for c in asked],
-                    k=QUESTION_POOL,
-                    channels=list(QUESTION_CHANNELS),
-                    depth=QUESTION_DEPTH,
-                    fusion=QUESTION_FUSION,
-                    rerank=False,
-                    leave_out=leave_out(after),
+            async with index_kept(self._files, subject, course):
+                response = await self._search.search_batch(
+                    RagBatchSearchRequest(
+                        subject=subject,
+                        representation=course.index,
+                        queries=[question_query(c.question) for c in asked],
+                        k=QUESTION_POOL,
+                        channels=list(QUESTION_CHANNELS),
+                        depth=QUESTION_DEPTH,
+                        fusion=QUESTION_FUSION,
+                        rerank=False,
+                        leave_out=leave_out(after),
+                    )
                 )
-            )
             by_index = {
                 c.index: any(h.handle in c.question.handles for h in hits)
                 for c, hits in zip(asked, response.results, strict=True)

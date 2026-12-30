@@ -3,12 +3,15 @@
 import errno
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from groundly_contracts.api import BrokenSubject
+
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed
 
 logger = logging.getLogger(__name__)
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -60,6 +63,47 @@ class SubjectExists(RuntimeError):
                 f"{subject} already exists, and {asked} differs from it only in case — pass "
                 f"`--as {subject} --replace` to replace it, or another name with `--as`"
             )
+
+
+class IndexNotFound(LookupError):
+    def __init__(self, subject: str, index: str, present: list[str]) -> None:
+        has = f" — it has {', '.join(f'`{name}`' for name in present)}" if present else ""
+        super().__init__(f"{subject} has no index `{index}`{has}")
+
+
+class NothingSearchable(RuntimeError):
+    def __init__(self, subject: str, index: str) -> None:
+        super().__init__(
+            f"the index `{index}` of {subject} has no file that can be searched — run "
+            f"`groundly index {subject} --index {index}`"
+        )
+
+
+class IndexIsActive(RuntimeError):
+    def __init__(self, title: str) -> None:
+        super().__init__(f"{title} is active — switch to another index first")
+
+
+class IndexChanged(RuntimeError):
+    def __init__(self, subject: str) -> None:
+        super().__init__(f"the index of {subject} changed meanwhile — try again")
+
+
+class IndexNotSearchable(RuntimeError):
+    """RAG can't search the index. `cause` is what it named, when building alone can't help."""
+
+    def __init__(self, subject: str, index: str, cause: str | None, active: bool) -> None:
+        build = f"`groundly index {subject} --index {index}`"
+        if cause is None:
+            then = f"build it again with {build}"
+        elif active:  # it can't be deleted
+            then = cause
+        else:
+            then = (
+                f"{cause}. To build it again, run `groundly indexes delete {subject} {index}` "
+                f"and then {build}"
+            )
+        super().__init__(f"the index `{index}` of {subject} can't be searched — {then}")
 
 
 class SubjectName:
@@ -123,6 +167,22 @@ class CourseFiles:
 
     index: str
     materials: list[Material]
+    recorded: bool = False  # the index had a row when this was read
+
+
+class Rereads(Protocol):
+    async def reread(self, subject: str, course: CourseFiles) -> list[Material]: ...
+
+
+@asynccontextmanager
+async def index_kept(catalog: Rereads, subject: str, course: CourseFiles) -> AsyncIterator[None]:
+    """Around a request to RAG about `course.index`. What RAG says of an index that was deleted
+    meanwhile, such as that none is built, would mislead: IndexChanged is raised in its place."""
+    try:
+        yield
+    except (IndexNotBuilt, RagFailed):
+        await catalog.reread(subject, course)
+        raise
 
 
 @dataclass(frozen=True)

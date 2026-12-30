@@ -27,7 +27,7 @@ from groundly_server.modules.grounding.domain import (
     QuestionDraft,
     shape,
 )
-from groundly_server.modules.subjects import Manifest
+from groundly_server.modules.subjects import IndexChanged, Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
@@ -449,7 +449,7 @@ async def test_a_map_is_not_stored_against_an_index_that_is_gone(database, store
     with database.engine("os").begin() as conn:
         use_by_line(conn)
         replace_by_line(conn)
-    with pytest.raises(MaterialChanged):
+    with pytest.raises(IndexChanged):
         await store.replace("os", "by-line", [_topic("One", _passage("h1"))], ())
     assert await store.read("os") == []
 
@@ -481,3 +481,24 @@ async def test_evidence_uses_only_the_present_revisions_outcome(database, store)
         conn.execute(update(materials_table).values(sha256="s2"))
     ((source,),) = [t.sources for t in await store.read("os")]
     assert (source.indexed, source.handle) == (False, None)
+
+
+async def test_replace_raises_index_changed_before_other_checks_when_deletion_has_begun(
+    database, store
+):
+    from groundly_server.modules.subjects import Material
+
+    await store.replace("os", "default", [_topic("Kept")], ())
+    subjects = SqlSubjectStore(database)
+    await subjects.switch("os", "default")
+    m = Material("course", "a.pdf", "s1", 1, 1, "indexed", True, 1, 1, None, "t")
+    await subjects.record_scan("os", "by-line", "By line", [m], set())
+    await subjects.save("os", "by-line", [m])
+    await subjects.switch("os", "by-line")
+    await subjects.begin_delete("os", "default")
+    before = _everything(database)
+
+    # Even with wrong expected shape and first_map=True, IndexChanged comes first.
+    with pytest.raises(IndexChanged):
+        await store.replace("os", "default", [_topic("New", _passage("h1"))], (), first_map=True)
+    assert _everything(database) == before

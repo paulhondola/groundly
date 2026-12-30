@@ -75,6 +75,9 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         ["cache", "--subject", "clear"],
         ["cache", "clear", "demo", "-y"],
         ["cache", "clear", "--all", "-y"],
+        ["indexes", "demo"],
+        ["indexes", "use", "demo", "fixed"],
+        ["indexes", "delete", "demo", "fixed", "-y"],
     ):
         r = CliRunner().invoke(app, argv)
         assert r.exit_code == 1 and NOT_RUNNING in r.output, argv
@@ -144,6 +147,20 @@ class FakeClient:
             raise self.listed
         return IndexList(items=list(self.listed))
 
+    def use_index(self, subject, index):
+        self.calls.append(("use_index", subject, index))
+        step = self.script.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+    def delete_index(self, subject, index):
+        self.calls.append(("delete_index", subject, index))
+        step = self.script.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
     def jobs(self):
         return JobList(
             jobs=[_job(8, "running", kind="import"), _job(7, "failed", error="RAG down")]
@@ -181,7 +198,12 @@ def test_index_prints_each_item_once_then_the_summary_and_the_state(tmp_path, fa
         _job(state="succeeded", items=[A, B, C, D]),
     ]
     r = CliRunner().invoke(app, ["index", "os", str(tmp_path), "--name", "corpus"])
-    assert fake.calls == [("index", "os", tmp_path, "corpus"), ("job", 7), ("job", 7)]
+    assert fake.calls == [
+        ("index", "os", tmp_path, "corpus"),
+        ("job", 7),
+        ("job", 7),
+        ("indexes", "os"),
+    ]
     assert r.exit_code == 1  # a file failed
     assert r.output.splitlines() == [
         "job 7 queued",
@@ -194,7 +216,7 @@ def test_index_prints_each_item_once_then_the_summary_and_the_state(tmp_path, fa
     ]
     fake.script += [_job(state="succeeded", items=[A, B])]
     r = CliRunner().invoke(app, ["index", "os", "-v"])
-    assert r.exit_code == 0 and fake.calls[-2] == ("index", "os", None, None)
+    assert r.exit_code == 0 and fake.calls[-3] == ("index", "os", None, None)
     assert "unchanged corpus/a.md" in r.output.splitlines()
 
 
@@ -1712,7 +1734,7 @@ def test_replace_asks_first_and_minus_y_does_not(importer):
     r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace"], input="n\n")
     assert r.exit_code == 1 and question in r.output
     assert [c[0] for c in importer.calls] == ["info"]
-    importer.script += [_job(state="succeeded", items=[A])]
+    importer.script += [_job(kind="import", state="succeeded", items=[A])]
     r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace", "-y"])
     assert r.exit_code == 0 and question not in r.output
     assert importer.calls[-2][3] is True
@@ -1987,14 +2009,14 @@ def test_the_help_states_both_limits():
     )
 
 
-def _index_info(waiting=1, active=True):
+def _index_info(name="by-line", title="By line", waiting=1, active=True, searchable=1, failed=1):
     return IndexInfo(
-        name="by-line",
-        title="By line",
+        name=name,
+        title=title,
         active=active,
-        searchable=1,
+        searchable=searchable,
         waiting=waiting,
-        failed=1,
+        failed=failed,
     )
 
 
@@ -2005,6 +2027,136 @@ def test_indexes_prints_each_index(fake, monkeypatch, active, word):
     assert r.exit_code == 0, r.output
     assert fake.calls == [("indexes", "apd")]
     assert r.output.splitlines() == [f"by-line  By line  {word}  1 searchable, 1 waiting, 1 failed"]
+
+
+def test_indexes_subject_option_and_missing_course(fake, monkeypatch):
+    monkeypatch.setattr(fake, "listed", [_index_info()])
+    for name in ("use", "delete"):
+        fake.calls.clear()
+        r = CliRunner().invoke(app, ["indexes", "--subject", name])
+        assert r.exit_code == 0, r.output
+        assert fake.calls == [("indexes", name)]
+        assert "by-line  By line  active" in r.output
+    fake.calls.clear()
+    missing = CliRunner().invoke(app, ["indexes"])
+    assert missing.exit_code != 0 and fake.calls == []
+    assert "course" in missing.output.lower()
+
+
+def test_indexes_use_switches_and_reports_waiting_and_refusals(fake):
+    fake.script += [_index_info("fixed", "Fixed-size", waiting=0, active=True)]
+    ok = CliRunner().invoke(app, ["indexes", "use", "apd", "fixed"])
+    assert ok.exit_code == 0, ok.output
+    assert fake.calls == [("use_index", "apd", "fixed")]
+    assert ok.output.splitlines() == ["Fixed-size now answers searches."]
+
+    fake.script += [_index_info("fixed", "Fixed-size", waiting=3, active=True)]
+    waiting = CliRunner().invoke(app, ["indexes", "use", "apd", "fixed"])
+    assert waiting.exit_code == 0, waiting.output
+    assert waiting.output.splitlines() == [
+        "Fixed-size now answers searches.",
+        "3 files wait. Run `groundly index apd`.",
+    ]
+
+    fake.script += [_index_info("fixed", "Fixed-size", waiting=1, active=True)]
+    one = CliRunner().invoke(app, ["indexes", "use", "apd", "fixed"])
+    assert one.exit_code == 0, one.output
+    assert one.output.splitlines() == [
+        "Fixed-size now answers searches.",
+        "1 file waits. Run `groundly index apd`.",
+    ]
+
+    fake.script += [GroundlyError("the index `fixed` of apd has no file that can be searched")]
+    refused = CliRunner().invoke(app, ["indexes", "use", "apd", "fixed"])
+    assert refused.exit_code == 1
+    assert "no file that can be searched" in refused.output
+
+
+def test_indexes_delete_asks_skips_with_yes_and_refuses_unknown_or_active(fake, monkeypatch):
+    std = _index_info("default", "Standard", waiting=0, active=True)
+    fixed = _index_info("fixed", "Fixed-size", waiting=0, active=False)
+    monkeypatch.setattr(fake, "listed", [std, fixed])
+    question = (
+        "Delete the fixed-size index of apd? Building it again takes a new indexing run. "
+        "The map, questions and tests stay."
+    )
+
+    declined = CliRunner().invoke(app, ["indexes", "delete", "apd", "fixed"], input="n\n")
+    assert declined.exit_code != 0 and question in declined.output
+    assert fake.calls == [("indexes", "apd")]
+
+    fake.calls.clear()
+    fake.script += [IndexList(items=[std])]
+    confirmed = CliRunner().invoke(app, ["indexes", "delete", "apd", "fixed"], input="y\n")
+    assert confirmed.exit_code == 0, confirmed.output
+    assert question in confirmed.output
+    assert fake.calls == [("indexes", "apd"), ("delete_index", "apd", "fixed")]
+
+    fake.calls.clear()
+    fake.script += [IndexList(items=[std])]
+    forced = CliRunner().invoke(app, ["indexes", "delete", "apd", "fixed", "-y"])
+    assert forced.exit_code == 0, forced.output
+    assert question not in forced.output
+    assert fake.calls == [("delete_index", "apd", "fixed")]
+
+    # Unknown index is refused before the question, with and without -y.
+    fake.calls.clear()
+    missing = CliRunner().invoke(app, ["indexes", "delete", "apd", "nope"], input="y\n")
+    assert missing.exit_code == 1 and "Delete the" not in missing.output
+    assert "nope" in missing.output and fake.calls == [("indexes", "apd")]
+
+    fake.calls.clear()
+    fake.script += [GroundlyError("apd has no index `nope` — it has `default`, `fixed`")]
+    missing_y = CliRunner().invoke(app, ["indexes", "delete", "apd", "nope", "-y"])
+    assert missing_y.exit_code == 1 and "Delete the" not in missing_y.output
+    assert "apd has no index `nope`" in missing_y.output
+
+    # Active index without -y refuses locally without sending delete_index.
+    fake.calls.clear()
+    active = CliRunner().invoke(app, ["indexes", "delete", "apd", "default"], input="y\n")
+    assert active.exit_code == 1 and "Delete the" not in active.output
+    assert active.output.splitlines() == ["Standard is active — switch to another index first"]
+    assert fake.calls == [("indexes", "apd")]
+
+    # Active index with -y sends delete_index and prints Core's refusal.
+    fake.calls.clear()
+    fake.script += [GroundlyError("Standard is active — switch to another index first")]
+    active_y = CliRunner().invoke(app, ["indexes", "delete", "apd", "default", "-y"])
+    assert active_y.exit_code == 1
+    assert active_y.output.splitlines() == ["Standard is active — switch to another index first"]
+    assert fake.calls == [("delete_index", "apd", "default")]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["indexes", "passc", "delete", "apd", "fixed", "-y"],
+        ["indexes", "--subject", "passc", "delete", "apd", "fixed", "-y"],
+    ],
+)
+def test_indexes_refuses_course_before_subcommand(fake, argv):
+    r = CliRunner().invoke(app, argv)
+    assert r.exit_code != 0 and fake.calls == []
+
+
+def test_jobs_names_non_default_index(fake, monkeypatch):
+    listed = [
+        _job(4, "succeeded", index="fixed"),
+        _job(3, "succeeded", index="default"),
+        _job(2, "succeeded", index=None),
+        _job(1, "succeeded", kind="import"),
+    ]
+    monkeypatch.setattr(fake, "jobs", lambda self: JobList(jobs=listed))
+    fake.script += [_job(i, "succeeded", items=[B]) for i in (4, 3, 2, 1)]
+    r = CliRunner().invoke(app, ["jobs"])
+    assert r.exit_code == 0, r.output
+    summary = "1 indexed, 0 unchanged, 0 ignored, 0 missing, 0 failed"
+    assert r.output.splitlines() == [
+        f"4  index  os  succeeded  fixed  {summary}",
+        f"3  index  os  succeeded  {summary}",
+        f"2  index  os  succeeded  {summary}",
+        f"1  import  os  succeeded  {summary}",
+    ]
 
 
 def test_a_course_without_an_index_says_so(fake):
@@ -2034,18 +2186,79 @@ def test_a_newly_ignored_file_reads_ignored(fake):
 @pytest.mark.parametrize(
     "waiting, line",
     [
-        (2, "2 files still wait. Run `groundly index apd`."),
-        (1, "1 file still waits. Run `groundly index apd`."),
+        (2, "2 files still wait in By line. Run `groundly index apd`."),
+        (1, "1 file still waits in By line. Run `groundly index apd`."),
         (0, None),
     ],
 )
 def test_a_stopped_job_says_how_many_files_wait(fake, monkeypatch, state, waiting, line):
     monkeypatch.setattr(fake, "listed", [_index_info(waiting=waiting)])
-    fake.script += [_job(state=state, subject="apd", items=[])]
+    fake.script += [_job(state=state, subject="apd", index="by-line", items=[])]
     r = CliRunner().invoke(app, ["jobs", "retry", "7"])
     assert r.exit_code == 1, r.output
     assert ("indexes", "apd") in fake.calls
     assert [s for s in r.output.splitlines() if "still wait" in s] == ([line] if line else [])
+
+
+@pytest.mark.parametrize("command", [["index", "apd", "--index", "fixed"], ["jobs", "retry", "7"]])
+def test_closing_lines_for_non_active_index(fake, monkeypatch, command):
+    std = _index_info("default", "Standard", waiting=3, active=True, searchable=2, failed=0)
+    fixed = _index_info("fixed", "Fixed-size", waiting=0, active=False, searchable=2, failed=0)
+    monkeypatch.setattr(fake, "listed", [std, fixed])
+    fake.script += [_job(state="succeeded", subject="apd", index="fixed", items=[A])]
+    r = CliRunner().invoke(app, command)
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines()[-2:] == [
+        "Standard still answers searches — run `groundly indexes use apd fixed` to use Fixed-size",
+        "Standard now has 3 files waiting — run `groundly index apd`",
+    ]
+
+    # One waiting file uses singular; built index with 0 searchable omits switch command.
+    std_one = _index_info("default", "Standard", waiting=1, active=True, searchable=2, failed=0)
+    empty = _index_info("fixed", "Fixed-size", waiting=0, active=False, searchable=0, failed=0)
+    monkeypatch.setattr(fake, "listed", [std_one, empty])
+    fake.script += [_job(state="succeeded", subject="apd", index="fixed", items=[])]
+    r_empty = CliRunner().invoke(app, command)
+    assert r_empty.exit_code == 0, r_empty.output
+    assert r_empty.output.splitlines()[-2:] == [
+        "Standard still answers searches.",
+        "Standard now has 1 file waiting — run `groundly index apd`",
+    ]
+
+    # Active index job or no active index produces neither line.
+    monkeypatch.setattr(fake, "listed", [std, fixed])
+    fake.script += [_job(state="succeeded", subject="apd", index="default", items=[A])]
+    r_active = CliRunner().invoke(app, command)
+    assert "still answers searches" not in r_active.output and "now has" not in r_active.output
+
+    no_active = _index_info("fixed", "Fixed-size", waiting=1, active=False, searchable=0, failed=0)
+    monkeypatch.setattr(fake, "listed", [no_active])
+    fake.script += [_job(state="succeeded", subject="apd", index="fixed", items=[])]
+    r_none = CliRunner().invoke(app, command)
+    assert "still answers searches" not in r_none.output and "now has" not in r_none.output
+
+
+def test_stopped_job_for_non_active_index_names_index_and_active_waiting(fake, monkeypatch):
+    std = _index_info("default", "Standard", waiting=3, active=True, searchable=2, failed=0)
+    fixed = _index_info("fixed", "Fixed-size", waiting=2, active=False, searchable=1, failed=0)
+    monkeypatch.setattr(fake, "listed", [std, fixed])
+    fake.script += [_job(state="cancelled", subject="apd", index="fixed", items=[])]
+    r = CliRunner().invoke(app, ["index", "apd", "--index", "fixed"])
+    assert r.exit_code == 1, r.output
+    assert r.output.splitlines()[-2:] == [
+        "2 files still wait in Fixed-size. Run `groundly index apd --index fixed`.",
+        "Standard now has 3 files waiting — run `groundly index apd`",
+    ]
+
+    # Unlisted job index gives no `still wait` line, still reports active waiting.
+    monkeypatch.setattr(fake, "listed", [std])
+    fake.script += [_job(state="failed", subject="apd", index="fixed", items=[], error="boom")]
+    r_unlisted = CliRunner().invoke(app, ["index", "apd", "--index", "fixed"])
+    assert r_unlisted.exit_code == 1
+    assert "still wait" not in r_unlisted.output
+    assert r_unlisted.output.splitlines()[-1] == (
+        "Standard now has 3 files waiting — run `groundly index apd`"
+    )
 
 
 @pytest.mark.parametrize(
@@ -2053,9 +2266,11 @@ def test_a_stopped_job_says_how_many_files_wait(fake, monkeypatch, state, waitin
 )
 def test_no_other_job_counts_waiting_files(fake, monkeypatch, state, kind):
     monkeypatch.setattr(fake, "listed", [_index_info(waiting=2)])
-    fake.script += [_job(state=state, kind=kind, items=[])]
+    fake.script += [_job(state=state, kind=kind, index="by-line", items=[])]
     r = CliRunner().invoke(app, ["jobs", "retry", "7"])
-    assert "still wait" not in r.output and not [c for c in fake.calls if c[0] == "indexes"]
+    assert "still wait" not in r.output
+    if state != "succeeded" or kind != "index":
+        assert not [c for c in fake.calls if c[0] == "indexes"]
 
 
 def test_a_failed_count_of_waiting_files_is_not_shown(fake, monkeypatch):
@@ -2063,3 +2278,6 @@ def test_a_failed_count_of_waiting_files_is_not_shown(fake, monkeypatch):
     fake.script += [_job(state="failed", items=[], error="boom")]
     r = CliRunner().invoke(app, ["index", "os"])
     assert r.exit_code == 1 and r.output.splitlines()[-1] == "job 7 failed \u2014 boom", r.output
+    fake.script += [_job(state="succeeded", items=[A], index="fixed")]
+    r_ok = CliRunner().invoke(app, ["index", "os", "--index", "fixed"])
+    assert r_ok.exit_code == 0 and r_ok.output.splitlines()[-1] == "job 7 succeeded", r_ok.output

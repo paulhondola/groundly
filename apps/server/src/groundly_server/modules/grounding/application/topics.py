@@ -56,7 +56,7 @@ from groundly_server.modules.grounding.ports import (
     PassageSearch,
 )
 from groundly_server.modules.retrieval import citation_uri
-from groundly_server.modules.subjects import SubjectNotFound
+from groundly_server.modules.subjects import SubjectNotFound, index_kept
 
 
 def _summary(topic: Topic) -> TopicSummary:
@@ -148,19 +148,20 @@ class SubmitTreeHandler:
         course = await self._files.course(subject)
         before = course.materials
         times = outcome_times(before)
-        response = await self._rag.search_batch(
-            RagBatchSearchRequest(
-                subject=subject,
-                representation=course.index,
-                queries=queries(tree),
-                k=POOL,
-                channels=list(CHANNELS),
-                depth=DEPTH,
-                fusion=FUSION,
-                rerank=True,
-                leave_out=leave_out(before),
+        async with index_kept(self._files, subject, course):
+            response = await self._rag.search_batch(
+                RagBatchSearchRequest(
+                    subject=subject,
+                    representation=course.index,
+                    queries=queries(tree),
+                    k=POOL,
+                    channels=list(CHANNELS),
+                    depth=DEPTH,
+                    fusion=FUSION,
+                    rerank=True,
+                    leave_out=leave_out(before),
+                )
             )
-        )
         results = [
             [
                 Passage(
@@ -178,9 +179,9 @@ class SubmitTreeHandler:
             ]
             for hits in response.results
         ]
-        after = await self._files.materials(subject, course.index)
         # Another subject's files must not be what these results are judged against.
         self._check_same(subject, created)
+        after = await self._files.reread(subject, course)
         topics, rejections = plan(tree, results, file_states(subject, after))
         if rejections:
             if files_waiting(before, after):

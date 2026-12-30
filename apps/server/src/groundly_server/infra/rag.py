@@ -3,6 +3,7 @@ anything uses it."""
 
 import asyncio
 import logging
+import re
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
@@ -36,6 +37,7 @@ from groundly_contracts.rag import (
     RagHeadingsResponse,
     RagHit,
     RagIndexDone,
+    RagIndexDropResponse,
     RagIndexedFile,
     RagIndexedRequest,
     RagIndexedResponse,
@@ -63,6 +65,7 @@ from pydantic import BaseModel, ValidationError
 from groundly_server.infra.supervisor import Supervisor, WorkerProtocol
 from groundly_server.infra.workers import (
     IndexNotBuilt,
+    IndexRefused,
     RagCrashed,
     RagFailed,
     RagStartFailed,
@@ -78,6 +81,7 @@ log = logging.getLogger(__name__)
 
 
 _Reply = TypeVar("_Reply", bound=BaseModel)
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 # First search may download, convert, and load bge-reranker-v2-m3 or bge-m3.
 SEARCH_TIMEOUT = 600
@@ -370,6 +374,8 @@ class HttpRag:
         if response.status_code == 404:
             # Core has already found the subject: only its index can be missing or outdated.
             raise IndexNotBuilt(request.subject)
+        if response.status_code == 409:
+            raise IndexRefused(str(self._fail(response)))
         if response.status_code != 200:
             raise self._fail(response)
         places = _reply(RagCitationsResponse, response).places
@@ -532,6 +538,25 @@ class HttpRag:
             raise error  # a refusal or failure that names its own cause
         if _reply(RagDropResponse, response).subject != subject:
             raise RagFailed("the RAG service confirmed removal of a different subject")
+
+    async def drop_index(self, subject: str, index: str) -> None:
+        for name in (subject, index):
+            if not _NAME.fullmatch(name):
+                raise RagFailed(f"invalid name {name!r}")
+        response = await self._post(
+            "removing an index",
+            f"/subjects/{subject}/representations/{index}/drop",
+            None,
+            timeout=60,
+        )
+        if response.status_code != 200:
+            error = self._fail(response)
+            if response.status_code == 409 and str(error) == str(SubjectBeingIndexed(subject)):
+                raise SubjectBeingIndexed(subject)
+            raise error
+        reply = _reply(RagIndexDropResponse, response)
+        if (reply.subject, reply.representation) != (subject, index):
+            raise RagFailed("the RAG service confirmed removal of a different index")
 
     async def prepare(self) -> None:
         response = await self._post(

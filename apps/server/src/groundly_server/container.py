@@ -186,6 +186,7 @@ from groundly_server.modules.sharing.application import (
     RunImportJobHandler,
 )
 from groundly_server.modules.subjects import (
+    DeleteIndex,
     LeftoverSubjectData,
     ListIndexes,
     ListSubjects,
@@ -197,6 +198,7 @@ from groundly_server.modules.subjects import (
     SourcesFileInvalid,
     SubjectBusy,
     SubjectExists,
+    SwitchIndex,
 )
 from groundly_server.modules.subjects.adapters import (
     FileRegistry,
@@ -204,6 +206,7 @@ from groundly_server.modules.subjects.adapters import (
     SqlSubjectStore,
 )
 from groundly_server.modules.subjects.application import (
+    DeleteIndexHandler,
     ListIndexesHandler,
     ListSubjectsHandler,
     OpenMaterialHandler,
@@ -211,6 +214,7 @@ from groundly_server.modules.subjects.application import (
     RemoveSubjectHandler,
     SetTitleHandler,
     SubjectCatalog,
+    SwitchIndexHandler,
 )
 from groundly_server.modules.subjects.ports import (
     ActiveJobs,
@@ -219,6 +223,7 @@ from groundly_server.modules.subjects.ports import (
     RagAdmin,
     SubjectRegistry,
     SubjectStore,
+    SwitchLookup,
 )
 from groundly_server.modules.system import (
     ClearCache,
@@ -577,7 +582,7 @@ class CoreProvider(Provider):
 
     # APP scope: its dependencies are file and HTTP adapters holding no live connection.
     citation_lookup = provide(
-        CitationLookup, provides=AnyOf[EvidenceRevalidator, sharing.CitationCheck]
+        CitationLookup, provides=AnyOf[EvidenceRevalidator, sharing.CitationCheck, SwitchLookup]
     )
     source_indexer = provide(SourceIndexer, provides=AnyOf[SourceIndexer, CopyCheck])
     index_executor = provide(DispatchingExecutor, provides=IndexExecutor)
@@ -673,6 +678,8 @@ def _register(m: Mediator) -> None:
     m.register(GetRunLog, GetRunLogHandler)
     m.register(ListSubjects, ListSubjectsHandler)
     m.register(ListIndexes, ListIndexesHandler)
+    m.register(SwitchIndex, SwitchIndexHandler)
+    m.register(DeleteIndex, DeleteIndexHandler)
     m.register(SetTitle, SetTitleHandler)
     m.register(RemoveSubject, RemoveSubjectHandler)
     m.register(Outline, OutlineHandler)

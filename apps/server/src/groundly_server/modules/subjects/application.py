@@ -20,21 +20,27 @@ from groundly_contracts.api import (
     SubjectList,
     SubjectOutline,
 )
+from groundly_contracts.rag import RagIndexedFile
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.infra.threads import run_to_end
+from groundly_server.infra.workers import IndexNotBuilt, IndexRefused
 from groundly_server.modules.subjects.domain import (
     CourseFiles,
     CourseIndex,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
+    IndexChanged,
+    IndexNotFound,
+    IndexNotSearchable,
     InvalidSourceName,
     InvalidSubjectName,
     LeftoverSubjectData,
     Manifest,
     Material,
     NotAFolder,
+    NothingSearchable,
     Source,
     SourceIsCopied,
     SourceIsLinked,
@@ -51,6 +57,7 @@ from groundly_server.modules.subjects.domain import (
     check_link,
     coverage,
     failed_files,
+    own_spelling,
     within,
 )
 from groundly_server.modules.subjects.ports import (
@@ -61,6 +68,7 @@ from groundly_server.modules.subjects.ports import (
     RagAdmin,
     SubjectRegistry,
     SubjectStore,
+    SwitchLookup,
 )
 
 # ponytail: one process-wide lock around every read-modify-write of manifest.json and
@@ -270,14 +278,25 @@ class SubjectCatalog:
     async def course(self, subject: str) -> CourseFiles:
         return await self._store.course(subject)
 
+    async def reread(self, subject: str, course: CourseFiles) -> list[Material]:
+        return await self._store.reread(subject, course)
+
     async def materials(self, subject: str, index: str) -> list[Material]:
         return await self._store.materials(subject, index)
+
+    async def records(self, subject: str, index: str) -> bool:
+        if not await asyncio.to_thread(self.exists, subject):
+            return False
+        return await self._store.records(subject, index)
 
     async def course_index(self, subject: str) -> CourseIndex | None:
         # A folder that isn't listed may still hold a subject.db.
         if not await asyncio.to_thread(self.exists, subject):
             return None
         return await self._store.course_index(subject)
+
+    async def drop_removed(self, subject: str, removed: Collection[tuple[str, str]]) -> None:
+        await self._store.drop_removed(subject, removed)
 
     async def save(self, subject: str, index: str, materials: list[Material]) -> None:
         await self._store.save(subject, index, materials)
@@ -337,6 +356,18 @@ class ListSubjectsHandler:
         return SubjectList(subjects=subjects, broken=unread)
 
 
+def _index_info(index: CourseIndex, materials: list[Material]) -> IndexInfo:
+    unread = coverage(materials)
+    return IndexInfo(
+        name=index.name,
+        title=index.title,
+        active=index.active,
+        searchable=sum(m.searchable for m in materials),
+        waiting=unread.waiting,
+        failed=unread.failed,
+    )
+
+
 @query
 @dataclass(frozen=True)
 class ListIndexes(Query[IndexList]):
@@ -354,20 +385,59 @@ class ListIndexesHandler:
         subject = SubjectName.parse(q.subject)
         if await asyncio.to_thread(self._registry.manifest, subject) is None:
             return IndexList(items=[])
-        items = []
-        for index, materials in await self._store.indexes(subject):
-            unread = coverage(materials)
-            items.append(
-                IndexInfo(
-                    name=index.name,
-                    title=index.title,
-                    active=index.active,
-                    searchable=sum(m.searchable for m in materials),
-                    waiting=unread.waiting,
-                    failed=unread.failed,
-                )
-            )
+        items = [_index_info(index, files) for index, files in await self._store.indexes(subject)]
         return IndexList(items=items)
+
+
+@command
+@dataclass(frozen=True)
+class SwitchIndex(Command[IndexInfo]):
+    subject: str
+    index: str
+
+
+class SwitchIndexHandler:
+    def __init__(
+        self,
+        registry: SubjectRegistry,
+        store: SubjectStore,
+        jobs: ActiveJobs,
+        lookup: SwitchLookup,
+    ) -> None:
+        self._registry = registry
+        self._store = store
+        self._jobs = jobs
+        self._lookup = lookup
+
+    async def handle(self, cmd: SwitchIndex) -> IndexInfo:
+        """RAG is asked before the admission, because starting it takes long. What it was asked
+        about is checked again under the admission, which a removal, an import's placing, an
+        export's reading and a deletion hold too."""
+        manifest = await asyncio.to_thread(_manifest, self._registry, cmd.subject)
+        subject = own_spelling(cmd.subject, manifest.name)
+        await self._jobs.refuse_busy(subject, "index")
+        listed = {i.name: (i, files) for i, files in await self._store.indexes(subject)}
+        if cmd.index not in listed:
+            raise IndexNotFound(subject, cmd.index, sorted(listed))
+        index, materials = listed[cmd.index]
+        file = next((m for m in materials if m.searchable), None)
+        if file is None:
+            raise NothingSearchable(subject, index.name)
+        asked = RagIndexedFile(
+            source=file.source, relative_path=file.relative_path, sha256=file.sha256
+        )
+        try:
+            await self._lookup.before_switch(subject, index.name, asked)
+        except IndexNotBuilt as exc:
+            raise IndexNotSearchable(subject, index.name, None, index.active) from exc
+        except IndexRefused as exc:
+            raise IndexNotSearchable(subject, index.name, str(exc), index.active) from exc
+        async with self._jobs.admission(subject):
+            await self._jobs.refuse_busy(subject, "index")
+            now = await asyncio.to_thread(_manifest, self._registry, subject)
+            if now.created_at != manifest.created_at:
+                raise IndexChanged(subject)
+            return _index_info(*await self._store.switch(subject, index.name))
 
 
 @command
@@ -432,6 +502,43 @@ class RemoveSubjectHandler:
     def _remove(self, subject: str) -> None:
         with REGISTRY_WRITE:
             self._registry.remove(subject)
+
+
+@command
+@dataclass(frozen=True)
+class DeleteIndex(Command[IndexList]):
+    subject: str
+    index: str
+
+
+class DeleteIndexHandler:
+    def __init__(
+        self,
+        registry: SubjectRegistry,
+        store: SubjectStore,
+        rag: RagAdmin,
+        jobs: ActiveJobs,
+    ) -> None:
+        self._registry = registry
+        self._store = store
+        self._rag = rag
+        self._jobs = jobs
+
+    async def handle(self, cmd: DeleteIndex) -> IndexList:
+        """The admission is held through all three steps, so no job starts and no switch lands
+        between them. Stopped after any of them, the index holds nothing searchable, and the same
+        command finishes the work."""
+        manifest = await asyncio.to_thread(_manifest, self._registry, cmd.subject)
+        subject = own_spelling(cmd.subject, manifest.name)
+        async with self._jobs.admission(subject):
+            if (active := self._jobs.active(subject)) is not None:
+                raise SubjectBusy(*active)
+            await asyncio.to_thread(_manifest, self._registry, subject)  # removed while it waited
+            await self._store.begin_delete(subject, cmd.index)
+            await self._rag.drop_index(subject, cmd.index)
+            await self._store.finish_delete(subject, cmd.index)
+            left = await self._store.indexes(subject)
+        return IndexList(items=[_index_info(index, files) for index, files in left])
 
 
 @query
