@@ -325,12 +325,78 @@ async def test_refresh_keeps_its_place_while_unread_agents_are_read_again(run_si
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
     await expect(refresh).to_have_attribute("aria-disabled", "true")
+    await expect(panel(page).get_by_role("status")).to_have_text("Refreshing agents…")
     await page.wait_for_timeout(500)
     await expect(refresh).to_be_focused()
     release.set()
 
     await expect(create(page)).to_be_visible(timeout=RAN)
+    await expect(panel(page).get_by_role("status")).to_have_count(0, timeout=RAN)
     await expect(refresh).to_be_focused()
+
+
+async def test_refresh_says_the_list_is_being_read(run_site, page):
+    rc = run_site
+    await ready(rc, page, MODELS[:2])
+    await picker(page).click()
+    await expect(select(page, "Model").locator("option")).to_have_text(
+        ["Agent's default", "Opus", "Sonnet"], timeout=RAN
+    )
+    await expect(panel(page).get_by_role("status")).to_have_count(0)
+
+    rc.script(models=MODELS)
+    release = asyncio.Event()
+
+    async def held(route):
+        await release.wait()
+        await route.continue_()
+
+    await page.route(OPTIONS, held)
+    refresh = panel(page).get_by_role("button", name="Refresh")
+    await refresh.click()
+
+    await expect(panel(page).get_by_role("status")).to_have_text("Reading what Fake Claude offers…")
+    await expect(refresh).to_have_accessible_name("Refresh")
+    await expect(refresh).to_have_attribute("aria-disabled", "true")
+    await expect(refresh).to_be_focused()
+
+    release.set()
+    await expect(panel(page).get_by_role("status")).to_have_count(0, timeout=RAN)
+    await expect(refresh).to_have_attribute("aria-disabled", "false")
+    await expect(refresh).to_be_focused()
+    await expect(select(page, "Model").locator("option")).to_have_text(
+        ["Agent's default", "Opus", "Sonnet", "Haiku"]
+    )
+
+
+async def test_refresh_says_the_list_is_being_read_after_an_error(run_site, page):
+    cause = "the bridge could not read the agent's models"
+    rc = run_site
+    await ready(rc, page)
+    await page.route(OPTIONS, lambda route: route.fulfill(status=503, json={"detail": cause}))
+    await picker(page).click()
+    await expect(panel(page)).to_contain_text(cause)
+    await expect(panel(page).get_by_role("status")).to_have_count(0)
+
+    release = asyncio.Event()
+
+    async def held(route):
+        await release.wait()
+        await route.continue_()
+
+    await page.unroute(OPTIONS)
+    await page.route(OPTIONS, held)
+    refresh = panel(page).get_by_role("button", name="Refresh")
+    await refresh.click()
+
+    await expect(panel(page).get_by_role("status")).to_have_text("Reading what Fake Claude offers…")
+    await expect(panel(page)).to_contain_text(cause)
+    await expect(refresh).to_have_attribute("aria-disabled", "true")
+    await expect(refresh).to_be_focused()
+
+    release.set()
+    await expect(panel(page).get_by_role("status")).to_have_count(0, timeout=RAN)
+    await expect(select(page, "Model").locator("option")).to_have_count(4, timeout=RAN)
 
 
 async def test_every_place_says_why_no_run_can_start(site, page):
