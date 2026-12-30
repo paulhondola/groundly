@@ -16,7 +16,7 @@
 
 **Shared code:** none
 
-**Lands after:** none (`safe-files` and `citations-by-text` are on `main`)
+**Lands after:** none
 
 **Approved runs:** none
 
