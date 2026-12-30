@@ -129,6 +129,15 @@ diff --git a/tests/server/test_bank_transfer.py b/tests/server/test_bank_transfe
  from sqlalchemy import update
 
  from tests.server.material_rows import change_material, confirm, insert_material
+@@ -282,7 +283,7 @@ async def test_an_empty_map_loads_back(tmp_path, staged, has_database):
+     assert await SqlMapStore(staged).read("os") == []
+
+
+-@pytest.mark.parametrize("handle", [None, _handle(40), "junk", 7])
++@pytest.mark.parametrize("handle", [None, _handle(40), "junk"])
+ async def test_a_confirmation_travels_without_a_handle(database, staged, tmp_path, handle):
+     await _fill(database)
+     with database.engine("os").begin() as conn:
 @@ -425,16 +426,12 @@ def _confirmation(**changes):
      return _evidence_(confirmation={k: v for k, v in value.items() if v is not ...})
 
@@ -229,7 +238,7 @@ diff --git a/tests/server/test_bank_transfer.py b/tests/server/test_bank_transfe
      "a highest id below a topic": "above the highest id",
      "a highest id below a question": "above the highest id",
  }
-@@ -577,30 +574,96 @@ async def test_the_hand_built_data_is_sound(staged, tmp_path):
+@@ -577,30 +574,94 @@ async def test_the_hand_built_data_is_sound(staged, tmp_path):
 
 
  @pytest.mark.parametrize("fault", FAULTS)
@@ -295,8 +304,6 @@ diff --git a/tests/server/test_bank_transfer.py b/tests/server/test_bank_transfe
 +    for step in way:
 +        row = row[step]
 +    fields = ["secret_field"] if fault == "unknown" else list(row)
-+    if (kind, fault) == ("a confirmation", "wrong type"):
-+        fields.remove("handle")  # any value is ignored
 +    for field in fields:
 +        _write(tmp_path / "data", spoiled(field))
 +        with pytest.raises(InvalidMapData) as refused:
@@ -337,7 +344,7 @@ diff --git a/tests/server/test_bank_transfer.py b/tests/server/test_bank_transfe
  async def test_the_refusal_names_the_file_and_line(staged, tmp_path):
      data = _good()
      _add("map/topics", _topic_line(2, title="x" * 201))(data)
-@@ -674,14 +737,19 @@ async def test_the_question_count_counts_every_topic(database):
+@@ -674,14 +735,19 @@ async def test_the_question_count_counts_every_topic(database):
      assert await _transfer(database).question_count("os") == 3
 
 
@@ -536,7 +543,7 @@ diff --git a/apps/server/src/groundly_server/modules/grounding/application/trans
 +class _Confirmation(_Strict):
 +    sha256: Sha256
 +    page: _Id | None
-+    handle: Any  # another computer's, or empty: any value, never stored
++    handle: str | None  # another computer's, or empty: never stored
 
 
 -def _bool(value: Any) -> bool:
