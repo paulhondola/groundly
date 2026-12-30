@@ -4,12 +4,12 @@ import asyncio
 import errno
 import logging
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import cast
 
 from dishka import AnyOf, AsyncContainer, Provider, Scope, provide
 from groundly_contracts.acp import Flow, Option, ToolState
-from groundly_contracts.api import JobEvent, RunEvent
+from groundly_contracts.api import FileOutcome, JobEvent, RunEvent
 from groundly_telemetry import TraceReader
 from mediary import Mediator
 from mediary.ext.dishka import MediaryProvider
@@ -487,13 +487,15 @@ class DispatchingImporter:
         subject: str,
         path: str,
         replace: bool,
-        on_outcome: OnOutcome | None,
+        on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None,
         cancel: asyncio.Event,
     ) -> bool:
         try:
             async with self._container() as scope:
                 mediator = await scope.get(Mediator)
-                return await mediator.send(RunImportJob(subject, path, replace, on_outcome, cancel))
+                return await mediator.send(
+                    RunImportJob(subject, path, replace, on_outcomes, cancel)
+                )
         except _IMPORT_CAUSES as error:
             raise JobFailed(str(error)) from None
         except Exception as error:  # noqa: BLE001 - its text must reach no log or job

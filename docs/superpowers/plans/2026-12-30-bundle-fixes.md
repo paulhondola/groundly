@@ -2154,7 +2154,7 @@ Items 5 and 7 (the named sentences and the cancel that RAG doesn't answer).
 
 `run_to_end` lets the deleting thread finish even when the job is cancelled, and the condition `placing or not stopping` stays. The changed doubles are `InMemoryJobStore.add_items`, `ScriptedImporter.run` and `FakeImports.run`.
 
-- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=4 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -2512,7 +2512,7 @@ diff --git a/tests/server/test_run_lane.py b/tests/server/test_run_lane.py
          return False
 ```
 
-- [ ] **Step 2: Watch them fail.**
+- [x] **Step 2: Watch them fail.**
 
 ```sh
 uv run --locked pytest -q --continue-on-collection-errors tests/server/test_import.py tests/server/test_jobs_store.py tests/server/test_job_runner.py tests/server/test_run_lane.py
@@ -2522,7 +2522,7 @@ Expected: 26 failed: `add_items` doesn't exist, the build or lookup that breaks 
 
 `test_a_failed_import_keeps_the_named_sentence` passes at once. To see it fail, remove `BundleNotFound` from `_IMPORT_CAUSES` in `container.py`, run it together with `test_every_named_import_failure_is_tested`, and restore the line.
 
-- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+- [x] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
 
 ```sh
 awk -v t=4 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
@@ -2780,7 +2780,7 @@ diff --git a/apps/server/src/groundly_server/modules/sharing/application.py b/ap
 +            raise
 ```
 
-- [ ] **Step 4: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
+- [x] **Step 4: Run the tests and the checks.** The test lines don't depend on each other and may run at the same time.
 
 ```sh
 uv run --locked pytest -q tests/server/test_import.py tests/server/test_jobs_store.py tests/server/test_job_runner.py tests/server/test_run_lane.py tests/server/test_handlers.py
@@ -2793,7 +2793,7 @@ uv run --locked --all-packages lint-imports --no-cache
 
 Expected: all pass.
 
-- [ ] **Step 5: Commit.** Stage the files named above.
+- [x] **Step 5: Commit.** Stage the files named above.
 
 ```sh
 git commit -m "fix: record an import in batches and delete its staging off the loop"

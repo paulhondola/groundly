@@ -42,7 +42,9 @@ class JobStore(Protocol):
         """Queued, running and cancelling jobs."""
         ...
 
-    async def add_item(self, job_id: int, outcome: FileOutcome, at: str) -> None: ...
+    async def add_items(self, job_id: int, outcomes: Sequence[FileOutcome], at: str) -> None:
+        """Append them in one transaction."""
+        ...
 
     async def items(self, job_id: int) -> list[FileOutcome]:
         """In the order recorded."""
@@ -77,7 +79,7 @@ class ImportExecutor(Protocol):
         subject: str,
         path: str,
         replace: bool,
-        on_outcome: Callable[[FileOutcome], Awaitable[None]] | None,
+        on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None,
         cancel: asyncio.Event,
     ) -> bool:
         """True when it stopped on the cancel. Raises JobFailed with the cause."""
@@ -94,7 +96,7 @@ class RunExecutor(Protocol):
 
 class JobEvents(Protocol):
     async def changed(self, job: Job) -> None:
-        """Called after every saved change and every recorded file."""
+        """Called after every saved change and all files recorded at once."""
         ...
 
 

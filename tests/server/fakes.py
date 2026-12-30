@@ -180,8 +180,8 @@ class InMemoryJobStore:
     async def unfinished(self) -> list[Job]:
         return [replace(j) for j in self.jobs.values() if j.state not in FINISHED]
 
-    async def add_item(self, job_id: int, outcome: FileOutcome, at: str) -> None:
-        self.outcomes.setdefault(job_id, []).append(outcome)
+    async def add_items(self, job_id: int, outcomes: Sequence[FileOutcome], at: str) -> None:
+        self.outcomes.setdefault(job_id, []).extend(outcomes)
 
     async def items(self, job_id: int) -> list[FileOutcome]:
         return list(self.outcomes.get(job_id, []))

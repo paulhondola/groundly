@@ -241,7 +241,9 @@ class SqlJobStore:
 
         return await run_unit_of_work(work)
 
-    async def add_item(self, job_id: int, outcome: FileOutcome, at: str) -> None:
+    async def add_items(self, job_id: int, outcomes: Sequence[FileOutcome], at: str) -> None:
+        if not outcomes:
+            return
         engine = self._engine()
 
         def work(check) -> None:
@@ -253,19 +255,23 @@ class SqlJobStore:
                     .limit(1)
                 ).scalar()
                 conn.execute(
-                    insert(items_table).values(
-                        job_id=job_id,
-                        seq=(seq or 0) + 1,
-                        source=outcome.source,
-                        relative_path=outcome.relative_path,
-                        status=outcome.status,
-                        pages=outcome.pages,
-                        chunks=outcome.chunks,
-                        error=outcome.error,
-                        at=at,
-                        cache_stats=outcome.cache.model_dump(),
-                        cache_warnings=list(outcome.cache_warnings),
-                    )
+                    insert(items_table),
+                    [
+                        {
+                            "job_id": job_id,
+                            "seq": number,
+                            "source": outcome.source,
+                            "relative_path": outcome.relative_path,
+                            "status": outcome.status,
+                            "pages": outcome.pages,
+                            "chunks": outcome.chunks,
+                            "error": outcome.error,
+                            "at": at,
+                            "cache_stats": outcome.cache.model_dump(),
+                            "cache_warnings": list(outcome.cache_warnings),
+                        }
+                        for number, outcome in enumerate(outcomes, (seq or 0) + 1)
+                    ],
                 )
                 check()
 

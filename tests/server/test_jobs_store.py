@@ -33,9 +33,10 @@ async def test_store_round_trip_and_unfinished(tmp_path):
     await store.save(a)
     assert [j.id for j in await store.unfinished()] == [2]
 
-    await store.add_item(a.id, outcome("b.pdf"), "t")
-    await store.add_item(a.id, outcome("a.pdf"), "t")
-    assert [o.relative_path for o in await store.items(a.id)] == ["b.pdf", "a.pdf"]
+    await store.add_items(a.id, [outcome("b.pdf"), outcome("a.pdf")], "t")
+    await store.add_items(a.id, [], "t")
+    await store.add_items(a.id, [outcome("0.pdf")], "t")
+    assert [o.relative_path for o in await store.items(a.id)] == ["b.pdf", "a.pdf", "0.pdf"]
     assert await store.items(b.id) == []
 
 
@@ -133,18 +134,20 @@ async def test_cache_outcomes_and_warnings_persist_atomically_and_reject_malform
     store = SqlJobStore(tmp_path / "jobs.db")
     job = await store.add(Job("index", "os", None, created_at="t1"))
     job.start("t2")
-    await store.add_item(
+    await store.add_items(
         job.id,
-        FileOutcome(
-            source="s",
-            relative_path="a.pdf",
-            status="indexed",
-            pages=1,
-            chunks=2,
-            error=None,
-            cache=CacheStats(hits=0, misses=1, corrupt=1, write_failures=0),
-            cache_warnings=["cache_corrupt"],
-        ),
+        [
+            FileOutcome(
+                source="s",
+                relative_path="a.pdf",
+                status="indexed",
+                pages=1,
+                chunks=2,
+                error=None,
+                cache=CacheStats(hits=0, misses=1, corrupt=1, write_failures=0),
+                cache_warnings=["cache_corrupt"],
+            )
+        ],
         "t2",
     )
     job.finish(
@@ -384,7 +387,7 @@ async def test_a_failed_write_leaves_no_names_in_the_log(tmp_path, caplog):
         error=None,
     )
     try:
-        await store.add_item(job.id, secret, "t")
+        await store.add_items(job.id, [secret], "t")
     except Exception:
         logging.getLogger("test").exception("could not record")
 
@@ -399,7 +402,7 @@ async def test_file_counts_count_read_and_failed_only(tmp_path):
     statuses = ("indexed", "indexed", "unchanged", "skipped", "missing", "failed")
     for number, status in enumerate(statuses):
         item = outcome(f"{number}.pdf").model_copy(update={"status": status})
-        await store.add_item(job.id, item, "t")
+        await store.add_items(job.id, [item], "t")
 
     assert await store.file_counts([job.id, empty.id]) == {job.id: (2, 1)}
     assert await store.file_counts([]) == {}
@@ -410,9 +413,8 @@ async def test_a_file_cause_is_read_without_paths_and_a_folders_keeps_its_own(tm
     job = await store.add(Job("index", "os", None, created_at="t1"))
     moved = "the folder now leads to /srv/course — link that folder itself instead"
     for path, error in (("a.pdf", "parser failed: /srv/staging/a.pdf"), (".", moved)):
-        await store.add_item(
-            job.id, outcome(path).model_copy(update={"status": "failed", "error": error}), "t"
-        )
+        failed = outcome(path).model_copy(update={"status": "failed", "error": error})
+        await store.add_items(job.id, [failed], "t")
     file, folder = [o.error for o in await store.items(job.id)]
     assert file.startswith("an earlier version")
     assert folder == moved

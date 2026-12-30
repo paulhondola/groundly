@@ -90,7 +90,7 @@ class ScriptedImporter:
         self.calls: list[tuple] = []
         self.entered = asyncio.Event()
 
-    async def run(self, subject, path, replace, on_outcome, cancel) -> bool:
+    async def run(self, subject, path, replace, on_outcomes, cancel) -> bool:
         self.calls.append((subject, path, replace))
         self.entered.set()
         return False if self.step is None else await self.step(cancel)

@@ -27,7 +27,7 @@ from mediary.cqrs import Command, Query, command, query
 from opentelemetry import trace
 
 from groundly_server.infra.threads import run_to_end
-from groundly_server.infra.workers import RagFailed, RagUnavailable
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.grounding import CitationNotFound, MapCounts, UnexportableEvidence
 from groundly_server.modules.jobs import Job, JobFailed
 from groundly_server.modules.sharing.domain import (
@@ -296,6 +296,8 @@ class ExportBundleHandler:
 
 # A cancel RAG gets before it has registered the build is lost, so it is sent again this often.
 _CANCEL_AGAIN_SECONDS = 0.5
+# A cancel is noticed between two batches of recorded files.
+_RECORDED_AT_ONCE = 500
 # A stopping Core waits half a second for the job; a cancel to RAG must fit in that.
 _STOPPING_SECONDS = 0.3
 
@@ -323,7 +325,7 @@ class RunImportJob(Command[bool]):
     subject: str
     path: str
     replace: bool
-    on_outcome: Callable[[FileOutcome], Awaitable[None]] | None
+    on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None
     cancel: asyncio.Event
 
 
@@ -478,7 +480,7 @@ class RunImportJobHandler:
         finally:
             # A begun placing has run to its end, so what it left behind can go.
             if placing or not stopping:
-                shutil.rmtree(home, ignore_errors=True)
+                await run_to_end(_remove, home)
 
     async def _build(self, cmd: RunImportJob, home: Path, manifest: BundleManifest) -> None:
         subject, data = cmd.subject, home / "bundle"
@@ -564,7 +566,11 @@ class RunImportJobHandler:
             dimensions=pin.dimensions,
             kind=manifest.representation_kind,
         )
-        built = await self._cancellable(request, cmd.cancel)
+        try:
+            built = await self._cancellable(request, cmd.cancel)
+        except (RagFailed, RagUnavailable):
+            _check(cmd.cancel)  # a build that broke after the cancel was cancelled
+            raise
         _check(cmd.cancel)  # a cancel can reach RAG too late to show in its reply
         if built.cancelled:
             raise JobFailed("the index build was stopped before it finished")
@@ -601,19 +607,22 @@ class RunImportJobHandler:
         manifest: BundleManifest,
         chunks: dict[tuple[str, str], int] | None,
     ) -> None:
-        if cmd.on_outcome is None:
+        if cmd.on_outcomes is None:
             return
-        for f in manifest.files:
-            await cmd.on_outcome(
-                FileOutcome(
-                    source=f.source,
-                    relative_path=f.relative_path,
-                    status="skipped" if chunks is None else "indexed",
-                    pages=f.pages,
-                    chunks=0 if chunks is None else chunks[f.source, f.relative_path],
-                    error=None,
-                )
+        outcomes = [
+            FileOutcome(
+                source=f.source,
+                relative_path=f.relative_path,
+                status="skipped" if chunks is None else "indexed",
+                pages=f.pages,
+                chunks=0 if chunks is None else chunks[f.source, f.relative_path],
+                error=None,
             )
+            for f in manifest.files
+        ]
+        for start in range(0, len(outcomes), _RECORDED_AT_ONCE):
+            _check(cmd.cancel)
+            await cmd.on_outcomes(outcomes[start : start + _RECORDED_AT_ONCE])
 
     async def _check_citations(self, cmd: RunImportJob, home: Path, index: str) -> None:
         """Every current citation's text is on the page it names in the built index."""
@@ -625,3 +634,6 @@ class RunImportJobHandler:
                 f"a citation of {path} holds a text the bundle's index doesn't have on the page "
                 "it names"
             ) from None
+        except (RagFailed, RagUnavailable, IndexNotBuilt):
+            _check(cmd.cancel)  # a lookup that broke after the cancel was cancelled
+            raise

@@ -6,7 +6,7 @@ working job across both, the index lane first. Jobs never restart on their own."
 import asyncio
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -681,9 +681,12 @@ class JobRunner:
                 del self._queued[job.subject.casefold()]
             link = self._links.pop(job_id, None)
 
-        async def record(outcome: FileOutcome) -> None:
-            await self._store.add_item(job_id, outcome, self._now())
+        async def record(outcomes: Sequence[FileOutcome]) -> None:
+            await self._store.add_items(job_id, outcomes, self._now())
             await self._announce(job)
+
+        async def record_one(outcome: FileOutcome) -> None:
+            await record([outcome])
 
         links = (link,) if link is not None else ()
         with traced(
@@ -712,7 +715,7 @@ class JobRunner:
                             job.subject,
                             index_of(job),
                             job.sources,
-                            record,
+                            record_one,
                             self._cancel,
                             mirror=params.get("mirror"),
                         )
