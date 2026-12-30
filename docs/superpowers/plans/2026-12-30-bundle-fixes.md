@@ -36,7 +36,7 @@
   awk -v t=T -v n=N '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md
   ```
 
-  Pipe it into `git apply --recount`. If `main` moved and a hunk no longer fits, make that change by hand. The diffs were applied in order to `a0b2641e`, and the named tests passed on the result on macOS.
+  Steps 1 and 3 of each task give the command filled in. If `main` moved and a hunk no longer fits, make that change by hand. The diffs were applied in order to `a0b2641e`, and the named tests passed on the result on macOS.
 - An edit hook runs `ruff --fix` after each Python edit and removes unused imports: when you edit by hand, change the body first and add the import last.
 - Run the tests each task names, never the full suite.
 
@@ -81,7 +81,11 @@ Items 3 and 4 (the heading limit).
 
 The models replace the hand-written checks. `_fault` builds the refusal from the field and Pydantic's rule only, and leaves an unknown key out, so nothing of the content is quoted.
 
-- [ ] **Step 1: Write the tests.** Apply this diff.
+- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=1 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/tests/rag/test_transfer.py b/tests/rag/test_transfer.py
@@ -366,7 +370,11 @@ uv run --locked pytest -q --continue-on-collection-errors tests/server/test_bank
 
 Expected: `test_bank_transfer.py` fails at its import of what doesn't exist yet, and two tests of `test_transfer.py` fail for the heading and its constant.
 
-- [ ] **Step 3: Write the code.** Apply this diff.
+- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=1 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/apps/server/src/groundly_server/modules/grounding/application/transfer.py b/apps/server/src/groundly_server/modules/grounding/application/transfer.py
@@ -795,7 +803,11 @@ Items 2, 4 (the quoted path) and 7 (named pipes).
 
 `sound_bundle` writes every entry compressed, as 9a did, so `test_a_bundle_of_9a_imports_with_its_confirmations` in `test_import_http.py` is the check that a 9a bundle still imports. A stored file is copied so fast that the test of a client that leaves needs a Core that pauses in the copy; the diff adds one.
 
-- [ ] **Step 1: Write the tests.** Apply this diff.
+- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=2 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/tests/integration/test_core_process.py b/tests/integration/test_core_process.py
@@ -1046,7 +1058,11 @@ Expected: 3 failed: `test_a_long_path_with_a_wrong_digest_is_cut`, `test_a_refus
 
 The two named-pipe tests pass at once, because today's code already refuses a pipe. To see each fail, remove the check for a regular file that it guards, in the bundle's opening and in `_copy`, run it, and restore the check.
 
-- [ ] **Step 3: Write the code.** Apply this diff.
+- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=2 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/apps/server/src/groundly_server/modules/sharing/adapters.py b/apps/server/src/groundly_server/modules/sharing/adapters.py
@@ -1122,7 +1138,11 @@ Items 1 and 47 (the info route).
 
 `_course` is what the info request and the export share: under the admission, it refuses an unknown or busy course and file names that import refuses. An index that lost a file is found by the export only. In `test_import.py` the rig's attribute `counts` becomes `held`, because `counts` is now a method of the port.
 
-- [ ] **Step 1: Write the tests.** Apply this diff.
+- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=3 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/tests/cli/test_cli.py b/tests/cli/test_cli.py
@@ -1385,7 +1405,11 @@ uv run --locked pytest -q --continue-on-collection-errors tests/server/test_expo
 
 Expected: 12 failed: the handler still takes four arguments, `counts` doesn't exist, and the HTTP test finds that info asked RAG.
 
-- [ ] **Step 3: Write the code.** Apply this diff.
+- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=3 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/apps/cli/src/groundly_cli/app.py b/apps/cli/src/groundly_cli/app.py
@@ -1826,7 +1850,11 @@ Items 5 and 7 (the named sentences and the cancel that RAG doesn't answer).
 
 `run_to_end` lets the deleting thread finish even when the job is cancelled, and the condition `placing or not stopping` stays. The changed doubles are `InMemoryJobStore.add_items`, `ScriptedImporter.run` and `FakeImports.run`.
 
-- [ ] **Step 1: Write the tests.** Apply this diff.
+- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=4 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/tests/server/fakes.py b/tests/server/fakes.py
@@ -2173,7 +2201,11 @@ Expected: 23 failed: `add_items` doesn't exist, the build that breaks after a ca
 
 `test_a_failed_import_keeps_the_named_sentence` passes at once. To see it fail, remove `BundleNotFound` from `_IMPORT_CAUSES` in `container.py`, run it together with `test_every_named_import_failure_is_tested`, and restore the line.
 
-- [ ] **Step 3: Write the code.** Apply this diff.
+- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=4 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/apps/server/src/groundly_server/container.py b/apps/server/src/groundly_server/container.py
@@ -2445,7 +2477,11 @@ Items 6 (`progress`) and 47 (the job's DTO).
 
 The extraction's thread calls `on_progress`. It replaces one tuple, so a reader never sees half of a step. No event is sent and nothing is written per step.
 
-- [ ] **Step 1: Write the tests.** Apply this diff.
+- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=5 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/tests/integration/test_import_http.py b/tests/integration/test_import_http.py
@@ -2685,7 +2721,11 @@ uv run --locked pytest -q --continue-on-collection-errors tests/server/test_bund
 
 Expected: 8 failed, because `extract` and the job know no progress. Run only these: without the new argument, some tests of `test_import.py` wait for a build that never starts.
 
-- [ ] **Step 3: Write the code.** Apply this diff.
+- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=5 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/apps/server/src/groundly_server/container.py b/apps/server/src/groundly_server/container.py
@@ -3034,7 +3074,11 @@ Items 6 and 47 (the client and the parity rows of `groundly export` and `groundl
 
 Each transfer prints at most one line per tenth, so the output stays short in a log too. An import that is over before the first poll prints none.
 
-- [ ] **Step 1: Write the tests.** Apply this diff.
+- [ ] **Step 1: Write the tests.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=6 -v n=1 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/tests/cli/test_cli.py b/tests/cli/test_cli.py
@@ -3128,7 +3172,11 @@ uv run --locked pytest -q --continue-on-collection-errors tests/cli/test_cli.py 
 
 Expected: 9 failed: `export` takes no `on_progress`, and nothing prints `preparing the bundle` or `unpacked`.
 
-- [ ] **Step 3: Write the code.** Apply this diff.
+- [ ] **Step 3: Write the code.** This applies the diff below; if a hunk doesn't fit, make its change by hand.
+
+```sh
+awk -v t=6 -v n=2 '/^### Task /{on=($3==t":");k=0} on&&/^```diff$/{k++;p=(k==n);next} /^```$/{p=0} p' docs/superpowers/plans/2026-12-30-bundle-fixes.md | git apply --recount
+```
 
 ```diff
 diff --git a/apps/cli/src/groundly_cli/app.py b/apps/cli/src/groundly_cli/app.py
@@ -3266,17 +3314,26 @@ git commit -m "feat: show how far an export and an import are"
 
 Items 1, 2, 5 and 6 on a running Core. **Files:** none. A fault found here is fixed, with a test, in the files of the task that owns it.
 
-- [ ] **Step 1: Prepare.** Make a scratch folder outside the repository, called `$W` here, and save the two scripts below in it. Then:
+**Every command below must reach only the Core this task starts.** Shell variables don't last from one call to the next, and without them `groundly` acts on `~/.groundly` and the student's own server. So each block starts by reading `env.sh`, and stops if it can't. Write the absolute path of the scratch folder wherever `<W>` stands, and run each block from the repository root.
+
+- [ ] **Step 1: Prepare.** Make a scratch folder outside the repository, `<W>`. Save the two scripts below in it, and this as `<W>/env.sh`:
 
 ```sh
+export W="<W>"
 export GROUNDLY_HOME="$W/home" GROUNDLY_PORT=18931
+```
+
+Then:
+
+```sh
+. "<W>/env.sh" || exit 1
 mkdir -p "$GROUNDLY_HOME" && cp -R ~/.cache/groundly-tests/models "$GROUNDLY_HOME/models"
 PYTHONPATH=. uv run --locked python "$W/make.py" "$W"
 uv run --locked groundly start
 uv run --locked groundly index big "$W/course"
 ```
 
-If the port is taken, choose another. If the cached models are missing, run `uv run --locked groundly models install` with this home instead. Expected: 4 files indexed. `make.py` writes a course of four PDFs of 60 MB, and `many.groundly`, a bundle of 20,000 files whose last file has a wrong digest:
+If the port is taken, choose another in `env.sh`. If the cached models are missing, run `uv run --locked groundly models install` with this home instead. Expected: 4 files indexed. `make.py` writes a course of four PDFs of 60 MB, and `many.groundly`, a bundle of 20,000 files whose last file has a wrong digest:
 
 ```python
 import hashlib
@@ -3354,6 +3411,7 @@ print("never falls:", seen == sorted(seen))
 - [ ] **Step 2: The info request.** Stop and start Core, so that RAG is stopped, then:
 
 ```sh
+. "<W>/env.sh" || exit 1
 uv run --locked groundly stop && uv run --locked groundly start
 curl -s "http://127.0.0.1:$GROUNDLY_PORT/api/subjects/big/export/info"
 uv run --locked groundly status
@@ -3362,12 +3420,57 @@ ls -A "$GROUNDLY_HOME/transfers"
 
 *Look for:* 4 files and 12 passages, a size for `materials` only, `RAG stopped`, and no export folder in `transfers/`, which may not exist at all.
 
-- [ ] **Step 3: The export.** `(cd "$W" && time uv run --project "$OLDPWD" --locked groundly export big)`. *Look for:* `preparing the bundle`, then `received` lines that rise to 100%, then `wrote big.groundly`. In the zip, every `materials/` entry has `compress_type` 0 and every other one 8 (`zipfile.ZipFile(...).infolist()`). Before the change, compressing took most of the time; the trial took 1.4 s for 240 MB.
+- [ ] **Step 3: The export.**
 
-- [ ] **Step 4: The import.** `uv run --locked groundly import "$W/big.groundly" --as copy` succeeds with 4 files. `uv run --locked groundly import "$W/many.groundly"` shows `unpacked` lines that rise, then fails and names the entry with the wrong digest.
+```sh
+. "<W>/env.sh" || exit 1
+time uv run --locked groundly export big --to "$W/big.groundly"
+uv run --locked python -c "import sys, zipfile; print({(i.filename.split('/')[0], i.compress_type) for i in zipfile.ZipFile(sys.argv[1]).infolist()})" "$W/big.groundly"
+```
 
-- [ ] **Step 5: Core answers while staging is deleted.** `uv run --locked python "$W/status.py" "http://127.0.0.1:$GROUNDLY_PORT" "$W/many.groundly"`. *Look for:* the slowest answer while deleting is under 200 ms (2 ms in the trial), the job failed with the wrong digest, its progress is null at the end and never fell. No `import-` folder is left in `transfers/`.
+*Look for:* `preparing the bundle`, then `received` lines that rise to 100%, then the `wrote` line. In the zip, `materials` has compression 0 and everything else 8. The trial took 1.4 s for 240 MB.
 
-- [ ] **Step 6: A cancel.** Start `groundly import "$W/many.groundly"` again, and while it prints `unpacked` lines run `groundly jobs cancel <id>` in a second shell. *Look for:* the job ends `cancelled`, `groundly subjects` doesn't list `many`, and no `import-` folder is left.
+- [ ] **Step 4: The import.**
 
-- [ ] **Step 7: Clean up.** `uv run --locked groundly stop`, check that `$GROUNDLY_HOME/logs` holds no traceback, and delete `$W`. Put the times and the slowest answers in the note. `git status` is clean.
+```sh
+. "<W>/env.sh" || exit 1
+uv run --locked groundly import "$W/big.groundly" --as copy
+uv run --locked groundly import "$W/many.groundly"
+```
+
+*Look for:* the first succeeds with 4 files. The second shows `unpacked` lines that rise, then fails and names the entry with the wrong digest.
+
+- [ ] **Step 5: Core answers while staging is deleted.**
+
+```sh
+. "<W>/env.sh" || exit 1
+uv run --locked python "$W/status.py" "http://127.0.0.1:$GROUNDLY_PORT" "$W/many.groundly"
+ls "$GROUNDLY_HOME/transfers"
+```
+
+*Look for:* the slowest answer while deleting is under 200 ms (under 20 ms in the trials), the job failed with the wrong digest, its progress is null at the end and never fell. No `import-` folder is left in `transfers/`.
+
+- [ ] **Step 6: A cancel.** The import runs in the background of the same call, and is cancelled while it unpacks, which takes about 5 seconds:
+
+```sh
+. "<W>/env.sh" || exit 1
+uv run --locked groundly import "$W/many.groundly" > "$W/cancel.log" 2>&1 &
+for i in $(seq 100); do grep -q unpacked "$W/cancel.log" && break; sleep 0.1; done
+uv run --locked groundly jobs cancel "$(sed -n 's/^job \([0-9]*\) queued$/\1/p' "$W/cancel.log")"
+wait
+cat "$W/cancel.log"
+uv run --locked groundly subjects
+ls "$GROUNDLY_HOME/transfers"
+```
+
+*Look for:* the job ends `cancelled`, `many` isn't among the subjects, and no `import-` folder is left.
+
+- [ ] **Step 7: Clean up.**
+
+```sh
+. "<W>/env.sh" || exit 1
+uv run --locked groundly stop
+grep -rl Traceback "$GROUNDLY_HOME/logs"
+```
+
+*Look for:* no file named. Then delete `<W>`. Put the times and the slowest answers in the note. `git status` is clean.
