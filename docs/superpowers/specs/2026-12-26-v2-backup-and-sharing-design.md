@@ -56,11 +56,12 @@ No drive's own app was tried: none is installed on that Mac. It is one of [Paul'
 
 ## Bundles
 
-*`bundle-fixes`.* What a bundle holds and when an export is refused stay as in 9a.
+*`bundle-fixes`.* What a bundle holds stays as in 9a, and so does when an export is refused, except for a long heading path (below).
 
 **Export**
 
 - The info request reads only the course's rows. It gives the counts, the size of the files, and the waiting and failed files, and it refuses what those rows show: a busy or unknown course and a file name that import refuses. It prepares nothing and starts no RAG service, so the size of the index, map and questions is no longer given. An index that no longer holds a file is found by the export itself.
+- A heading path over 1,000 characters is refused, because import would refuse that bundle.
 - Course files are stored in the zip as they are. Only the data files are compressed.
 - The CLI says that it is preparing the bundle, then how much of it has arrived.
 
@@ -254,7 +255,7 @@ Traces carry counts, sizes and outcomes, never a path.
 1. `bundle-fixes`: The info request of a course with an index starts no RAG service and writes nothing to `transfers/`. One export reads the map and the passages once.
 2. `bundle-fixes`: PDFs and images are stored in the zip uncompressed. A bundle written by 9a still imports.
 3. `bundle-fixes`: For each kind of line, a missing, an unknown and a wrongly typed field are refused, naming the file and line and quoting none of the content. Every fault that 9a's criterion 10 lists is still refused.
-4. `bundle-fixes`: A heading path of 1,001 characters is refused. A refusal that quotes a path of 5,000 characters stays under 500.
+4. `bundle-fixes`: A heading path of 1,001 characters is refused, by import and by export. A refusal that quotes a path of 5,000 characters stays under 500.
 5. `bundle-fixes`: A cancel while an import records its items places nothing, and the job reads cancelled. While the staging of 20,000 files is deleted, Core answers a status request within 0.2 s.
 6. `bundle-fixes`: `groundly import` shows how far it is while files are extracted, and `groundly export` says that it is preparing and then shows the download. The `progress` of a job never falls, and it is null once the job has ended.
 7. `bundle-fixes`: Tests cover four gaps of #77: a failed import job keeps the named sentence of each refusal, a cancel that RAG doesn't answer still ends the job as cancelled, and a named pipe in place of a bundle or of a course file is refused.
