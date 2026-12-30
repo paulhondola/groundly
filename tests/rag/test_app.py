@@ -7,10 +7,12 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import sys
 import threading
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import groundly_rag.app as rag_app
 import httpx
@@ -2693,14 +2695,47 @@ async def test_deleting_an_index_hides_paths_when_rmtree_fails(tmp_path, monkeyp
         assert r.json()["detail"] == "could not delete an index of demo"
 
 
-async def test_deleting_an_index_refuses_junction_detected_by_is_link(tmp_path, monkeypatch):
+@pytest.mark.parametrize("link_rel", ["subjects/demo/representations/fixed", "subjects/demo"])
+async def test_deleting_an_index_refuses_reparse_point_detected_by_is_link(
+    tmp_path, monkeypatch, link_rel
+):
     folder = tmp_path / "subjects/demo/representations/fixed"
     folder.mkdir(parents=True)
     marker = folder / "keep.txt"
     marker.write_text("keep")
+    target = tmp_path / link_rel
+    real_lstat = Path.lstat
 
-    monkeypatch.setattr(rag_app, "is_link", lambda path: path == folder)
+    def fake_lstat(self: Path, *args, **kwargs):
+        if self == target:
+            return SimpleNamespace(
+                st_mode=stat.S_IFDIR,
+                st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            )
+        return real_lstat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "lstat", fake_lstat)
     async with _client(_two_index_app(tmp_path)) as c:
         r = await c.post("/subjects/demo/representations/fixed/drop")
         assert r.status_code == 409
+        assert "symlink or junction" in r.json()["detail"]
+    assert marker.read_text() == "keep"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions are a Windows feature")
+async def test_deleting_an_index_refuses_a_windows_junction(tmp_path):
+    import _winapi
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    marker = outside / "keep.txt"
+    marker.write_text("keep")
+    parent = tmp_path / "subjects/demo/representations"
+    parent.mkdir(parents=True)
+    _winapi.CreateJunction(str(outside), str(parent / "fixed"))
+
+    async with _client(_two_index_app(tmp_path)) as c:
+        r = await c.post("/subjects/demo/representations/fixed/drop")
+        assert r.status_code == 409
+        assert "symlink or junction" in r.json()["detail"]
     assert marker.read_text() == "keep"

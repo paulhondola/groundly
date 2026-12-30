@@ -1224,10 +1224,11 @@ async def test_drop_index_maps_errors_and_validates_reply():
 
 async def test_drop_index_rejects_invalid_names_without_sending_requests():
     rag, seen = _replying(200, {"subject": "demo", "representation": "by-line"})
-    with pytest.raises(RagFailed, match="invalid name"):
-        await rag.drop_index("demo", "..")
-    with pytest.raises(RagFailed, match="invalid name"):
-        await rag.drop_index("..", "by-line")
+    for bad in ("..", "", "a/b", "a?x=1", "a#x", "a.b", "-a", "a\n"):
+        with pytest.raises(RagFailed, match="invalid name"):
+            await rag.drop_index("demo", bad)
+        with pytest.raises(RagFailed, match="invalid name"):
+            await rag.drop_index(bad, "by-line")
     assert seen == []
 
 
