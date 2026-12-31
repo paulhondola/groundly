@@ -187,13 +187,13 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests** in `tests/bridge/test_session.py`:
+- [x] **Step 1: Write the failing tests** in `tests/bridge/test_session.py`:
   - `test_the_session_code_names_no_agent`: the source of `session.py` and `options.py`, lowercased, contains none of `claude`, `codex`, `anthropic`, `openai`, `errorkind`, and no string `"default"` in `session.py`. (`options.py` keeps its `"default"`: that is an entry of a list, not a mode.)
   - `test_a_profile_decides_how_its_agent_is_spoken_to`: a `Fake` whose profile is replaced with `dataclasses.replace(profile, talk=...)`, with mode `auto`, a `call_name` that gives `mcp__groundly__search` for every call, and a `cause` that answers `known` for code -5. The fake saw `["mode", "auto"]`, a step `{"tool_update": "Bash"}` doesn't end the run, and a `prompt_error` of code -5 ends it with `known`.
-- [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_session.py -q -k "names_no_agent or spoken_to"`. The first finds `claude`, the second has no `talk`.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `uv run --locked pytest tests/bridge -q`. All pass, and `git diff --stat tests/` shows only the added tests in `test_session.py`.
-- [ ] **Step 5: Commit:** `refactor(bridge): keep what is Claude's in its profile`.
+- [x] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_session.py -q -k "names_no_agent or spoken_to"`. The first finds `claude`, the second has no `talk`.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `uv run --locked pytest tests/bridge -q`. All pass, and `git diff --stat tests/` shows only the added tests in `test_session.py`.
+- [x] **Step 5: Commit:** `refactor(bridge): keep what is Claude's in its profile`.
 
 ### Task 2: The sandbox makes links in the run's folder
 

@@ -13,11 +13,8 @@ import signal
 import tempfile
 import time
 
-from groundly_bridge.profiles import SWITCHES, SignIn, short_env
+from groundly_bridge.profiles import SIGNED_OUT, SWITCHES, SignIn, short_env
 
-SIGNED_OUT = (
-    "Claude isn't signed in — run `claude` in a terminal, sign in with /login, then try again"
-)
 _OTHER_LOGIN = "Agent runs on Linux need a claude.ai sign-in"
 _UNCHECKED = "Claude's sign-in could not be checked"
 _MAX_ANSWER = 65_536

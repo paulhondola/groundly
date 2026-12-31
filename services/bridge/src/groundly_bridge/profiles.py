@@ -12,6 +12,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from groundly_contracts.acp import Provider
 
@@ -63,6 +64,66 @@ _NODE_MAJOR = 22
 _VERSION_SECONDS = 5.0
 # A node's major version, by its path, modification time and size.
 _versions: dict[tuple[str, int, int], int] = {}
+SIGNED_OUT = (
+    "Claude isn't signed in — run `claude` in a terminal, sign in with /login, then try again"
+)
+# A failed turn or a refused request is named from its error's code and `data.errorKind` alone:
+# the message is the agent's text.
+_AUTH_REQUIRED = -32000
+# For a login that had just passed the sign-in check.
+_REFUSED_SIGN_IN = (
+    "Claude's sign-in was refused — start the run again; if that fails too, run `claude` in a "
+    "terminal and sign in with /login"
+)
+_BILLING = "Claude's account has a billing problem — check your plan"
+_UNAVAILABLE = "Claude's service is unavailable — try again in a few minutes"
+_ERROR_KINDS = {
+    "rate_limit": "Claude's rate or usage limit is reached — try again later",
+    "billing_error": _BILLING,
+    "account_on_hold": _BILLING,
+    "overloaded": _UNAVAILABLE,
+    "server_error": _UNAVAILABLE,
+}
+
+
+@dataclass(frozen=True)
+class Failure:
+    """An error the agent answered with. `message` is the agent's text: a talk may compare it,
+    and it goes into no event, log or span."""
+
+    code: object
+    data: object = None
+    message: str = ""
+    meta: object = None
+
+
+@dataclass(frozen=True)
+class Talk:
+    """How the bridge speaks with one agent."""
+
+    adapter: str  # named in "update <adapter>"
+    mode: str  # the mode a run must stay in
+    tools: frozenset[str]  # the names a log may hold
+    call_name: Callable[[Any], str | None]  # takes a tool call update or a permission's call
+    # The sentence for a failure it knows; the flag says that a sign-in check came first.
+    cause: Callable[[Failure, bool], str | None]
+    capabilities: dict[str, object] | None = None  # sent with `initialize`
+    startup: str | None = None  # the title of the report that Groundly's tools didn't start
+
+
+def _claude_name(call: Any) -> str | None:
+    return call.name if "name" in call.model_fields_set else None
+
+
+def _claude_cause(failure: Failure, checked: bool) -> str | None:
+    if failure.code == _AUTH_REQUIRED:
+        return _REFUSED_SIGN_IN if checked else SIGNED_OUT
+    data = failure.data
+    kind = data.get("errorKind") if isinstance(data, dict) else None
+    return _ERROR_KINDS.get(kind) if isinstance(kind, str) else None
+
+
+CLAUDE_TALK = Talk(_ADAPTER, "default", CLAUDE_TOOLS, _claude_name, _claude_cause)
 
 
 @dataclass(frozen=True)
@@ -90,6 +151,7 @@ class Profile:
     enforces_isolation: bool
     session_meta: dict[str, object]
     resolve: Callable[[str], Launch]  # takes PATH; raises Unavailable
+    talk: Talk = CLAUDE_TALK
 
 
 class Unavailable(RuntimeError):
