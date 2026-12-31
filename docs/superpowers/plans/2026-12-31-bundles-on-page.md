@@ -175,7 +175,7 @@ Items 15, 16, 19 and 48.
 - **Leaving means no download.** Closing the dialog, or leaving the course's page while the bundle is prepared, raises a counter that each request compares with its own number. A reply to an older request starts no download and shows nothing. Don't abort the request: the error handler in `U/lib/api/client.ts` would take that for a lost Core, and Core finishes the bundle anyway.
 - While the info is read, the dialog says `Loading…`. It can take seconds, because the info waits while an export gathers the same course.
 
-- [ ] **Step 1: Write the failing tests** in `tests/browser/test_sharing.py`, on the `site` and `page` fixtures and the helpers of `tests/browser/course.py`:
+- [x] **Step 1: Write the failing tests** in `tests/browser/test_sharing.py`, on the `site` and `page` fixtures and the helpers of `tests/browser/course.py`:
   - `test_a_shared_course_imports_like_an_exported_one`, for ticked and not ticked: a course with a map, a question and a taken test. The dialog shows its counts, `with their answers` and `Your test history is never included.` Download gives `demo.groundly` (`page.expect_download()`). The zip has the same entry names as `GET /api/subjects/demo/export` with the same parts, `materials/` only when ticked, and no entry with `progress` in its name. It imports under another name over HTTP, and the job succeeds.
   - `test_share_names_the_files_it_leaves_out`: with an info reply of 2 waiting and 1 failed file, `2 files are waiting to be indexed and 1 failed. They are not in the bundle.`
   - `test_share_says_it_is_preparing`: with a held `POST` reply, the status shows and Download is disabled. After the release, the download starts.
@@ -185,11 +185,11 @@ Items 15, 16, 19 and 48.
   - `test_share_works_by_keyboard_on_a_phone`: at 375×600, focus Share, press Enter, untick the box with Space, press Download with Enter and close with Escape. The focus returns to Share, the document is never wider than 375 px, and every control can be scrolled into view.
   - `test_markup_in_a_title_and_a_cause_shows_as_text`: a course title and a refusal's `detail` that hold `MARKUP` show it as text, and `window.hacked` stays undefined.
   - `test_a_course_that_cannot_be_opened_has_no_share`: for a broken and for an unknown course.
-- [ ] **Step 2: See them fail** for the missing button: `uv run --locked pytest tests/browser/test_sharing.py -q -n 4`.
-- [ ] **Step 3: Build it,** then format, lint, check and build as in the Global Constraints.
-- [ ] **Step 4: Parity.** The row "Share dialog" becomes `redesigned`, with `bundles-on-page: a button on the course's page; one checkbox leaves the course files out; the bundle is prepared first and sent once`. It names the first, fourth and seventh test above, `tests/integration/test_export_http.py::test_a_prepared_bundle_is_sent_once_and_imports`, `tests/integration/test_export_http.py::test_a_prepared_bundle_never_holds_test_history` and `tests/security/test_perimeter.py::test_preparing_an_export_needs_the_pages_origin`.
-- [ ] **Step 5: Check.** `tests/browser/test_sharing.py`, `tests/browser/test_subject_page.py`, `tests/browser/test_course_tabs.py`, `tests/browser/test_map_practice.py`, `tests/browser/test_runs.py`, `tests/browser/test_agent_picker.py`, `tests/integration/test_page.py`, `tests/architecture/test_openapi_drift.py` and the Python checks pass. A second build changes nothing in `S/static`.
-- [ ] **Step 6: Commit** `feat(ui): share a course from its page`.
+- [x] **Step 2: See them fail** for the missing button: `uv run --locked pytest tests/browser/test_sharing.py -q -n 4`.
+- [x] **Step 3: Build it,** then format, lint, check and build as in the Global Constraints.
+- [x] **Step 4: Parity.** The row "Share dialog" becomes `redesigned`, with `bundles-on-page: a button on the course's page; one checkbox leaves the course files out; the bundle is prepared first and sent once`. It names the first, fourth and seventh test above, `tests/integration/test_export_http.py::test_a_prepared_bundle_is_sent_once_and_imports`, `tests/integration/test_export_http.py::test_a_prepared_bundle_never_holds_test_history` and `tests/security/test_perimeter.py::test_preparing_an_export_needs_the_pages_origin`.
+- [x] **Step 5: Check.** `tests/browser/test_sharing.py`, `tests/browser/test_subject_page.py`, `tests/browser/test_course_tabs.py`, `tests/browser/test_map_practice.py`, `tests/browser/test_runs.py`, `tests/browser/test_agent_picker.py`, `tests/integration/test_page.py`, `tests/architecture/test_openapi_drift.py` and the Python checks pass. A second build changes nothing in `S/static`.
+- [x] **Step 6: Commit** `feat(ui): share a course from its page`.
 
 ---
 

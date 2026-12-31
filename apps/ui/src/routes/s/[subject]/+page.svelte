@@ -9,6 +9,7 @@
   import MapTab from "#lib/course/MapTab.svelte";
   import MaterialTab from "#lib/course/MaterialTab.svelte";
   import PracticeTab from "#lib/course/PracticeTab.svelte";
+  import ShareDialog from "#lib/course/ShareDialog.svelte";
   import { endedReading, jobsOf } from "#lib/courses/line.js";
   import { markSeen, openCourse } from "#lib/courses/seen.svelte.js";
   import { endedBadly, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
@@ -218,10 +219,20 @@
         <p class="font-mono text-xs text-muted-foreground">{params.subject}</p>
       {/if}
     </div>
-    {#if usableAnywhere && !broken && !gone}
-      <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm">
-        Test the whole course
-      </Button>
+    {#if !broken && !gone}
+      <div class="flex flex-wrap gap-2">
+        {#if course}
+          <!-- One for each course: another course's bundle is never this one's download. -->
+          {#key params.subject}
+            <ShareDialog subject={params.subject} title={outline.data?.title} />
+          {/key}
+        {/if}
+        {#if usableAnywhere}
+          <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm">
+            Test the whole course
+          </Button>
+        {/if}
+      </div>
     {/if}
   </header>
 
