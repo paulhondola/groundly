@@ -14,7 +14,7 @@
 
 **Rule files changed:** `.claude/rules/architecture.md`
 
-**Shared code:** `apps/server/src/groundly_server/modules/sharing/application.py` with `replace-safety`, which changes `_refuse_taken` and its callers there. This card leaves those lines alone. `replace-safety` also rewrites `recover()`, which this card relies on and doesn't edit: Task 1's restart test guards it.
+**Shared code:** with `replace-safety`: `apps/server/src/groundly_server/modules/sharing/application.py`, where it changes `_refuse_taken` and its callers; `packages/contracts/src/groundly_contracts/api.py`, where it changes the types of IDs; `apps/server/src/groundly_server/hosts/api.py`, where it changes the progress route. This card leaves those lines alone, so either can merge first. `replace-safety` also rewrites `recover()`, which this card relies on and doesn't edit: Task 1's restart test guards it.
 
 **Lands after:** none
 
@@ -66,6 +66,7 @@
 - **"Failed" includes an import that a stop or a crash interrupted.** One the student cancelled leaves no row, as in the lines of 8d.
 - **The percentage comes from reading the job list again.** Core announces no progress, and the callback that sets it runs in another thread. `followEvents` already limits those reads to one a second, so it repeats them while an import works. One place does this, not each query, because every open query would run a timer of its own.
 - **The import follows the CLI's rule:** Core gets the name that was shown, and `replace` only if that name was shown as taken and the replacement was confirmed.
+- **The Python client doesn't change** (item 48). Only the page uses the two new routes, and the client serves the CLI.
 - **The architecture rule** lists the routes that only the page uses. It gains this one. The architecture spec has the same list and stays as it is, because a card doesn't edit it.
 
 ## Coverage
@@ -170,7 +171,8 @@ Items 15, 16, 19 and 48.
 - Download posts the parts: `null` when ticked, `"index,map,questions"` when not. Meanwhile the button and the checkbox are disabled, and a `role="status"` says `Preparing the bundle. A large course can take a while.`
 - When it is ready, a temporary `<a href="/api/exports/<id>" download="<file_name>">` is clicked, and the status says `Your browser is downloading <file_name>.`
 - A refusal of the info or of the preparation shows its cause as `role="alert"`, and nothing is downloaded. After a refused info there is no Download. A refused preparation keeps the button, and its message goes at the next press or when the checkbox changes.
-- Closing the dialog aborts the request with an `AbortController`. A reply that still arrives starts no download and shows nothing the next time.
+- **Leaving means no download.** Closing the dialog, or leaving the course's page while the bundle is prepared, raises a counter that each request compares with its own number. A reply to an older request starts no download and shows nothing. Don't abort the request: the error handler in `U/lib/api/client.ts` would take that for a lost Core, and Core finishes the bundle anyway.
+- While the info is read, the dialog says `Loading…`. It can take seconds, because the info waits while an export gathers the same course.
 
 - [ ] **Step 1: Write the failing tests** in `tests/browser/test_sharing.py`, on the `site` and `page` fixtures and the helpers of `tests/browser/course.py`:
   - `test_a_shared_course_imports_like_an_exported_one`, for ticked and not ticked: a course with a map, a question and a taken test. The dialog shows its counts, `with their answers` and `Your test history is never included.` Download gives `demo.groundly` (`page.expect_download()`). The zip has the same entry names as `GET /api/subjects/demo/export` with the same parts, `materials/` only when ticked, and no entry with `progress` in its name. It imports under another name over HTTP, and the job succeeds.
@@ -178,14 +180,14 @@ Items 15, 16, 19 and 48.
   - `test_share_says_it_is_preparing`: with a held `POST` reply, the status shows and Download is disabled. After the release, the download starts.
   - `test_a_refused_share_shows_its_cause_and_downloads_nothing`: delete a course file from the linked folder. Its cause shows in the dialog, and no request to `/api/exports/` was made. Then untick the box: the message goes, and Download works.
   - `test_a_busy_course_says_so_until_its_job_ends`: the info reply is 409 with a cause. The cause shows, and there is no Download. A finished job event of the course reads the info again, and Download appears.
-  - `test_closing_share_while_it_prepares_downloads_nothing`: close it while the `POST` is held, then release. No request to `/api/exports/` follows.
+  - `test_closing_share_while_it_prepares_downloads_nothing`: close it while the `POST` is held, then release. No request to `/api/exports/` follows, and the page doesn't say that Groundly isn't running. The same after going to another course and after the browser's Back.
   - `test_share_works_by_keyboard_on_a_phone`: at 375×600, focus Share, press Enter, untick the box with Space, press Download with Enter and close with Escape. The focus returns to Share, the document is never wider than 375 px, and every control can be scrolled into view.
   - `test_markup_in_a_title_and_a_cause_shows_as_text`: a course title and a refusal's `detail` that hold `MARKUP` show it as text, and `window.hacked` stays undefined.
   - `test_a_course_that_cannot_be_opened_has_no_share`: for a broken and for an unknown course.
 - [ ] **Step 2: See them fail** for the missing button: `uv run --locked pytest tests/browser/test_sharing.py -q -n 4`.
 - [ ] **Step 3: Build it,** then format, lint, check and build as in the Global Constraints.
 - [ ] **Step 4: Parity.** The row "Share dialog" becomes `redesigned`, with `bundles-on-page: a button on the course's page; one checkbox leaves the course files out; the bundle is prepared first and sent once`. It names the first, fourth and seventh test above, `tests/integration/test_export_http.py::test_a_prepared_bundle_is_sent_once_and_imports`, `tests/integration/test_export_http.py::test_a_prepared_bundle_never_holds_test_history` and `tests/security/test_perimeter.py::test_preparing_an_export_needs_the_pages_origin`.
-- [ ] **Step 5: Check.** `tests/browser/test_sharing.py`, `tests/browser/test_subject_page.py`, `tests/browser/test_course_tabs.py`, `tests/integration/test_page.py`, `tests/architecture/test_openapi_drift.py` and the Python checks pass. A second build changes nothing in `S/static`.
+- [ ] **Step 5: Check.** `tests/browser/test_sharing.py`, `tests/browser/test_subject_page.py`, `tests/browser/test_course_tabs.py`, `tests/browser/test_map_practice.py`, `tests/browser/test_runs.py`, `tests/browser/test_agent_picker.py`, `tests/integration/test_page.py`, `tests/architecture/test_openapi_drift.py` and the Python checks pass. A second build changes nothing in `S/static`.
 - [ ] **Step 6: Commit** `feat(ui): share a course from its page`.
 
 ---
@@ -212,7 +214,7 @@ Items 17, 19 and 48.
 - `AddCourse` keeps the command it shows now, under a heading "From a folder", and gains the section "Import a course" with `ImportCourse`. It stands in three places: the sidebar's dialog, the phone's empty list and the empty page at `/`. All three get the import. In the dialog, `onqueued` closes it. The dialog's content gets `max-h-[85dvh] overflow-y-auto [overflow-wrap:anywhere]`.
 - **Look.** A form with the field "Path of the bundle" and the line `In Finder, select the file and press Option-Command-C to copy its path.` Its button "Show what it holds" asks for the info with the trimmed path and no name. An empty field asks nothing. Nothing is uploaded, and there is no file picker.
 - **What it holds:** the title and name of the course; files, passages, topics and questions; whether the course files are in it (`materials` in `parts`), and otherwise `Without the course files, citations open no page.`; when it was written and by which Groundly. If `index` isn't in `parts`: `It holds only files. After the import, read the folder again on the course's Material tab.`
-- **The name:** a field "Name on this computer", filled with `target`. If the name in the field isn't the one that was asked about, pressing Import first asks for the info with that name. If that name is taken, it shows this and imports nothing.
+- **The name:** a field "Name on this computer", filled with `target`. A name counts as taken only while the field holds the name that was asked about, so typing another one enables Import. Pressing it then first asks for the info with that name. If that name is taken, it shows this and imports nothing.
 - **A taken name:** `<target> is already here. Give another name, or replace it.` Below it stands a checkbox "Replace `<target>`", not ticked, described by `Its index, topic map, <n> questions, test history and copied files on this computer are deleted. Linked folders are not touched.` Import is disabled while the name is taken and the box isn't ticked.
 - **Once more:** with the box ticked, Import doesn't send anything yet. In its place come `Delete the present <target> and import? This can't be undone.` and the buttons "Delete and import" and "Keep it". The focus goes to "Keep it", which returns to the step before.
 - A changed path clears everything that was found. A changed name clears the tick and the confirmation. Only the answer to the newest question is shown.
@@ -288,7 +290,7 @@ Items 18, 19 and 48. This takes over the row on #87's list.
   - `test_markup_in_an_imports_cause_shows_as_text`: `MARKUP` in `error` shows as text, and `window.hacked` stays undefined.
 - [ ] **Step 2: See them fail:** `uv run --locked pytest tests/browser/test_sidebar.py -q -n 4`.
 - [ ] **Step 3: Build it,** then format, lint, check and build.
-- [ ] **Step 4: Check.** `tests/browser/test_sidebar.py`, `tests/browser/test_sharing.py`, `tests/browser/test_course_tabs.py`, `tests/browser/test_jobs_panel.py`, `tests/browser/test_status_group.py`, `tests/browser/test_one_alert.py`, `tests/browser/test_settings.py`, `tests/integration/test_page.py` and the Python checks pass. A second build changes nothing in `S/static`.
+- [ ] **Step 4: Check.** `tests/browser/test_sidebar.py`, `tests/browser/test_sharing.py`, `tests/browser/test_course_tabs.py`, `tests/browser/test_jobs_panel.py`, `tests/browser/test_status_group.py`, `tests/browser/test_one_alert.py`, `tests/browser/test_settings.py`, `tests/browser/test_subject_page.py`, `tests/browser/test_map_practice.py`, `tests/browser/test_runs.py`, `tests/browser/test_agent_picker.py`, `tests/browser/test_waiting_files.py`, `tests/browser/test_index_choice.py`, `tests/integration/test_page.py` and the Python checks pass. A second build changes nothing in `S/static`.
 - [ ] **Step 5: Commit** `feat(ui): show an import into a new course in the sidebar`.
 
 ---
