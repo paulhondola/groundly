@@ -112,8 +112,7 @@ EVERYTHING = (
 )
 # Read by the checks in `quick`.
 QUICK = (
-    "docs/v2 docs/agents docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
-    " AGENTS.md CLAUDE.md .claude tests/architecture tooling lefthook.yml"
+    "docs/v2 docs/agents AGENTS.md CLAUDE.md .claude .servo tests/architecture tooling lefthook.yml"
     " .github/workflows/web.yml .github/hooks .impeccable"
 )
 # Read by no test.
