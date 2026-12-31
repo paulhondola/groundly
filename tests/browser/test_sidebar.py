@@ -663,7 +663,8 @@ async def test_opening_it_in_a_narrow_window_is_not_kept(site, page):
     await opener(page).click()
     await courses(page).get_by_role("button", name="Add a course").click()
     dialog = page.get_by_role("dialog", name="Add a course")
-    await dialog.get_by_role("textbox").click()  # the dialog is not "beside" the sidebar
+    # the dialog is not "beside" the sidebar
+    await dialog.get_by_role("textbox", name="Command to add a course").click()
     await page.keyboard.press("Escape")
     await expect(dialog).to_have_count(0)
     await expect(folder(page)).to_be_visible()

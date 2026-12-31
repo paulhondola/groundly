@@ -225,7 +225,7 @@ Items 17, 19 and 48.
 - A refusal at any step shows its cause as `role="alert"` and keeps what was typed. After a refused import, the info is asked for again, so a name that was taken meanwhile shows as taken.
 - While a request is under way, its button is disabled, so a second press sends nothing.
 
-- [ ] **Step 1: Write the failing tests** in `tests/browser/test_sharing.py`, with bundles from `sound_bundle` in `tests/server/bundles.py` (course `apd`, title `Parallel algorithms`, one file, three passages, two topics, one question):
+- [x] **Step 1: Write the failing tests** in `tests/browser/test_sharing.py`, with bundles from `sound_bundle` in `tests/server/bundles.py` (course `apd`, title `Parallel algorithms`, one file, three passages, two topics, one question):
   - `test_importing_by_path_shows_what_the_bundle_holds_first`: the title, name, counts and date show, and `/api/jobs` is still empty. Import closes the dialog, the job succeeds, and `apd` is in the sidebar.
   - `test_a_late_reply_leaves_a_dialog_opened_again`: answer `POST /api/import` with a stubbed 202 that is held. Send, close the dialog, open it again, type a path, then release. Wait for the read of `/api/jobs` that follows the reply: the dialog is still open and the path still in its field.
   - `test_a_taken_name_needs_another_name`: with `apd` there, Import is disabled. After the name `apd-2`, it imports beside `apd`, whose `created_at` is unchanged.
@@ -237,10 +237,10 @@ Items 17, 19 and 48.
   - `test_import_stands_wherever_a_course_can_be_added`: the dialog, the empty page at 1280 px and the empty list at 375 px. On the empty page, hold the import as `_held_build` in `tests/integration/test_import_http.py` does, because that page goes away once the course exists. Assert the status, then release and wait until the job succeeded. In the phone's list, assert only that the job was queued with the right name, not the status text: Task 4's row removes the form.
   - `test_import_works_by_keyboard_on_a_phone`: at 375×600 in the dialog, the whole replacement by Tab, Space and Enter, then Escape. The document is never wider than 375 px.
   - `test_markup_in_a_bundle_shows_as_text`: `MARKUP` in the bundle's title, and in the name and the cause of a stubbed reply, shows as text, and `window.hacked` stays undefined.
-- [ ] **Step 2: See them fail:** `uv run --locked pytest tests/browser/test_sharing.py -q -n 4`.
-- [ ] **Step 3: Build it,** then format, lint, check and build.
-- [ ] **Step 4: Check.** `tests/browser/test_sharing.py`, `tests/browser/test_sidebar.py`, `tests/integration/test_page.py` and the Python checks pass. A second build changes nothing in `S/static`.
-- [ ] **Step 5: Commit** `feat(ui): import a course by its file's path`.
+- [x] **Step 2: See them fail:** `uv run --locked pytest tests/browser/test_sharing.py -q -n 4`.
+- [x] **Step 3: Build it,** then format, lint, check and build.
+- [x] **Step 4: Check.** `tests/browser/test_sharing.py`, `tests/browser/test_sidebar.py`, `tests/integration/test_page.py` and the Python checks pass. A second build changes nothing in `S/static`.
+- [x] **Step 5: Commit** `feat(ui): import a course by its file's path`.
 
 ---
 

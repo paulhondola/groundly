@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import re
 import zipfile
 from urllib.parse import urlsplit
@@ -22,6 +23,8 @@ from tests.browser.course import (
 )
 from tests.browser.test_runs import go
 from tests.conftest import wait_job
+from tests.integration.test_import_http import _held_build
+from tests.server.bundles import sound_bundle
 
 NOTE = f"# A\n\n{LEDGER}\n"
 PREPARE = "**/api/subjects/demo/export"
@@ -221,6 +224,8 @@ async def test_closing_share_while_it_prepares_downloads_nothing(site, page, lea
     seen = sent(page)
     if leave == "back":
         await page.goto(f"{site.url}/settings")
+        # Before the page has started, `go` would load a new document, and Back another.
+        await expect(page.get_by_role("navigation", name="Courses")).to_be_visible()
         await go(page, "/s/demo")
     else:
         await page.goto(f"{site.url}/s/demo")
@@ -322,3 +327,387 @@ async def test_a_course_that_cannot_be_opened_has_no_share(site, page):
     await page.goto(f"{site.url}/s/demo")
     await expect(page.get_by_text(cause)).to_be_visible()
     await expect(share(page)).to_have_count(0)
+
+
+def course_form(page: Page, scope=None):
+    return (scope or page).get_by_role("textbox", name="Path of the bundle")
+
+
+def button(scope, name: str):
+    return scope.get_by_role("button", name=name, exact=True)
+
+
+def name_field(scope):
+    return scope.get_by_role("textbox", name="Name on this computer")
+
+
+async def open_add(site, page: Page):
+    """The sidebar's dialog, over a page that doesn't send the student elsewhere."""
+    await page.goto(f"{site.url}/settings")
+    await button(page.get_by_role("navigation", name="Courses"), "Add a course").click()
+    return page.get_by_role("dialog", name="Add a course")
+
+
+async def look(scope, path) -> None:
+    await course_form(None, scope).fill(str(path))
+    await button(scope, "Show what it holds").click()
+
+
+async def jobs(site) -> list[dict]:
+    return (await site.client.get("/api/jobs")).json()["jobs"]
+
+
+def imports(page: Page) -> list[dict]:
+    """The bodies the page sent to start an import."""
+    seen: list[dict] = []
+
+    def keep(request):
+        if urlsplit(request.url).path == "/api/import":
+            seen.append(request.post_data_json)
+
+    page.on("request", keep)
+    return seen
+
+
+async def imported(site, bundle, name: str | None = None) -> None:
+    r = await site.client.post("/api/import", json={"path": str(bundle), "name": name})
+    assert r.status_code == 202, r.text
+    assert (await wait_job(site.client, r.json()["id"]))["state"] == "succeeded"
+
+
+def manifest(site, name: str):
+    return site.folder.parent / "home/subjects" / name / "manifest.json"
+
+
+def created(site, name: str) -> str:
+    return json.loads(manifest(site, name).read_text())["created_at"]
+
+
+async def last_job_succeeds(site, count: int) -> None:
+    found = await jobs(site)
+    assert len(found) == count
+    newest = max(found, key=lambda j: j["id"])
+    assert (await wait_job(site.client, newest["id"]))["state"] == "succeeded"
+
+
+async def test_importing_by_path_shows_what_the_bundle_holds_first(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    dialog_ = await open_add(site, page)
+    await expect(dialog_.get_by_role("heading", name="From a folder")).to_be_visible()
+    await expect(dialog_.get_by_role("heading", name="Import a course")).to_be_visible()
+    await expect(dialog_.get_by_text("press Option-Command-C")).to_be_visible()
+    asked: list[str] = []
+    page.on("request", lambda r: asked.append(r.url) if "/api/import" in r.url else None)
+    await button(dialog_, "Show what it holds").click()
+    await page.wait_for_timeout(200)
+    assert asked == []
+    await look(dialog_, f"  {bundle} ")
+    await expect(dialog_.get_by_text("Parallel algorithms")).to_be_visible()
+    await expect(dialog_.get_by_role("listitem")).to_have_text(
+        ["1 file", "3 passages", "2 topics", "1 question"]
+    )
+    await expect(dialog_.get_by_text("The course files are in it.")).to_be_visible()
+    await expect(
+        dialog_.get_by_text(re.compile("Written 1 Dec, .* by Groundly 2.0.0"))
+    ).to_be_visible()
+    await expect(name_field(dialog_)).to_have_value("apd")
+    assert await jobs(site) == []
+    await button(dialog_, "Import").click()
+    await expect(page.get_by_role("dialog")).to_have_count(0)
+    await last_job_succeeds(site, 1)
+    nav = page.get_by_role("navigation", name="Courses")
+    await expect(nav.get_by_role("link", name=re.compile("apd|Parallel"))).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    ("parts", "words"),
+    [
+        (("index", "map", "questions"), "Without the course files, citations open no page."),
+        (("materials",), "It holds only files. After the import, read the folder again"),
+    ],
+)
+async def test_what_a_bundle_lacks_is_said(site, page, tmp_path, parts, words):
+    bundle = sound_bundle(tmp_path, parts=parts)
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    await expect(dialog_.get_by_text(words)).to_be_visible()
+
+
+async def test_a_late_reply_leaves_a_dialog_opened_again(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    release = asyncio.Event()
+    job = {"id": 1, "kind": "import", "subject": "apd", "state": "queued"}
+
+    async def held(route):
+        await release.wait()
+        await route.fulfill(status=202, json=job)
+
+    await page.route("**/api/import", held)
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    async with page.expect_request("**/api/import"):
+        await button(dialog_, "Import").click()
+    await expect(button(dialog_, "Import")).to_be_disabled()
+    await page.keyboard.press("Escape")
+    await expect(page.get_by_role("dialog")).to_have_count(0)
+    await button(page.get_by_role("navigation", name="Courses"), "Add a course").click()
+    await course_form(page).fill("/typed/after")
+    async with page.expect_response("**/api/jobs"):
+        release.set()
+    await page.wait_for_timeout(300)
+    await expect(dialog_).to_be_visible()
+    await expect(course_form(page)).to_have_value("/typed/after")
+
+
+async def test_a_taken_name_needs_another_name(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    await imported(site, bundle)
+    before = created(site, "apd")
+    seen = imports(page)
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    await expect(
+        dialog_.get_by_text("apd is already here. Give another name, or replace it.")
+    ).to_be_visible()
+    await expect(button(dialog_, "Import")).to_be_disabled()
+    await name_field(dialog_).fill("apd-2")
+    await button(dialog_, "Import").click()
+    await expect(page.get_by_role("dialog")).to_have_count(0)
+    await last_job_succeeds(site, 2)
+    assert seen == [{"path": str(bundle), "name": "apd-2", "replace": False}]
+    assert created(site, "apd") == before and manifest(site, "apd-2").exists()
+
+
+async def test_a_name_held_by_a_course_that_cannot_be_read_needs_another_name(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    await imported(site, bundle)
+    manifest(site, "apd").write_text("{")
+    cause = (await site.client.post("/api/import/info", json={"path": str(bundle)})).json()
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    await expect(dialog_.get_by_role("alert")).to_have_text(cause["detail"])
+    await expect(name_field(dialog_)).to_have_value("")
+    await name_field(dialog_).fill("apd-2")
+    await button(dialog_, "Show what it holds").click()
+    await expect(dialog_.get_by_text("Parallel algorithms")).to_be_visible()
+    await expect(dialog_.get_by_role("alert")).to_have_count(0)
+    await button(dialog_, "Import").click()
+    await expect(page.get_by_role("dialog")).to_have_count(0)
+    await last_job_succeeds(site, 2)
+    assert manifest(site, "apd-2").exists()
+    assert manifest(site, "apd").read_text() == "{"
+
+
+async def two_courses(site, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    await imported(site, bundle)
+    await imported(site, bundle, "other")
+    return bundle
+
+
+async def test_another_taken_name_is_shown_and_nothing_is_imported(site, page, tmp_path):
+    bundle = await two_courses(site, tmp_path)
+    seen = imports(page)
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    await name_field(dialog_).fill("other")
+    await button(dialog_, "Import").click()
+    await expect(dialog_.get_by_text("other is already here")).to_be_visible()
+    replace = dialog_.get_by_role("checkbox", name="Replace other")
+    await expect(replace).not_to_be_checked()
+    await expect(replace).to_have_accessible_description(re.compile("1 question,"))
+    assert seen == [] and len(await jobs(site)) == 2
+
+
+async def test_a_replacement_is_confirmed_after_reading_what_is_deleted(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    await imported(site, bundle)
+    before = created(site, "apd")
+    seen = imports(page)
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    deleted = (
+        "Its index, topic map, 1 question, test history and copied files on this computer "
+        "are deleted. Linked folders are not touched."
+    )
+    await expect(dialog_.get_by_text(deleted)).to_be_visible()
+    await dialog_.get_by_role("checkbox", name="Replace apd").check()
+    await button(dialog_, "Import").click()
+    await expect(
+        dialog_.get_by_text("Delete the present apd and import? This can't be undone.")
+    ).to_be_visible()
+    await expect(button(dialog_, "Keep it")).to_be_focused()
+    await expect(button(dialog_, "Import")).to_have_count(0)
+    await button(dialog_, "Keep it").click()
+    await expect(button(dialog_, "Import")).to_be_focused()
+    assert seen == []
+    await button(dialog_, "Import").click()
+    await button(dialog_, "Delete and import").click()
+    await expect(page.get_by_role("dialog")).to_have_count(0)
+    await last_job_succeeds(site, 2)
+    assert seen == [{"path": str(bundle), "name": "apd", "replace": True}]
+    assert created(site, "apd") != before
+
+
+async def test_a_changed_name_drops_the_tick(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    await imported(site, bundle)
+    seen = imports(page)
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    replace = dialog_.get_by_role("checkbox", name="Replace apd")
+    await replace.check()
+    await button(dialog_, "Import").click()
+    await name_field(dialog_).fill("apd-2")
+    await expect(button(dialog_, "Delete and import")).to_have_count(0)
+    await name_field(dialog_).fill("apd")
+    await expect(replace).not_to_be_checked()
+    await expect(button(dialog_, "Import")).to_be_disabled()
+    assert seen == []
+    await course_form(None, dialog_).fill(f"{bundle}x")
+    await expect(name_field(dialog_)).to_have_count(0)
+    await expect(replace).to_have_count(0)
+
+
+async def test_a_refused_import_asks_again_and_keeps_what_was_typed(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    await expect(name_field(dialog_)).to_have_value("apd")
+    await imported(site, bundle)
+    await button(dialog_, "Import").click()
+    await expect(dialog_.get_by_role("alert")).to_contain_text("apd")
+    await expect(dialog_.get_by_text("apd is already here")).to_be_visible()
+    await expect(course_form(None, dialog_)).to_have_value(str(bundle))
+    await expect(name_field(dialog_)).to_have_value("apd")
+
+
+async def test_a_refused_import_shows_its_cause_after_more_typing(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    release = asyncio.Event()
+
+    async def refuse(route):
+        await release.wait()
+        await route.fulfill(status=409, json={"detail": "apd is being indexed"})
+
+    await page.route("**/api/import", refuse)
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    async with page.expect_request("**/api/import"):
+        await button(dialog_, "Import").click()
+    await name_field(dialog_).fill("apd-2")
+    release.set()
+    await expect(dialog_.get_by_role("alert")).to_have_text("apd is being indexed")
+    await expect(name_field(dialog_)).to_have_value("apd-2")
+
+
+@pytest.mark.parametrize("wrong", ["missing", "relative", "text"])
+async def test_a_bad_path_or_bundle_says_why(site, page, tmp_path, wrong):
+    (tmp_path / "notes.groundly").write_text("not a zip")
+    path = {
+        "missing": str(tmp_path / "none.groundly"),
+        "relative": "notes.groundly",
+        "text": str(tmp_path / "notes.groundly"),
+    }[wrong]
+    refused = await site.client.post("/api/import/info", json={"path": path})
+    assert refused.status_code >= 400, refused.text
+    dialog_ = await open_add(site, page)
+    await look(dialog_, path)
+    await expect(dialog_.get_by_role("alert")).to_have_text(refused.json()["detail"])
+    await expect(course_form(None, dialog_)).to_have_value(path)
+    await expect(button(dialog_, "Import")).to_have_count(0)
+    assert await jobs(site) == []
+
+
+async def test_import_stands_wherever_a_course_can_be_added(site, page, tmp_path, monkeypatch):
+    bundle = sound_bundle(tmp_path)
+    async with _held_build(monkeypatch) as (_, release):
+        await page.goto(site.url)
+        main = page.get_by_role("main")
+        await look(main, bundle)
+        await button(main, "Import").click()
+        await expect(main.get_by_role("status")).to_have_text("apd is waiting to be imported.")
+        await expect(course_form(None, main)).to_have_value("")
+        release.set()
+        await last_job_succeeds(site, 1)
+    await button(page.get_by_role("navigation", name="Courses"), "Add a course").click()
+    shown = page.get_by_role("dialog", name="Add a course")
+    await expect(course_form(None, shown)).to_be_visible()
+
+
+async def test_import_stands_in_the_phones_empty_list(site, page, tmp_path, monkeypatch):
+    bundle = sound_bundle(tmp_path)
+    await page.set_viewport_size({"width": 375, "height": 800})
+    async with _held_build(monkeypatch) as (_, release):
+        await page.goto(site.url)
+        await look(page, bundle)
+        async with page.expect_response("**/api/import"):
+            await button(page, "Import").click()
+        assert [(j["kind"], j["subject"]) for j in await jobs(site)] == [("import", "apd")]
+        await no_wider_than_the_window(page)
+        release.set()
+        await last_job_succeeds(site, 1)
+
+
+async def test_import_works_by_keyboard_on_a_phone(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    await imported(site, bundle)
+    before = created(site, "apd")
+    await page.set_viewport_size({"width": 375, "height": 600})
+    await page.goto(site.url)
+    opener = button(page, "Add a course")
+    await opener.focus()
+    await page.keyboard.press("Enter")
+    shown = page.get_by_role("dialog", name="Add a course")
+
+    async def reach(control) -> None:
+        for _ in range(12):
+            if await control.evaluate("e => e === document.activeElement"):
+                break
+            await page.keyboard.press("Tab")
+        await expect(control).to_be_focused()
+        await expect(control).to_be_in_viewport(ratio=1)
+        await no_wider_than_the_window(page)
+
+    await reach(course_form(None, shown))
+    await page.keyboard.type(str(bundle))
+    await reach(button(shown, "Show what it holds"))
+    await page.keyboard.press("Space")
+    await expect(shown.get_by_text("apd is already here")).to_be_visible()
+    await reach(shown.get_by_role("checkbox", name="Replace apd"))
+    await page.keyboard.press("Space")
+    await reach(button(shown, "Import"))
+    await page.keyboard.press("Enter")
+    await expect(button(shown, "Keep it")).to_be_focused()
+    await page.keyboard.press("Shift+Tab")
+    await expect(button(shown, "Delete and import")).to_be_focused()
+    async with page.expect_response("**/api/import"):
+        await page.keyboard.press("Enter")
+    await expect(shown).to_have_count(0)
+    await last_job_succeeds(site, 2)
+    assert created(site, "apd") != before
+    await opener.focus()
+    await page.keyboard.press("Enter")
+    await expect(shown).to_be_visible()
+    await page.keyboard.press("Escape")
+    await expect(shown).to_have_count(0)
+
+
+async def test_markup_in_a_bundle_shows_as_text(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path, title=MARKUP)
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    await expect(dialog_.get_by_text(MARKUP)).to_be_visible()
+
+    async def named(route):
+        reply = await route.fetch()
+        found = await reply.json() | {"target": MARKUP, "subject": MARKUP, "exists": True}
+        await route.fulfill(response=reply, json=found)
+
+    await page.route("**/api/import/info", named)
+    await button(dialog_, "Show what it holds").click()
+    await expect(dialog_.get_by_text(f"{MARKUP} is already here")).to_be_visible()
+    await page.route("**/api/import/info", lambda r: r.fulfill(status=409, json={"detail": MARKUP}))
+    await button(dialog_, "Show what it holds").click()
+    await expect(dialog_.get_by_role("alert")).to_have_text(MARKUP)
+    assert await page.evaluate("window.hacked") is None

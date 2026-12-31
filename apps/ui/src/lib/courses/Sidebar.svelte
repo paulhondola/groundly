@@ -64,6 +64,17 @@
   }
 
   let adding = $state(false);
+  let openings = $state(0);
+
+  function add() {
+    openings++;
+    adding = true;
+  }
+
+  // A reply that comes after the dialog was opened again leaves it alone.
+  const closing = (opening: number) => () => {
+    if (opening === openings) adding = false;
+  };
 
   function onkeydown(event: KeyboardEvent) {
     // A dialog over the sidebar takes its own Escape.
@@ -170,7 +181,7 @@
   {#if !folded}
     <div class="flex items-center justify-between px-1">
       <h2 class="text-sm font-semibold text-muted-foreground">Courses</h2>
-      <Button variant="ghost" size="icon-sm" aria-label="Add a course" onclick={() => (adding = true)}>
+      <Button variant="ghost" size="icon-sm" aria-label="Add a course" onclick={add}>
         <Plus />
       </Button>
     </div>
@@ -224,7 +235,7 @@
   <Dialog.Portal>
     <Dialog.Overlay class="fixed inset-0 z-40 bg-black/40" />
     <Dialog.Content
-      class="fixed top-1/2 left-1/2 z-50 flex w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl border border-border bg-background p-4"
+      class="fixed top-1/2 left-1/2 z-50 flex max-h-[85dvh] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-background p-4 [overflow-wrap:anywhere]"
     >
       <div class="flex items-center justify-between gap-3">
         <Dialog.Title class="font-semibold">Add a course</Dialog.Title>
@@ -232,7 +243,7 @@
           Close
         </Dialog.Close>
       </div>
-      <AddCourse />
+      <AddCourse onqueued={closing(openings)} />
     </Dialog.Content>
   </Dialog.Portal>
 </Dialog.Root>
