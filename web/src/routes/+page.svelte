@@ -61,7 +61,7 @@
       <p class="lead">
         Ask for a topic map, new questions or grading without leaving Groundly. Your own agent does
         that one job, sealed off from the rest of your files. It works with Claude Code on
-        macOS and Linux. <i class="planned">Planned</i> Codex
+        macOS and Linux, and with Codex on macOS.
       </p>
       <span class="says">▸ Create topic map</span>
     </Step>
