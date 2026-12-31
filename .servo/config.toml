@@ -37,6 +37,9 @@ implementer = "claude:sonnet"
 fixer = "claude:sonnet"
 retro = "claude:opus"
 
+[concurrency]
+max_deliveries = 2
+
 [verification]
 surfaces = ["browser", "benchmark"]
 allowed_app_bundle_ids = []
