@@ -17,7 +17,7 @@ from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_telemetry import flush_tracing, setup_tracing, shutdown_tracing
 
-from tests.conftest import indexed
+from tests.conftest import indexed, until_jobs_traced
 from tests.integration.test_run_scope import ALL_TOOLS, _index, _issue, _serving, _topic, served
 from tests.worker import FixedWorker
 
@@ -325,7 +325,8 @@ async def test_no_private_text_reaches_the_file(served, traces, tmp_path):
     (folder / "SECRET_dir").mkdir(parents=True)
     words = "zebrafish quorum ledger SECRET_body harmonica lantern"
     (folder / "SECRET_dir" / "SECRET_notes.md").write_text(f"# SECRET_heading\n\n{words}\n")
-    await indexed(client, "course", path=str(folder))
+    job = await indexed(client, "course", path=str(folder))
+    await until_jobs_traced(traces, job["id"])
     course = {"subject": "course"}
 
     async def good(tool, **arguments):
