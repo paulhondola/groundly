@@ -5,6 +5,7 @@ import sqlite3
 import threading
 
 import pytest
+from groundly_contracts.ids import CourseId
 from groundly_server.infra.progress_db import (
     SCHEMA_VERSION,
     ProgressDatabase,
@@ -37,6 +38,11 @@ def store(database):
 
 def _file(tmp_path):
     return tmp_path / "subjects" / "os" / "progress.db"
+
+
+def _review(number, correct, comment):
+    """The store reads only the number: its caller has checked the tag."""
+    return Review(CourseId(number, "abcd"), correct, comment)
 
 
 def _choice(question_id=1, response=(0,), correct=True):
@@ -152,7 +158,7 @@ async def test_reviews_are_all_or_none(database, store):
     await store.add("os", "t1", None, 3, [_choice(), _open(2), _open(3)])
     [attempt] = await store.read("os")
     choice, first, second = (a.id for a in attempt.answers)
-    await store.record("os", [Review(first, True, "Bine")])
+    await store.record("os", [_review(first, True, "Bine")])
     before = _rows(database)
 
     for bad, reason in (
@@ -161,15 +167,15 @@ async def test_reviews_are_all_or_none(database, store):
         (first, "already_reviewed"),
     ):
         with pytest.raises(ReviewRefused) as refused:
-            await store.record("os", [Review(second, True, "ok"), Review(bad, False, "no")])
-        assert refused.value.faults == ((bad, reason),)
+            await store.record("os", [_review(second, True, "ok"), _review(bad, False, "no")])
+        assert refused.value.faults == ((CourseId(bad, "abcd"), reason),)
         assert _rows(database) == before
     with pytest.raises(ReviewRefused) as refused:
-        await store.record("os", [Review(second, True, "a"), Review(second, False, "b")])
-    assert refused.value.faults == ((second, "duplicate_answer_id"),)
+        await store.record("os", [_review(second, True, "a"), _review(second, False, "b")])
+    assert refused.value.faults == ((CourseId(second, "abcd"), "duplicate_answer_id"),)
     assert _rows(database) == before
 
-    await store.record("os", [Review(second, False, "Nu")])
+    await store.record("os", [_review(second, False, "Nu")])
     by_id = {a.id: a for a in (await store.read("os"))[0].answers}
     assert (by_id[second].correct, by_id[second].comment) == (False, "Nu")
     assert (by_id[first].correct, by_id[first].comment) == (True, "Bine")
@@ -282,7 +288,7 @@ async def test_failed_storage_does_not_expose_private_parameters(database, store
         )
     for operation in (
         lambda: store.add("os", "SECRET_TOKEN", None, 1, [_open(text="SECRET_ANSWER")]),
-        lambda: store.record("os", [Review(answer.id, True, "SECRET_COMMENT")]),
+        lambda: store.record("os", [_review(answer.id, True, "SECRET_COMMENT")]),
     ):
         with pytest.raises(ProgressUnreadable, match="progress.db") as fault:
             await operation()

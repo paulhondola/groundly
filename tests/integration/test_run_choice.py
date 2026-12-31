@@ -13,6 +13,7 @@ from fastmcp import Client
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.conftest import until_jobs_traced
+from tests.ids import number
 from tests.integration.test_import_http import _imported
 from tests.integration.test_runs import _mapped
 from tests.runs import RunCore, run_core
@@ -233,7 +234,7 @@ async def test_a_run_is_refused_when_an_import_replaces_the_course_as_the_agent_
     assert (await _imported(rc.client, bundle, replace=True))["state"] == "succeeded"
     # The new course holds another topic under the same id.
     (topic,) = (await rc.client.get("/api/subjects/demo/tree")).json()["topics"]
-    assert (topic["id"], topic["title"]) == (topic_id, "Scheduling")
+    assert (topic["id"], topic["title"]) == (number(topic_id), "Scheduling")
 
     rc.bridge.hold.set()
     r = await asked

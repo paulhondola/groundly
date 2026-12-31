@@ -69,13 +69,11 @@ JOBS = {
     "browser": (
         ANY,
         (
-            "apps/ui tests/browser tests/integration tests/fixtures"
+            "apps/ui tests/browser tests/integration tests/fixtures .github/moved-site"
             f" tests/server/bundles.py tests/server/stub_service.py {RUNS}"
         ),
     ),
     "ui": ("server contracts", "apps/ui"),
-    "web": ("", "web tests/web"),
-    "factory": ("", "factory"),
     "macos": (
         ANY,
         (
@@ -110,7 +108,7 @@ JOBS = {
 # Shared by all jobs.
 EVERYTHING = (
     ".github/workflows/ci.yml tooling/ci_jobs.py pyproject.toml uv.lock .python-version"
-    " tests/__init__.py tests/conftest.py tests/worker.py"
+    " tests/__init__.py tests/conftest.py tests/worker.py tests/ids.py"
 )
 # Read by the checks in `quick`.
 QUICK = (

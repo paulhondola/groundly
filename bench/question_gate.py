@@ -69,9 +69,9 @@ def _prune(tree: list[dict], rejected: set[tuple[str, ...]], parent: tuple[str, 
     return kept
 
 
-def _leaves(topics: list[dict]) -> dict[str, int]:
+def _leaves(topics: list[dict]) -> dict[str, str]:
     """Leaf title -> topic id, from `outline`'s topics."""
-    found: dict[str, int] = {}
+    found: dict[str, str] = {}
     for topic in topics:
         if topic["subtopics"]:
             found |= _leaves(topic["subtopics"])
@@ -80,7 +80,7 @@ def _leaves(topics: list[dict]) -> dict[str, int]:
     return found
 
 
-def _empty_leaf(topics: list[dict]) -> int:
+def _empty_leaf(topics: list[dict]) -> str:
     for topic in topics:
         if topic["subtopics"]:
             try:
@@ -184,7 +184,7 @@ class Course:
             "handles": handles,
         }
 
-    async def submit(self, topic_id: int, drafts: list[dict]) -> tuple[dict[str, Any], float]:
+    async def submit(self, topic_id: str, drafts: list[dict]) -> tuple[dict[str, Any], float]:
         started = time.perf_counter()
         result = await self.mcp.call_tool(
             "submit_questions",

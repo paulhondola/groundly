@@ -10,8 +10,6 @@ from groundly_server.infra.subject_db import (
 )
 from groundly_server.modules.grounding.adapters import (
     SqlCitationStore,
-    SqlMapStore,
-    SqlQuestionStore,
 )
 from groundly_server.modules.grounding.domain import (
     Checked,
@@ -28,6 +26,7 @@ from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectSt
 from sqlalchemy import delete
 
 from tests.server.material_rows import change_material, insert_material
+from tests.server.present_stores import PresentMaps, PresentQuestions
 
 
 @pytest.fixture
@@ -40,7 +39,7 @@ def database(tmp_path):
 
 @pytest.fixture
 def maps(database):
-    return SqlMapStore(database)
+    return PresentMaps(database)
 
 
 @pytest.fixture
@@ -109,7 +108,7 @@ async def test_only_citations_without_a_counting_handle_are_wanted(database, map
         "single", "Why?", None, (Option("y", True), Option("n", False)), None, ("h",)
     )
     by_question = _passage("asked.pdf", "asked.pdf", indexed_at=None)
-    await SqlQuestionStore(database).add(
+    await PresentQuestions(database).add(
         "os", "default", topic.id, [Checked(0, question, (by_question,), None, True)]
     )
     with database.engine("os").begin() as conn:  # a new revision, with no outcome of it yet

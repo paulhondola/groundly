@@ -35,18 +35,18 @@ Run `gh issue view <number> --comments`.
 
 ## The board
 
-Unbuilt v2 work is on the [board](https://github.com/users/paulhondola/projects/6). The repository is public, so leave security and privacy holes, private paths, course text and student data out of every issue.
+Unbuilt v2 work is on the [board](https://github.com/users/paulhondola/projects/6). The repository is public, so leave security and privacy holes, private paths, course text and student data out of every issue, commit, spec and PR.
 
 - **Component:** an issue labelled `component`. Its key is its title in lower case with hyphens, such as `backup-and-sharing`. Its **Spec:** line links its spec once that is on `main`.
-- **Card:** an issue titled `<key>: ...` under a component, with the label `page` if it changes the page and `database` if it raises the version of an existing database. Its key is its ID everywhere: `/phase <key>`, the worktree, the branch after its kind (`feat/<key>`) and `**Lands after:**`.
+- **Card:** an issue titled `<key>: ...` under a component, with the label `page` if it changes the page and `database` if it raises the version of an existing database. Its key is its ID everywhere: `/servo-phase <key>`, the worktree, the branch after its kind (`feat/<key>`) and `**Lands after:**`.
 - **Not a card:** an issue whose body starts with `**Parked`, and one titled `<key>: later` or `Later: ...`. Don't go by the label `later`, because the card `sandbox-leftovers` has it.
 
 | Status | Meaning | Set by |
 | --- | --- | --- |
 | Backlog | It can't start yet | The board, when the issue is added |
 | Ready | It can start, as below | The session that merged the spec or the last blocker |
-| In progress | An agent plans or builds it | `/phase`, when it starts the card |
-| In review | Its PR is ready or held for Paul | `/deliver` |
+| In progress | An agent plans or builds it | `/servo-phase`, or whoever starts the delivery of an approved card |
+| In review | Its PR is ready or held for Paul | Servo, during the delivery |
 | Done | Its PR is merged | The board, when the issue closes |
 
 ### Set a status
@@ -64,7 +64,7 @@ A card can start, and is Ready, when all of these hold:
 
 - It has no open blocker.
 - It isn't parked.
-- Its component's spec is on `main` and has items with this card's key, or it is its component's only card, whose spec `/phase` writes with the plan. An only card never had another card beside it, closed ones included. A parked issue isn't a card, so it doesn't count here.
+- Its component's spec is on `main` and has items with this card's key, or it is its component's only card, whose spec `/servo-phase` writes. An only card never had another card beside it, closed ones included. A parked issue isn't a card, so it doesn't count here.
 
 List the components with their keys, one component's issues with the parked ones marked, and the Ready cards by priority:
 

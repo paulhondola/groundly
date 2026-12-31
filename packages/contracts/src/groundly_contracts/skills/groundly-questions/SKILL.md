@@ -20,7 +20,7 @@ Write questions from a course's own material and store them in Groundly's questi
 
 ## Read the topic
 
-6. **Call `topic`** with the topic id. Note its title, summary, passages and the stems it already holds.
+6. **Call `topic`** with the topic id. Note its title, summary, passages and the stems it already holds. An ID (of a topic or a question) is a text such as `42-k7f3`: copy it whole. When a call answers that an ID "doesn't belong to the present" subject — "read the course again" — the course was replaced: call `outline` and `topic` again and start from the new IDs. Never put a new tag on an old number.
 7. **Read every passage.**
     - A passage whose `uri` ends in `#page=N` is a page. Open it with `get_page`, passing the `uri` exactly as given (never URL-encoded), and read the whole page, once. When the page stops mid-idea, change `N` to read the next one.
     - A passage whose `uri` has no `#page` comes from a whole file (plain text, a notebook, most Markdown and Word files). Never open it with `get_page`, which returns the entire file. Work from the passage text `topic` gave you, and `search` its `heading_path` for the passages around it.

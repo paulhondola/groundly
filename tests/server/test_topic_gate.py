@@ -2,6 +2,7 @@
 whether a stored passage still matches its file."""
 
 import pytest
+from groundly_contracts.ids import CourseId
 from groundly_server.modules.grounding.domain import (
     FileState,
     Passage,
@@ -36,7 +37,12 @@ def _passage(score, *, source="course", relative_path="lec.pdf", sha256=SHA, pag
     return Passage(handle, source, relative_path, sha256, page, "Intro", "Threads wait.", score)
 
 
+MARKER = "the present course"
+
+
 def _topic(title="Deadlocks", summary="Why threads wait", **rest):
+    if isinstance(rest.get("id"), int):
+        rest["id"] = CourseId.of(rest["id"], MARKER)
     return TopicDraft(title, summary, **rest)
 
 
@@ -46,7 +52,7 @@ def _stored(id, title="Stored", *subtopics, questions=0):
 
 
 def _reasons(tree, stored=()):
-    return [r.reason for r in structural_rejections(clean(tree), stored)]
+    return [r.reason for r in structural_rejections(clean(tree), stored, MARKER)]
 
 
 def test_off_topic_node_rejects_whole_tree_with_score_and_nearest():
@@ -86,7 +92,7 @@ def test_an_accepted_tree_keeps_its_shape_and_ids():
 
     assert rejections == []
     assert (big.id, big.title, big.summary, big.sources) == (
-        4,
+        CourseId.of(4, MARKER),
         "Deadlocks",
         "Why threads wait",
         (first,),
@@ -195,14 +201,14 @@ def test_invalid_text(topic, expected):
 
 def test_an_untitled_topic_is_named_by_its_position():
     tree = [_topic(), _topic(title="  ", subtopics=(_topic(), _topic(title="")))]
-    paths = [r.path for r in structural_rejections(clean(tree), ())]
+    paths = [r.path for r in structural_rejections(clean(tree), (), MARKER)]
     assert paths == [("#2",), ("#2", "#2")]
 
 
 def test_too_deep():
     assert _reasons([_topic(subtopics=(_topic(),))]) == []
     deep = [_topic("A", subtopics=(_topic("B", subtopics=(_topic("C"),)),))]
-    (rejection,) = structural_rejections(deep, ())
+    (rejection,) = structural_rejections(deep, (), MARKER)
     assert (rejection.reason, rejection.path) == ("too_deep", ("A", "B"))
 
 
@@ -223,23 +229,25 @@ def test_leaving_out_a_topic_with_questions_names_its_stored_path():
         _stored(13, "Big", _stored(14, "Sub", questions=1), _stored(15, "Other")),
         _stored(16, "Empty"),
     ]
-    found = structural_rejections(clean([_topic("Anything")]), stored)
+    found = structural_rejections(clean([_topic("Anything")]), stored, MARKER)
     assert [(r.reason, r.path) for r in found] == [
         ("topic_has_questions", ("Locks",)),
         ("topic_has_questions", ("Big", "Sub")),
     ]
     assert (
-        found[0].detail == "it has 3 questions — keep it with id 12, or remove its questions first"
+        found[0].detail
+        == f"it has 3 questions — keep it with id {CourseId.of(12, MARKER)}, or remove its questions first"
     )
     assert (
-        found[1].detail == "it has 1 question — keep it with id 14, or remove its questions first"
+        found[1].detail
+        == f"it has 1 question — keep it with id {CourseId.of(14, MARKER)}, or remove its questions first"
     )
 
 
 def test_a_topic_with_questions_cannot_be_sent_with_subtopics():
     stored = [_stored(12, "Locks", questions=3)]
     tree = [_topic("Mutexes", id=12, subtopics=(_topic("Spin"),))]
-    (rejection,) = structural_rejections(clean(tree), stored)
+    (rejection,) = structural_rejections(clean(tree), stored, MARKER)
     assert (rejection.reason, rejection.path) == ("topic_has_questions", ("Mutexes",))
     assert rejection.detail == (
         "it has 3 questions, and a topic with subtopics can't hold any — keep it without "

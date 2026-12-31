@@ -1,6 +1,6 @@
 # Groundly v2 — architecture map
 
-The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here and the Planned labels on the website; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
+The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here and the Planned labels on the [website](https://github.com/paulhondola/groundly-web); the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
 **Legend.** Green marks features built through Phase 8a, in 8c, in 8d, in 9a and by `activity`. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
@@ -377,7 +377,7 @@ flowchart TB
 | Questions in `subject.db` | 6b |
 | The table of citation handles, `evidence_handles`, one per citation and index, and confirmations without a handle, in `subject.db` (schema 7) | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
-| Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/`, where a bundle prepared for the page waits until it is downloaded, 10 minutes at most (cleared at the next start; what a stopped replace set aside is put back first; a set-aside subject whose name was taken again is deleted only when an import took it) | 9a |
+| Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/`, where a bundle prepared for the page waits until it is downloaded, 10 minutes at most (cleared at the next start; what a stopped replace set aside is put back first; a set-aside course whose name was taken again is deleted only when the course there records that it replaced it, and one an earlier Groundly set aside only when an import took it) | 9a |
 | General configuration commands | 9b |
 | `remote.db` | 9c |
 

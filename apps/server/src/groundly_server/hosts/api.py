@@ -275,7 +275,7 @@ async def standings(mediator: FromDishka[Mediator]) -> Standings:
 
 @router.get("/subjects/{subject}/progress")
 async def progress(subject: str, mediator: FromDishka[Mediator]) -> SubjectProgress:
-    return await mediator.send(GetProgress(subject))
+    return (await mediator.send(GetProgress(subject))).progress
 
 
 @router.get("/subjects/{subject}/test")

@@ -23,6 +23,7 @@ from pathlib import Path
 import httpx
 import psutil
 from fastmcp import Client
+from groundly_contracts.ids import CourseId
 
 FLOWS = ("map", "write", "grade", "stop")
 STUB_WORKER = Path(__file__).resolve().parents[1] / "tests" / "rag" / "stub_worker.py"
@@ -104,7 +105,7 @@ class Core:
         topic = {"title": " ".join(words[:3]), "summary": " ".join(words[:12])}
         topic_id = self.tool("submit_tree", subject=subject, tree=[topic])["topics"][0]["id"]
         if flow == "write":
-            return subject, {"flow": "write", "topic_id": topic_id}
+            return subject, {"flow": "write", "topic_id": CourseId.parse(topic_id).number}
 
         passage = self.tool("topic", subject=subject, topic_id=topic_id)["sources"][0]
         question = {

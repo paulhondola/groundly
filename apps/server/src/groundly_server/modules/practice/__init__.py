@@ -1,5 +1,6 @@
 from groundly_server.modules.practice.application import (
     CheckAnswer,
+    CourseProgress,
     DrawTest,
     GetAnswersToReview,
     GetAttempt,
@@ -31,6 +32,7 @@ __all__ = [
     "Attempt",
     "BankReplaced",
     "CheckAnswer",
+    "CourseProgress",
     "DrawTest",
     "GetAnswersToReview",
     "GetAttempt",

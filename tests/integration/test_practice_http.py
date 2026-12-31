@@ -11,6 +11,7 @@ from groundly_server.infra.workers import RagUnavailable
 from groundly_server.modules.practice.adapters import SqlAttemptStore
 from groundly_server.modules.subjects import UNREADABLE
 
+from tests.ids import number
 from tests.integration.test_questions import ANSWER, OPTIONS, _call, _mapping, _read, _three
 from tests.worker import FixedWorker
 
@@ -26,9 +27,20 @@ async def _course(core, tmp_path):
         added = await _call(
             mcp, "submit_questions", topic_id=topic_id, questions=_three(read["sources"][0])
         )
-        ids = [a["id"] for a in added["accepted"]]
+        ids = [number(a["id"]) for a in added["accepted"]]
         assert len(ids) == 3, added
-        yield mcp, client, topic_id, ids
+        yield mcp, client, number(topic_id), ids
+
+
+async def _shown(mcp) -> str:
+    """The course's one topic, as the tools take it."""
+    return (await _call(mcp, "outline"))["topics"][0]["id"]
+
+
+async def _shown_questions(mcp) -> list[str]:
+    """The course's question IDs, as the tools take them."""
+    read = await _call(mcp, "topic", topic_id=await _shown(mcp))
+    return [q["id"] for q in read["questions"]]
 
 
 async def _draw(client, **params):
@@ -93,7 +105,7 @@ async def test_no_reply_gives_a_key_away(core, tmp_path):
             "draw": await _draw(client, topic=topic_id),
             "tree": (await client.get("/api/subjects/demo/tree")).json(),
             "progress": (await client.get("/api/subjects/demo/progress")).json(),
-            "topic": await _call(mcp, "topic", topic_id=topic_id),
+            "topic": await _call(mcp, "topic", topic_id=await _shown(mcp)),
             "outline": await _call(mcp, "outline"),
         }
     for name, reply in replies.items():
@@ -161,7 +173,7 @@ async def test_each_refusal_has_its_status_and_cause(core, tmp_path):
         assert wrong_type.status_code == 422
 
         # Every question is removed after the draw: nothing is left to grade.
-        await _call(_mcp, "remove_questions", question_ids=ids)
+        await _call(_mcp, "remove_questions", question_ids=await _shown_questions(_mcp))
         gone = await attempt()
         assert gone.status_code == 409 and gone.json()["code"] == "nothing_left", gone.text
 
@@ -207,7 +219,7 @@ async def test_a_broken_progress_file_costs_only_the_practice_routes(core, tmp_p
             assert "progress.db" in r.json()["detail"] and "code" not in r.json()
         assert (await client.get("/api/subjects/demo/tree")).status_code == 200
         assert (await _call(mcp, "outline"))["topics"]
-        assert (await _call(mcp, "topic", topic_id=topic_id))["title"]
+        assert (await _call(mcp, "topic", topic_id=await _shown(mcp)))["title"]
 
 
 async def test_the_practice_routes_never_need_rag(core, tmp_path, monkeypatch):
