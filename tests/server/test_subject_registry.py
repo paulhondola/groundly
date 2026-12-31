@@ -1266,10 +1266,11 @@ def test_a_swap_takes_the_older_set_asides_of_its_source_only(tmp_path, monkeypa
     registry = _with_copy(tmp_path)
     _copy_stopped(registry, monkeypatch, "failed")
     other = _aside_copy(tmp_path, "other", "another-course")
+    exam = _aside_copy(tmp_path, "exam", "t1", "exam")  # the same course, another source
     legacy = tmp_path / "transfers/replaced-copies/os/lab"
     _write(legacy / "old.pdf", "old")
     registry.place_copy("os", "lab", _staged_copy(registry, "third"))
-    assert _asides(tmp_path, "copy") == [other] and not legacy.exists()
+    assert _asides(tmp_path, "copy") == [exam, other] and not legacy.exists()
     assert _done(tmp_path) == []
 
 
@@ -1388,6 +1389,7 @@ def _earlier_and_replaced(home: Path) -> tuple[dict[str, Path], FileRegistry]:
         conn.execute(subject_table.update().values(created_at="replaced"))
     registry = FileRegistry(home)
     registry.write_manifest(Manifest("os", "present", "present", replaced="replaced"))
+    _write(home / "subjects/os/materials/lab/present.pdf", "present")
     course = home / "transfers" / "set-aside-replaced"
     course.mkdir(parents=True)
     os.rename(scratch / "subjects/os", course / "course")
@@ -1432,12 +1434,9 @@ def test_a_cut_remove_never_brings_the_replaced_course_back(tmp_path, monkeypatc
     registry.recover()
     manifest = registry.manifest("os")
     if cut_after < 5:
-        assert (
-            manifest.title == "present" and _tree(tmp_path / "subjects/os").keys() >= present.keys()
-        )
-        assert _manifest_json(tmp_path / "subjects/os")["title"] == "present"
+        assert _tree(tmp_path / "subjects/os") == present
     else:
-        assert manifest is None or manifest.title == "earlier"
+        assert manifest.title == "earlier"
     for name in ("replaced", "database copy", "manifest copy"):
         assert not asides[name].exists()
 
@@ -1523,3 +1522,18 @@ def test_a_newer_owned_copy_comes_back_before_a_legacy_one(tmp_path):
     registry.recover()
     assert (registry.copy_path("os", "lab") / "a.pdf").read_text() == "newer"
     assert _left(tmp_path) == [] and not list((tmp_path / "transfers").rglob("*.pdf"))
+
+
+def test_a_copy_whose_course_is_nowhere_is_deleted_once_the_name_is_free(tmp_path):
+    copy = _aside_copy(tmp_path, "orphan", "gone")
+    FileRegistry(tmp_path).recover()
+    assert not copy.exists() and _left(tmp_path) == []
+
+
+def test_a_copy_waits_for_a_set_aside_course_whose_name_differs_in_case(tmp_path, monkeypatch):
+    course = _aside(tmp_path, "course", _owner("m1", subject="OS"), name="OS")
+    copy = _aside_copy(tmp_path, "copy", "another-marker")
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(1,))  # the course's put-back
+        FileRegistry(tmp_path).recover()
+    assert course.exists() and copy.exists()
