@@ -307,13 +307,24 @@ def test_why_codex_is_unavailable(home, scene, cause, command):
     assert len(cause) <= 200
 
 
+@pytest.mark.parametrize("scene", ["nothing", "installed"])
+def test_codex_is_unavailable_on_linux(home, scene):
+    path = install(home / "p") if scene == "installed" else str(home / "p/bin")
+    found = provider(codex.codex_profile(platform="linux"), path)
+    assert (found.available, found.cause, found.install_command) == (
+        False,
+        "Codex runs on Linux aren't ready yet",
+        None,
+    )
+
+
 def test_a_missing_sign_in_is_not_told_before_the_run(home):
     launched = codex.codex_profile(platform="darwin").resolve(install(home / "p"))
     assert isinstance(launched.sign_in, codex.CodexSignIn)
     assert launched.sign_in.file == str(home / ".codex/auth.json")
     assert not Path(launched.sign_in.file).exists()
     with pytest.raises(Unavailable) as refused:
-        codex.codex_profile().resolve(install(home / "q", adapter="2.18.1"))
+        codex.codex_profile(platform="darwin").resolve(install(home / "q", adapter="2.18.1"))
     assert (refused.value.cause, refused.value.install_command) == (
         ADAPTER_UNTESTED,
         codex.INSTALL,
@@ -358,8 +369,7 @@ def test_the_launch_opens_exactly_what_it_names(home, monkeypatch, versions, pla
         native(node)
     package = home / "p/lib/node_modules" / PACKAGE
     settings = home / "settings.toml"
-    profile = codex.codex_profile(platform, settings, {"A": "b"})
-    launched = profile.resolve(path)
+    launched = codex._resolve(path, platform, settings, {"A": "b"})
     opened = str(node.parent.parent if platform == "darwin" else node)
     read = (str(package), opened, *profiles._relay_reads(), str(real), str(settings))
     assert launched == Launch(
@@ -392,7 +402,7 @@ def test_the_run_can_not_renew(home, monkeypatch, versions, platform):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-canary")
     path = install(home / "p")
     native(home / "p/bin/node")
-    launched = codex.codex_profile(platform).resolve(path)
+    launched = codex._resolve(path, platform, codex.SETTINGS, None)
     assert launched.env["CODEX_REFRESH_TOKEN_URL_OVERRIDE"] == codex.DEAD_RENEWAL
     assert "sk-canary" not in repr(launched)
     assert launched.sign_in is not None
@@ -467,7 +477,11 @@ def test_a_node_linux_can_not_use_is_named(home, versions, text):
     path = install(home / "p")
     if text:
         native(home / "p/bin/node", text)
-    found = provider(codex.codex_profile(platform="linux"), path)
+    profile = dataclasses.replace(
+        codex.codex_profile(),
+        resolve=lambda path_env: codex._resolve(path_env, "linux", codex.SETTINGS, None),
+    )
+    found = provider(profile, path)
     assert (found.available, found.cause, found.install_command) == (
         False,
         profiles._BAD_NODE,
@@ -481,7 +495,8 @@ def test_a_versioned_node_gets_its_link_beside_codexs_own(home, versions):
     node = native(home / "other/node-22")
     (home / "shims").mkdir()
     (home / "shims/node").symlink_to(node)
-    launched = codex.codex_profile("linux").resolve(os.pathsep.join([str(home / "shims"), path]))
+    shimmed = os.pathsep.join([str(home / "shims"), path])
+    launched = codex._resolve(shimmed, "linux", codex.SETTINGS, None)
     assert set(launched.links) == {"bin/node", "codex/auth.json", "codex/config.toml"}
     assert launched.links["bin/node"] == str(node)
     assert launched.env["PATH"].split(os.pathsep)[0] == "{folder}/bin"

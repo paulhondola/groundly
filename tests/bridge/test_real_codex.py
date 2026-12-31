@@ -73,6 +73,14 @@ RUNNER = {
 }
 
 
+def _profile(settings: Path, renewal_env: dict[str, str]) -> Profile:
+    """Codex's profile with its launch called directly: the shipped one offers none on Linux."""
+    return dataclasses.replace(
+        codex.codex_profile(),
+        resolve=lambda path_env: codex._resolve(path_env, sys.platform, settings, renewal_env),
+    )
+
+
 class Student:
     """A stand-in home with a Codex folder, and the provider all of Codex's addresses name."""
 
@@ -93,16 +101,13 @@ class Student:
         self.settings = provider.settings(root / "settings")
         self.renewal_env = {"CODEX_REFRESH_TOKEN_URL_OVERRIDE": provider.url + "/oauth/token"}
         # `plain` is for whatever starts Codex outside bubblewrap, `profile` for the bridge.
-        self.plain = codex.codex_profile(settings=self.settings, renewal_env=self.renewal_env)
+        self.plain = _profile(self.settings, self.renewal_env)
         self.profile = self._bubbled(root / "inside", ca) if ca else self.plain
 
     def _bubbled(self, folder: Path, ca: Path) -> Profile:
         """A run inside bubblewrap trusts the test CA and names `chatgpt.com`. Its renewal runs
         outside, so it keeps the plain settings."""
-        inside = codex.codex_profile(
-            settings=self.provider.settings(folder, "https://chatgpt.com"),
-            renewal_env=self.renewal_env,
-        )
+        inside = _profile(self.provider.settings(folder, "https://chatgpt.com"), self.renewal_env)
 
         def resolve(path_env: str) -> Launch:
             launch = inside.resolve(path_env)
