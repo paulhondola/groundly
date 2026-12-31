@@ -14,7 +14,7 @@
 
 **Rule files changed:** `.claude/rules/grounding-and-privacy.md`
 
-**Shared code:** none
+**Shared code:** `tests/fake_agent.py` `FakeAgent._call` and the module's docstring, `tooling/real_run.py` `Core.prepare` (that card keeps `run` callable with its three arguments) and `tests/integration/test_runs.py`, where it adds a run of each flow that uses the tools' IDs, with `codex-runs`; whichever lands second takes `main` in and adapts its own change
 
 **Lands after:** none
 
@@ -29,6 +29,7 @@
 - **Limit:** an agent that still holds a plain number from before this change is refused once and has to read the course again.
 - **Limit:** an earlier Groundly started on this home afterwards reports a manifest with `replaced` as invalid, and its start deletes the new set-aside folders. Downgrading isn't supported.
 - **Limit:** a kept course uses disk space until its name is free. If several courses wait for one name, the most recently set aside comes back first, by this computer's clock.
+- **Limit:** a set-aside course whose owner file can't be read stays until someone repairs or deletes it by hand. As long as it is there, set-aside copies of any name whose course is nowhere stay too, because it could be theirs.
 
 **Paul's part:** approve the runs above. The spec leaves no check to a person for this card.
 
@@ -94,7 +95,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 ## Review Focus
 
 - `recover`, `place`, `place_copy` and `remove` in `files.py`: no path deletes the only copy of a course, and none gives files to another course.
-- Every place that compares a tag: before the work, and again under the lock that covers the write.
+- Every place that compares a tag: the gates before the work and again in the transaction that stores the result, a removal of questions in its transaction, and a review while it holds the course.
 - The MCP surface: only ID types and texts differ, and HTTP doesn't change at all.
 
 ---
@@ -181,11 +182,11 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   2. The course at the name has this marker in `_markers`: if the source's folder is missing, put the copy back, making its parent folder first; if it is there, `_discard` the copy.
   3. The name is taken, by another course or by one that can't be read: keep it.
   4. The name is free: `_discard` it, but only when after the course pass no set-aside course of this name is left, whatever its marker, and no `set-aside-*` folder with a `course` whose owner can't be read. Names are compared without regard to case. Otherwise keep it.
-- When `place` or `recover` discards a set-aside course because its replace had finished, the copies with that course's name and marker go with it. `place` also discards the replaced course's own set-aside copies after it succeeds.
+- When `place` or `recover` discards a set-aside course because its replace had finished, the copies with that course's name and any marker in `_markers` of its set-aside `course` go with it. If the manifest in there can't be read, only the owner's marker counts. `place` also discards the replaced course's own set-aside copies after it succeeds.
 - **Copies go before their course,** in `place`, `recover` and `remove`. If the course went first and Groundly were cut, its copies would belong to a course that is nowhere, and would be kept for as long as another course has the name.
 - `remove(subject)`, before it moves the course:
   - An unreadable manifest: nothing set aside is touched, as today.
-  - Otherwise `_retire` each owned copy whose name matches (without regard to case) and whose marker is in the course's `_markers`. Then do the same with the copies of the owned course whose marker equals the manifest's `replaced`, and last with that course.
+  - Otherwise `_retire` each owned copy whose name matches (without regard to case) and whose marker is in the course's `_markers`. Then find the owned course whose marker equals the manifest's `replaced`. `_retire` each owned copy with its name and any marker in `_markers` of its set-aside `course`, as above, and last that course. A copy can carry the manifest's time while the course carries the database's.
   - All of this is done before the rename that frees the name. A stop anywhere in between leaves the removed course at its name, so the next start can't put the replaced one back.
   - A failed move raises and the course stays, as today. Every other owned folder stays.
   - The treatment of legacy entries stays exactly as it is.
@@ -201,7 +202,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   - `test_a_copy_waits_while_a_set_aside_course_has_no_readable_owner`: a course and its copy are set aside, the course's `owner.json` is broken, and the name is free. `recover` keeps both unchanged. With the owner restored, the next `recover` puts both back.
   - `test_a_copy_waits_when_its_course_was_set_aside_under_another_marker`: the copy was set aside with the manifest's time and the course later with the database's. The course's put-back fails in the first `recover`, which keeps the copy. The next one restores the course and the copy.
   - `test_a_copy_finds_its_course_after_its_database_appears`: set aside while the course had only a manifest; `subject.db` exists at `recover`. The copy goes back.
-  - `test_remove_takes_its_own_set_asides_and_no_others`: on disk are a copy of the present course, a copy of an earlier course of the name, an earlier course that the present one doesn't record, and the course it records as replaced, with a copy. After `remove`, exactly the second and the third remain. `recover` then brings back the earlier course, with its copy.
+  - `test_remove_takes_its_own_set_asides_and_no_others`: on disk are a copy of the present course, a copy of an earlier course of the name, an earlier course that the present one doesn't record, and the course it records as replaced, with two copies: one under its database's marker and one under its manifest's time. After `remove`, exactly the second and the third remain. `recover` then brings back the earlier course, with its copy.
   - `test_a_cut_remove_never_brings_the_replaced_course_back`: the course at the name records a set-aside course with a copy as replaced. Cut `remove` before the first rename, after each rename that takes a leftover, and after the rename that frees the name. Run `recover` each time. As long as the name isn't free, the present course is there unchanged. The replaced course is never at the name, and at the end neither it nor its copy is set aside.
   - `test_remove_keeps_the_course_when_a_set_aside_cannot_be_moved`: `OSError`, and the course is still there.
   - `test_remove_touches_no_owned_set_aside_when_the_manifest_cannot_be_read`.
@@ -323,7 +324,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 - `RemoveQuestions(subject, question_ids: tuple[CourseId, ...])`, `QuestionStore.remove(subject, ids: Sequence[CourseId])`, `Review.answer_id: CourseId`.
 - To `str` in `C/api.py`: `TopicQuestion.id`, `AcceptedQuestion.id`, `QuestionsRemoved.ids`, `AwaitingAnswer.answer_id` and `.question_id`, `ReviewsRecorded.ids`, `ReviewInput.answer_id`.
 
-- `tests/fake_agent.py`: in a `call` step, an argument whose value is `{"from_prompt": "<regex>"}` is replaced, when the call is made, by the first group that the expression finds in the last prompt the agent received. Only top-level arguments are looked at. If nothing is found, it raises `ValueError`, which ends the agent as any failed turn does. Describe it in the module's docstring.
+- `tests/fake_agent.py`: in a `call` step, an argument whose value is `{"from_prompt": "<regex>"}` is replaced by the first group that the expression finds in the last prompt the agent received. This happens at the start of `_call`, before anything is reported, so that the Codex form of `codex-runs`, which reports the arguments, shows the real ID too. Only top-level arguments are looked at. If nothing is found, it raises `ValueError`, which ends the agent as any failed turn does. Describe it in the module's docstring.
 
 **What must hold:**
 
