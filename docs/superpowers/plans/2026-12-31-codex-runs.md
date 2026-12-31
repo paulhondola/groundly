@@ -14,17 +14,21 @@
 
 **Rule files changed:** `.claude/rules/architecture.md`, `.github/workflows/ci.yml`
 
-**Shared code:** `.github/workflows/ci.yml` job `macos` and `tooling/ci_jobs.py` `JOBS` with `mineru-engine`; `.claude/rules/architecture.md` with `bundles-on-page`, in other bullets
+**Shared code:** `.github/workflows/ci.yml` job `macos` and `tooling/ci_jobs.py` `JOBS` with `mineru-engine`; `.claude/rules/architecture.md` with `bundles-on-page`, in other bullets; `tooling/real_run.py` with `replace-safety`, whose plan changes `Core.prepare` there and calls `run(core, flow, False)`. Task 10 keeps `run` callable with those three arguments
 
 **Lands after:** none
 
-**Approved runs:** Task 10: map, write and grade with the real Codex on macOS, at most 2 runs each · Task 10: map with the real Codex on Linux, at most 2 runs. All use the free plan's 30-day allowance and can't spend money. No other task sends a prompt to a real account.
+**Approved runs:** Task 10: map, write and grade with the real Codex on macOS, at most 2 runs each · Task 10: map with the real Codex on Linux, at most 2 runs. All use the free plan's 30-day allowance and can't spend money. No other task sends a prompt to a real account. · Task 10, step 2: one real renewal of this Mac's Codex sign-in, without a prompt and outside the allowance. Its risk: if it is cut off, or the provider refuses it, this Mac's Codex may be signed out, and Paul then has to run `codex login` again.
 
 **Removed guards and accepted limits:**
 
-- `services/bridge/src/groundly_bridge/profiles.py` `_usable`, Task 4: a Node.js named `node-<version>` outside `/usr` is no longer refused on Linux. Instead, the run's folder gets a link named `node` to it. The checks for an ELF file, for version 22 or later and for `/nix` and Homebrew stay. The case `("node-22", "")` of `test_these_nodes_are_refused` moves to the accepted ones. It is the one Claude test whose expectation changes, and item 41 asks for it.
+- `services/bridge/src/groundly_bridge/profiles.py` `_usable`, Task 4: a Node.js named `node-<version>` outside `/usr` is no longer refused on Linux. The run's folder gets a link named `node` to it, and also to one inside `/usr` that is found only through a link outside `/usr`. The checks for an ELF file, for version 22 or later and for `/nix` and Homebrew stay. The case `("node-22", "")` of `test_these_nodes_are_refused` moves to the accepted ones. It is the one Claude test whose expectation changes, and item 41 asks for it.
 - `.claude/rules/architecture.md`, Task 9: the bridge may start one more program outside the sandbox, on macOS too: Codex's own server, without a prompt, course text or a Groundly token.
 - A renewal is ended after 20 seconds, as item 38 says. One that is cut off just after the provider answered can lose the new sign-in, and the student then signs in again. With a local stand-in a renewal took under 0.7 s.
+- `groundly stop` ends a renewal sooner, after about 4 seconds (`_STOP_SECONDS` in `services/bridge/src/groundly_bridge/app.py`), with the same risk.
+- `services/bridge/src/groundly_bridge/signin.py` `Checks`, Task 5: a check of Claude and one of Codex can now run at the same time. Until now only one check ran at a time. A slow Claude check, up to 90 s, must not use up Codex's 20 s, and the two share no file.
+- The student's own Codex can renew at the same moment as the bridge's. Codex's locks cover only the saving of the file, not the request, so both can send the same renewal token (see "What was measured"). If the provider refuses the second use, the student may have to sign in again. Groundly can't prevent it without reading the file.
+- An install that changes in the short moment between the second version check and the start of the agent, or while it runs, isn't noticed. The sandbox, the token and the gates hold for it all the same.
 - Codex doesn't report its JavaScript runner, its clock or its messages to the user, so the bridge can't see them. In a run with a stand-in model the runner had no `fetch`, `require`, `import`, `process`, `Deno` or `WebSocket`. The tools it calls are reported.
 - Codex sends a second request per run, on a smaller model, to title the session. It holds Groundly's fixed prompt and no course text.
 - A request the provider refuses as malformed (400) can't be told from an outage: both arrive in the category `service`. Both get the outage sentence.
@@ -33,7 +37,7 @@
 - On Linux, an account whose workspace the provider routes to an origin other than `chatgpt.com` can't reach it, and its run fails with the outage sentence. The free account isn't expected to be one; Task 10 looks at the hosts.
 - Each CI run of `macos` and of the four `linux-sandbox` runners downloads the adapter, 389 MB installed.
 
-**Paul's part:** item 54, *Access*: a Linux computer where Codex is signed in, for one real run. Due before the merge. Without it Codex ships unavailable on Linux (Task 10, step 6). The macOS runs also need the signed-in Codex account of this Mac, under the budget above.
+**Paul's part:** item 54, *Access*: a Linux computer where Codex is signed in, for one real run, two at most. Due before the merge. If no Linux run has succeeded within the budget when everything else is ready, Codex ships unavailable on Linux (Task 10, step 6). The macOS runs also need the signed-in Codex account of this Mac, under the budget above, and step 2 of Task 10 renews its sign-in once.
 
 ## Global Constraints
 
@@ -68,6 +72,8 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 - **A settings file reaches every thread.** `CODEX_CONFIG` misses the title thread.
 - **Tools aren't in the request's `tools`**, which is empty. They are in the `input` item of type `additional_tools`, and the runner lists its own in `ALL_TOOLS`. A test that reads `tools` passes without checking anything.
 - **What stays with the settings of Task 4:** namespace `functions` with `exec`, `wait`, `request_user_input_async` and `send_message_to_user_async`; in the runner `apply_patch`, `clock__curr_time`, `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`, `message_user__request_user_input` and Groundly's tools.
+- **Codex's locks don't cover the renewal request.** Two servers, one in the student's folder and one in a private folder that links to its `auth.json`, both sent the same renewal token when the stand-in's answer took 2 s: with both started together, with the second 0.7 s later, and with `refreshToken: true` in both. With `auth.json.lock` beside the real file held by another program, or `auth.lock` in the private folder, the request still went out, and only the saving waited. The spec's "under its own lock" is true of the saving alone.
+- **A forced renewal through the links** replaced the student's file, which stayed a regular file with mode 0600, and the link still led to it.
 
 **Recorded messages** (the `update`, or the request's `params`, shortened). The fake agent copies these shapes.
 
@@ -81,6 +87,8 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 | The relay didn't start | `{"toolCallId": "mcp_startup.groundly.<uuid>", "kind": "other", "title": "mcp__groundly__startup", "status": "failed", "content": […]}` |
 | A question to the student | an `agent_message_chunk` with the question; the turn goes on |
 | Sleep, with `sleep_tool` on | `{"toolCallId": "c1", "kind": "other", "title": "Sleep 100ms", "rawInput": {"durationMs": 100}}`: a call that is never named, so the settings switch it off |
+| A shell command, with `shell_tool` on, that doesn't ask | `{"toolCallId": "s1", "name": "exec_command", "kind": "execute", "title": "echo hi", "status": "in_progress", "rawInput": {"command": "/bin/zsh -lc 'echo hi'", "cwd": …}, "content": [{"type": "terminal", "terminalId": …}]}`, then `{"toolCallId": "s1", "status": "completed"}` |
+| A shell command that asks to leave Codex's own sandbox | the same without `name`, then a permission request `{"title": "Run command?", "description": …, "subject": {"type": "tool_call", "toolCall": {"toolCallId": "s1", "title": "echo hi > x", "kind": "execute", "rawInput": {"command": …, "cwd": …}}}, "options": [allow_once, accept_execpolicy_amendment, cancel]}`; the kinds are `allow_once`, `allow_always`, `reject_once`. After a cancel: `status` `failed`, and idle with `stopReason` `cancelled` |
 
 **Recorded failures.** Each is a `state_update` with `state: "idle"`, `stopReason: "error"`, an `error`, and in `_meta.jetbrains.air.sessionFailure.category` a category. The category comes only if the client announced `{"_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["sessionFailure"]}}}}` as its capabilities.
 
@@ -113,6 +121,8 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 - **A sign-in with an API key is refused** with a sentence. A run uses the student's plan, as Claude's on Linux, and never an account billed by use.
 - **An error from `account/read` stops the run** as "could not be checked". The run could not renew and would fail later with a worse sentence.
 - **One check at a time per kind of sign-in.** A slow Claude check, up to 90 s, must not use up Codex's 20 s.
+- **The versions are checked twice:** when the profile is resolved, and again after the renewal, just before the launch. The renewal can take 20 s, and an update may finish in that time.
+- **CI needs no step for Node.js.** By the published image lists the four `linux-sandbox` runners have Node.js 24.24.0 (both 26.04), 22.23.5 (24.04) and 22.24.0 (24.04 on arm64). An image that fell below 22 would fail the real-Codex tests, not skip them.
 - **The real Codex runs in tests only where `GROUNDLY_REAL_CODEX=1`.** CI's `macos` and `linux-sandbox` jobs set it. Without it those tests are skipped; with it, an adapter that is missing or untested fails them. So item 34 is checked for the accepted version, and nobody needs Codex to run the tests. `conventions.md` says that no test needs a real agent or a network; item 34 asks for this one check, it is opt-in, and once the adapter is installed it uses no network and no account.
 - **On macOS those tests add one rule to the real profile:** the stand-in's port on loopback. Everything else is the shipped profile, and the closed loopback has its own tests in `tests/sandbox/test_seatbelt.py`.
 - **`chatgpt.com` is the one Linux host** until Task 10 confirms it. All paths seen lie under `chatgpt_base_url` and `openai_base_url`, which are both on that host by default.
@@ -123,11 +133,12 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 
 | Path | Holds |
 | --- | --- |
-| `B/profiles.py` | `Failure`, `Talk`, `CLAUDE_TALK`; the shared install check and node lookup; `Launch.links` |
-| `B/codex.py` (new) | Codex's talk, profile, sentences, `CodexSignIn` and `renew` |
+| `B/profiles.py` | `Failure`, `Talk`, `CLAUDE_TALK`; the shared install check and node lookup; `CodexSignIn`, `AnySignIn`, `Launch.links`, `Launch.recheck` |
+| `B/codex.py` (new) | Codex's talk, profile, sentences and `renew` |
 | `B/codex.toml` (new) | The settings of every run, reading and renewal |
 | `B/session.py`, `B/options.py` | Speak through the profile's `Talk` |
 | `B/signin.py` | `Checks` for both kinds of sign-in |
+| `apps/ui/src/lib/runs/AgentPicker.svelte` | Says that Codex's limit can't be read |
 | `B/app.py` | Lists Codex |
 | `packages/contracts/src/groundly_contracts/sandbox.py`, `X/policy.py`, `X/app.py`, `X/bubblewrap.py` | The links |
 | `tests/fake_agent.py`, `tests/bridge/harness.py`, `tests/runs.py` | The Codex form |
@@ -143,7 +154,7 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 | 31 | 1 | 36 | 8 | 41 | 2, 4, 7 |
 | 32 | 3, 8 | 37 | 5, 6 | 42 | 10 |
 | 33 | 3 | 38 | 5 | 43 | 9 |
-| 34 | 4, 6, 7 | 39 | 3, 4, 5 | 54 (Paul) | 10 |
+| 34 | 4, 5, 6, 7 | 39 | 3, 4, 5 | 54 (Paul) | 10 |
 | 35 | 2, 4, 6 | 40 | 3, 6 | | |
 
 ---
@@ -198,12 +209,12 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 **Behavior:**
 - `policy.check` refuses, with `Refused`:
   - a name that isn't a plain path inside the folder: empty, absolute, unequal to its own `os.path.normpath`, `.`, with a part `..`, or with a NUL → `<name>: a link's name must lie in the run's folder`
-  - the name `mcp.sock`, or one below it → `<name>: this name belongs to the run`
+  - the name `mcp.sock` in any case (`casefold`), or one below it → `<name>: this name belongs to the run`
   - a name equal to or below another link's name → `<name>: a link may not lie behind another link`. Making `a/b` after the link `a` would write into the student's folder.
   - a target that isn't absolute → `<target>: a path must be absolute`
   - a target whose real path isn't within the real path of one of `read` → `<target>: a link may only lead to what the launch opens`. A path in `write` doesn't count. The target goes through `note` first, like every path.
 - A target that doesn't exist is fine, as for `read`.
-- **macOS:** after `command` has returned and before the process starts, `launch` makes each parent folder inside the run's folder and the link, with the target as it was given. `command` itself still changes nothing.
+- **macOS:** after `command` has returned and before the process starts, `launch` makes each parent folder inside the run's folder and the link, with the target as it was given. `command` itself still changes nothing. The disk usually ignores case, so `A` and `a/b` pass `check` although `a/b` lies behind `A`. So before it makes a parent or a link, `launch` refuses the name with `<name>: a link may not lie behind another link` unless `os.path.realpath` of the link's parent folder, which need not exist yet, is the run's folder or lies in it. A name already taken on the disk is refused with the same sentence.
 - **Linux:** `mounts` adds `--symlink <target> <folder>/work/<name>` for each link, after all opened paths and before `--remount-ro /`. bubblewrap makes the parents.
 - The run's end removes the links and never what they lead to.
 - The launch's span gets no new attribute: a name and a target are paths.
@@ -211,8 +222,8 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 **Steps:**
 
 - [ ] **Step 1: Write the failing tests.**
-  - `tests/sandbox/test_policy.py`: `test_a_link_outside_the_rules_is_refused`, one parameter per refusal above with its message, among them `../x`, `/x`, `a/../b`, `a//b`, `mcp.sock`, `mcp.sock/x`, the pair `a` and `a/b`, a target opened only by `write`, a target beside an opened folder that shares its prefix (`/x/opened-2`), and a target inside an opened folder that is itself a link to somewhere else. `test_a_link_to_an_opened_path_passes`: the opened file itself and a file in an opened folder.
-  - `tests/sandbox/test_links.py`, `slow`, macOS only, with `launch`, `finish` and `sandbox` of `test_seatbelt.py` and a stand-in home: `test_a_link_is_read_and_not_written`: `{"codex/auth.json": <file in the closed home>}` with that file in `read`. The command reads the text through the link; `echo x > codex/auth.json` fails; the file has its old text; a new file beside the target can't be made. `test_the_end_of_a_run_keeps_what_a_link_leads_to`: after the delete the run's folder is gone and the target, a folder with a file, is whole. `test_a_refused_link_starts_nothing`: 422 with the message, no process, and no `groundly-run-` folder left.
+  - `tests/sandbox/test_policy.py`: `test_a_link_outside_the_rules_is_refused`, one parameter per refusal above with its message, among them `../x`, `/x`, `a/../b`, `a//b`, `mcp.sock`, `mcp.sock/x`, `MCP.SOCK`, `Mcp.sock/x`, the pair `a` and `a/b`, a target opened only by `write`, a target beside an opened folder that shares its prefix (`/x/opened-2`), and a target inside an opened folder that is itself a link to somewhere else. `test_a_link_to_an_opened_path_passes`: the opened file itself and a file in an opened folder.
+  - `tests/sandbox/test_links.py`, `slow`, macOS only, with `launch`, `finish` and `sandbox` of `test_seatbelt.py` and a stand-in home: `test_a_link_is_read_and_not_written`: `{"codex/auth.json": <file in the closed home>}` with that file in `read`. The command reads the text through the link; `echo x > codex/auth.json` fails; the file has its old text; a new file beside the target can't be made. `test_the_end_of_a_run_keeps_what_a_link_leads_to`: after the delete the run's folder is gone and the target, a folder with a file, is whole. `test_a_refused_link_starts_nothing`: 422 with the message, no process, and no `groundly-run-` folder left. `test_a_link_behind_another_in_a_different_case_is_refused`: the links `A`, to an opened folder of the student's, and each of `a/b` and `a/b/c`, in both orders: 422 with the message, no process, no run folder left, and the student's folder holds exactly what it held.
   - `tests/sandbox/test_bubblewrap.py`: the same three on Linux, as `test_a_link_is_read_and_not_written`, `test_the_end_of_a_run_keeps_what_a_link_leads_to` and `test_a_refused_link_starts_nothing`. The link lies in the working folder, and the agent can make another file beside it there.
 - [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/sandbox/test_policy.py -q -k link` and `uv run --locked pytest tests/sandbox/test_links.py -m slow -q`. The contract refuses the extra field `links`.
 - [ ] **Step 3: Implement.**
@@ -265,7 +276,7 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 **The fake's Codex form** copies the recorded messages:
 - The mode option has the category `mode`, the values `read-only`, `workspace-write`, `agent` and `agent-full-access`, and starts at `agent`.
 - A `call` step reports without a `name`. It asks for permission, by ID alone, only if the MCP tool isn't marked `readOnlyHint`. The harness's `search` and Core's stand-in get that mark.
-- New steps: `{"edit": "/a/path"}`, reports and asks, and writes the file if allowed; `{"foreign": ["server", "tool"]}`, reports a call of another server without asking; `{"shell": "echo hi"}`, reports with `name` `exec_command` and asks; `{"startup_failed": true}`; `{"ask_student": "Q?"}`, sends an elicitation request and records the answer's action in `seen["answers"]`.
+- New steps: `{"edit": "/a/path"}`, reports and asks, and writes the file if allowed; `{"foreign": ["server", "tool"]}`, reports a call of another server without asking; `{"shell": "echo hi"}`, reports with `name` `exec_command` and doesn't ask; `{"shell_asks": "echo hi > x"}`, reports without a `name` and asks, both as recorded; `{"startup_failed": true}`; `{"ask_student": "Q?"}`, sends an elicitation request and records the answer's action in `seen["answers"]`.
 - `"failure": {"code", "message", "category"}` ends the turn with that error. The category is sent only if the client announced the capability; `seen["capabilities"]` records what it announced.
 - The module's docstring names the new keys.
 
@@ -273,7 +284,7 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 
 - [ ] **Step 1: Write the failing tests** in `tests/bridge/test_codex.py`:
   - `test_a_run_with_codex_finishes`: `search`, then `submit_tree`. Both are reported as started and finished, Core's stand-in got both calls with the run's token, the fake saw the mode `read-only`, and exactly one permission was asked, for `submit_tree`, answered `allow_once`.
-  - `test_what_ends_a_run_with_codex`, parametrized: an edit, a shell command, `["other", "search"]`, `["groundly", "review_answers"]` (not on the run's list), `["codex", "list_mcp_resources"]`, and `{"tool_update": null}`. Each has one `violation` event and the outcome `violated`, and the sandbox is deleted. The call without a name ends the run at idle, the others when they are reported or asked about. No permission was answered `allow_once`, so for the edit the file isn't there. That the token is revoked is Core's part, in Task 8.
+  - `test_what_ends_a_run_with_codex`, parametrized: an edit, a shell command that doesn't ask, one that asks, `["other", "search"]`, `["groundly", "review_answers"]` (not on the run's list), `["codex", "list_mcp_resources"]`, and `{"tool_update": null}`. Each has one `violation` event and the outcome `violated`, and the sandbox is deleted. The call without a name ends the run at idle, the others when they are reported or asked about. No permission was answered `allow_once`, so for the edit the file isn't there. That the token is revoked is Core's part, in Task 8.
   - `test_arguments_that_look_like_a_groundly_call_are_not_one`: an update with `rawInput` `{"server": "groundly", "tool": "search"}` without the mark ends the run.
   - `test_the_log_names_only_codexs_own_tools`: the log line of an edit holds `apply_patch`, that of `["other", "SECRET"]` holds `other` and not `SECRET`.
   - `test_leaving_read_only_fails_the_run`, and `test_no_prompt_without_read_only`, with `"mode_takes": false`.
@@ -281,7 +292,7 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
   - `test_a_failure_without_a_category_keeps_the_neutral_sentence`: `_meta` null, a list, and a number as category.
   - `test_a_question_does_not_hold_up_a_run`: `ask_student`, then `search`. The run completes, and `seen["answers"]` is `["cancel"]`.
   - `test_groundlys_tools_that_do_not_start_are_named`: the sentence above, no `violation` event.
-  - `test_a_reading_of_codex`: the options come back, and a failure with category `limit` gives `LIMIT`.
+  - `test_a_reading_of_codex`: the options come back, and a request refused with code -32003 gives `LIMIT`. A reading has no turn: its failures are `RequestError`s without `_meta`, so no category reaches it.
 - [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_codex.py -q`. There is no `groundly_bridge.codex`.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `uv run --locked pytest tests/bridge tests/integration/test_runs.py tests/integration/test_run_choice.py -q`. All pass.
@@ -292,7 +303,7 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 **Read first,** in `docs/superpowers/plans/2026-12-31-codex-runs.md`: "Global Constraints", for the install snippet, and "Decisions".
 
 **Files:**
-- Modify: `services/bridge/src/groundly_bridge/codex.py`, `services/bridge/src/groundly_bridge/profiles.py`
+- Modify: `services/bridge/src/groundly_bridge/codex.py`, `services/bridge/src/groundly_bridge/profiles.py`, `services/bridge/src/groundly_bridge/session.py`, `services/bridge/src/groundly_bridge/signin.py`
 - Create: `services/bridge/src/groundly_bridge/codex.toml`
 - Test: `tests/bridge/test_codex.py`, `tests/bridge/test_profiles.py`, `tests/sandbox/test_bubblewrap.py`
 
@@ -301,7 +312,10 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 - `SETTINGS: Path`, the shipped `codex.toml`.
 - `CodexSignIn`, a frozen dataclass: `argv: tuple[str, ...]`, `file: str`, `settings: str`, `env: dict[str, str]` (empty by default), `limit: float = 20.0`.
 - `codex_profile(platform: str = sys.platform, settings: Path = SETTINGS, renewal_env: dict[str, str] | None = None) -> Profile`. The last two are for tests with a stand-in.
-- `profiles.py`: `SignIn | CodexSignIn` is what `Launch.sign_in` holds. To keep `profiles.py` from importing `codex.py`, define `CodexSignIn` in `profiles.py` and re-export it from `codex.py`. `_is_adapter(entry, adapter, package)` takes the names it now reads from constants.
+- `UNCHECKED = "Codex's sign-in could not be checked — check your connection, then try again"`.
+- `profiles.py`: `AnySignIn = SignIn | CodexSignIn` is what `Launch.sign_in` holds. To keep `profiles.py` from importing `codex.py`, define `CodexSignIn` in `profiles.py` and re-export it from `codex.py`.
+- `Run._check` in `session.py`, and `Checks.check` and `Checks._run` in `signin.py`, take `AnySignIn`. `session.py` uses that name alone, because Task 1's test lets it name no agent. Until Task 5, `Checks._run` answers a `CodexSignIn` with `UNCHECKED` and starts nothing, so no run could start unchecked.
+- `_is_adapter(entry, adapter, package)` takes the names it now reads from constants.
 
 **`codex.toml`,** complete, with a comment line that says a name Codex doesn't know is ignored without a word, so a new version needs the real-Codex tests:
 
@@ -354,7 +368,7 @@ skill_mcp_dependency_install = false
 
 | Condition | Cause | Install command |
 | --- | --- | --- |
-| No `codex` on the PATH and no sign-in file | `Codex isn't installed` | none |
+| Neither `codex` nor `codex-acp` on the PATH, and no sign-in file | `Codex isn't installed` | none |
 | No `codex-acp` on the PATH | `Codex is installed — it needs the codex-acp adapter` | `INSTALL` |
 | It isn't the bin of `@agentclientprotocol/codex-acp` | `the codex-acp on your PATH isn't the @agentclientprotocol/codex-acp package` | `INSTALL` |
 | The package's version isn't `ADAPTER_VERSION` | `Groundly was tested with codex-acp 2.18.0, and another version is installed` | `INSTALL` |
@@ -363,25 +377,26 @@ skill_mcp_dependency_install = false
 | No Node.js, or on Linux one that `_usable` refuses | as for Claude, with `codex-acp needs Node.js, which isn't on your PATH` for the first | none |
 
 - The student's Codex folder is `$CODEX_HOME`, else `~/.codex`. Of its `config.toml`, read with `tomllib`, only the top-level `cli_auth_credentials_store` is looked at. Missing, unreadable or invalid, it counts as `file`, Codex's default. Any value but `file` is "elsewhere", `auto` too.
-- The sign-in file is `os.path.realpath(<folder>/auth.json)`. Whether it is there is checked before each run (Task 5), not here, apart from the first row.
+- The sign-in file is `os.path.realpath(<folder>/auth.json)`. Whether it is there is checked before each run (Task 5), not here, apart from the first row. So with the tested adapter and no sign-in, Codex is available and the run fails with `SIGNED_OUT`; with an untested adapter, the student gets the install command.
+- The two version rows are one function, which gives the cause or None: Task 5 calls it again.
 - **The launch:** `argv` is the adapter's real entry. `env`: `CODEX_HOME` `{folder}/codex`, `INITIAL_AGENT_MODE` `read-only`, `NO_BROWSER` `1`, `CODEX_REFRESH_TOKEN_URL_OVERRIDE` `DEAD_RENEWAL`, `PATH` as for Claude. `links`: `codex/auth.json` to the sign-in file, `codex/config.toml` to the settings. `write` is empty on both systems.
   - macOS `read`: the package, the node's prefix as for Claude, the relay's reads, the sign-in file, the settings.
   - Linux `read`: the same with the node's file alone. `hosts` is `("chatgpt.com",)`.
 - **The sign-in:** `CodexSignIn((<node>, <package>/node_modules/@openai/codex/bin/codex.js), <sign-in file>, <settings>, renewal_env or {})` on both systems.
 - **The profile:** id `codex`, label `Codex`, `enforces_isolation` true, empty `session_meta`, `talk=TALK`.
-- **A `node-<version>` wherever it lies (#89), for both agents:** `_usable` accepts the names `node` and `node-<digits>`, the latter also with up to two more parts (`node-22.11.0`). When the real file isn't named `node` and lies outside `/usr`, the Linux launch gets the link `bin/node` to it, and `PATH` starts with `{folder}/bin` in place of the node's folder. In all other cases Claude's launch stays exactly as it is.
+- **A `node-<version>` wherever it lies (#89), for both agents:** `_usable` accepts the names `node` and `node-<digits>`, the latter also with up to two more parts (`node-22.11.0`). When the real file isn't named `node`, the Linux launch gets the link `bin/node` to it, and `PATH` starts with `{folder}/bin` in place of the node's folder. The one exception is Fedora's case: the first `node` on the PATH is itself in `/usr` and leads to that file, so the adapter finds it inside too. A real file in `/usr` that is found through a link outside `/usr`, such as `/usr/local/lib/nodejs/node-22`, does get the link: the sandbox doesn't open the link outside. In all other cases Claude's launch stays exactly as it is.
 
 **Steps:**
 
 - [ ] **Step 1: Write the failing tests.** In `tests/bridge/test_codex.py`, with a fake install made like `install()` of `test_profiles.py`:
   - `test_codex_is_found_in_its_tested_versions`: available, with an install key.
-  - `test_why_codex_is_unavailable`: one parameter per row of the table with its cause and command, among them the adapter one patch newer, the nested Codex one patch newer, and no nested Codex. Every cause is at most 200 characters.
+  - `test_why_codex_is_unavailable`: one parameter per row of the table with its cause and command, among them the adapter one patch newer, the nested Codex one patch newer, and no nested Codex. Two more, both without `codex` on the PATH and without a sign-in file: with the tested adapter the profile is available, and its `sign_in.file` is the missing file; with an untested adapter, the cause and `INSTALL` of its row. Every cause is at most 200 characters.
   - `test_where_the_sign_in_is_kept`: no file, no key, `"file"`, invalid TOML → available; `"keyring"`, `"auto"`, `"ephemeral"` → the cause that names the setting.
   - `test_the_launch_opens_exactly_what_it_names`, for each platform: the whole `Launch` compared field by field, with `CODEX_HOME` unset, set, and with `auth.json` as a link into another folder, whose real path is then opened. Nothing in `read` is the Codex folder or a parent of it.
   - `test_the_run_can_not_renew`: `CODEX_REFRESH_TOKEN_URL_OVERRIDE` is `DEAD_RENEWAL` although the environment of the bridge holds another one, and `OPENAI_API_KEY` of the bridge's environment is in no launch.
   - `test_codexs_launch_reads_the_sign_in_and_nothing_else_of_the_students`, `slow`, macOS only, as `confined()` in `test_claude_sandbox.py` does it: `/bin/sh` under the profile's own launch and a real `sandbox-exec`, with a fake install in a stand-in home. Reading the student's `AGENTS.md`, `config.toml` and `sessions/x` fails, listing their Codex folder fails, and writing `auth.json`, a file beside it and `AGENTS.md` fails, each by its own path. Reading `$CODEX_HOME/auth.json` and `$CODEX_HOME/config.toml` through the links works: that is the control.
   - `test_the_settings_are_valid_and_installed`: `codex.toml` parses, no feature is true, and the built wheel holds it (`uv build --package groundly-bridge --wheel -o <tmp_path>`, `slow`).
-  - `tests/bridge/test_profiles.py`: `("node-22", "")` leaves `test_these_nodes_are_refused`. New `test_a_versioned_node_outside_usr_gets_a_link_named_node`: `node-22` and `node-22.11.0` under a folder that stands for `/opt`, found through a link named `node`; the launch has `links == {"bin/node": <real path>}` and `PATH` starts with `{folder}/bin`. The nvm, fnm, Debian and Fedora scenes have no links.
+  - `tests/bridge/test_profiles.py`: `("node-22", "")` leaves `test_these_nodes_are_refused`. New `test_a_versioned_node_outside_usr_gets_a_link_named_node`: `node-22` and `node-22.11.0` under a folder that stands for `/opt`, found through a link named `node`; the launch has `links == {"bin/node": <real path>}` and `PATH` starts with `{folder}/bin`. The same for `usr/local/lib/nodejs/node-22` under the folder that stands for `/usr`, found through a link outside it. The nvm, fnm, Debian and Fedora scenes have no links.
   - `tests/sandbox/test_bubblewrap.py`: `test_a_versioned_node_runs_a_script_that_asks_for_node`: a copy of the runner's node as `node-22` in a folder outside `/usr` and the home, a script with `#!/usr/bin/env node` that prints `process.version`, and a launch with that link and `PATH`. It prints the version.
 - [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_codex.py tests/bridge/test_profiles.py -q`.
 - [ ] **Step 3: Implement.** `codex_profile` isn't offered yet: Task 8 does that.
@@ -394,13 +409,14 @@ skill_mcp_dependency_install = false
 **Read first,** in `docs/superpowers/plans/2026-12-31-codex-runs.md`: "What was measured for this plan", its table "Codex's server outside the sandbox", and the sentences in Task 3.
 
 **Files:**
-- Modify: `services/bridge/src/groundly_bridge/codex.py`, `services/bridge/src/groundly_bridge/signin.py`
+- Modify: `services/bridge/src/groundly_bridge/codex.py`, `services/bridge/src/groundly_bridge/signin.py`, `services/bridge/src/groundly_bridge/profiles.py`, `services/bridge/src/groundly_bridge/session.py`
 - Create: `tests/bridge/test_codex_signin.py`
 
 **Interfaces:**
-- Consumes `CodexSignIn` (Task 4) and the sentences of Task 3.
+- Consumes `CodexSignIn`, `UNCHECKED` and the version check of Task 4, and the sentences of Task 3.
 - Produces `async renew(sign_in: CodexSignIn, folder: str) -> str | None` in `codex.py`: None when a run may start, else the sentence.
-- `UNCHECKED = "Codex's sign-in could not be checked — check your connection, then try again"` and `OTHER_LOGIN = "Agent runs need Codex signed in with ChatGPT — run `codex login` in a terminal, then try again"`.
+- `OTHER_LOGIN = "Agent runs need Codex signed in with ChatGPT — run `codex login` in a terminal, then try again"`.
+- `Launch.recheck: Callable[[], str | None] | None = field(default=None, compare=False)`, last: the cause if the install is no longer the one that was resolved. Claude's launch has none.
 
 **Behavior of `renew`:**
 - No sign-in file: `SIGNED_OUT`, and no program is started.
@@ -414,6 +430,8 @@ skill_mcp_dependency_install = false
 - `_run` calls `renew` for a `CodexSignIn` and `_ask` for Claude's, in the same kind of `groundly-check-` folder, removed after every outcome. `UNCHECKED` of the right agent is used where a wait runs out or a stop came.
 - One check at a time for each kind of sign-in, and `close` waits for all that are under way. What a run that is stopped does to a started check doesn't change.
 
+**The second version check:** `launch_agent` calls `launch.recheck`, when there is one, before it asks the sandbox for anything, and a cause ends the run or reading as a `_Fault` with that sentence. Both reach it only after their sign-in check. Codex's `recheck` is Task 4's version check of the same package, so the cause is the one the picker would show.
+
 **Steps:**
 
 - [ ] **Step 1: Write the failing tests** in `tests/bridge/test_codex_signin.py`. A small Python program stands for `codex app-server`: it records its environment, folder, links and input lines, and answers as its script says.
@@ -424,6 +442,7 @@ skill_mcp_dependency_install = false
   - `test_nothing_is_left_after_every_outcome`: the process, its child and the folder, for a good answer, an error and a stopped service.
   - `test_the_email_address_goes_nowhere`: as the test of that name in `test_signin.py`.
   - `test_a_reading_renews_first`.
+  - `test_an_install_that_changes_during_the_renewal_starts_nothing`: the stand-in program rewrites a `package.json` of the fake install before it answers `chatgpt`. For the adapter's version and for the nested Codex's, and for a run and a reading: the cause is that row's of Task 4's table, and the sandbox got no launch. Without the rewrite the run completes.
   - `test_a_slow_check_of_claude_does_not_hold_up_codex`: a Claude check that takes 3 s is under way, and Codex's answer comes within 1 s.
 - [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_codex_signin.py -q`.
 - [ ] **Step 3: Implement.**
@@ -500,7 +519,7 @@ skill_mcp_dependency_install = false
 - [ ] **Step 1: First check that Codex takes the certificate.** It isn't proven yet: 0.180.0's program holds the name `CODEX_CA_CERTIFICATE`, nobody has used it here. On this Mac, unconfined, with `HTTPS_PROXY` at a small CONNECT proxy that leads to the TLS stand-in: a model request arrives. If not, try `SSL_CERT_FILE`. If neither works, stop and report it.
 - [ ] **Step 2: Write the tests,** Linux only:
   - The tests of Task 6 run on both systems through one fixture that picks the setup. Only `test_a_file_edit_reaches_nothing_outside_the_runs_folder` names other places on Linux: their folder, their home and `/var/tmp`.
-  - `test_a_run_on_linux_reaches_its_named_host_and_no_other`: `connect` records each address it is asked for. A run asks for `chatgpt.com:443` alone, and completes. With `hosts=("other.test",)` in the launch the stand-in gets no request.
+  - `test_a_run_on_linux_reaches_its_named_host_and_no_other`: `resolve` records each name it is asked for; `connect` gets an address, never a name, and neither is called for a refused host. The proxy asks for each named host once before the agent starts. First, with the profile's own hosts: the run completes, the only name is `chatgpt.com`, and the log has no `a run asked for an address it may not reach`. Then with `hosts=("other.test",)` in the launch, which `resolve` answers too: the agent was launched, the log has that warning, and the stand-in got no request.
   - `test_codex_runs_on_a_versioned_node`: the runner's node copied to `/opt/groundly-test-node/node-22` with a link `node` in another folder of the PATH. The adapter runs and the run completes. Under `/opt`, made with `sudo` in the CI step, since item 41 names it.
 - [ ] **Step 3: CI.** The install step of Task 6, step 4, goes into `linux-sandbox` after `uv sync --locked`, with `sudo install -d -o "$USER" /opt/groundly-test-node` added. The job's pytest command gets `tests/bridge/test_real_codex.py`. In `tooling/ci_jobs.py` the `linux-sandbox` paths get `tests/bridge/test_real_codex.py tests/bridge/codex_provider.py tests/bridge/harness.py`. In `tests/architecture/test_ci_jobs.py` a new case: `["tests/bridge/test_real_codex.py"]` starts `macos` and `linux-sandbox`.
 - [ ] **Step 4: Run** `uv run --locked pytest tests/architecture/test_ci_jobs.py -q` and Task 6's command. The Linux tests are first proven in CI's `linux-sandbox` job on the PR. If Docker with Ubuntu is at hand, run them there first. Say in the task's note which of the two happened.
@@ -511,23 +530,23 @@ skill_mcp_dependency_install = false
 **UI:** yes
 
 **Files:**
-- Modify: `services/bridge/src/groundly_bridge/app.py`, `apps/ui/src/lib/jobs/queries.ts`, `tests/runs.py`, `apps/server/src/groundly_server/static` (built)
+- Modify: `services/bridge/src/groundly_bridge/app.py`, `apps/ui/src/lib/jobs/queries.ts`, `apps/ui/src/lib/runs/AgentPicker.svelte`, `tests/runs.py`, `apps/server/src/groundly_server/static` (built)
 - Test: `tests/bridge/test_app.py`, `tests/integration/test_runs.py`, `tests/integration/test_run_scope.py`, `tests/browser/test_agent_picker.py`
 
 **Behavior:**
 - The bridge's default profiles are `(claude_profile(), codex_profile())`. Claude stays first and stays Core's default agent.
-- `AGENTS` in `queries.ts` is `{ claude: "Claude", codex: "Codex" }`. Nothing else of the page changes: the picker, the causes and the sentence about whose account a run uses already come from the agent's label.
+- `AGENTS` in `queries.ts` is `{ claude: "Claude", codex: "Codex" }`. Besides the sentence below, nothing else of the page changes: the picker's list, the causes and the sentence about whose account a run uses already come from the agent's label.
 - `run_core(..., codex: dict | None = None)`: with a script, a second profile `Profile("codex", "Fake Codex", True, {}, resolve, talk=codex.TALK)` runs the fake in its Codex form from a script file of its own. `RunCore.start` already takes `agent`.
-- Nothing shows Codex's limit: no limit is shown for any agent until `usage-limit`, which adds Codex's.
+- While Codex is the picked agent and available, the open picker says `Codex's limit can't be read`, as a muted paragraph like the cause of an unread list. It is fixed text without a request, and doesn't hold up a start. `usage-limit` (#117) is still open, so this card lands first, and that card replaces the sentence with Codex's limit. Claude shows nothing about a limit until then.
 
 **Steps:**
 
 - [ ] **Step 1: Write the failing tests.**
   - `tests/bridge/test_app.py::test_claude_and_codex_are_offered`: an app with its default profiles and an empty PATH lists `claude` and `codex` in that order, each with a cause.
   - `tests/integration/test_runs.py::test_each_flow_finishes_with_codex`: map, write and grade on one course through Core, `/mcp` and the gates, as `test_the_fake_agent_completes_each_flow` in `tests/e2e/test_linux_run.py` does it. The map, one question and one review are stored, and each job says `codex`.
-  - `tests/integration/test_runs.py::test_a_foreign_call_of_codex_revokes_its_token`, for each of item 33's five: an edit, a shell command, another server's tool, a Groundly tool outside the flow and a call without a name. The job has failed, and a call to `/mcp` with that run's token is refused.
+  - `tests/integration/test_runs.py::test_a_foreign_call_of_codex_revokes_its_token`, for each of item 33's five: an edit, a shell command that doesn't ask, another server's tool, a Groundly tool outside the flow and a call without a name. The job has failed, and a call to `/mcp` with that run's token is refused.
   - `tests/integration/test_run_scope.py::test_resources_show_nothing_outside_the_run`, for each flow, with a second indexed course: `list_resources` and `list_resource_templates` name neither course nor a file; reading a page of the other course is refused and revokes the token. Every flow has `get_page`, so a page of the run's own course stays readable: that is the control.
-  - `tests/browser/test_agent_picker.py::test_codex_is_picked_beside_claude`: both are listed, Codex is chosen, the sentence about the account names Codex, the run starts with `agent: "codex"`, and the strip and Activity read "Codex". `test_codex_alone_can_be_picked`: Claude is unavailable with a cause, and a run with Codex starts. `test_an_untested_codex_shows_its_command`: the cause and `INSTALL` are shown, and nothing is cut off at 320 px.
+  - `tests/browser/test_agent_picker.py::test_codex_is_picked_beside_claude`: both are listed, Codex is chosen, the sentence about the account names Codex, the run starts with `agent: "codex"`, and the strip and Activity read "Codex". `test_codex_alone_can_be_picked`: Claude is unavailable with a cause, and a run with Codex starts. `test_an_untested_codex_shows_its_command`: the cause and `INSTALL` are shown, and nothing is cut off at 320 px. `test_codexs_limit_can_not_be_read`: with Codex picked the open picker shows the sentence, whole at 320 px, and a run can be started; with Claude picked, or Codex unavailable, it isn't there.
 - [ ] **Step 2: Watch them fail,** at the same time: `uv run --locked pytest tests/bridge/test_app.py tests/integration/test_runs.py tests/integration/test_run_scope.py -q -k "codex or resources"` and `uv run --locked pytest tests/browser/test_agent_picker.py -q -k codex`. The scope test may pass at once: Core already holds this. Then break `_allows` for `GetPage` on purpose, see it fail, and put it back.
 - [ ] **Step 3: Implement.** Build the page: `(cd apps/ui && pnpm install --frozen-lockfile && pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check && pnpm run build)`.
 - [ ] **Step 4: Run,** at the same time: `uv run --locked pytest tests/bridge tests/integration/test_runs.py tests/integration/test_run_scope.py tests/integration/test_run_choice.py -q` and `uv run --locked pytest tests/browser/test_agent_picker.py tests/browser/test_runs.py tests/browser/test_jobs_panel.py -q`. All pass.
@@ -556,18 +575,20 @@ One commit holds all of it. Neither spec is edited.
 
 **Read first,** in `docs/superpowers/plans/2026-12-31-codex-runs.md`: "Approved runs" and "Global Constraints". If `$DIR` of Task 4 is gone, make it again with the snippet there.
 
-Before the first review. Budget: at most 2 runs each of map, write and grade on macOS, at most 2 on Linux.
+Before the first review. Budget: at most 2 runs each of map, write and grade on macOS, at most 2 on Linux, and one real renewal.
 
 **Files:**
 - Modify: `tooling/real_run.py`. A fault found here is fixed, with a test, in the files of the task that owns it.
 
-- [ ] **Step 1: The script takes either agent.** `--agent claude|codex`, `claude` by default, goes into the run's request. With `codex` it also runs on macOS, where the run folders lie in `tempfile.gettempdir()`; Claude and `--expired` stay Linux only. Before the first flow and after the last it asks `Checks().check(codex_profile().resolve(PATH).sign_in)` and prints `signed in: yes` or the sentence. It prints no file's content. Commit: `chore(tooling): real runs with Codex`.
+- [ ] **Step 1: The script takes either agent.** `--agent claude|codex`, `claude` by default, goes into the run's request. `run` takes it as an optional last parameter, `run(core, flow, expired, agent="claude")`, because `replace-safety` calls `run(core, flow, False)`. With `codex` it also runs on macOS, where the run folders lie in `tempfile.gettempdir()`; Claude and `--expired` stay Linux only. Before the first flow and after the last it asks `Checks().check(codex_profile().resolve(PATH).sign_in)` and prints `signed in: yes` or the sentence. It prints no file's content. Commit: `chore(tooling): real runs with Codex`.
 - [ ] **Step 2: Without the allowance.** With `$DIR/bin` of Task 4 first on the PATH and the real sign-in: the script's check says `signed in: yes`, and `codex login status` agrees. A Core on a new home and free port lists the real models with their efforts for Codex. Then list the hosts: the adapter with the run's settings in a private home, unconfined, `HTTPS_PROXY` at a CONNECT proxy that prints each host, one session opened and closed without a prompt. *Look for:* `chatgpt.com`. Note any other host. It joins `hosts` only if a run fails without it.
+  - **One real renewal,** before any run. First see that no other Codex is running (`pgrep -fl codex`): it could renew at the same moment. If one is, don't stop it: ask Paul through the coordinator. Then a script outside the repository links `auth.json` and `config.toml` in a new private folder as `renew` does, with the same environment, starts the tested `codex app-server` there, and sends `renew`'s lines with `{"refreshToken": true}` in `account/read`. It has no time limit and isn't run under one: a renewal cut off can sign the student out. Run it in the background and wait for its answer. It prints `account.type` and nothing else of the answer.
+  - *Look for:* `chatgpt`; the sign-in file's inode or modification time changed (`stat`), so it was replaced or rewritten; it is a regular file with mode 0600; the link in the private folder still leads to it; `codex login status` says signed in. Never open or print the file. If it fails, stop, start no run, and report it. Don't try a second one.
 - [ ] **Step 3: Map** on macOS: `uv run --locked python tooling/real_run.py map --agent codex`. *Look for:* `succeeded`, one map stored, steps with Groundly's tools only, no process of the adapter and no run folder left, `signed in: yes` after it.
   - If it ends as a violation because the model listed or read MCP resources, append to the system prompt, for Codex only, a new `Talk.note`: "Use only Groundly's tools. Don't list or read MCP resources." Add a test that Codex's system prompt ends with it and Claude's has nothing added, then use the second run. Never widen the list of allowed calls.
 - [ ] **Step 4: Write, then grade,** each the same way with `write` and `grade`. *Look for:* at least one question, and one review stored. Afterwards `codex login status` still says signed in, and a plain `codex app-server` renewal check too (item 42).
   - If the allowance runs out: report it and leave the PR open until it resets, 30 days at most. The card doesn't merge without these three runs.
 - [ ] **Step 5: The page.** Core on a new home with one indexed course: pick Codex in the picker, look at the closed and open picker at 1280 px and 320 px, dark and light, without starting a run. *Look for:* its name, models and efforts, nothing cut off. Then with this Mac's 2.13.0 first on the PATH: the cause and the install command.
 - [ ] **Step 6: Linux** (item 54, *Access*, before the merge). Ask Paul through the coordinator for a Linux computer where Codex is signed in, with the tested adapter installed by the page's own command. Run `real_run.py map --agent codex` there. *Look for:* `succeeded`, `an address was refused: no`, `signed in: yes`. If an address was refused and the run succeeded, the host isn't needed: leave it out. If the run failed, add the host that step 2 noted, and only that one, and use the second run.
-  - If no such computer is available when everything else is ready, Codex ships unavailable on Linux: `codex_profile("linux")` raises `Unavailable("Codex runs on Linux aren't ready yet")` before any other check, with a test; the real-Codex tests call the profile's launch directly; and the rules, map, parity, README, website and `llms.txt` say "Codex on macOS". One commit: `feat(bridge): leave Codex on Linux for later`. The PR says so.
+  - If no Linux run has succeeded within the budget when everything else is ready, whether for want of a computer, after two failed runs or because the allowance is used up, Codex ships unavailable on Linux: `codex_profile("linux")` raises `Unavailable("Codex runs on Linux aren't ready yet")` before any other check, with a test; the real-Codex tests call the profile's launch directly; and the rules, map, parity, README, website and `llms.txt` say "Codex on macOS". One commit: `feat(bridge): leave Codex on Linux for later`. The PR says so.
 - [ ] **Step 7: The note.** What each step showed, how many runs were used, the hosts seen, and what is left for Paul. Stop what you started and delete `$DIR`.
