@@ -32,6 +32,7 @@ from groundly_bridge.profiles import Launch, Profile
 from groundly_bridge.session import AgentTransport, greeting, launch_agent
 from groundly_bridge.signin import Checks
 from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
+from groundly_contracts.skills import skill_text
 from groundly_sandbox import policy
 from groundly_sandbox.app import create_app as create_sandbox
 
@@ -287,6 +288,17 @@ async def test_codex_is_offered_no_shell_search_or_helper(student):
     listed = outputs(student.provider)
     assert set(json.loads(listed[listed.index("[") :])) == RUNNER
     assert "<skills_instructions>" not in json.dumps(requests)
+
+
+async def test_the_skill_is_in_the_runs_first_request(student):
+    events, _ = await student.run()
+    assert end(events).outcome == "completed", end(events).cause
+    # From the end of the skill, so that a cut one would show too.
+    lines = skill_text("groundly-questions").splitlines()
+    line = next(line for line in reversed(lines) if len(line) > 60)
+    first = tasks(student.provider)[0]["input"]
+    given = [p["text"] for item in first for p in item.get("content") or [] if "text" in p]
+    assert any(line in text for text in given), line
 
 
 async def test_the_javascript_runner_reaches_no_file_and_no_network(student):

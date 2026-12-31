@@ -66,6 +66,8 @@ OTHER_LOGIN = (
     "Agent runs need Codex signed in with ChatGPT — run `codex login` in a terminal, then try again"
 )
 _MAX_ANSWERS = 1 << 20
+# How long a server that has answered may take to end, within the check's limit.
+_EXIT_GRACE = 5.0
 # All that Codex's server is ever written: no thread and no prompt.
 _QUESTIONS = (
     {
@@ -161,6 +163,17 @@ async def _answers(stdout: asyncio.StreamReader) -> tuple[dict, dict] | None:
     return None
 
 
+async def _drain(stdout: asyncio.StreamReader) -> None:
+    while await stdout.read(4096):
+        pass
+
+
+async def _exited(process: asyncio.subprocess.Process) -> None:
+    # Not `wait()`: it also waits for the pipes, which what the process started can hold open.
+    while process.returncode is None:
+        await asyncio.sleep(0.05)
+
+
 async def renew(sign_in: CodexSignIn, folder: str) -> str | None:
     """Have Codex's server renew an expired sign-in, outside the sandbox, in the empty private
     `folder`: None when a run may start, else the sentence. The answers hold the student's email
@@ -171,7 +184,7 @@ async def renew(sign_in: CodexSignIn, folder: str) -> str | None:
     os.symlink(sign_in.settings, os.path.join(folder, "config.toml"))
     env = short_env(os.environ.get("PATH", os.defpath))
     env |= {"HOME": folder, "CODEX_HOME": folder, "TMPDIR": folder} | sign_in.env
-    process = None
+    process = drain = answers = None
     try:
         async with asyncio.timeout(sign_in.limit):
             process = await asyncio.create_subprocess_exec(
@@ -188,21 +201,24 @@ async def renew(sign_in: CodexSignIn, folder: str) -> str | None:
             process.stdin.write("".join(json.dumps(q) + "\n" for q in _QUESTIONS).encode())
             await process.stdin.drain()
             answers = await _answers(process.stdout)
-            if answers is None:
-                return UNCHECKED
-            process.stdin.close()
-            while await process.stdout.read(4096):  # unread output would hold up its exit
-                pass
-            await process.wait()
-            return _verdict(*answers)
+            if answers is not None:
+                process.stdin.close()
+                drain = asyncio.create_task(_drain(process.stdout))  # unread output holds it up
+                async with asyncio.timeout(_EXIT_GRACE):
+                    await _exited(process)
     except (OSError, ValueError, RecursionError):  # a TimeoutError is an OSError
-        return UNCHECKED
+        pass  # once both answers are in, the verdict stands
     finally:
+        if drain:
+            drain.cancel()
         if process:
             # Even after a good answer: what it started may outlive it.
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
+            await _exited(process)
+            # Our ends of the pipes, which a process of another group may still hold.
+            process._transport.close()  # pyrefly: ignore[missing-attribute]
+    return UNCHECKED if answers is None else _verdict(*answers)
 
 
 def _version(package: Path) -> str | None:
@@ -225,6 +241,12 @@ def version_cause(package: Path) -> str | None:
             "and another version is installed"
         )
     return None
+
+
+def _changed(package: Path) -> str | None:
+    """`version_cause` just before a launch, where no install command stands beside it."""
+    cause = version_cause(package)
+    return cause and f"{cause} — run `{INSTALL}`"
 
 
 def _kept_in_a_file(folder: Path) -> bool:
@@ -280,7 +302,7 @@ def _resolve(
             renewal_env or {},
         ),
         links=links | {"codex/auth.json": sign_in, "codex/config.toml": str(settings)},
-        recheck=lambda: version_cause(package),
+        recheck=lambda: _changed(package),
     )
 
 

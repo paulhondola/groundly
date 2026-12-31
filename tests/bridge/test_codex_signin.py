@@ -5,10 +5,12 @@ No test starts the real one."""
 # ruff: noqa: F811
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
 import os
+import signal
 import sqlite3
 import sys
 import time
@@ -23,7 +25,7 @@ from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.bridge.harness import Fake, bridge, end
 from tests.bridge.test_codex import fake, home, install, sign_in_at  # noqa: F401
-from tests.bridge.test_signin import StandIn, check_folders, checked
+from tests.bridge.test_signin import StandIn, check_folders, checked, folders_left, service
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a script")
 
@@ -54,6 +56,9 @@ class Server:
         early: bool = False,
         sleep: float = 0,
         hang: bool = False,
+        work: float = 0,
+        linger: float = 0,
+        orphan: bool = False,
         touch: dict[str, str] | None = None,
     ) -> None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -76,10 +81,15 @@ if {hang!r}:
 silent = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 ignore = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
 child = subprocess.Popen([sys.executable, "-c", ignore], **silent)
+orphan = None
+if {orphan!r}:  # in a group of its own, so no kill reaches it, and holding the output
+    brief = "import time; time.sleep(60)"
+    quiet = dict(stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    orphan = subprocess.Popen([sys.executable, "-c", brief], **quiet).pid
 folder = os.getcwd()
 links = {{n: os.readlink(n) if os.path.islink(n) else None for n in os.listdir()}}
 note(at="start", pid=os.getpid(), child=child.pid, argv=sys.argv[1:], env=dict(os.environ),
-     cwd=folder, links=links)
+     cwd=folder, links=links, orphan=orphan)
 if {early!r}:
     sys.exit(3)
 if {hang!r}:
@@ -92,8 +102,10 @@ for path, text in {touch or {}!r}.items():
 print({EMAIL!r}, file=sys.stderr, flush=True)
 sys.stdout.write({out!r})
 sys.stdout.flush()
+time.sleep({work!r})
 for line in sys.stdin:
     note(at="line", line=json.loads(line))
+time.sleep({linger!r})
 note(at="end")
 """)
         self.sign_in = CodexSignIn(
@@ -226,6 +238,98 @@ async def test_the_renewal_ends_at_its_limit(tmp_path, monkeypatch):
     assert len(made) == 1 and not os.path.exists(made[0])
 
 
+def orphans_ended(*servers: Server) -> None:
+    for server in servers:
+        for started in server.entries():
+            if started["orphan"]:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(started["orphan"], signal.SIGKILL)
+
+
+TOO_MUCH = ('{"method": "n"}' + " " * 1000 + "\n") * 4000
+STUCK = {
+    "too-much-output": {"raw": TOO_MUCH},
+    "unreadable-line-and-output-held": {"raw": "nonsense\n", "orphan": True},
+}
+
+
+@pytest.mark.parametrize("name", STUCK)
+async def test_a_check_that_gives_up_leaves_the_next_one_free(tmp_path, monkeypatch, name):
+    made = check_folders(monkeypatch)
+    bad = Server(tmp_path / "bad", **STUCK[name])
+    good = Server(tmp_path / "good")
+    checks = Checks(answer=8)
+    try:
+        with pytest.raises(NotSignedIn):
+            await checks.check(dataclasses.replace(bad.sign_in, limit=5))
+        await checks.check(good.sign_in)
+        assert len(made) == 2 and not [folder for folder in made if os.path.exists(folder)]
+    finally:
+        orphans_ended(bad)
+
+
+async def test_a_good_answer_counts_while_the_output_is_held_open(tmp_path):
+    server = Server(tmp_path / "codex", orphan=True)
+    checks = Checks()
+    try:
+        await Checks().check(Server(tmp_path / "first").sign_in)  # so that the loop has its own
+        fds = psutil.Process().num_fds()
+        asked = time.monotonic()
+        await checks.check(server.sign_in)
+        assert time.monotonic() - asked < 3
+        async with asyncio.timeout(2):
+            while psutil.Process().num_fds() > fds:  # our ends of its pipes are let go
+                await asyncio.sleep(0.02)
+    finally:
+        orphans_ended(server)
+
+
+# How long each sign-in check takes, in the order they are started. The first takes longer, so
+# that a stop which waits only for the last one started would cut it off.
+UNDER_WAY = {
+    "codex": [("renewed", 3)],
+    "claude-first": [("checked", 3), ("renewed", 1)],
+    "codex-first": [("renewed", 3), ("checked", 1)],
+}
+
+
+@pytest.mark.parametrize("name", UNDER_WAY)
+async def test_a_started_renewal_finishes_when_the_service_stops(tmp_path, name):
+    seconds = dict(UNDER_WAY[name])
+    claude = StandIn(tmp_path / "claude", sleep=seconds.get("checked", 0))
+    server = Server(tmp_path / "codex", sleep=seconds["renewed"])
+    renewed = (server.sign_in.argv, server.sign_in.file, server.sign_in.settings)
+    async with service(tmp_path, claude, renewed) as (client, request, stop):
+        for run_id, (agent, _) in enumerate(UNDER_WAY[name], 1):
+            r = await client.post("/runs", json=request(run_id, agent))
+            assert r.status_code == 202, r.text
+            await (claude if agent == "checked" else server).until()
+        code, took = await stop()
+    assert (code, took < 5) == (0, True), took
+    (given,) = server.entries()
+    assert server.entries("end")
+    await gone(given)
+    if "checked" in seconds:
+        assert claude.entries("end")
+        assert not folders_left(claude.entries())
+
+
+@pytest.mark.parametrize("limit", [20, 2], ids=["grace", "limit"])
+async def test_a_server_that_lingers_after_a_good_answer_is_ended(tmp_path, limit):
+    server = Server(tmp_path / "codex", linger=60)
+    asked = time.monotonic()
+    await Checks().check(dataclasses.replace(server.sign_in, limit=limit))
+    assert time.monotonic() - asked < min(limit, codex._EXIT_GRACE) + 2
+    (given,) = server.entries()
+    await gone(given)
+
+
+async def test_a_server_with_work_left_after_answering_may_finish_it(tmp_path):
+    server = Server(tmp_path / "codex", work=2)
+    await Checks().check(server.sign_in)
+    assert server.entries("end")
+
+
 @pytest.mark.parametrize("how", ["good", "error", "service-stop"])
 async def test_nothing_is_left_after_every_outcome(tmp_path, how):
     answers = (ERROR, method("chatgpt")) if how == "error" else ()
@@ -279,9 +383,10 @@ ADAPTER_UNTESTED = "Groundly was tested with codex-acp 2.18.0, and another versi
 CODEX_UNTESTED = (
     "Groundly was tested with Codex 0.180.0 inside codex-acp, and another version is installed"
 )
+AGAIN = f" — run `{codex.INSTALL}`"
 CHANGES = {
-    "adapter": ("", ADAPTER_UNTESTED),
-    "codex": ("node_modules/@openai/codex", CODEX_UNTESTED),
+    "adapter": ("", ADAPTER_UNTESTED + AGAIN),
+    "codex": ("node_modules/@openai/codex", CODEX_UNTESTED + AGAIN),
     "nothing": (None, None),
 }
 
