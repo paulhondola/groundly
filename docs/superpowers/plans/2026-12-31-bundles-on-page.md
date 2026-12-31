@@ -285,7 +285,7 @@ Items 18, 19 and 48. This takes over the row on #87's list.
   - Succeeded, while the course list doesn't have the course yet: `importLine(job).text`, with no button and no cause.
   - A refused Stop, Cancel or Retry shows its cause as `role="alert"`, and goes when the action is repeated or another job is shown. That of a Stop or Cancel also goes when the job ends. Either way `["jobs"]` is read again, so the state follows the new job.
 
-- [ ] **Step 1: Write the failing tests** in `tests/browser/test_sidebar.py`, with `World` and `index_job` unless a line says "real". `test_a_first_import_shows_in_activity_until_its_course_exists` states the opposite of item 18, so the first test replaces it. `test_an_imported_course_that_was_removed_has_no_row` stays as it is.
+- [x] **Step 1: Write the failing tests** in `tests/browser/test_sidebar.py`, with `World` and `index_job` unless a line says "real". `test_a_first_import_shows_in_activity_until_its_course_exists` states the opposite of item 18, so the first test replaces it. `test_an_imported_course_that_was_removed_has_no_row` stays as it is.
   - `test_an_import_into_a_new_course_has_a_row_until_the_course_exists`: queued shows `Waiting to import`; running with 42 of 100 shows `Importing, 42%`, and without progress `Importing`. A succeeded one that finished after the list was read keeps its row. Once the list has the course, there is one row with the course's own line. Read it folded too.
   - `test_the_percentage_rises_by_itself`: change only `World.jobs` from 10 of 100 to 60 of 100, without focus, reload or event. The line follows. After the job ended, no further read of `/api/jobs` happens within 2.5 s.
   - `test_a_failed_import_stays_until_it_is_opened`, for `failed` and `interrupted`: the row stays over a reload. Opening it shows the cause, `There is no course named incoming now. Retry imports the bundle under that name.` and Retry. After going to Settings, the row is gone, also after a reload, and the job is still listed there.
@@ -302,10 +302,10 @@ Items 18, 19 and 48. This takes over the row on #87's list.
   - `test_a_refused_stop_shows_its_cause`, which exists: add the case of a running import, `Stop importing in demo`. Its last step becomes: after the focus event and 2.5 s, in which the list was read again, the cause still shows. Pressing again with the reply held clears it. After a second refusal, a list in which the job has ended clears it.
   - `test_a_refusal_on_one_row_stays_when_another_is_stopped`: two courses with a working job each. Both causes show.
   - `test_markup_in_an_imports_cause_shows_as_text`: `MARKUP` in `error` shows as text, and `window.hacked` stays undefined.
-- [ ] **Step 2: See them fail:** `uv run --locked pytest tests/browser/test_sidebar.py -q -n 4`.
-- [ ] **Step 3: Build it,** then format, lint, check and build.
-- [ ] **Step 4: Check.** `tests/browser/test_sidebar.py`, `tests/browser/test_sharing.py`, `tests/browser/test_course_tabs.py`, `tests/browser/test_jobs_panel.py`, `tests/browser/test_status_group.py`, `tests/browser/test_one_alert.py`, `tests/browser/test_settings.py`, `tests/browser/test_subject_page.py`, `tests/browser/test_map_practice.py`, `tests/browser/test_runs.py`, `tests/browser/test_agent_picker.py`, `tests/browser/test_waiting_files.py`, `tests/browser/test_index_choice.py`, `tests/integration/test_page.py` and the Python checks pass. A second build changes nothing in `S/static`.
-- [ ] **Step 5: Commit** `feat(ui): show an import into a new course in the sidebar`.
+- [x] **Step 2: See them fail:** `uv run --locked pytest tests/browser/test_sidebar.py -q -n 4`.
+- [x] **Step 3: Build it,** then format, lint, check and build.
+- [x] **Step 4: Check.** `tests/browser/test_sidebar.py`, `tests/browser/test_sharing.py`, `tests/browser/test_course_tabs.py`, `tests/browser/test_jobs_panel.py`, `tests/browser/test_status_group.py`, `tests/browser/test_one_alert.py`, `tests/browser/test_settings.py`, `tests/browser/test_subject_page.py`, `tests/browser/test_map_practice.py`, `tests/browser/test_runs.py`, `tests/browser/test_agent_picker.py`, `tests/browser/test_waiting_files.py`, `tests/browser/test_index_choice.py`, `tests/integration/test_page.py` and the Python checks pass. A second build changes nothing in `S/static`.
+- [x] **Step 5: Commit** `feat(ui): show an import into a new course in the sidebar`.
 
 ---
 

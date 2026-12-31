@@ -13,10 +13,10 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import AddCourse from "#lib/courses/AddCourse.svelte";
   import CourseRow from "#lib/courses/CourseRow.svelte";
-  import { jobsOf, lineOf } from "#lib/courses/line.js";
+  import { importLine, jobsOf, lineOf, newImports } from "#lib/courses/line.js";
   import { seenAt } from "#lib/courses/seen.svelte.js";
   import { standingsQuery } from "#lib/courses/standings.js";
-  import { jobsQuery } from "#lib/jobs/queries.js";
+  import { endedBadly, FINISHED, type JobInfo, jobsQuery } from "#lib/jobs/queries.js";
   import { said, statusSeen } from "#lib/status/queries.js";
   import StatusGroup from "#lib/status/StatusGroup.svelte";
   import { unfinished } from "#lib/practice/session.svelte.js";
@@ -81,21 +81,25 @@
     if (event.key === "Escape" && overlaid && !adding && !event.defaultPrevented) void fold(true);
   }
 
+  const isOpen = (name: string) =>
+    page.route.id === "/s/[subject]" && page.params.subject === name;
+
   const rows = $derived.by(() => {
     const found = subjects.data;
     if (!found) return [];
     const all = jobs.data?.jobs ?? [];
-    return [
+    const courses = [
       ...found.subjects.map((course) => ({ name: course.name, course })),
       ...found.broken.map((b) => ({ name: b.name, course: undefined })),
     ].map(({ name, course }) => {
       const standing = standings.data?.subjects.find((s) => s.subject === name);
-      const open = page.route.id === "/s/[subject]" && page.params.subject === name;
+      const own = jobsOf(name, found, all);
       return {
         name,
         title: course?.title,
         current: page.params.subject === name,
         mastered: standing?.topics ? standing.mastered / standing.topics : 0,
+        jobs: own,
         line: lineOf({
           name,
           course,
@@ -103,20 +107,38 @@
           standing,
           brokenStanding: !!standings.data?.broken.some((b) => b.name === name),
           ready: jobs.data !== undefined && standings.data !== undefined,
-          jobs: jobsOf(name, found, all),
+          jobs: own,
           seen: seenAt(name),
-          open,
+          open: isOpen(name),
           unfinished: standings.isFetched ? unfinished(name, standing?.bank) : null,
         }),
       };
     });
+    // A failure that was opened goes with its page.
+    const unseen = ({ subject, finished_at }: JobInfo) => {
+      const seen = seenAt(subject);
+      return seen === null || seen < (finished_at ?? "");
+    };
+    const imports = newImports(found, all, subjects.dataUpdatedAt)
+      .filter((job) => !endedBadly(job) || isOpen(job.subject) || unseen(job))
+      .map((job) => ({
+        name: job.subject,
+        title: undefined,
+        current: page.params.subject === job.subject,
+        mastered: 0,
+        jobs: [job],
+        line: importLine(job),
+      }));
+    return [...courses, ...imports];
   });
 
-  // A refusal stays under its row until the job list is read again.
-  let refusal = $state<{ name: string; text: string; readAt: number } | null>(null);
+  // Why Core refused to stop a job, shown under its row until the job ends or is pressed again.
+  let refusals = $state<Record<number, string>>({});
+  const refusedOf = (own: JobInfo[]) =>
+    own.map((j) => (FINISHED.has(j.state) ? undefined : refusals[j.id])).find(Boolean) ?? null;
 
-  async function stop(name: string, id: number) {
-    refusal = null;
+  async function stop(id: number) {
+    delete refusals[id];
     let text: string | null = null;
     try {
       const { error } = await api.POST("/api/jobs/{job_id}/cancel", {
@@ -128,8 +150,21 @@
       text = UNREACHABLE;
     }
     await client.invalidateQueries({ queryKey: ["jobs"], exact: true });
-    if (text) refusal = { name, text, readAt: jobs.dataUpdatedAt };
+    if (text) refusals[id] = text;
   }
+
+  // The name of an import sent from the phone's empty list. That form goes when the first row
+  // appears, so the row takes the focus, unless the student has put it elsewhere.
+  let sent = $state<string | null>(null);
+  let nav = $state<HTMLElement>();
+  $effect(() => {
+    if (sent === null || !rows.some((r) => r.name === sent)) return;
+    const href = `/s/${encodeURIComponent(sent)}`;
+    sent = null;
+    if (document.activeElement === document.body) {
+      nav?.querySelector<HTMLElement>(`a[href="${href}"]`)?.focus();
+    }
+  });
 </script>
 
 <svelte:window {onkeydown} />
@@ -146,6 +181,7 @@
 {/if}
 
 <nav
+  bind:this={nav}
   aria-label="Courses"
   class={[
     "flex flex-col gap-3",
@@ -195,18 +231,16 @@
       </div>
     {/if}
   {:else if list && subjects.data && rows.length === 0}
-    <AddCourse />
+    <AddCourse onqueued={(name) => (sent = name)} />
   {:else}
     <ul class="flex flex-col gap-0.5">
-      {#each rows as row (row.name)}
+      {#each rows as { jobs: own, ...row } (row.name)}
         <CourseRow
           {...row}
           {folded}
           still={onTest}
-          refused={refusal?.name === row.name && refusal.readAt === jobs.dataUpdatedAt
-            ? refusal.text
-            : null}
-          onstop={(id) => stop(row.name, id)}
+          refused={refusedOf(own)}
+          onstop={stop}
         />
       {/each}
     </ul>

@@ -6,11 +6,12 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { unreached } from "#lib/api/client.js";
   import { candidates, failedFiles } from "#lib/course/failed.js";
+  import ImportState from "#lib/course/ImportState.svelte";
   import MapTab from "#lib/course/MapTab.svelte";
   import MaterialTab from "#lib/course/MaterialTab.svelte";
   import PracticeTab from "#lib/course/PracticeTab.svelte";
   import ShareDialog from "#lib/course/ShareDialog.svelte";
-  import { endedReading, jobsOf } from "#lib/courses/line.js";
+  import { endedReading, importOf, jobsOf } from "#lib/courses/line.js";
   import { markSeen, openCourse } from "#lib/courses/seen.svelte.js";
   import { endedBadly, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
   import { progressQuery, attemptsQuery, treeQuery } from "#lib/practice/queries.js";
@@ -77,6 +78,14 @@
 
   const jobs = createQuery(() => jobsQuery());
   const courseJobs = $derived(jobsOf(params.subject, subjects.data, jobs.data?.jobs ?? []));
+  const incoming = $derived(
+    importOf(params.subject, subjects.data, jobs.data?.jobs ?? [], subjects.dataUpdatedAt),
+  );
+  // Its row in the sidebar goes once its end was on screen.
+  $effect(() => {
+    const job = incoming;
+    if (job?.finished_at) untrack(() => markSeen(job.subject, job.finished_at!));
+  });
   // The time kept before this opening. It changes only with the course, not as jobs are marked.
   const name = $derived(params.subject);
   const opened = $derived.by(() => {
@@ -239,7 +248,15 @@
   {#if broken}
     <p class="text-destructive [overflow-wrap:anywhere]">{broken.error}</p>
   {:else if gone}
-    <p class="[overflow-wrap:anywhere]">There is no course named {params.subject}</p>
+    {#if incoming}
+      {#key params.subject}
+        <ImportState job={incoming} />
+      {/key}
+    {:else if jobs.data === undefined && !jobs.isError}
+      <p class="text-muted-foreground">Loading…</p>
+    {:else}
+      <p class="[overflow-wrap:anywhere]">There is no course named {params.subject}</p>
+    {/if}
   {:else}
     <nav aria-label="Course" class="flex gap-5 border-b border-border text-sm">
       {#each TABS as t (t.id)}
