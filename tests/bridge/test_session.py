@@ -64,14 +64,18 @@ async def test_the_session_options_reach_the_agent(tmp_path):
     assert fake.seen()["meta"].get("claudeCode") == options["claudeCode"]
 
 
-async def test_the_launch_names_the_profiles_hosts(tmp_path):
+async def test_the_launch_names_the_profiles_hosts_and_links(tmp_path):
     fake = Fake(tmp_path, steps=[])
     found = fake.profile.resolve("")
-    named = dataclasses.replace(found, hosts=("api.example.com",))
+    opened = str(tmp_path / "opened")
+    named = dataclasses.replace(
+        found, hosts=("api.example.com",), read=(*found.read, opened), links={"a": opened}
+    )
     fake.profile = dataclasses.replace(fake.profile, resolve=lambda path: named)
     async with bridge(fake) as b:
         await b.run()
     assert [launch.hosts for launch in b.launched] == [["api.example.com"]]
+    assert [launch.links for launch in b.launched] == [{"a": str(tmp_path / "opened")}]
 
 
 async def test_another_protocol_version_fails_with_the_cause(tmp_path):

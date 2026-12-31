@@ -36,6 +36,11 @@ class LaunchRequest(_Strict):
     write: list[str]
     deny: list[str]
     hosts: list[str] = Field(default=[], description="Names the run may reach.")
+    links: dict[str, str] = Field(
+        default={},
+        description="Links to make in the run's folder: a name in it, and the opened path it "
+        "leads to.",
+    )
 
 
 class Launched(_Strict):

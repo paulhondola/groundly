@@ -221,14 +221,14 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/sandbox/test_policy.py`: `test_a_link_outside_the_rules_is_refused`, one parameter per refusal above with its message, among them `../x`, `/x`, `a/../b`, `a//b`, `mcp.sock`, `mcp.sock/x`, `MCP.SOCK`, `Mcp.sock/x`, the pair `a` and `a/b`, a target opened only by `write`, a target beside an opened folder that shares its prefix (`/x/opened-2`), and a target inside an opened folder that is itself a link to somewhere else. `test_a_link_to_an_opened_path_passes`: the opened file itself and a file in an opened folder.
   - `tests/sandbox/test_links.py`, `slow`, macOS only, with `launch`, `finish` and `sandbox` of `test_seatbelt.py` and a stand-in home: `test_a_link_is_read_and_not_written`: `{"codex/auth.json": <file in the closed home>}` with that file in `read`. The command reads the text through the link; `echo x > codex/auth.json` fails; the file has its old text; a new file beside the target can't be made. `test_the_end_of_a_run_keeps_what_a_link_leads_to`: after the delete the run's folder is gone and the target, a folder with a file, is whole. `test_a_refused_link_starts_nothing`: 422 with the message, no process, and no `groundly-run-` folder left. `test_a_link_behind_another_in_a_different_case_is_refused`: the links `A`, to an opened folder of the student's, and each of `a/b` and `a/b/c`, in both orders: 422 with the message, no process, no run folder left, and the student's folder holds exactly what it held.
   - `tests/sandbox/test_bubblewrap.py`: the same three on Linux, as `test_a_link_is_read_and_not_written`, `test_the_end_of_a_run_keeps_what_a_link_leads_to` and `test_a_refused_link_starts_nothing`. The link lies in the working folder, and the agent can make another file beside it there.
-- [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/sandbox/test_policy.py -q -k link` and `uv run --locked pytest tests/sandbox/test_links.py -m slow -q`. The contract refuses the extra field `links`.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run**, at the same time: `uv run --locked pytest tests/sandbox tests/contracts tests/bridge -q` and `uv run --locked pytest tests/sandbox/test_links.py tests/sandbox/test_seatbelt.py tests/bridge/test_claude_sandbox.py -m slow -q`. All pass. The Linux tests run in CI's `linux-sandbox` job; say so in the task's note.
-- [ ] **Step 5: Commit:** `feat(sandbox): make links in a run's folder to what it opens`.
+- [x] **Step 2: Watch them fail:** `uv run --locked pytest tests/sandbox/test_policy.py -q -k link` and `uv run --locked pytest tests/sandbox/test_links.py -m slow -q`. The contract refuses the extra field `links`.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run**, at the same time: `uv run --locked pytest tests/sandbox tests/contracts tests/bridge -q` and `uv run --locked pytest tests/sandbox/test_links.py tests/sandbox/test_seatbelt.py tests/bridge/test_claude_sandbox.py -m slow -q`. All pass. The Linux tests run in CI's `linux-sandbox` job; say so in the task's note.
+- [x] **Step 5: Commit:** `feat(sandbox): make links in a run's folder to what it opens`.
 
 ### Task 3: Speak with Codex
 

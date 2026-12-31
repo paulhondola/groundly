@@ -112,6 +112,8 @@ def mounts(
             if link not in made and not any(policy._within(link, other) for other in taken):
                 made.add(link)
                 args += ["--symlink", os.readlink(link), link]
+    for name, target in request.links.items():
+        args += ["--symlink", target, f"{folder}/work/{name}"]
     return [*args, "--remount-ro", "/", "--chdir", f"{folder}/work"]
 
 

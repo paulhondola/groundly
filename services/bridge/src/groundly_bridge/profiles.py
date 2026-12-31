@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +142,7 @@ class Launch:
     write: tuple[str, ...]
     hosts: tuple[str, ...] = ()
     sign_in: SignIn | None = None
+    links: dict[str, str] = field(default_factory=dict)  # a name in the run's folder -> target
 
 
 @dataclass(frozen=True)

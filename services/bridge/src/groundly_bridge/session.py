@@ -214,6 +214,7 @@ async def launch_agent(sandbox: httpx.AsyncClient, launch: Launch, deny: list[st
         write=list(launch.write),
         deny=deny,
         hosts=list(launch.hosts),
+        links=launch.links,
     )
     try:
         r = await sandbox.post("/sandboxes", json=body.model_dump(), headers=inject_headers({}))
