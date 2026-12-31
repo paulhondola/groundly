@@ -69,12 +69,11 @@ JOBS = {
     "browser": (
         ANY,
         (
-            "apps/ui tests/browser tests/integration tests/fixtures"
+            "apps/ui tests/browser tests/integration tests/fixtures .github/moved-site"
             f" tests/server/bundles.py tests/server/stub_service.py {RUNS}"
         ),
     ),
     "ui": ("server contracts", "apps/ui"),
-    "web": ("", "web tests/web"),
     "factory": ("", "factory"),
     "macos": (
         ANY,
