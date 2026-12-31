@@ -19,7 +19,7 @@
   // The last look was refused, so another name may get past a course that can't be read.
   let blocked = $state(false);
   let failure = $state<string | null>(null);
-  let waiting = $state<string | null>(null);
+  let started = $state<string | null>(null);
   let ticked = $state(false);
   let confirming = $state(false);
   let looking = $state(false);
@@ -30,6 +30,8 @@
   let pathField = $state<HTMLInputElement | null>(null);
   let importButton = $state<HTMLElement | null>(null);
   let keepButton = $state<HTMLElement | null>(null);
+  let confirmation = $state<HTMLElement | null>(null);
+  let replaceBox = $state<HTMLInputElement | null>(null);
 
   const taken = $derived(!!found?.exists && name === found.target);
   const closed = $derived(taken && !ticked);
@@ -38,7 +40,7 @@
   function changedName() {
     latest++;
     looking = ticked = confirming = false;
-    failure = waiting = null;
+    failure = started = null;
   }
 
   function changedPath() {
@@ -54,7 +56,7 @@
     looking = true;
     ticked = confirming = false;
     failure = keep;
-    waiting = null;
+    started = null;
     const fallback = "could not read the bundle";
     try {
       const { data, error } = await api.POST("/api/import/info", {
@@ -114,8 +116,10 @@
     const mine = ++latest;
     // Taken now: the call is made even if the form is gone when the reply comes.
     const done = onqueued;
+    // Taken now: asking again removes the confirmation, and the focus with it.
+    const held = !!confirmation?.contains(document.activeElement);
     sending = true;
-    failure = waiting = null;
+    failure = started = null;
     const fallback = "could not start the import";
     try {
       const { error } = await api.POST("/api/import", {
@@ -129,15 +133,27 @@
         // With `done` the focus is its business: it closes the dialog.
         if (!done) pathField?.focus();
       }
-      if (!done) waiting = target;
+      if (!done) started = target;
       void client.invalidateQueries({ queryKey: ["jobs"], exact: true });
     } catch (error) {
       // A refusal is always said; the bundle is asked about again only if nothing was typed.
       const cause = message(error, fallback);
-      if (mine === latest) await look(target, cause);
-      else failure = cause;
+      if (mine === latest) {
+        const asked = look(target, cause);
+        // Import takes the focus before the dialog gives it to Close, where Enter would close it.
+        if (held) {
+          await tick();
+          importButton?.focus();
+        }
+        await asked;
+      } else failure = cause;
     }
     sending = false;
+    // Import can't be used until the box is ticked again, and the box is disabled while sending.
+    if (held && closed) {
+      await tick();
+      if (document.activeElement === importButton) replaceBox?.focus();
+    }
   }
 
   const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -201,6 +217,7 @@
         <p>{found.target} is already here. Give another name, or replace it.</p>
         <label class="flex items-center gap-2">
           <input
+            bind:this={replaceBox}
             type="checkbox"
             class="size-4 shrink-0 accent-primary"
             bind:checked={ticked}
@@ -217,7 +234,7 @@
       {/if}
       {#if confirming}
         <p id="{uid}-confirm" class="font-medium">Delete the present {found.target} and import? This can't be undone.</p>
-        <div class="flex flex-wrap gap-2">
+        <div bind:this={confirmation} class="flex flex-wrap gap-2">
           <Button
             variant="destructive"
             size="sm"
@@ -257,7 +274,7 @@
     <p class="text-destructive" role="alert">{failure}</p>
   {/if}
   <p role="status">
-    {#if waiting}{waiting} is waiting to be imported.{/if}
+    {#if started}The import of {started} was started. The sidebar shows how it goes.{/if}
   </p>
 </div>
 

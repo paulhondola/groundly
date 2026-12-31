@@ -90,7 +90,7 @@
         </Dialog.Close>
       </div>
 
-      {#if info.isError}
+      {#if info.isError && !info.data}
         <p class="text-sm text-destructive" role="alert">{info.error.message}</p>
       {:else if !info.data}
         <p class="text-sm text-muted-foreground">Loading…</p>

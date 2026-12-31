@@ -250,6 +250,13 @@ async def test_a_prepared_bundle_is_sent_once_and_imports(core, tmp_path):
         assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
 
 
+async def test_the_id_of_a_prepared_bundle_cannot_be_guessed(core, tmp_path):
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        ids = [(await _prepare(client)).json()["id"] for _ in range(2)]
+        assert ids[0] != ids[1]
+        assert all(len(i) >= 43 for i in ids)
+
+
 async def _download(client, **body) -> dict[str, bytes]:
     r = await _prepare(client, **body)
     assert r.status_code == 200, r.text

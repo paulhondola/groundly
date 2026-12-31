@@ -8,6 +8,7 @@ import zipfile
 from urllib.parse import urlsplit
 
 import pytest
+from groundly_server.modules.sharing.adapters import ZipBundles
 from playwright.async_api import Page, expect
 
 from tests.browser.course import (
@@ -30,6 +31,7 @@ NOTE = f"# A\n\n{LEDGER}\n"
 PREPARE = "**/api/subjects/demo/export"
 INFO = "**/api/subjects/demo/export/info"
 PREPARING = "Preparing the bundle. A large course can take a while."
+STARTED = "The import of apd was started. The sidebar shows how it goes."
 
 
 async def mapped(site, subject: str = "demo") -> int:
@@ -214,6 +216,46 @@ async def test_a_busy_course_says_so_until_its_job_ends(site, page):
     await reindex(site)
     await expect(download_button(page)).to_be_visible()
     await expect(dialog(page).get_by_role("alert")).to_have_count(0)
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["downloads", "refused"])
+async def test_a_failed_reread_keeps_share_on_screen(site, page, refused):
+    await mapped(site)
+    release = asyncio.Event()
+
+    async def prepare(route):
+        await release.wait()
+        if refused:
+            await route.fulfill(status=409, json={"detail": "preparation refused"})
+        else:
+            await route.continue_()
+
+    async def busy(route):
+        await route.fulfill(status=409, json={"detail": "demo is busy"})
+
+    await page.route(PREPARE, prepare)
+    await page.goto(f"{site.url}/s/demo")
+    seen = sent(page)
+    shown = await open_share(page)
+    async with page.expect_request(PREPARE):
+        await download_button(page).click()
+    await page.route(INFO, busy)
+    async with page.expect_response(INFO):
+        await page.evaluate("window.dispatchEvent(new Event('visibilitychange'))")
+    await page.wait_for_timeout(200)
+    await expect(shown.get_by_role("status")).to_have_text(PREPARING)
+    await expect(download_button(page)).to_be_visible()
+    if refused:
+        release.set()
+        await expect(shown.get_by_role("alert")).to_have_text("preparation refused")
+        await page.wait_for_timeout(200)
+        assert seen == []
+    else:
+        async with page.expect_download():
+            release.set()
+        await expect(shown.get_by_role("status")).to_have_text(
+            "Your browser is downloading demo.groundly."
+        )
 
 
 @pytest.mark.parametrize("leave", ["close", "course", "back"])
@@ -591,7 +633,7 @@ async def test_a_success_is_said_after_more_typing(site, page, tmp_path):
         await button(main, "Import").click()
     await course_form(None, main).fill("/typed/after")
     release.set()
-    await expect(main.get_by_role("status")).to_have_text("apd is waiting to be imported.")
+    await expect(main.get_by_role("status")).to_have_text(STARTED)
     await expect(course_form(None, main)).to_have_value("/typed/after")
 
 
@@ -665,6 +707,72 @@ async def test_a_bad_path_or_bundle_says_why(site, page, tmp_path, wrong):
     assert await jobs(site) == []
 
 
+async def test_nothing_says_a_failed_import_still_waits(site, page, tmp_path, monkeypatch):
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(ZipBundles, "extract", full)
+    await page.goto(site.url)
+    main = page.get_by_role("main")
+    await look(main, sound_bundle(tmp_path))
+    await button(main, "Import").click()
+    nav = page.get_by_role("navigation", name="Courses")
+    await expect(nav.get_by_text("Import failed")).to_be_visible()
+    await expect(main.get_by_role("status")).to_have_text(STARTED)
+    await expect(page.get_by_text("waiting")).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", [375, 800, 1280])
+async def test_a_refused_replacement_keeps_the_dialog_and_path(site, page, tmp_path, width):
+    bundle = sound_bundle(tmp_path)
+    await imported(site, bundle)
+
+    async def refuse(route):
+        await route.fulfill(status=409, json={"detail": "apd is being indexed"})
+
+    await page.route("**/api/import", refuse)
+    seen = imports(page)
+    await page.set_viewport_size({"width": width, "height": 700})
+    if width < 768:
+        await page.goto(site.url)
+        await button(page, "Add a course").click()
+        shown = page.get_by_role("dialog", name="Add a course")
+    elif width < 1100:
+        await page.goto(f"{site.url}/settings")
+        await button(page, "Open the sidebar").click()
+        await button(page, "Add a course").click()
+        shown = page.get_by_role("dialog", name="Add a course")
+    else:
+        shown = await open_add(site, page)
+    await look(shown, bundle)
+    replace = shown.get_by_role("checkbox", name="Replace apd")
+    await replace.check()
+    await button(shown, "Import").press("Enter")
+
+    # The bundle is asked about again: the focus stays in the form while that runs.
+    release = asyncio.Event()
+
+    async def held(route):
+        await release.wait()
+        await route.continue_()
+
+    await page.route("**/api/import/info", held)
+    async with page.expect_request("**/api/import/info"):
+        await button(shown, "Delete and import").press("Enter")
+    await expect(button(shown, "Import")).to_be_focused()
+    await page.keyboard.press("Enter")
+    await expect(shown).to_be_visible()
+    release.set()
+
+    await expect(shown.get_by_role("alert")).to_have_text("apd is being indexed")
+    await expect(replace).to_be_focused()
+    await page.keyboard.press("Enter")
+    await page.wait_for_timeout(200)
+    await expect(shown).to_be_visible()
+    await expect(course_form(None, shown)).to_have_value(str(bundle))
+    assert len(seen) == 1
+
+
 async def test_import_stands_wherever_a_course_can_be_added(site, page, tmp_path, monkeypatch):
     bundle = sound_bundle(tmp_path)
     async with _held_build(monkeypatch) as (_, release):
@@ -672,7 +780,7 @@ async def test_import_stands_wherever_a_course_can_be_added(site, page, tmp_path
         main = page.get_by_role("main")
         await look(main, bundle)
         await button(main, "Import").click()
-        await expect(main.get_by_role("status")).to_have_text("apd is waiting to be imported.")
+        await expect(main.get_by_role("status")).to_have_text(STARTED)
         await expect(course_form(None, main)).to_have_value("")
         release.set()
         await last_job_succeeds(site, 1)
