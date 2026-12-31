@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import threading
 from pathlib import Path
 
@@ -489,7 +490,6 @@ def test_a_folder_without_a_manifest_at_the_target_refuses_the_placing(tmp_path,
 def test_a_failed_delete_of_the_old_subject_still_counts_as_placed(tmp_path, monkeypatch, caplog):
     folder, staged = _old(tmp_path), _stage(tmp_path)
     new = _tree(staged / "subjects" / "os")
-    note = _manifest_json(staged / "subjects" / "os")
     note = _manifest_json(staged / "subjects" / "os")
 
     def boom(path, *args, **kwargs):
@@ -1537,3 +1537,129 @@ def test_a_copy_waits_for_a_set_aside_course_whose_name_differs_in_case(tmp_path
         _renames(patch, fail=(1,))  # the course's put-back
         FileRegistry(tmp_path).recover()
     assert course.exists() and copy.exists()
+
+
+def test_a_replace_leaves_an_earlier_set_aside_course_it_did_not_replace(tmp_path):
+    aside = _aside(tmp_path, "earlier", _owner("m0"))
+    _old(tmp_path)
+    registry = FileRegistry(tmp_path)
+    registry.write_manifest(Manifest("os", "old", "t1", replaced="another"))
+    held = _tree(aside)
+    registry.place(_stage(tmp_path), "os", replace=True)
+    assert _tree(aside) == held
+
+
+def test_a_set_aside_course_comes_back_over_a_folder_without_a_manifest(tmp_path):
+    aside = _aside(tmp_path, "cut", _owner("m1"))
+    before = _tree(aside / "course")
+    _write(tmp_path / "subjects/os/subject.db", "a reader's")
+    FileRegistry(tmp_path).recover()
+    assert _tree(tmp_path / "subjects/os") == before and _set_aside(tmp_path) == []
+
+
+class _ExactRegistry(CaseTellingRegistry):
+    def present(self, subject: str) -> bool:
+        return subject in os.listdir(self.home / "subjects")
+
+
+@pytest.mark.parametrize("payload", ["course", "copy"])
+def test_recover_leaves_a_set_aside_folder_while_its_name_is_taken_in_another_case(
+    tmp_path, caplog, payload
+):
+    more = {"source": "lab"} if payload == "copy" else {}
+    aside = _aside(tmp_path, "waits", _owner("m1", **more), payload)
+    held = _tree(aside)
+    registry = _ExactRegistry(tmp_path)
+    registry.write_manifest(Manifest("OS", None, "another"))
+    registry.recover()
+    assert _tree(aside) == held and not caplog.records  # not even tried
+
+
+def test_a_copy_waits_for_a_course_an_earlier_groundly_left_set_aside(tmp_path, monkeypatch):
+    legacy = tmp_path / "transfers/replaced/os"
+    legacy.parent.mkdir(parents=True)
+    os.rename(_old(tmp_path), legacy)
+    aside = _aside_copy(tmp_path, "waits", "m1")
+    held = _tree(aside)
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(1,))  # the course's put-back
+        FileRegistry(tmp_path).recover()
+    assert legacy.exists() and _tree(aside) == held
+
+
+@pytest.mark.parametrize("swap", ["course", "copy"])
+def test_the_owner_file_is_synced_before_the_payload_moves(tmp_path, monkeypatch, swap):
+    if swap == "course":
+        _old(tmp_path)
+        registry, staged = FileRegistry(tmp_path), _stage(tmp_path)
+    else:
+        registry = _with_copy(tmp_path)
+        staged = _staged_copy(registry, "second")
+    events: list = []
+    real_sync, real_rename = files._sync, os.rename
+
+    def sync(fd):
+        events.append(os.fstat(fd).st_ino)
+        real_sync(fd)
+
+    def rename(source, target):
+        target = Path(target)
+        if target.parent.name.startswith("set-aside-"):
+            paths = (target.parent / "owner.json", target.parent, target.parent.parent)
+            events.append([p.stat().st_ino for p in paths])
+        real_rename(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files, "_sync", sync)
+        patch.setattr(os, "rename", rename)
+        if swap == "course":
+            registry.place(staged, "os", replace=True)
+        else:
+            registry.place_copy("os", "lab", staged)
+    moved = next(i for i, event in enumerate(events) if isinstance(event, list))
+    assert events[:moved] == events[moved]
+
+
+def _sync_refuses(patch, refused) -> list[bool]:
+    """Every sync call fails for what `refused` picks; returns what fsync was still given."""
+    synced: list[bool] = []
+    real = os.fsync
+
+    def fsync(fd):
+        folder = stat.S_ISDIR(os.fstat(fd).st_mode)
+        if refused(folder):
+            raise OSError(errno.EIO, "boom")
+        synced.append(folder)
+        real(fd)
+
+    def fcntl(*_args):
+        raise OSError(errno.ENOTSUP, "boom")
+
+    patch.setattr(os, "fsync", fsync)
+    if files.fcntl is not None:
+        patch.setattr(files.fcntl, "fcntl", fcntl)
+    return synced
+
+
+@pytest.mark.parametrize("folders_refuse", [False, True], ids=["all sync", "no folder syncs"])
+def test_a_replace_falls_back_to_fsync_and_goes_on_without_folder_syncs(
+    tmp_path, monkeypatch, folders_refuse
+):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    new = _tree(staged / "subjects/os")
+    note = _manifest_json(staged / "subjects/os")
+    with monkeypatch.context() as patch:
+        synced = _sync_refuses(patch, lambda is_folder: is_folder and folders_refuse)
+        FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert synced == ([False] if folders_refuse else [False, True, True])
+    _replaced_by(folder, new, note)
+
+
+def test_an_owner_file_that_cannot_be_synced_refuses_the_replace(tmp_path, monkeypatch):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    before = _tree(folder)
+    with monkeypatch.context() as patch:
+        _sync_refuses(patch, lambda is_folder: not is_folder)
+        with pytest.raises(OSError, match="boom"):
+            FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert _tree(folder) == before and _set_aside(tmp_path) == []

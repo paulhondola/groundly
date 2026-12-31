@@ -100,7 +100,8 @@ class MapStore(Protocol):
         """Store the whole map or nothing. Raises MapChanged unless the stored map has the shape
         `expected` and every topic that has questions is kept as a leaf, and MaterialChanged when
         a passage's file is no longer the one it was taken from, or `index` doesn't hold it. With `first_map`, raises
-        MapExists when any map is stored, whatever `expected` says."""
+        MapExists when any map is stored, whatever `expected` says. Raises OutdatedId for a topic
+        ID of another course."""
         ...
 
 
@@ -135,7 +136,8 @@ class QuestionStore(Protocol):
     ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
         """Store the questions that still pass, all in one transaction: (index, id) of each
         stored one, and (index, fault) of the others. Raises TopicChanged unless the topic is
-        still a leaf."""
+        still a leaf, and
+        OutdatedId for a topic ID of another course."""
         ...
 
     async def remove(self, subject: str, ids: Sequence[CourseId]) -> None:

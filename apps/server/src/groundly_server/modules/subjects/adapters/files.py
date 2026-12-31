@@ -31,6 +31,11 @@ from groundly_server.modules.subjects.domain import (
     refuse_taken,
 )
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
 logger = logging.getLogger(__name__)
 _KEYS = {"name", "mode", "path"}
 _PAYLOADS = ("course", "copy")
@@ -176,13 +181,41 @@ def _entries(folder: Path) -> list[Path]:
         return []
 
 
-def _atomic_write(path: Path, text: str) -> None:
+def _sync(fd: int) -> None:
+    """Put a file on the disk itself. On macOS fsync alone leaves it in the drive's cache."""
+    full = getattr(fcntl, "F_FULLFSYNC", None)
+    if fcntl is not None and full is not None:
+        try:
+            fcntl.fcntl(fd, full)
+            return
+        except OSError:  # the file system refuses it
+            pass
+    os.fsync(fd)
+
+
+def _sync_folder(folder: Path) -> None:
+    """Keep the folder's entries. Not every platform or file system can, which stops nothing."""
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            _sync(fd)
+        finally:
+            os.close(fd)
+    except OSError as error:
+        _log("syncing a folder", error)
+
+
+def _atomic_write(path: Path, text: str, durable: bool = False) -> None:
     """A temp file of its own in the same folder, then a rename: concurrent writers never share
-    a temp file, and readers see the old file or the new one."""
+    a temp file, and readers see the old file or the new one. `durable` puts the text on the
+    disk before the rename."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
+            if durable:
+                fh.flush()
+                _sync(fh.fileno())
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -457,12 +490,15 @@ class FileRegistry:
         return marker_at(folder) or str(manifest.created_at)
 
     def _put_aside(self, path: Path, owner: _Owner) -> Path:
-        """Move `path` into a set-aside folder of its own, whose owner is written first: a cut
-        leaves an owner without a payload, never a payload without an owner."""
+        """Move `path` into a set-aside folder of its own, whose owner is written and synced
+        first: a cut or a power loss leaves an owner without a payload, never a payload without
+        an owner."""
         aside = self.transfer("set-aside")
         data = {k: v for k, v in asdict(owner).items() if v is not None}
         try:
-            _atomic_write(aside / "owner.json", json.dumps(data))
+            _atomic_write(aside / "owner.json", json.dumps(data), durable=True)
+            _sync_folder(aside)
+            _sync_folder(aside.parent)
             os.rename(path, aside / _payload(owner))
         except OSError:
             shutil.rmtree(aside, ignore_errors=True)

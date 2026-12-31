@@ -836,7 +836,8 @@ async def test_other_failures_keep_their_cause_in_question_gate(demo, error):
     assert str(exc.value) == str(error)
 
 
-async def test_a_replaced_course_is_still_reported_as_replaced_in_questions(demo):
+@pytest.mark.parametrize("failure", [None, IndexNotBuilt("os")], ids=["answers", "no index"])
+async def test_a_replaced_course_is_still_reported_as_replaced_in_questions(demo, failure):
     topic = await demo.leaf()
 
     async def replace_with_other_index():
@@ -845,6 +846,8 @@ async def test_a_replaced_course_is_still_reported_as_replaced_in_questions(demo
         link_source(demo.registry, "os", demo.folder, None)
         m = Material("course", "a.pdf", SHA, 1, 1, "indexed", True, 1, 1, None, "now")
         await demo.files.record_import("os", "by-line", "By line", [m])
+        if failure is not None:
+            raise failure
 
     demo.rag.during_lookup = replace_with_other_index
     old = present(demo.home, topic)

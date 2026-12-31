@@ -6,6 +6,7 @@ import hashlib
 import shutil
 import sqlite3
 from collections import defaultdict
+from contextlib import asynccontextmanager
 
 import pytest
 from groundly_contracts.api import SubtopicRef, TopicRef
@@ -717,13 +718,16 @@ async def test_other_failures_keep_their_cause_in_topic_gate(demo, error):
     assert str(exc.value) == str(error)
 
 
-async def test_a_replaced_course_is_still_reported_as_replaced_in_tree(demo):
+@pytest.mark.parametrize("failure", [None, IndexNotBuilt("os")], ids=["answers", "no index"])
+async def test_a_replaced_course_is_still_reported_as_replaced_in_tree(demo, failure):
     async def replace_with_other_index():
         shutil.rmtree(demo.home / "subjects" / "os")
         demo.registry.write_manifest(Manifest("os", None, "a later time"))
         link_source(demo.registry, "os", demo.folder, None)
         m = Material("course", "a.pdf", SHA, 1, 1, "indexed", True, 1, 1, None, "now")
         await demo.files.record_import("os", "by-line", "By line", [m])
+        if failure is not None:
+            raise failure
 
     demo.search.during = replace_with_other_index
     with pytest.raises(MapChanged, match="the subject was replaced"):
@@ -778,4 +782,22 @@ async def test_a_course_replaced_during_the_search_names_the_outdated_id(demo, f
     with pytest.raises(OutdatedId) as refused:
         await demo.submit(_draft("Kept", id=old))
     assert str(refused.value) == _outdated(old)
+    assert await demo.topics() == []
+
+
+async def test_a_course_replaced_before_the_admission_gets_no_map(demo):
+    """A tree without IDs carries no tag, so nothing but the gate can tell the courses apart."""
+    _replace_course(demo)
+    swap, demo.search.during = demo.search.during, None
+
+    class Replacing(Admissions):
+        @asynccontextmanager
+        async def admission(self, subject):
+            await swap()
+            async with super().admission(subject):
+                yield
+
+    demo.admissions = Replacing()
+    with pytest.raises(MapChanged, match="the subject was replaced"):
+        await demo.submit(_draft("Processes"))
     assert await demo.topics() == []

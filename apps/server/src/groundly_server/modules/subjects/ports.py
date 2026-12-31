@@ -176,7 +176,10 @@ class SubjectRegistry(Protocol):
 
     def recover(self) -> None:
         """At start: put back what a stopped server left set aside and clear the rest of
-        `transfers/`. Never raises and never follows a link."""
+        `transfers/`, keeping on purpose what may be a course's only copy: a set-aside folder
+        whose owner can't be read, a course whose name another one holds without recording that
+        it replaced it, and a copy whose course may still come back. Never raises and never
+        follows a link."""
         ...
 
 
