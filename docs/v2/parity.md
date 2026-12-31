@@ -1,6 +1,6 @@
 # v1 → v2 parity matrix
 
-Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires it, and the tests that prove it. Phase numbers follow the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) §7. A row's Decision names the spec decision that changes it, and may be filled while the row is still `pending`. A `pending` row's Decision starts with the card that builds it. A row becomes `ported` or `redesigned` only when its v2 tests are listed, and `retired` only with a decision; Phase 10 closes when no row is `pending`. Checked by `tests/architecture/test_parity_matrix.py`.
+Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires it, and the tests that prove it. Phase numbers follow the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) §7. A row's Decision names the spec decision that changes it, and may be filled while the row is still `pending`. A `pending` row's Decision starts with the card that builds it. A row becomes `ported` or `redesigned` only when its v2 tests are listed, and `retired` only with a decision; 2.0 may ship with `pending` rows, which its release notes list ([Release](../superpowers/specs/2026-12-31-release-design.md)). Checked by `tests/architecture/test_parity_matrix.py`.
 
 ## Capabilities
 

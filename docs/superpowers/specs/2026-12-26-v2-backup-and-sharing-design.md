@@ -97,7 +97,7 @@ At the next start:
 | A copy, and another course is at the name | Kept, never given to that course |
 | Something set aside without an owner, from an earlier Groundly | As today |
 
-`groundly remove` deletes what belongs to the course it removes, by the same marker, and nothing else. One function decides whether a name is taken, for the request, the job and the placing.
+`groundly remove` deletes what belongs to the course it removes, by the same marker. If the course that this one records as replaced is still under `transfers/`, `remove` deletes it too, with its copies: that replace had finished, and once the name is free the next start would put the replaced course back. It deletes nothing else. One function decides whether a name is taken, for the request, the job and the placing.
 
 **IDs that agents see.** Every topic, question and answer ID in the MCP tools becomes a text such as `42-k7f3`: the number, and four characters worked out from the course's marker. Agents copy it whole, like a handle.
 
@@ -263,7 +263,7 @@ Traces carry counts, sizes and outcomes, never a path.
 **Replaced courses**
 
 8. `replace-safety`: Every row of the [table of what is set aside](#replaced-courses) has a test, with a rename made to fail and with a stop between two renames. In none does a file of one course end up in another, and an unfinished replace never loses the old course.
-9. `replace-safety`: `groundly remove` on a new course leaves what was set aside for an earlier one of its name. What an earlier Groundly set aside without an owner is treated as before this card.
+9. `replace-safety`: `groundly remove` on a new course leaves what was set aside for an earlier one of its name, unless the new course records that it replaced that one. Then the earlier course and its copies are deleted, and the next start doesn't put them back. What an earlier Groundly set aside without an owner is treated as before this card.
 10. `replace-safety`: After a course is replaced, each of `topic`, `submit_tree`, `submit_questions`, `remove_questions` and `review_answers` refuses an ID read before, with the message above, and stores nothing. The same holds for a course that was removed and made again, and for a course replaced between a gate's check and its commit.
 11. `replace-safety`: Every ID that one MCP tool returns is accepted by every tool that takes that kind of ID. A page run of each chore works with the IDs in its prompt. The pinned tool surface changes only in the type of IDs and in the texts that explain them, and HTTP doesn't change.
 12. `replace-safety`: The three skills and the tool descriptions say to copy an ID whole. `topic` no longer says that this Groundly chose the passages of an imported map.

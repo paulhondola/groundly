@@ -2,6 +2,7 @@
 refusal leaves nothing in staging."""
 
 import asyncio
+import errno
 import hashlib
 import json
 import threading
@@ -523,6 +524,17 @@ async def test_info_refuses_what_the_rows_already_show(tmp_path):
     with pytest.raises(NotExportable):
         await _info(course)
     assert course.asked == [] and course.dumped == []
+
+
+async def test_info_names_why_the_course_could_not_be_read(tmp_path):
+    class Unreadable(_Course):
+        def manifest(self, subject: str) -> Manifest | None:
+            raise PermissionError(errno.EACCES, "Permission denied", str(tmp_path))
+
+    with pytest.raises(NotExportable) as refusal:
+        await _info(Unreadable(tmp_path))
+    assert "the course could not be read: EACCES" in str(refusal.value)
+    assert str(tmp_path) not in str(refusal.value)
 
 
 async def test_the_sound_bundle_is_sound(tmp_path):

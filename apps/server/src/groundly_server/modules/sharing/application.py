@@ -94,12 +94,15 @@ def _remove(folder: Path) -> None:
     shutil.rmtree(folder, ignore_errors=True)
 
 
+def _kind(error: OSError) -> str:
+    """An error is named by its kind alone: its own text holds paths."""
+    return errno.errorcode.get(error.errno or 0, "an I/O error")
+
+
 def _write_failure(subject: str, error: OSError) -> NotExportable:
-    """By its kind alone: the error's own text holds paths."""
     if error.errno == errno.ENOSPC:
         return NotExportable(subject, "the disk is full")
-    kind = errno.errorcode.get(error.errno or 0, "an I/O error")
-    return NotExportable(subject, f"the bundle could not be written: {kind}")
+    return NotExportable(subject, f"the bundle could not be written: {_kind(error)}")
 
 
 def _entries(folder: Path, parts: Sequence[str]) -> tuple[Entry, ...]:
@@ -170,9 +173,14 @@ class GetExportInfoHandler:
 
     async def handle(self, q: GetExportInfo) -> ExportSummary:
         parts, subject = parse_parts(q.parts), SubjectName.parse(q.subject)
-        async with self._admissions.admission(subject):
-            course = await _course(self._subjects, self._admissions, subject)
-            bank = await self._map.counts(course.subject) if "map" in parts else MapCounts(0, 0)
+        try:
+            async with self._admissions.admission(subject):
+                course = await _course(self._subjects, self._admissions, subject)
+                mapped = "map" in parts
+                bank = await self._map.counts(course.subject) if mapped else MapCounts(0, 0)
+        except OSError as e:
+            cause = f"the course could not be read: {_kind(e)}"
+            raise NotExportable(subject, cause) from None
         size = sum(f.size for f in course.files)
         counts = {
             "materials": len(course.files),
