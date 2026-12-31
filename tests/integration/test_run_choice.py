@@ -12,6 +12,7 @@ import pytest
 from fastmcp import Client
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
+from tests.conftest import until_jobs_traced
 from tests.integration.test_import_http import _imported
 from tests.integration.test_runs import _mapped
 from tests.runs import RunCore, run_core
@@ -199,7 +200,7 @@ async def test_labels_are_in_no_log_trace_or_url(traced, served, caplog):
         rc.script(models=[SONNET])
         refused = await rc.finished(await rc.start(model="opus"))
         assert marker in refused["error"]  # it reached the job, the one place it belongs
-        await asyncio.sleep(0.1)  # the span ends just after the job is saved
+        await until_jobs_traced(traced, refused["id"])
     finally:
         access.removeHandler(kept)
         access.setLevel(level)

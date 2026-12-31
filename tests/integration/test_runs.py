@@ -27,7 +27,7 @@ from groundly_server.modules.runs.ports import RunSpec
 from groundly_server.settings import Settings
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-from tests.conftest import indexed
+from tests.conftest import indexed, until_jobs_traced
 from tests.runs import RunCore, run_core
 from tests.worker import FixedService
 
@@ -577,7 +577,7 @@ async def test_a_finished_runs_span_carries_its_flow_agent_counts_and_isolation(
     rc.script(_submit_tree(await _topic(rc)))
     job_id = await rc.start("map")
     await rc.finished(job_id)
-    await asyncio.sleep(0.1)  # the span ends just after the job is saved
+    await until_jobs_traced(traced, job_id)
     spans = _spans(traced)
     with sqlite3.connect(traced) as conn:
         conn.row_factory = sqlite3.Row
@@ -594,8 +594,9 @@ async def test_no_span_of_a_run_carries_a_prompt_text_or_path(traced, served):
     folder = await rc.course()
     topic = await _topic(rc)
     rc.script(_submit_tree(topic), summary="SUMMARY-CANARY-91")
-    await rc.finished(await rc.start("map"))
-    await asyncio.sleep(0.1)
+    job_id = await rc.start("map")
+    await rc.finished(job_id)
+    await until_jobs_traced(traced, job_id)
     recorded = json.dumps([list(map(str, row)) for row in _spans(traced)])
     prompt = rc.seen["prompts"][0]
     for secret in (
