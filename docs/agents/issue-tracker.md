@@ -35,7 +35,7 @@ Run `gh issue view <number> --comments`.
 
 ## The board
 
-Unbuilt v2 work is on the [board](https://github.com/users/paulhondola/projects/6). The repository is public, so leave security and privacy holes, private paths, course text and student data out of every issue.
+Unbuilt v2 work is on the [board](https://github.com/users/paulhondola/projects/6). The repository is public, so leave security and privacy holes, private paths, course text and student data out of every issue, commit, spec and PR.
 
 - **Component:** an issue labelled `component`. Its key is its title in lower case with hyphens, such as `backup-and-sharing`. Its **Spec:** line links its spec once that is on `main`.
 - **Card:** an issue titled `<key>: ...` under a component, with the label `page` if it changes the page and `database` if it raises the version of an existing database. Its key is its ID everywhere: `/servo-phase <key>`, the worktree, the branch after its kind (`feat/<key>`) and `**Lands after:**`.
@@ -45,7 +45,7 @@ Unbuilt v2 work is on the [board](https://github.com/users/paulhondola/projects/
 | --- | --- | --- |
 | Backlog | It can't start yet | The board, when the issue is added |
 | Ready | It can start, as below | The session that merged the spec or the last blocker |
-| In progress | An agent plans or builds it | `/servo-phase`, when it starts the card |
+| In progress | An agent plans or builds it | `/servo-phase`, or whoever starts the delivery of an approved card |
 | In review | Its PR is ready or held for Paul | Servo, during the delivery |
 | Done | Its PR is merged | The board, when the issue closes |
 

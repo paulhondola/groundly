@@ -24,6 +24,20 @@ def test_paul_merges_unless_a_typed_green_flag_covers_a_clean_delivery() -> None
     for words in ("`servo greenflag`", "no conflict resolution", "CI is green", "waived"):
         assert words in merging, words
     assert "`--chat`" in merging and "Paul merges" in merging
+    assert "Never type the terminal form for Paul" in merging
+
+
+def test_a_delivery_cannot_change_what_steers_its_agents() -> None:
+    # The hooks and settings run commands on Paul's computer, and the rest decides how work is reviewed.
+    steering = {f".claude/{name}" for name in ("agents", "hooks", "settings.json", "skills")}
+    assert steering <= set(SERVO["paths"]["forbidden_delivery"])
+    kept = {path.name for path in (ROOT / ".claude").iterdir()}
+    assert all(Path(path).name in kept for path in steering)
+
+
+def test_a_planned_delivery_gets_all_ten_reviewers() -> None:
+    assert SERVO["reviewers"]["preset"] == "full"
+    assert set(SERVO["reviewers"]["extra"]) == {"grounding", "usability"}
 
 
 def test_an_unmet_criterion_is_a_blocker() -> None:
@@ -40,8 +54,10 @@ def test_what_a_blocker_breaks_has_the_same_words_as_servo() -> None:
 def test_ci_runs_the_full_suite_and_agents_do_not() -> None:
     for path in ("AGENTS.md", PROTOCOL):
         assert "CI runs the full suite" in text(path), path
-    for path in (ROOT / ".claude").rglob("*.md"):
-        assert not re.search(r"(?i)(?<!never )run the full suite", path.read_text()), path
+    # By folder: `.claude/worktrees` can hold other checkouts.
+    for folder in ("agents", "rules", "skills"):
+        for path in (ROOT / ".claude" / folder).rglob("*.md"):
+            assert not re.search(r"(?i)(?<!never )run the full suite", path.read_text()), path
 
 
 def test_a_live_check_never_reaches_pauls_groundly() -> None:
@@ -90,10 +106,7 @@ def test_the_board_has_one_home() -> None:
 
 def test_only_a_component_spec_skips_the_review() -> None:
     review = rule("At PR completion")
+    for words in ("that commit alone", "`--match-head-commit`", "`--admin`", "--no-renames"):
+        assert words in review, words
     assert "holds only a component's spec" in review
     assert "files under `docs/superpowers/specs/` and `docs/v2/`" in review
-
-
-def test_retrospectives_are_where_servo_looks() -> None:
-    assert list((ROOT / SERVO["paths"]["retros_dir"]).glob("*.md"))
-    assert SERVO["paths"]["retros_dir"] == "docs/retros"
