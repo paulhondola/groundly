@@ -196,6 +196,7 @@ async def test_a_model_under_a_new_name_takes_it(run_site, page):
         page, stored({"id": "opus", "label": "Old name"}, {"id": "high", "label": "Old effort"})
     )
     await picker(page).click()
+    await expect(select(page, "Model").locator("option")).to_have_count(4, timeout=RAN)
 
     await said(page, "Fake Claude · Opus · High")
     await expect(page.get_by_role("alert")).to_have_count(0)
