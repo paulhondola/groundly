@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 
+import httpx
 import pytest
 from groundly_bridge import app
 from groundly_contracts.acp import Providers
@@ -36,6 +37,18 @@ async def test_providers_lists_each_agent_with_its_cause(tmp_path):
         ("open", False, cause),
     ]
     assert (r.status_code, r.json()["detail"]) == (503, cause)
+
+
+async def test_claude_and_codex_are_offered(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    transport = httpx.ASGITransport(app.create_app(token=TOKEN))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://bridge", headers={"Authorization": f"Bearer {TOKEN}"}
+    ) as client:
+        r = await client.get("/providers")
+    listed = Providers.model_validate_json(r.content).providers
+    assert [(p.id, p.available) for p in listed] == [("claude", False), ("codex", False)]
+    assert all(p.cause for p in listed)
 
 
 async def test_an_unknown_agent_is_refused(tmp_path):

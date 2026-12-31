@@ -13,6 +13,8 @@ import httpx
 import psutil
 import pytest
 from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.exceptions import ToolError
 from groundly_bridge.profiles import Unavailable
 from groundly_contracts import sandbox as contracts
 from groundly_contracts.sandbox import SandboxSupport
@@ -440,6 +442,97 @@ async def test_a_foreign_tool_ends_the_run_as_foreign_tool(served):
     rc.script({"tool_update": "Bash"}, {"sleep": 60})
     job = await rc.finished(await rc.start("map"))
     assert job["state"] == "failed" and job["run"]["isolation"] == "foreign_tool", job
+
+
+@pytest.fixture
+async def with_codex(tmp_path, cached_models):
+    async with run_core(tmp_path, cached_models, codex={}) as core:
+        yield core
+
+
+async def _codex_run(rc: RunCore, flow: str, **body: object) -> dict:
+    job = await rc.finished(await rc.start(flow, agent="codex", **body))
+    assert job["run"]["agent"] == "codex", job
+    return job
+
+
+async def test_each_flow_finishes_with_codex(with_codex):
+    rc = with_codex
+    await rc.course()
+
+    rc.script(_submit_tree(await _topic(rc)), agent="codex")
+    job = await _codex_run(rc, "map")
+    assert (job["state"], job["run"]["gate_writes"]) == ("succeeded", _writes(maps=1)), job
+    (topic,) = (await rc.client.get("/api/subjects/demo/tree")).json()["topics"]
+
+    passage = (await _tool(rc, "topic", subject="demo", topic_id=topic["id"]))["sources"][0]
+    question = {
+        "kind": "open",
+        "stem": " ".join(passage["text"].split()[:12]),
+        "reference_answer": "an answer",
+        "handles": [passage["handle"]],
+    }
+    rc.script(_submit_questions(topic["id"], question), agent="codex")
+    job = await _codex_run(rc, "write", topic_id=topic["id"])
+    assert (job["state"], job["run"]["gate_writes"]) == ("succeeded", _writes(questions=1)), job
+    stored = await _tool(rc, "topic", subject="demo", topic_id=topic["id"])
+    assert len(stored["questions"]) == 1
+
+    drawn = (await rc.client.get("/api/subjects/demo/test")).json()
+    answers = [{"question_id": q["id"], "text": "my answer"} for q in drawn["questions"]]
+    body = {"token": "attempt-1", "bank": drawn["bank"], "topic_id": None, "answers": answers}
+    r = await rc.client.post("/api/subjects/demo/attempts", json=body, headers={"Origin": rc.url})
+    assert r.status_code == 200, r.text
+    (waiting,) = (await _tool(rc, "answers_to_review", subject="demo"))["answers"]
+    review = {"answer_id": waiting["answer_id"], "correct": True, "comment": "yes"}
+    rc.script(
+        {"call": "review_answers", "arguments": {"subject": "demo", "reviews": [review]}},
+        agent="codex",
+    )
+    job = await _codex_run(rc, "grade")
+    assert (job["state"], job["run"]["gate_writes"]) == ("succeeded", _writes(reviews=1)), job
+    assert (await _tool(rc, "answers_to_review", subject="demo"))["answers"] == []
+
+
+# What Codex can do outside a run: `None` is an edit, of a file the test names.
+FOREIGN = {
+    "edit": None,
+    "shell": {"shell": "echo hi"},
+    "other-server": {"foreign": ["other", "search"]},
+    "not-on-the-list": {"foreign": ["groundly", "review_answers"]},
+    "unnamed": {"tool_update": None, "status": "completed"},
+}
+
+
+@pytest.mark.parametrize("name", FOREIGN)
+async def test_a_foreign_call_of_codex_revokes_its_token(with_codex, tmp_path, monkeypatch, name):
+    issued: list[str] = []
+    issue = RunTokens.issue
+
+    def recording(self, scope):
+        issued.append(issue(self, scope))
+        return issued[-1]
+
+    monkeypatch.setattr(RunTokens, "issue", recording)
+    rc = with_codex
+    await rc.course()
+    target = tmp_path / "edited"
+    allowed = {"call": "outline", "arguments": {"subject": "demo"}}
+    step = FOREIGN[name] or {"edit": str(target)}
+    # A call without a name is judged when the turn ends; the others have to end it themselves.
+    then = [] if name == "unnamed" else [{"sleep": 60}]
+    rc.script(allowed, step, *then, agent="codex")
+
+    job = await _codex_run(rc, "map")
+
+    assert (job["state"], job["run"]["isolation"]) == ("failed", "foreign_tool"), job
+    assert not target.exists()
+    assert rc.results, "the token was never live"
+    (token,) = issued
+    headers = {"Authorization": f"Bearer {token}"}
+    async with Client(StreamableHttpTransport(f"{rc.url}/mcp", headers=headers)) as mcp:
+        with pytest.raises(ToolError, match="this run has ended"):
+            await mcp.call_tool("outline", {"subject": "demo"})
 
 
 async def test_retrying_a_run_answers_409_with_its_sentence(served):

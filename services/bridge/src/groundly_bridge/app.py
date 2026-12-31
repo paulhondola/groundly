@@ -23,6 +23,7 @@ from groundly_contracts.acp import (
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_telemetry.service import BearerToken
 
+from groundly_bridge.codex import codex_profile
 from groundly_bridge.options import Reading, Unread
 from groundly_bridge.profiles import Launch, Profile, claude_profile, installed, provider
 from groundly_bridge.session import Run
@@ -52,7 +53,9 @@ def create_app(
     checks: Checks | None = None,
     options_limit: float = 30.0,
 ) -> FastAPI:
-    known = {p.id: p for p in (profiles if profiles is not None else (claude_profile(),))}
+    if profiles is None:
+        profiles = (claude_profile(), codex_profile())  # the first is Core's default agent
+    known = {p.id: p for p in profiles}
     connect = sandbox or _sandbox_client
     relay = relay_argv or (sys.executable, "-P", "-m", "groundly_mcp")
     sign_ins = checks or Checks()

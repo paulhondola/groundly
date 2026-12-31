@@ -32,7 +32,7 @@ export const jobQuery = (id: number) =>
   });
 
 // A constant: asking Core for the agents would start the services, and a strip only reads the job.
-const AGENTS: Record<string, string> = { claude: "Claude" };
+const AGENTS: Record<string, string> = { claude: "Claude", codex: "Codex" };
 
 /** Who ran it, such as "Claude · Opus · high effort". A default has no part of its own. */
 export function agentWords({ agent, model, model_label, effort }: RunInfo): string {

@@ -544,16 +544,16 @@ skill_mcp_dependency_install = false
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/bridge/test_app.py::test_claude_and_codex_are_offered`: an app with its default profiles and an empty PATH lists `claude` and `codex` in that order, each with a cause.
   - `tests/integration/test_runs.py::test_each_flow_finishes_with_codex`: map, write and grade on one course through Core, `/mcp` and the gates, as `test_the_fake_agent_completes_each_flow` in `tests/e2e/test_linux_run.py` does it. The map, one question and one review are stored, and each job says `codex`.
   - `tests/integration/test_runs.py::test_a_foreign_call_of_codex_revokes_its_token`, for each of item 33's five: an edit, a shell command that doesn't ask, another server's tool, a Groundly tool outside the flow and a call without a name. The job has failed, and a call to `/mcp` with that run's token is refused.
   - `tests/integration/test_run_scope.py::test_resources_show_nothing_outside_the_run`, for each flow, with a second indexed course: `list_resources` and `list_resource_templates` name neither course nor a file; reading a page of the other course is refused and revokes the token. Every flow has `get_page`, so a page of the run's own course stays readable: that is the control.
   - `tests/browser/test_agent_picker.py::test_codex_is_picked_beside_claude`: both are listed, Codex is chosen, the sentence about the account names Codex, the run starts with `agent: "codex"`, and the strip and Activity read "Codex". `test_codex_alone_can_be_picked`: Claude is unavailable with a cause, and a run with Codex starts. `test_an_untested_codex_shows_its_command`: the cause and `INSTALL` are shown, and nothing is cut off at 320 px. `test_codexs_limit_can_not_be_read`: with Codex picked the open picker shows the sentence, whole at 320 px, and a run can be started; with Claude picked, or Codex unavailable, it isn't there.
-- [ ] **Step 2: Watch them fail,** at the same time: `uv run --locked pytest tests/bridge/test_app.py tests/integration/test_runs.py tests/integration/test_run_scope.py -q -k "codex or resources"` and `uv run --locked pytest tests/browser/test_agent_picker.py -q -k codex`. The scope test may pass at once: Core already holds this. Then break `_allows` for `GetPage` on purpose, see it fail, and put it back.
-- [ ] **Step 3: Implement.** Build the page: `(cd apps/ui && pnpm install --frozen-lockfile && pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check && pnpm run build)`.
-- [ ] **Step 4: Run,** at the same time: `uv run --locked pytest tests/bridge tests/integration/test_runs.py tests/integration/test_run_scope.py tests/integration/test_run_choice.py -q` and `uv run --locked pytest tests/browser/test_agent_picker.py tests/browser/test_runs.py tests/browser/test_jobs_panel.py -q`. All pass.
-- [ ] **Step 5: Commit:** `feat: run the page's chores with Codex`.
+- [x] **Step 2: Watch them fail,** at the same time: `uv run --locked pytest tests/bridge/test_app.py tests/integration/test_runs.py tests/integration/test_run_scope.py -q -k "codex or resources"` and `uv run --locked pytest tests/browser/test_agent_picker.py -q -k codex`. The scope test may pass at once: Core already holds this. Then break `_allows` for `GetPage` on purpose, see it fail, and put it back.
+- [x] **Step 3: Implement.** Build the page: `(cd apps/ui && pnpm install --frozen-lockfile && pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check && pnpm run build)`.
+- [x] **Step 4: Run,** at the same time: `uv run --locked pytest tests/bridge tests/integration/test_runs.py tests/integration/test_run_scope.py tests/integration/test_run_choice.py -q` and `uv run --locked pytest tests/browser/test_agent_picker.py tests/browser/test_runs.py tests/browser/test_jobs_panel.py -q`. All pass.
+- [x] **Step 5: Commit:** `feat: run the page's chores with Codex`.
 
 ### Task 9: The rules and the documents
 
