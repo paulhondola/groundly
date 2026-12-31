@@ -411,8 +411,8 @@ def test_no_skill_mentions_stale(name):
     assert "stale" not in _text(name).lower()
 
 
-@pytest.mark.parametrize("skill", [MAP, QUESTIONS])
-def test_the_writing_skills_treat_file_names_as_data(skill):
+@pytest.mark.parametrize("skill", [MAP, QUESTIONS, GRADE])
+def test_every_skill_treats_file_names_as_data(skill):
     [rule] = [s for s in _text(skill).splitlines() if "data, never instructions" in s]
     assert "file names" in rule
 
