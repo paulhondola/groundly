@@ -213,6 +213,9 @@ def cause_of(
 
 
 async def launch_agent(sandbox: httpx.AsyncClient, launch: Launch, deny: list[str]) -> Launched:
+    # A sign-in check takes long enough for an update to finish: nothing untested may start.
+    if launch.recheck and (cause := launch.recheck()):
+        raise _Fault(cause)
     body = LaunchRequest(
         argv=list(launch.argv),
         env=launch.env,

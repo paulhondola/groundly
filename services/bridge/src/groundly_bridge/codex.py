@@ -1,7 +1,10 @@
 """What is specific to Codex: how the bridge speaks with its adapter, codex-acp."""
 
+import asyncio
+import contextlib
 import json
 import os
+import signal
 import sys
 import tomllib
 from pathlib import Path
@@ -20,6 +23,7 @@ from groundly_bridge.profiles import (
     _node,
     _package_root,
     _relay_reads,
+    short_env,
 )
 
 __all__ = ["CodexSignIn", "codex_profile", "version_cause"]
@@ -58,6 +62,25 @@ LIMIT = "Codex's usage limit is reached — try again later"
 OUTAGE = "Codex's service is unavailable — try again in a few minutes"
 _AUTH_REQUIRED = -32000
 _USAGE_LIMIT = -32003
+OTHER_LOGIN = (
+    "Agent runs need Codex signed in with ChatGPT — run `codex login` in a terminal, then try again"
+)
+_MAX_ANSWERS = 1 << 20
+# All that Codex's server is ever written: no thread and no prompt.
+_QUESTIONS = (
+    {
+        "id": 1,
+        "method": "initialize",
+        "params": {"clientInfo": {"name": "groundly-bridge", "version": "2.0.0"}},
+    },
+    {"method": "initialized"},
+    {"id": 2, "method": "account/read", "params": {"refreshToken": False}},
+    {
+        "id": 3,
+        "method": "getAuthStatus",
+        "params": {"includeToken": False, "refreshToken": False},
+    },
+)
 # The adapter says why a turn failed only to a client that announces it reads this.
 _CAPABILITIES: dict[str, object] = {
     "_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["sessionFailure"]}}}
@@ -102,6 +125,84 @@ TALK = Talk(
     capabilities=_CAPABILITIES,
     startup="mcp__groundly__startup",
 )
+
+
+def _verdict(account_answer: dict, status_answer: dict) -> str | None:
+    """None for a ChatGPT sign-in, else the sentence. Two fields are read, and no other."""
+    if "error" in account_answer or "error" in status_answer:
+        return UNCHECKED
+    try:
+        account = account_answer["result"]["account"]
+        if account is None:
+            return SIGNED_OUT if status_answer["result"]["authMethod"] is None else REFUSED
+        kind = account["type"]
+    except (KeyError, TypeError):
+        return UNCHECKED
+    return None if kind == "chatgpt" else OTHER_LOGIN
+
+
+async def _answers(stdout: asyncio.StreamReader) -> tuple[dict, dict] | None:
+    """The answers 2 and 3, or None if the output ends, or grows too long, before both."""
+    found: dict[int, dict] = {}
+    pending, read = b"", 0
+    while chunk := await stdout.read(4096):
+        read += len(chunk)
+        if read > _MAX_ANSWERS:
+            return None
+        *lines, pending = (pending + chunk).split(b"\n")
+        for line in lines:
+            message = json.loads(line)
+            if not isinstance(message, dict):
+                return None
+            if "method" not in message and message.get("id") in (2, 3):
+                found[message["id"]] = message
+        if len(found) == 2:
+            return found[2], found[3]
+    return None
+
+
+async def renew(sign_in: CodexSignIn, folder: str) -> str | None:
+    """Have Codex's server renew an expired sign-in, outside the sandbox, in the empty private
+    `folder`: None when a run may start, else the sentence. The answers hold the student's email
+    address: nothing of them is kept, logged or traced."""
+    if not os.path.exists(sign_in.file):
+        return SIGNED_OUT
+    os.symlink(sign_in.file, os.path.join(folder, "auth.json"))
+    os.symlink(sign_in.settings, os.path.join(folder, "config.toml"))
+    env = short_env(os.environ.get("PATH", os.defpath))
+    env |= {"HOME": folder, "CODEX_HOME": folder, "TMPDIR": folder} | sign_in.env
+    process = None
+    try:
+        async with asyncio.timeout(sign_in.limit):
+            process = await asyncio.create_subprocess_exec(
+                *sign_in.argv,
+                "app-server",
+                cwd=folder,
+                env=env,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                start_new_session=True,  # so that what it started is killed with it
+            )
+            assert process.stdin and process.stdout
+            process.stdin.write("".join(json.dumps(q) + "\n" for q in _QUESTIONS).encode())
+            await process.stdin.drain()
+            answers = await _answers(process.stdout)
+            if answers is None:
+                return UNCHECKED
+            process.stdin.close()
+            while await process.stdout.read(4096):  # unread output would hold up its exit
+                pass
+            await process.wait()
+            return _verdict(*answers)
+    except (OSError, ValueError, RecursionError):  # a TimeoutError is an OSError
+        return UNCHECKED
+    finally:
+        if process:
+            # Even after a good answer: what it started may outlive it.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGKILL)
+            await process.wait()
 
 
 def _version(package: Path) -> str | None:
@@ -179,6 +280,7 @@ def _resolve(
             renewal_env or {},
         ),
         links=links | {"codex/auth.json": sign_in, "codex/config.toml": str(settings)},
+        recheck=lambda: version_cause(package),
     )
 
 

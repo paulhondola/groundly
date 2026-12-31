@@ -400,17 +400,6 @@ def test_the_run_can_not_renew(home, monkeypatch, versions, platform):
     assert (launched.sign_in.env, launched.sign_in.limit) == ({}, 20.0)
 
 
-async def test_a_codex_run_is_not_started_unchecked(tmp_path):
-    agent = fake(tmp_path, steps=[SEARCH])
-    sign_in = codex.CodexSignIn(("/nowhere",), str(tmp_path / "auth.json"), "s")
-    launched = dataclasses.replace(agent.profile.resolve(""), sign_in=sign_in)
-    agent.profile = dataclasses.replace(agent.profile, resolve=lambda path: launched)
-    async with bridge(agent) as b:
-        events = await b.run()
-    assert (end(events).outcome, end(events).cause) == ("failed", codex.UNCHECKED)
-    assert b.core.calls == []
-
-
 @pytest.mark.slow
 @pytest.mark.skipif(sys.platform != "darwin", reason="Seatbelt is macOS only")
 async def test_codexs_launch_reads_the_sign_in_and_nothing_else_of_the_students(home):

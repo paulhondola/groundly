@@ -434,7 +434,7 @@ skill_mcp_dependency_install = false
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests** in `tests/bridge/test_codex_signin.py`. A small Python program stands for `codex app-server`: it records its environment, folder, links and input lines, and answers as its script says.
+- [x] **Step 1: Write the failing tests** in `tests/bridge/test_codex_signin.py`. A small Python program stands for `codex app-server`: it records its environment, folder, links and input lines, and answers as its script says.
   - `test_what_the_renewal_gives_the_program`: the four lines and nothing after them, the two links and nothing else in the folder, `HOME` and `CODEX_HOME` the folder; `CODEX_HOME`, `CODEX_CONFIG` and `OPENAI_API_KEY` of the bridge's environment don't reach it.
   - `test_each_answer_ends_or_starts_the_run`: a run of the Codex-form fake with this sign-in, one parameter per row of "Codex's server outside the sandbox" and for unreadable output, 2 MiB of output and an early exit. With the first the run completes; with the others it fails with the sentence, and the sandbox got no launch.
   - `test_a_missing_file_starts_no_program`.
@@ -444,10 +444,10 @@ skill_mcp_dependency_install = false
   - `test_a_reading_renews_first`.
   - `test_an_install_that_changes_during_the_renewal_starts_nothing`: the stand-in program rewrites a `package.json` of the fake install before it answers `chatgpt`. For the adapter's version and for the nested Codex's, and for a run and a reading: the cause is that row's of Task 4's table, and the sandbox got no launch. Without the rewrite the run completes.
   - `test_a_slow_check_of_claude_does_not_hold_up_codex`: a Claude check that takes 3 s is under way, and Codex's answer comes within 1 s.
-- [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_codex_signin.py -q`.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `uv run --locked pytest tests/bridge -q`. All pass, `test_signin.py` unchanged.
-- [ ] **Step 5: Commit:** `feat(bridge): let Codex renew its sign-in before a run`.
+- [x] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_codex_signin.py -q`.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `uv run --locked pytest tests/bridge -q`. All pass, `test_signin.py` unchanged.
+- [x] **Step 5: Commit:** `feat(bridge): let Codex renew its sign-in before a run`.
 
 ### Task 6: The real Codex on macOS, with a stand-in provider
 

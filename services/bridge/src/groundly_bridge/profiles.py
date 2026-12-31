@@ -157,6 +157,8 @@ class Launch:
     hosts: tuple[str, ...] = ()
     sign_in: AnySignIn | None = None
     links: dict[str, str] = field(default_factory=dict)  # a name in the run's folder -> target
+    # The cause if the install is no longer the one that was resolved.
+    recheck: Callable[[], str | None] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
