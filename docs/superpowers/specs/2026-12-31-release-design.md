@@ -14,13 +14,13 @@ Groundly 2.0 is released as soon as the core is finished: index a course, search
 | [`install-macos`](https://github.com/paulhondola/groundly/issues/126) (was `install-any-platform`) | One wheel, installed and tested on a clean Mac in CI, and published by a version tag |
 | [`release-2-0`](https://github.com/paulhondola/groundly/issues/127) | The security review, the comparison with v1, the guide, the notes and version 2.0.0 |
 
-**Order.** `install-macos` comes before `release-2-0`. `thesis-results` waits for `mineru-engine` and for [one open decision](#where-the-thesis-data-lives), and neither of the others waits for it.
+**Order.** `install-macos` comes before `release-2-0`. `thesis-results` waits for `mineru-engine`, and neither of the others waits for it.
 
 **What 2.0 waits for:** `install-macos`, `replace-safety` ([#120](https://github.com/paulhondola/groundly/issues/120)), `sandbox-leftovers` ([#78](https://github.com/paulhondola/groundly/issues/78)), and the bugs [#182](https://github.com/paulhondola/groundly/issues/182), [#185](https://github.com/paulhondola/groundly/issues/185) and [#186](https://github.com/paulhondola/groundly/issues/186).
 
 **What comes after 2.0, as 2.x:** backup and restore, pairing, sharing on the page, Codex, the usage limit, run progress, MinerU, engine choice and semantic chunking. Those cards don't change. Any of them that is merged by then is simply part of 2.0.
 
-**Not in this component:** Linux and Windows as supported systems (the parked card `install-linux-windows`), moving the website to a repository of its own, reading v1's data, and v1's figures for torch against MLX and for energy.
+**Not in this component:** Linux and Windows as supported systems (the parked card `install-linux-windows`), moving the website to a repository of its own (the [repo split](2026-12-31-repo-split-design.md) does that), reading v1's data, and v1's figures for torch against MLX and for energy.
 
 ## What was checked first
 
@@ -150,7 +150,11 @@ Counts and scores are public. Questions, file names, paths and course text never
 
 ### Where the thesis data lives
 
-**Open.** This repository is public, so raw results, questions and LaTeX that should be versioned can't lie in it. Paul leans towards a private repository for them, and may keep code and text here. `~/Developer/groundly-thesis` and `~/Developer/groundly-web` exist as empty local repositories. Until Paul decides, `thesis-results` doesn't start: an issue of its own blocks it on the board. The decision says where the record, the questions, the raw results and the scripts that make tables lie, and where a second copy is kept. Today `bench/results` has none.
+**Decided by Paul on 31 December 2026**, in the [repo split](2026-12-31-repo-split-design.md). This repository is public, so the data goes to a private one, `groundly-thesis`:
+
+- **There:** the record, the question sets and topic maps, the raw results, the tables and the scripts that make them, and the thesis text. GitHub holds the second copy.
+- **Here:** the benchmarks' code, and in `docs/v2/baseline.md` the numbers the Research page shows, since a public page can't link to a private record.
+- **Only on the Mac:** the courses' original files, in `bench/reference/`. The record gives their digests.
 
 ## Acceptance: Must
 
@@ -196,7 +200,7 @@ Counts and scores are public. Questions, file names, paths and course text never
 ## Acceptance: Paul
 
 28. `install-macos`: Push `v2.0.0rc1` after the card's merge, and set up the publisher on PyPI if it refuses. *Access.* After the merge. An agent then installs it by name with its version and repeats the clean install.
-29. `thesis-results`: Put the original files of the five courses where the data lives. *Access.* Before the card starts. The record then gives each course's digest.
+29. `thesis-results`: Put the original files of the five courses in `bench/reference/` on the Mac. *Access.* Before the card starts. The record then gives each course's digest.
 30. `thesis-results`: Check 10 questions of each course. *Judgment.* Before the measuring starts.
 31. `release-2-0`: Look through the list of leftovers, any security finding left open, and a hit rate that is worse than v1's, and say whether 2.0 can ship with them. *Judgment.* Before the merge.
 32. `release-2-0`: Go through [#193](https://github.com/paulhondola/groundly/issues/193). *Judgment and access.* After the merge, before the tag.
