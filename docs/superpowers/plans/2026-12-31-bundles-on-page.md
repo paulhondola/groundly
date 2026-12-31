@@ -114,7 +114,7 @@ Items 15, 16 and 48. The two routes that only the page uses.
 - `.claude/rules/architecture.md`: "(answer checks, test submission and starting a run)" becomes "(answer checks, test submission, starting a run and preparing a bundle to download)". Change nothing else there.
 - `docs/v2/architecture-map.md`: the row on `transfers/` says that a bundle prepared for the page waits there until it is downloaded, 10 minutes at most.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
   `tests/server/test_export.py`, with the `_Course` fake:
   - `test_a_prepared_bundle_is_taken_once`: `keep` then `take` gives the same `Exported`; a second `take` and an unknown ID raise `ExportGone`.
@@ -133,11 +133,11 @@ Items 15, 16 and 48. The two routes that only the page uses.
   - `test_preparing_an_export_needs_the_pages_origin`: no `Origin` gives 403 `this route is for the page`; `http://evil.example` and `null` give 403 `foreign origin`; a form body with the page's origin gives 415. After each one, `transfers/` holds nothing. The page's own origin gives 200.
   - `test_another_site_cannot_take_a_prepared_export`: a `GET` with `Sec-Fetch-Site: cross-site`, one with a foreign `Origin` and one with a foreign `Host` are refused, and the page's own `GET` afterwards still gives the bundle.
 
-- [ ] **Step 2: See them fail.** `uv run --locked pytest tests/server/test_export.py tests/integration/test_export_http.py tests/security/test_perimeter.py -q -n 4`. The new tests fail for the missing names and routes, and the others pass.
-- [ ] **Step 3: Build it** as described above.
-- [ ] **Step 4: Regenerate the contract.** `uv run --locked python -m tooling.export_openapi`, then `(cd apps/ui && pnpm run gen:api)`.
-- [ ] **Step 5: Check.** The three files of Step 2, `tests/architecture/test_openapi_drift.py`, `tests/architecture/test_module_api.py`, `tests/architecture/test_sharing_ownership.py` and the four Python checks pass.
-- [ ] **Step 6: Commit** `feat(sharing): prepare a bundle and send it once`.
+- [x] **Step 2: See them fail.** `uv run --locked pytest tests/server/test_export.py tests/integration/test_export_http.py tests/security/test_perimeter.py -q -n 4`. The new tests fail for the missing names and routes, and the others pass.
+- [x] **Step 3: Build it** as described above.
+- [x] **Step 4: Regenerate the contract.** `uv run --locked python -m tooling.export_openapi`, then `(cd apps/ui && pnpm run gen:api)`.
+- [x] **Step 5: Check.** The three files of Step 2, `tests/architecture/test_openapi_drift.py`, `tests/architecture/test_module_api.py`, `tests/architecture/test_sharing_ownership.py` and the four Python checks pass.
+- [x] **Step 6: Commit** `feat(sharing): prepare a bundle and send it once`.
 
 ---
 

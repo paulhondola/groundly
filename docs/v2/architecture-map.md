@@ -377,7 +377,7 @@ flowchart TB
 | Questions in `subject.db` | 6b |
 | The table of citation handles, `evidence_handles`, one per citation and index, and confirmations without a handle, in `subject.db` (schema 7) | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
-| Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/` (cleared at the next start; what a stopped replace set aside is put back first; a set-aside subject whose name was taken again is deleted only when an import took it) | 9a |
+| Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/`, where a bundle prepared for the page waits until it is downloaded, 10 minutes at most (cleared at the next start; what a stopped replace set aside is put back first; a set-aside subject whose name was taken again is deleted only when an import took it) | 9a |
 | General configuration commands | 9b |
 | `remote.db` | 9c |
 

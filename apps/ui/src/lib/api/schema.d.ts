@@ -95,6 +95,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/exports/{export_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Take Export */
+    get: operations["take_export_api_exports__export_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/import": {
     parameters: {
       query?: never;
@@ -450,7 +467,11 @@ export interface paths {
      */
     get: operations["export_api_subjects__subject__export_get"];
     put?: never;
-    post?: never;
+    /**
+     * Prepare Export
+     * @description Prepare a bundle for the page to download, once, within 10 minutes.
+     */
+    post: operations["prepare_export_api_subjects__subject__export_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1029,6 +1050,11 @@ export interface components {
      * @description The JSON body of a write route that takes no parameters.
      */
     Empty: Record<string, never>;
+    /** ExportBody */
+    ExportBody: {
+      /** Parts */
+      parts?: string | null;
+    };
     /** ExportInfo */
     ExportInfo: {
       /** Failed */
@@ -1495,6 +1521,15 @@ export interface components {
       chunks: components["schemas"]["PageChunk"][];
       /** Uri */
       uri: string;
+    };
+    /** PreparedExport */
+    PreparedExport: {
+      /** File Name */
+      file_name: string;
+      /** Id */
+      id: string;
+      /** Size */
+      size: number;
     };
     /** RagStatus */
     RagStatus: {
@@ -2113,6 +2148,37 @@ export interface operations {
       };
     };
   };
+  take_export_api_exports__export_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        export_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/zip": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   import_bundle_api_import_post: {
     parameters: {
       query?: never;
@@ -2712,6 +2778,41 @@ export interface operations {
         };
         content: {
           "application/zip": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  prepare_export_api_subjects__subject__export_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExportBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PreparedExport"];
         };
       };
       /** @description Validation Error */

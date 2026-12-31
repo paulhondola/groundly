@@ -20,16 +20,20 @@ from groundly_server.modules.grounding.application import BankTransfer
 from groundly_server.modules.sharing import (
     DATA_ENTRIES,
     ExportBundle,
+    Exported,
+    ExportGone,
     GetExportInfo,
     MaterialsUnavailable,
     NotExportable,
     SubjectStale,
+    application,
     read_manifest,
 )
 from groundly_server.modules.sharing.adapters import ZipBundles
 from groundly_server.modules.sharing.application import (
     ExportBundleHandler,
     GetExportInfoHandler,
+    PreparedExports,
 )
 from groundly_server.modules.subjects import (
     CourseFiles,
@@ -584,3 +588,43 @@ async def test_an_export_asks_for_the_courses_index(tmp_path):
     exported = await _export(ByLine(tmp_path))
     assert asked == ["by-line"]
     assert read_manifest(_entries(exported.path)["bundle.json"]).representation == "by-line"
+
+
+def _staged_bundle(tmp_path: Path) -> Exported:
+    bundle = tmp_path / "apd.groundly"
+    bundle.write_bytes(b"zip")
+    return Exported(bundle, bundle.name, 3, bundle.unlink)
+
+
+async def test_a_prepared_bundle_is_taken_once(tmp_path):
+    prepared, exported = PreparedExports(), _staged_bundle(tmp_path)
+    kept = prepared.keep(exported)
+    assert (kept.file_name, kept.size) == ("apd.groundly", 3)
+    with pytest.raises(ExportGone, match="share the course again"):
+        prepared.take("unknown")
+    assert prepared.take(kept.id) is exported
+    with pytest.raises(ExportGone):
+        prepared.take(kept.id)
+
+
+async def test_a_prepared_bundle_nobody_took_is_deleted(tmp_path, monkeypatch):
+    monkeypatch.setattr(application, "KEEP_SECONDS", 0.05)
+    prepared, exported = PreparedExports(), _staged_bundle(tmp_path)
+    kept = prepared.keep(exported)
+    for _ in range(100):
+        if not exported.path.exists():
+            break
+        await asyncio.sleep(0.02)
+    assert not exported.path.exists()
+    with pytest.raises(ExportGone):
+        prepared.take(kept.id)
+
+
+async def test_a_taken_bundle_outlives_its_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(application, "KEEP_SECONDS", 0.05)
+    prepared = PreparedExports()
+    taken = prepared.take(prepared.keep(_staged_bundle(tmp_path)).id)
+    await asyncio.sleep(0.2)
+    assert taken.path.exists()
+    taken.close()
+    assert not taken.path.exists()
