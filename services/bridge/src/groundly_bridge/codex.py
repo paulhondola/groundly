@@ -122,8 +122,8 @@ def _cause(failure: Failure, checked: bool) -> str | None:
 # The largest reply Groundly gives is longer, and a tool that writes must not be called again.
 _LARGE_REPLIES = (
     "A call shows about 30,000 characters and cuts the rest. Keep a larger reply with store() "
-    "and print it from load() in parts, in separate calls. Never call a Groundly tool again to "
-    "see the rest."
+    "and print it from load() in parts, in separate calls. Never repeat a Groundly call only "
+    "because its reply was cut."
 )
 
 TALK = Talk(
