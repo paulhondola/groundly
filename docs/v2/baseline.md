@@ -258,7 +258,7 @@ Measured on 31 December 2026 and 1 January 2027 on the same machine as Granite (
 
 On English the interval excludes 0: MinerU scored below Docling. On Romanian the two are not distinguishable on 50 pages.
 
-The times are loaded times: other sessions' work was seen in 34 of this run's 60 half-minute samples. An earlier run of the same command, also loaded, gave the same scores to within 0.0002 and median seconds per page of 1.479 / 3.159 (`docling`) and 10.376 / 16.251 (`mineru`), English / Romanian. No quiet run was obtained.
+The times are loaded times: other sessions' work was seen in 34 of this run's 60 half-minute samples. An earlier run of the same command, also loaded, gave identical scores for `docling` and for `mineru` on Romanian, `mineru`'s English scores differing by at most 0.0005, with median seconds per page of 1.479 / 3.159 (`docling`) and 10.376 / 16.251 (`mineru`), English / Romanian. No quiet run was obtained.
 
 These 100 pages are clean rendered pictures, so this compares Docling's OCR with MinerU rather than Docling's copying of digital text. Nothing here says anything about scans, photos or handwriting.
 
@@ -279,7 +279,7 @@ These 100 pages are clean rendered pictures, so this compares Docling's OCR with
 | Failed files, apd | 0 | 3 (`no text`: 3, all PNG; `timeout`: 0, `output limit`: 0) |
 | Failed files, passc | 0 | 0 |
 
-`mineru`'s search latencies and model load come from a second run on the saved home, on a quiet machine, which read only the 3 failed files again and reused 197 (`apd`) and 15 (`passc`), with the same retrieval scores. The first run's search (p50 / p95 1,031.8 / 2,417.6 ms) ran while other test suites did and is not used.
+`mineru`'s search latencies and model load come from a second run on the saved home, on a quiet machine, which read only the 3 failed files again and reused 197 (`apd`) and 15 (`passc`), with the same retrieval scores. `default`'s come from its first run, which was not monitored, so the two columns' latencies are not evidence that one is faster. The first run's search (p50 / p95 1,031.8 / 2,417.6 ms) ran while other test suites did and is not used.
 
 The first readings were not monitored for other work; the trace of the `mineru` run shows `apd`'s long PDFs read at a steady 7–10 s per page. Other sessions' test suites also overlapped the end of `passc`'s first reading. A second reading of `passc` alone took 3,800.8 s / 9,820 MB with no failed file; other work was seen in 98 of its 30-second samples, so it is not a quiet figure either. The two readings differ by under 4%.
 
