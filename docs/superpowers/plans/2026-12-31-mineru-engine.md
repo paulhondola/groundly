@@ -85,10 +85,10 @@
 **Interfaces:**
 - Produces: `failure_kinds(causes)` unchanged in signature; it no longer depends on an engine's title
 
-- [ ] **Step 1: Write the failing test.** Parametrize `test_kinds_of_causes_hold_no_name` over the titles `Granite` and `MinerU`, putting the title where each cause says Granite today. The expected kinds stay the same. Add the cause `parser failed: x` to its first list: it counts as `other`, so `other` becomes 2.
-- [ ] **Step 2: Watch it fail.** `uv run --locked pytest tests/bench/test_prepared.py -q -k kinds`. The `MinerU` case fails, because its causes count as `other`.
-- [ ] **Step 3: Implement.** In `KINDS`, replace the entries that hold "Granite" by these parts: `'s model isn't installed`, `'s model couldn't be loaded` and ` stopped while reading page` (all `computer`), and ` failed:` (`error`). Put `("parser failed:", "other")` before ` failed:`. The first match still wins; the other entries stay.
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/bench/test_prepared.py tests/bench/test_accuracy.py -q`. Commit: `test(bench): recognize any engine's causes`.
+- [x] **Step 1: Write the failing test.** Parametrize `test_kinds_of_causes_hold_no_name` over the titles `Granite` and `MinerU`, putting the title where each cause says Granite today. The expected kinds stay the same. Add the cause `parser failed: x` to its first list: it counts as `other`, so `other` becomes 2.
+- [x] **Step 2: Watch it fail.** `uv run --locked pytest tests/bench/test_prepared.py -q -k kinds`. The `MinerU` case fails, because its causes count as `other`.
+- [x] **Step 3: Implement.** In `KINDS`, replace the entries that hold "Granite" by these parts: `'s model isn't installed`, `'s model couldn't be loaded` and ` stopped while reading page` (all `computer`), and ` failed:` (`error`). Put `("parser failed:", "other")` before ` failed:`. The first match still wins; the other entries stay.
+- [x] **Step 4: Run and commit.** `uv run --locked pytest tests/bench/test_prepared.py tests/bench/test_accuracy.py -q`. Commit: `test(bench): recognize any engine's causes`.
 
 ---
 
