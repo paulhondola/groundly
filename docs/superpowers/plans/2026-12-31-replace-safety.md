@@ -77,11 +77,11 @@
 | 14 | 6 |
 | "One function decides whether a name is taken" | 3 |
 
-The rows of the spec's table. "Cut" means a stop between two renames, "failed" means a rename that raises. Unless noted, the tests are in `tests/server/test_subject_registry.py`.
+The rows of the spec's table. "Cut" means a stop between two renames, "failed" means a rename that raises. Unless noted, the tests are in `tests/server/test_subject_registry.py`. The three tests for "kept" and "stays" run for both ways into that state: `failed`, where the second rename and the put-back fail, and `cut`, a stop after the first rename.
 
 | Row | Tests |
 | --- | --- |
-| A course being removed: deleted | `test_a_removal_that_is_cut_off_is_finished_by_the_next_start` (exists) |
+| A course being removed: deleted | `test_a_removal_that_is_cut_off_is_finished_by_the_next_start` (exists), `test_a_removal_whose_rename_fails_keeps_the_course` |
 | A course, name free: put back | `test_a_replace_cut_between_its_renames_is_put_back`, `test_a_put_back_that_failed_is_done_by_the_next_start` |
 | A course, replaced by the one there: deleted | `test_a_replace_cut_after_its_renames_is_finished`, `test_a_finished_replace_whose_retire_failed_is_finished` |
 | A course, any other one there: kept | `test_a_set_aside_course_is_kept_while_another_is_at_its_name` |
@@ -142,6 +142,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 **Steps:**
 
 - [ ] **Step 1: Write the failing tests.** Reuse `_stage`, `_old`, `_renames`, `_tree`, `_Cut` and `_done`. Let `_set_aside` also list `set-aside-*` folders. Raise `_Cut` through `_renames(after={n: …})` to stop after the nth rename. Give `_old` an optional marker that writes a real `subject.db` through `SubjectDatabase`, so both kinds of marker are used.
+  - `test_a_removal_whose_rename_fails_keeps_the_course`: the rename in `remove` fails. It raises, the course's tree is unchanged, and `recover` clears the empty folder. This may already pass.
   - `test_a_marker_is_read_without_leaving_a_file`: after `marker_at` the folder's list of files is unchanged. The result is None for a missing file, for a file that isn't a database, and for a database without the table.
   - `test_a_replace_records_whom_it_replaced`: after `place`, `manifest("os").replaced` is the old course's marker, once from `subject.db` and once from a manifest without a database. A first placing has no `replaced` key in its JSON.
   - `test_the_owner_is_written_before_the_course_moves`: cut `os.rename` before the first move. The course is untouched, and after `recover` `transfers/` holds no set-aside folder.
@@ -150,7 +151,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   - `test_a_finished_replace_whose_retire_failed_is_finished`: rename 3, the discard, fails. `place` succeeds, and `recover` deletes the old one.
   - `test_a_put_back_that_failed_is_done_by_the_next_start`: renames 2 and 3 fail. `ReplacedSubjectSetAside` is raised, and `recover` restores the exact old tree.
   - `test_a_failed_put_back_at_start_is_tried_again`: the rename in `recover` fails once. The course stays set aside, nothing is raised, and the next `recover` restores it.
-  - `test_a_set_aside_course_is_kept_while_another_is_at_its_name`, for three courses at the name: one made by `write_manifest`, one with an `imported` note and no `replaced`, and one whose `replaced` is another marker. All three keep the set-aside unchanged. When the name is free again, `recover` puts it back.
+  - `test_a_set_aside_course_is_kept_while_another_is_at_its_name`, with the set-aside made by a real `place`, once `failed` (renames 2 and 3) and once `cut` (after rename 1), and for three courses put at the name afterwards: one made by `write_manifest`, one with an `imported` note and no `replaced`, and one whose `replaced` is another marker. All three keep the set-aside unchanged. When the name is free again, `recover` puts it back.
   - `test_the_newest_set_aside_course_comes_back_first`: two owners of one name. The newer returns and the older is kept; if the newer one's `replaced` names the older, the older is deleted.
   - `test_a_second_replace_takes_what_the_first_left`: the first replace's discard fails, then a second replace succeeds. Nothing is set aside.
   - `test_a_set_aside_folder_without_a_readable_owner_is_kept`, for broken JSON, a name of `../x`, a number as marker, and no `owner.json`. The log holds neither a path nor a name.
@@ -180,9 +181,10 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   3. The name is taken, by another course or by one that can't be read: keep it.
   4. The name is free: `_discard` it.
 - When `place` or `recover` discards a set-aside course because its replace had finished, the copies with that course's name and marker go with it. `place` also discards the replaced course's own set-aside copies after it succeeds.
+- **Copies go before their course,** in `place`, `recover` and `remove`. If the course went first and Groundly were cut, its copies would belong to a course that is nowhere, and would be kept for as long as another course has the name.
 - `remove(subject)`, before it moves the course:
   - An unreadable manifest: nothing set aside is touched, as today.
-  - Otherwise `_retire` each owned copy whose name matches (without regard to case) and whose marker is in the course's `_markers`. Then `_retire` the owned course whose marker equals the manifest's `replaced`, with its copies.
+  - Otherwise `_retire` each owned copy whose name matches (without regard to case) and whose marker is in the course's `_markers`. Then do the same with the copies of the owned course whose marker equals the manifest's `replaced`, and last with that course.
   - A failed move raises and the course stays, as today. Every other owned folder stays.
   - The treatment of legacy entries stays exactly as it is.
 
@@ -192,12 +194,13 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   - `test_a_copy_swap_cut_between_its_renames_is_put_back` and `test_a_copy_swap_cut_after_its_renames_is_finished`: cut after rename 1 and after rename 2. Compare the source's exact tree after `recover`.
   - `test_a_copy_whose_put_back_failed_comes_back`: renames 2 and 3 fail. `ReplacedCopySetAside` is raised, and `recover` restores the copy.
   - `test_a_finished_swap_whose_retire_failed_is_finished`: the discard's rename fails. The new copy stays and `recover` deletes the old one.
-  - `test_a_copy_stays_with_its_set_aside_course`: a course and its copy are set aside and another course is at the name. Both are kept unchanged. Once the name is free, one `recover` restores the course and the copy inside it.
-  - `test_a_copy_is_never_given_to_another_course`, with the other course lacking that source, having it, and having an unreadable manifest. The copy and the present course keep their exact trees.
+  - `test_a_copy_stays_with_its_set_aside_course`, `failed` and `cut`: a real `place_copy` and then a real `place` stop that way, so a course and its copy are set aside. Another course is then put at the name. Both are kept unchanged. Once the name is free, one `recover` restores the course and the copy inside it.
+  - `test_a_copy_is_never_given_to_another_course`, with the copy set aside by a real `place_copy`, `failed` and `cut`, and the other course lacking that source, having it, and having an unreadable manifest. The copy and the present course keep their exact trees.
   - `test_a_copy_finds_its_course_after_its_database_appears`: set aside while the course had only a manifest; `subject.db` exists at `recover`. The copy goes back.
   - `test_remove_takes_its_own_set_asides_and_no_others`: on disk are a copy of the present course, a copy of an earlier course of the name, an earlier course that the present one doesn't record, and the course it records as replaced, with a copy. After `remove`, exactly the second and the third remain. `recover` then brings back the earlier course, with its copy.
   - `test_remove_keeps_the_course_when_a_set_aside_cannot_be_moved`: `OSError`, and the course is still there.
   - `test_remove_touches_no_owned_set_aside_when_the_manifest_cannot_be_read`.
+  - `test_a_cut_between_a_copy_and_its_course_leaves_nothing_for_good`: a finished replace left a course and its copy, and the next `recover`, `place` or `remove` is cut after the first of the two discards. The following `recover` clears both.
   - `test_a_replace_takes_the_old_courses_copies`: nothing owned by the old course is left, and a copy owned by another marker stays.
 - [ ] **Step 2:** Run `uv run --locked pytest tests/server/test_subject_registry.py -q`. The new tests fail.
 - [ ] **Step 3:** Build it. In `ports.py`, correct only the location that `place_copy`'s docstring names.
@@ -224,7 +227,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing test** `test_the_request_the_job_and_the_placing_refuse_a_name_alike` in `test_import.py`. For a leftover folder, a course in another case (use `CaseTellingRegistry` from `test_subject_registry.py`), and a course at the name without `replace`: the request, the running job and `FileRegistry.place` give the same exception type and message. For the job and the placing, put the course there after the earlier step passed; `rig.hooks` does this.
+- [ ] **Step 1: Write the failing test** `test_the_request_the_job_and_the_placing_refuse_a_name_alike` in `test_import.py`. For a leftover folder, a course in another case (use `CaseTellingRegistry` from `tests/server/bundles.py`), and a course at the name without `replace`: the request, the running job and `FileRegistry.place` give the same exception type and message. For the job and the placing, put the course there after the earlier step passed; `rig.hooks` does this.
 - [ ] **Step 2:** Run `uv run --locked pytest tests/server/test_import.py -q -k refuse_a_name_alike`. The test may already pass, because it pins the behavior that both copies share. If it does, note that and go on.
 - [ ] **Step 3:** Move the rule into `refuse_taken`. Delete sharing's `_refuse_taken` and the copy in `place`, which now uses the returned manifest as "a course is at the name". `place` still calls it under `REGISTRY_WRITE`.
 - [ ] **Step 4:** Check that one definition is left: `grep -rn "LeftoverSubjectData(" apps/server/src` shows only `refuse_taken`, besides the class and any caller that isn't about an import's name.
@@ -267,9 +270,11 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 - The tag check comes first, before `unknown_topic_id`, before every structural check and before RAG is asked. For `submit_tree` it covers every ID at every depth. A `first_map` call is refused with `map_already_exists` as before if a map is stored.
 - Under the lock: `SqlMapStore.replace` and `SqlQuestionStore.add` call `refuse_other_course(subject, created_at(conn), ids)` directly after `BEGIN IMMEDIATE`, before any other read.
 - `_check_same` in `questions.py` raises `OutdatedId(topic, subject)` when the course was replaced. In `topics.py` it raises `OutdatedId` for the first ID of the tree, or `MapChanged(replaced=True)` for a tree without one. `SubjectNotFound` stays. Remove the parameter `replaced` of `TopicChanged`.
+- A replaced course also has to be named when the RAG call itself fails because of it. Today `index_kept` lets `IndexChanged`, `IndexNotBuilt` or `RagFailed` out before `_check_same` runs. In both gates, catch these three around everything between the first read and the admission, call `_check_same`, and raise the original error if the course is the same one.
+- Stored IDs stay `int`. `structural_rejections`, `plan`, `lost_questions`, `_replace` in the map's store, `_find`, `_locate` and `_add` compare and write `.number`. Between an `int` and a `CourseId`, `==` and `in` are silently false.
 - Texts show whole IDs: `UnknownTopic`, `TopicChanged`, and in `structural_rejections` "id … is not in the current map", "id … is used more than once" and "keep it with id …". The last names a stored topic that wasn't sent, so the function takes the marker as well.
 - `hosts/mcp.py`: tools take `topic_id: str`. Parsing happens in the host through one helper that turns `MalformedId` into `ToolError(str(exc)) from exc`. `OutdatedId` joins `_DOMAIN_ERRORS`. `progress` builds the MCP twin from `CourseProgress`. `hosts/api.py` returns `.progress`.
-- `CoreSubjectFacts.topic` reads marker and topics from its bank's `overview`, one read, and fills `RunTopic.id`. `usable` is counted as today: questions whose sources haven't changed, per leaf. `StartRun` puts the ID from that read into the prompt; nothing formats an ID in a second place. `jobs.db`, `RunInfo`, `RequestRun` and HTTP keep the number.
+- `CoreSubjectFacts.topic` reads marker and topics from its bank's `overview`, one read, and fills `RunTopic.id`. `usable` is counted as today: questions whose sources haven't changed, per leaf. `_check_course` returns the `RunTopic`, or None for a run without a topic, in place of the bool. `StartRun` takes `big` and the ID for the prompt from it; nothing formats an ID in a second place. `jobs.db`, `RunInfo`, `RequestRun` and HTTP keep the number.
 - The relay's twins take `topic_id: str`.
 - `tooling/real_run.py` sends `CourseId.parse(topic_id).number` to `POST /runs`, and the text to the tools. `bench/question_gate.py`: type hints only.
 
@@ -279,6 +284,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   - `tests/contracts/test_ids.py`: a round trip; one fixed marker with its tag written out as a constant, so the rule can't change unnoticed; two markers give two tags. `parse` refuses `42`, `42-`, `-k7f3`, `042-k7f3`, `0-k7f3`, `42-K7F3`, `42-k7f1`, `42-k7f33`, ` 42-k7f3`, `42-k7f3\n`, `٤٢-k7f3`, 19 digits and the empty string. The message for a 300-character text holds at most 40 of its characters.
   - `tests/server/test_submit_tree.py`: an outdated ID on a big topic and on a subtopic raises `OutdatedId` with the exact message; RAG was asked nothing and the map is unchanged. An outdated ID wins over a structural fault in the same tree. A course replaced between the check and the commit raises `OutdatedId` for a tree with an ID, and keeps "the subject was replaced" for one without.
   - `tests/server/test_submit_questions.py`: the same for an outdated topic. The two tests that expect `TopicChanged` for a replaced course now expect `OutdatedId` with the exact message.
+  - `test_submit_tree.py` and `test_submit_questions.py`: the course is replaced during the search, and during the lookup for questions, and the call then raises `IndexNotBuilt` or `RagFailed`. The result is `OutdatedId`, and nothing is stored. With the same course still there, the original error stays.
   - `tests/server/test_map_store.py` and `test_question_store.py`: call `replace` and `add` directly with another marker's ID whose number exists. `OutdatedId`, and every table has the rows it had.
   - `tests/server/test_run_handlers.py` and `test_runs_domain.py`: the write prompt contains `topic id 7-<tag>` with the present marker's tag; both templates for `write` do.
 - [ ] **Step 2: Write the failing tool tests.**
@@ -294,7 +300,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   - Others: `tests/security/test_bundle_import.py`, `tests/security/test_perimeter.py`, `tests/browser/course.py` (`ask`: its `topic_id` is an HTTP number; the marker is `bank` of `GET /api/subjects/{subject}/test`) and the browser tests that import `_mapped`, `tests/e2e/{test_acceptance,test_confined_run,test_linux_run}.py`, `tests/relay/test_relay.py`, `tests/bench/test_question_gate.py`, `tests/contracts/test_dtos.py`.
   - **Three tests use one course's ID in another:** `test_index_presets.py:400-435`, `test_index_switch.py:503-541`, `test_import_http.py:100-107` and `:198-227`. Read each course's own ID there; don't rewrite the tag.
 - [ ] **Step 6: Check HTTP.** `uv run --locked pytest tests/architecture/test_openapi_drift.py -q` passes, and `git diff --exit-code d55c41c2 -- apps/ui` shows nothing. The TypeScript types are generated from that same `openapi.json`.
-- [ ] **Step 7:** Run the test files named in this task, except those marked `slow` or `models`; the browser ones with `uv run --locked pytest tests/browser/test_runs.py tests/browser/test_course_tabs.py tests/browser/test_status_group.py tests/browser/test_sidebar.py tests/browser/test_agent_picker.py -q -n 4`. Run `tests/architecture` with `-m "not slow"`, and the checks. Commit: `feat(mcp): tie topic IDs to their course`.
+- [ ] **Step 7:** Run the test files named in this task, except those marked `slow` or `models`, and `uv run --locked pytest tests/browser -q -n 4`, because `ask` in `course.py` serves most of those files. Run `tests/architecture` with `-m "not slow"`, and the checks. Commit: `feat(mcp): tie topic IDs to their course`.
 
 ### Task 5: Question and answer IDs carry it too
 
@@ -339,11 +345,11 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 **Files:**
 
 - Modify: `S/hosts/mcp.py` (docstrings), `apps/mcp/src/groundly_mcp/__init__.py` (docstrings, where it has its own), `C/skills/groundly-{map,questions,grade}/SKILL.md`, `.claude/rules/grounding-and-privacy.md`
-- Test: `tests/cli/test_skill.py`, `tests/relay/test_relay.py`, and, for the seven tools' descriptions, `tests/integration/{test_topic_map,test_questions,test_practice_tools}.py`
+- Test: `tests/cli/test_skill.py`, `tests/relay/test_relay.py`, and, for the eight tools' descriptions, `tests/integration/{test_topic_map,test_questions,test_practice_tools}.py`
 
 **Texts, with their meaning fixed and the wording free:**
 
-- `outline`, `submit_tree`, `topic`, `submit_questions`, `remove_questions`, `answers_to_review`, `review_answers`: an ID is a text such as `42-k7f3`; copy it whole. Say it once per tool.
+- `outline`, `submit_tree`, `topic`, `submit_questions`, `remove_questions`, `progress`, `answers_to_review`, `review_answers`: an ID is a text such as `42-k7f3`; copy it whole. Say it once per tool.
 - `topic`: "the passages Groundly chose for it" becomes: the passages that came with the map, chosen by Groundly when the map was checked, here or where the course was exported.
 - `submit_tree` still says that Groundly chooses each topic's passages itself. That stays true.
 - Skills: copy every ID whole. On "doesn't belong to the present … — read the course again", the course was replaced: read it again and start from the new IDs. In `groundly-map` that means `outline`; in `groundly-questions` `outline` and `topic`; in `groundly-grade` `answers_to_review`. Never put a new tag on an old number.
@@ -352,7 +358,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.** In `tests/cli/test_skill.py`: each of the three skills holds "whole" and "doesn't belong to the present". In the three integration files, where the tool descriptions are tested today: each of the seven tools holds "whole" and `42-k7f3`; `topic` holds "exported" and not "Groundly chose for it".
+- [ ] **Step 1: Write the failing tests.** In `tests/cli/test_skill.py`: each of the three skills holds "whole" and "doesn't belong to the present". In the three integration files, where the tool descriptions are tested today: each of the eight tools holds "whole" and `42-k7f3`; `topic` holds "exported" and not "Groundly chose for it".
 - [ ] **Step 2:** Run them. They fail.
 - [ ] **Step 3:** Write the texts. Respect the needed and forbidden words in `tests/cli/test_skill.py`. The relay's descriptions must equal Core's.
 - [ ] **Step 4:** Run `uv run --locked pytest tests/cli/test_skill.py tests/relay tests/integration/test_topic_map.py tests/integration/test_questions.py tests/integration/test_practice_tools.py tests/architecture -q -m "not slow"` and the checks. Commit: `docs(mcp): tell agents to copy an ID whole`.
