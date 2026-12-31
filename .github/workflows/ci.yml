@@ -296,6 +296,13 @@ jobs:
           # Its caches would push the other jobs' model cache out of the repository's limit.
           enable-cache: false
       - run: uv sync --locked
+      # The student's own layout; the version is the one the profile accepts.
+      - run: |
+          mkdir -p "$RUNNER_TEMP/codex/lib"
+          npm_config_prefix="$RUNNER_TEMP/codex" $(uv run --locked python -c "from groundly_bridge.codex import INSTALL; print(INSTALL)")
+          echo "$RUNNER_TEMP/codex/bin" >> "$GITHUB_PATH"
+          echo "GROUNDLY_REAL_CODEX=1" >> "$GITHUB_ENV"
+          sudo install -d -o "$USER" /opt/groundly-test-node
       - uses: actions/cache@v4
         with:
           path: ~/.cache/groundly-tests
@@ -315,3 +322,4 @@ jobs:
           tests/sandbox/test_egress.py
           tests/sandbox/test_support.py
           tests/e2e/test_linux_run.py
+          tests/bridge/test_real_codex.py

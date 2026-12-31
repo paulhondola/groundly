@@ -6,6 +6,7 @@ import base64
 import itertools
 import json
 import ssl
+import subprocess
 import threading
 import time
 from datetime import UTC, datetime
@@ -171,11 +172,13 @@ class Provider:
         sent = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
         _send(handler, 200, "text/event-stream", sent.encode())
 
-    def settings(self, folder: Path) -> Path:
-        """The shipped settings, with the addresses of this stand-in."""
+    def settings(self, folder: Path, origin: str | None = None) -> Path:
+        """The shipped settings, with the addresses of this stand-in, or of the `origin` that
+        leads to it."""
+        origin = origin or self.url
         text = SETTINGS.read_text()
         addresses = (
-            f'chatgpt_base_url = "{self.url}/backend-api"\nopenai_base_url = "{self.url}/v1"\n\n'
+            f'chatgpt_base_url = "{origin}/backend-api"\nopenai_base_url = "{origin}/v1"\n\n'
         )
         first = text.index("\n[") + 1
         text = text[:first] + addresses + text[first:]
@@ -202,6 +205,24 @@ class Provider:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data))
         path.chmod(0o600)
+
+
+def certificate(folder: Path, host: str) -> tuple[Path, ssl.SSLContext]:
+    """A test CA's certificate, and a server's context with a certificate for `host` that it
+    signed. A CA certificate used as the server's own is refused by Rust's TLS."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "leaf.ext").write_text(f"basicConstraints=CA:FALSE\nsubjectAltName=DNS:{host}\n")
+    new = "req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes"
+    signed = "x509 -req -days 2 -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial"
+    for command in (
+        f"{new} -x509 -days 2 -subj /CN=groundly-test-ca -keyout ca.key -out ca.pem",
+        f"{new} -subj /CN={host} -keyout leaf.key -out leaf.csr",
+        f"{signed} -extfile leaf.ext -out leaf.pem",
+    ):
+        subprocess.run(["openssl", *command.split()], cwd=folder, check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "leaf.pem", folder / "leaf.key")
+    return folder / "ca.pem", context
 
 
 def _send(handler: BaseHTTPRequestHandler, status: int, kind: str, body: bytes) -> None:

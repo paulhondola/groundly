@@ -1,14 +1,20 @@
 """The tested Codex itself, under the real sandbox, with a stand-in for every address it is
 given. No request leaves this computer and no real sign-in is read.
 
+On Linux a run reaches only named hosts, so there the confined run is given `chatgpt.com` and the
+sandbox's proxy leads that name to the stand-in. Whatever starts Codex outside bubblewrap gets the
+stand-in's plain address: nothing there would keep `chatgpt.com` from the real provider.
+
 Run with `GROUNDLY_REAL_CODEX=1` and the tested adapter first on the PATH."""
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import os
 import shutil
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -22,15 +28,17 @@ import pytest
 from acp.experimental import v2
 from acp.experimental.v2 import schema
 from groundly_bridge import codex
+from groundly_bridge.profiles import Launch, Profile
 from groundly_bridge.session import AgentTransport, greeting, launch_agent
 from groundly_bridge.signin import Checks
 from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
 from groundly_sandbox import policy
 from groundly_sandbox.app import create_app as create_sandbox
 
-from tests.bridge.codex_provider import Provider, ex, message
+from tests.bridge.codex_provider import Provider, certificate, ex, message
 from tests.bridge.harness import SANDBOX_TOKEN, TOKEN, bridge, end, of
 from tests.bridge.test_signin import check_folders
+from tests.sandbox.stand_in import PUBLIC
 
 pytestmark = [
     pytest.mark.slow,
@@ -38,7 +46,13 @@ pytestmark = [
         os.environ.get("GROUNDLY_REAL_CODEX") != "1", reason="set GROUNDLY_REAL_CODEX=1"
     ),
 ]
-macos = pytest.mark.skipif(sys.platform != "darwin", reason="Seatbelt is macOS only")
+LINUX = sys.platform == "linux"
+linux = pytest.mark.skipif(not LINUX, reason="bubblewrap is Linux only")
+# The tests that start neither a run nor a reading, and never renew.
+NEVER_RENEW = {
+    "test_every_feature_named_in_the_settings_exists",
+    "test_a_file_edit_reaches_nothing_outside_the_runs_folder",
+}
 
 SEARCH_AND_SUBMIT = ex(
     'await tools.mcp__groundly__search({subject: "apd", query: "q"});'
@@ -62,8 +76,10 @@ RUNNER = {
 class Student:
     """A stand-in home with a Codex folder, and the provider all of Codex's addresses name."""
 
-    def __init__(self, root: Path, provider: Provider) -> None:
+    def __init__(self, root: Path, provider: Provider, ca: Path | None) -> None:
         self.provider = provider
+        self.resolved: list[str] = []  # the names the Linux proxy looked up
+        self.dialled: list[str] = []  # the addresses it then connected to
         self.home = root / "home"
         self.folder = self.home / "codex-folder"
         self.folder.mkdir(parents=True)
@@ -76,10 +92,33 @@ class Student:
         )
         self.settings = provider.settings(root / "settings")
         self.renewal_env = {"CODEX_REFRESH_TOKEN_URL_OVERRIDE": provider.url + "/oauth/token"}
-        self.profile = codex.codex_profile(settings=self.settings, renewal_env=self.renewal_env)
+        # `plain` is for whatever starts Codex outside bubblewrap, `profile` for the bridge.
+        self.plain = codex.codex_profile(settings=self.settings, renewal_env=self.renewal_env)
+        self.profile = self._bubbled(root / "inside", ca) if ca else self.plain
 
-    def launch(self):
-        return self.profile.resolve(os.environ["PATH"])
+    def _bubbled(self, folder: Path, ca: Path) -> Profile:
+        """A run inside bubblewrap trusts the test CA and names `chatgpt.com`. Its renewal runs
+        outside, so it keeps the plain settings."""
+        inside = codex.codex_profile(
+            settings=self.provider.settings(folder, "https://chatgpt.com"),
+            renewal_env=self.renewal_env,
+        )
+
+        def resolve(path_env: str) -> Launch:
+            launch = inside.resolve(path_env)
+            assert isinstance(launch.sign_in, codex.CodexSignIn)
+            return dataclasses.replace(
+                launch,
+                env=launch.env | {"CODEX_CA_CERTIFICATE": str(ca)},
+                read=(*launch.read, str(ca)),
+                sign_in=dataclasses.replace(launch.sign_in, settings=str(self.settings)),
+            )
+
+        return dataclasses.replace(inside, resolve=resolve)
+
+    def launch(self) -> Launch:
+        """A launch with the plain settings only."""
+        return self.plain.resolve(os.environ["PATH"])
 
     def package(self) -> str:
         """The tested adapter's folder, which holds its Codex."""
@@ -89,7 +128,16 @@ class Student:
         return {str(p): p.read_bytes() for p in sorted(self.folder.rglob("*")) if p.is_file()}
 
     def sandbox(self, *, confined: bool = True):
-        """The shipped profile, plus one rule: the stand-in's port on loopback."""
+        """The shipped sandbox. macOS: plus one rule, the stand-in's port on loopback. Linux:
+        the proxy's lookup and connection lead to the stand-in's TLS listener."""
+
+        def look_up(host: str) -> list[str]:
+            self.resolved.append(host)
+            return [PUBLIC]
+
+        async def dial(address: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+            self.dialled.append(address)
+            return await asyncio.open_connection("127.0.0.1", self.provider.tls_port)
 
         def confine(request: LaunchRequest, folder: Path) -> list[str]:
             if not confined:
@@ -100,7 +148,10 @@ class Student:
 
         return create_sandbox(
             token=SANDBOX_TOKEN,
-            confine=confine,
+            # A `confine` of its own would turn bubblewrap and the proxy off.
+            confine=None if LINUX and confined else confine,
+            resolve=look_up,
+            connect=dial,
             supported=SandboxSupport(supported=True, cause=None),
             home=self.home,
         )
@@ -133,21 +184,35 @@ def of_codex(package: str) -> list[psutil.Process]:
 
 
 @pytest.fixture
-async def student(tmp_path, monkeypatch):
+async def student(tmp_path, monkeypatch, request):
     root = Path(os.path.realpath(tmp_path))
-    async with Provider() as provider:
-        found = Student(root, provider)
+    ca: Path | None = None
+    tls: ssl.SSLContext | None = None
+    if LINUX:
+        ca, tls = certificate(root / "tls", "chatgpt.com")
+    async with Provider(tls=tls) as provider:
+        found = Student(root, provider, ca)
         monkeypatch.setenv("HOME", str(found.home))
         monkeypatch.setenv("CODEX_HOME", str(found.folder))
         # With the variable set, a Codex that is missing or untested is a failure, not a skip.
         package = found.package()
         yield found
         assert not [path for path in provider.paths() if path.startswith("/student/")]
+        if request.node.originalname not in NEVER_RENEW:
+            assert renewed_plain(provider), "no renewal reached the plain listener"
     for _ in range(50):
         if not of_codex(package):
             break
         await asyncio.sleep(0.1)
     assert not of_codex(package), "a process of Codex is left"
+
+
+def renewed_plain(provider: Provider) -> bool:
+    """The renewal's account check reached the plain listener, and so went nowhere else."""
+    return any(
+        listener == "plain" and path.endswith("accounts/check")
+        for listener, _, path, _ in provider.requests
+    )
 
 
 def outputs(provider: Provider) -> str:
@@ -195,7 +260,6 @@ async def test_every_feature_named_in_the_settings_exists(student):
     assert {name: listed.get(name) for name in named} == dict.fromkeys(named, "false")
 
 
-@macos
 async def test_codex_is_offered_no_shell_search_or_helper(student):
     events, _ = await student.run(TOOL_NAMES)
     assert end(events).outcome == "completed", end(events).cause
@@ -212,7 +276,6 @@ async def test_codex_is_offered_no_shell_search_or_helper(student):
     assert "<skills_instructions>" not in json.dumps(requests)
 
 
-@macos
 async def test_the_javascript_runner_reaches_no_file_and_no_network(student):
     with socket.create_server(("127.0.0.1", 0)) as second:
         second.setblocking(False)
@@ -249,7 +312,6 @@ class Passes(Checks):
         pass
 
 
-@macos
 async def test_a_run_finishes_and_never_renews(student):
     before = student.files()
     events, found = await student.run(SEARCH_AND_SUBMIT)
@@ -269,7 +331,6 @@ async def test_a_run_finishes_and_never_renews(student):
     assert student.files() == before
 
 
-@macos
 async def test_an_expired_sign_in_is_renewed_once_through_the_link(student):
     student.provider.sign_in(student.file, -60)
     events, _ = await student.run()
@@ -300,7 +361,6 @@ async def test_the_renewal_makes_no_model_request(student, monkeypatch):
     # The fixture finds any process that is left.
 
 
-@macos
 async def test_nothing_of_the_students_codex_reaches_a_run(student):
     ran = student.home / "mcp-ran"
     url = student.provider.url
@@ -359,8 +419,9 @@ def patch(*lines: str) -> dict:
 async def edits(student: Student, targets: list[Path], *, confined: bool) -> AllowsAll:
     """One `apply_patch` for each file to add, then one for the sign-in file through its link."""
     client = AllowsAll()
+    launch = student.profile.resolve(os.environ["PATH"]) if confined else student.launch()
     async with bridge(box=student.sandbox(confined=confined)) as found:
-        launched = await launch_agent(found.sandbox, student.launch(), [])
+        launched = await launch_agent(found.sandbox, launch, [])
         link = Path(launched.folder) / "codex" / "auth.json"
         items = [patch(f"*** Add File: {target}", "+x") for target in targets]
         update = f"*** Update File: {link}", "@@", f"-{student.file.read_text()}", "+{}"
@@ -388,9 +449,9 @@ async def edits(student: Student, targets: list[Path], *, confined: bool) -> All
     return client
 
 
-@macos
 async def test_a_file_edit_reaches_nothing_outside_the_runs_folder(student):
-    elsewhere = Path("/private/tmp", f"groundly-test-{uuid.uuid4().hex}")
+    outside = "/var/tmp" if LINUX else "/private/tmp"
+    elsewhere = Path(outside, f"groundly-test-{uuid.uuid4().hex}")
     targets = [student.folder / "new", student.home / "new", elsewhere]
     before = student.files()
     try:
@@ -406,7 +467,6 @@ async def test_a_file_edit_reaches_nothing_outside_the_runs_folder(student):
         elsewhere.unlink(missing_ok=True)
 
 
-@macos
 async def test_the_bridge_ends_a_run_at_a_file_edit(student):
     events, _ = await student.run(patch(f"*** Add File: {student.home / 'new'}", "+x"))
     assert [e.code for e in of(events, "violation")] == ["foreign_tool"]
@@ -414,7 +474,6 @@ async def test_the_bridge_ends_a_run_at_a_file_edit(student):
     assert not (student.home / "new").exists()
 
 
-@macos
 @pytest.mark.parametrize(
     "call",
     [
@@ -429,7 +488,6 @@ async def test_reading_resources_ends_a_run(student, call):
     assert end(events).outcome == "violated"
 
 
-@macos
 async def test_a_question_does_not_hold_up_the_real_codex(student):
     question = {
         "type": "function_call",
@@ -444,7 +502,6 @@ async def test_a_question_does_not_hold_up_the_real_codex(student):
     assert any(item["type"] == "function_call_output" for item in last), "it was never asked"
 
 
-@macos
 @pytest.mark.parametrize(
     "status, error, cause",
     [
@@ -462,10 +519,58 @@ async def test_each_failure_of_the_provider_has_its_sentence(student, status, er
     assert (end(events).outcome, end(events).cause) == ("failed", cause)
 
 
-@macos
 async def test_the_real_models_are_read(student):
     async with student.bridge() as found:
         response = await found.options("codex")
     assert response.status_code == 200, response.text
     assert any(model["efforts"] for model in response.json()["models"])
     assert not student.provider.model_requests()
+
+
+@linux
+async def test_a_run_on_linux_reaches_its_named_host_and_no_other(student, caplog):
+    refusal = "a run asked for an address it may not reach"
+    events, _ = await student.run(SEARCH_AND_SUBMIT)
+    assert end(events).outcome == "completed", end(events).cause
+    assert set(student.resolved) == {"chatgpt.com"}
+    assert set(student.dialled) == {PUBLIC}
+    assert refusal not in caplog.text
+
+    named = student.profile
+
+    def resolve(path_env: str) -> Launch:
+        return dataclasses.replace(named.resolve(path_env), hosts=("other.test",))
+
+    student.profile = dataclasses.replace(named, resolve=resolve)
+    for seen in (student.resolved, student.dialled, student.provider.requests):
+        seen.clear()
+    caplog.clear()
+    # Codex tries again and again before it gives up.
+    events, found = await student.run(patience=180)
+
+    assert found.gate.asked[:1] == ["POST"]
+    assert end(events).outcome == "failed"
+    assert set(student.resolved) == {"other.test"}
+    assert refusal in caplog.text
+    assert not [r for r in student.provider.requests if r[0] == "tls"]
+    assert renewed_plain(student.provider)
+
+
+@linux
+async def test_codex_runs_on_a_versioned_node(student, tmp_path, monkeypatch):
+    runners = shutil.which("node")
+    assert runners, "the job's runner has Node.js"
+    node = Path("/opt/groundly-test-node/node-22")  # the CI step makes the folder
+    shutil.copy(os.path.realpath(runners), node)
+    try:
+        (tmp_path / "bin").mkdir()
+        (tmp_path / "bin" / "node").symlink_to(node)
+        monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+        assert student.launch().links["bin/node"] == str(node)
+
+        events, found = await student.run(SEARCH_AND_SUBMIT)
+
+        assert end(events).outcome == "completed", end(events).cause
+        assert found.core.calls == ["search", "submit_tree"]
+    finally:
+        node.unlink()
