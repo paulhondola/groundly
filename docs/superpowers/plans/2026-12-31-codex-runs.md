@@ -477,7 +477,7 @@ skill_mcp_dependency_install = false
 
 **Steps:**
 
-- [ ] **Step 1: Write the tests** in `tests/bridge/test_real_codex.py`:
+- [x] **Step 1: Write the tests** in `tests/bridge/test_real_codex.py`:
   - `test_every_feature_named_in_the_settings_exists`: each key of `[features]` is a name in the output of `codex features list`, run with `provider.settings(...)` and `CODEX_REFRESH_TOKEN_URL_OVERRIDE` at `DEAD_RENEWAL` in an empty home, and is reported there as false. It runs outside any sandbox on both systems. This finds a renamed switch.
   - `test_codex_is_offered_no_shell_search_or_helper`: the offered tools of the task's thread are exactly `exec`, `wait`, `request_user_input_async` and `send_message_to_user_async`, and no request has a tool in `tools`. The runner's tools are exactly those named in "What was measured", `mcp__groundly__search` and `mcp__groundly__submit_tree` among them: that is the control that the list was read at all. The title thread's offered tools are a subset. No request holds `<skills_instructions>`.
   - `test_the_javascript_runner_reaches_no_file_and_no_network`: one script tries `fetch` and `WebSocket` on a second listener, `require('fs')`, `import('fs')`, `process.env` and `Deno`. Each throws, and the listener got no connection.
@@ -490,9 +490,9 @@ skill_mcp_dependency_install = false
   - `test_a_question_does_not_hold_up_the_real_codex`: `request_user_input_async` with `{"questions": [{"title": "Q?", "options": ["x", "y"]}]}`, then a message. The run completes within 30 s.
   - `test_each_failure_of_the_provider_has_its_sentence`: 401, the two kinds of 429, 500 and 503.
   - `test_the_real_models_are_read`: a reading lists at least one model with an effort, and no model request was made.
-- [ ] **Step 2: Watch one fail for the right reason:** with `shell_tool = false` taken out of the stand-in's copy, the first or second test fails. Then run all with `$DIR/bin` of Task 4 first on the PATH: `GROUNDLY_REAL_CODEX=1 uv run --locked pytest tests/bridge/test_real_codex.py -m slow -q`.
-- [ ] **Step 3: Fix what they find** in the task's files. If a tool stays that the spec wants off and no setting removes it, stop and report it.
-- [ ] **Step 4: CI.** In job `macos` of `.github/workflows/ci.yml`, after `uv sync --locked`:
+- [x] **Step 2: Watch one fail for the right reason:** with `shell_tool = false` taken out of the stand-in's copy, the first or second test fails. Then run all with `$DIR/bin` of Task 4 first on the PATH: `GROUNDLY_REAL_CODEX=1 uv run --locked pytest tests/bridge/test_real_codex.py -m slow -q`.
+- [x] **Step 3: Fix what they find** in the task's files. If a tool stays that the spec wants off and no setting removes it, stop and report it.
+- [x] **Step 4: CI.** In job `macos` of `.github/workflows/ci.yml`, after `uv sync --locked`:
   ```yaml
       # The student's own layout; the version is the one the profile accepts.
       - run: |
@@ -501,8 +501,8 @@ skill_mcp_dependency_install = false
           echo "$RUNNER_TEMP/codex/bin" >> "$GITHUB_PATH"
           echo "GROUNDLY_REAL_CODEX=1" >> "$GITHUB_ENV"
   ```
-- [ ] **Step 5: Run** the file as in step 2, `uv run --locked pytest tests/bridge -q`, and `uv run --locked pytest tests/bridge/test_real_codex.py -m slow -q` without the variable: all skipped. All else passes. No process of Codex is left.
-- [ ] **Step 6: Commit:** `test(bridge): hold the real Codex to its settings and its sandbox`.
+- [x] **Step 5: Run** the file as in step 2, `uv run --locked pytest tests/bridge -q`, and `uv run --locked pytest tests/bridge/test_real_codex.py -m slow -q` without the variable: all skipped. All else passes. No process of Codex is left.
+- [x] **Step 6: Commit:** `test(bridge): hold the real Codex to its settings and its sandbox`.
 
 ### Task 7: Codex on Linux
 

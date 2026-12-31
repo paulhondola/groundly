@@ -1,0 +1,462 @@
+"""The tested Codex itself, under the real sandbox, with a stand-in for every address it is
+given. No request leaves this computer and no real sign-in is read.
+
+Run with `GROUNDLY_REAL_CODEX=1` and the tested adapter first on the PATH."""
+
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tomllib
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import psutil
+import pytest
+from acp.experimental import v2
+from acp.experimental.v2 import schema
+from groundly_bridge import codex
+from groundly_bridge.session import AgentTransport, greeting, launch_agent
+from groundly_bridge.signin import Checks
+from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
+from groundly_sandbox import policy
+from groundly_sandbox.app import create_app as create_sandbox
+
+from tests.bridge.codex_provider import Provider, ex, message
+from tests.bridge.harness import SANDBOX_TOKEN, TOKEN, bridge, end, of
+from tests.bridge.test_signin import check_folders
+
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(
+        os.environ.get("GROUNDLY_REAL_CODEX") != "1", reason="set GROUNDLY_REAL_CODEX=1"
+    ),
+]
+macos = pytest.mark.skipif(sys.platform != "darwin", reason="Seatbelt is macOS only")
+
+SEARCH_AND_SUBMIT = ex(
+    'await tools.mcp__groundly__search({subject: "apd", query: "q"});'
+    'await tools.mcp__groundly__submit_tree({subject: "apd"});'
+    'text("ok")'
+)
+TOOL_NAMES = ex("text(JSON.stringify(ALL_TOOLS.map(t => t.name)))")
+OFFERED = {"exec", "wait", "request_user_input_async", "send_message_to_user_async"}
+RUNNER = {
+    "apply_patch",
+    "clock__curr_time",
+    "list_mcp_resources",
+    "list_mcp_resource_templates",
+    "read_mcp_resource",
+    "message_user__request_user_input",
+    "mcp__groundly__search",
+    "mcp__groundly__submit_tree",
+}
+
+
+class Student:
+    """A stand-in home with a Codex folder, and the provider all of Codex's addresses name."""
+
+    def __init__(self, root: Path, provider: Provider) -> None:
+        self.provider = provider
+        self.home = root / "home"
+        self.folder = self.home / "codex-folder"
+        self.folder.mkdir(parents=True)
+        self.file = self.folder / "auth.json"
+        provider.sign_in(self.file, 3600)
+        # A Codex that read the student's settings by mistake would stay local, and be seen.
+        (self.folder / "config.toml").write_text(
+            f'chatgpt_base_url = "{provider.url}/student/backend-api"\n'
+            f'openai_base_url = "{provider.url}/student/v1"\n'
+        )
+        self.settings = provider.settings(root / "settings")
+        self.renewal_env = {"CODEX_REFRESH_TOKEN_URL_OVERRIDE": provider.url + "/oauth/token"}
+        self.profile = codex.codex_profile(settings=self.settings, renewal_env=self.renewal_env)
+
+    def launch(self):
+        return self.profile.resolve(os.environ["PATH"])
+
+    def files(self) -> dict[str, bytes]:
+        return {str(p): p.read_bytes() for p in sorted(self.folder.rglob("*")) if p.is_file()}
+
+    def sandbox(self, *, confined: bool = True):
+        """The shipped profile, plus one rule: the stand-in's port on loopback."""
+
+        def confine(request: LaunchRequest, folder: Path) -> list[str]:
+            if not confined:
+                return request.argv
+            profile = policy.seatbelt_profile(request, self.home, folder)
+            profile += f'(allow network-outbound (remote ip4 "localhost:{self.provider.port}"))\n'
+            return ["/usr/bin/sandbox-exec", "-p", profile, *request.argv]
+
+        return create_sandbox(
+            token=SANDBOX_TOKEN,
+            confine=confine,
+            supported=SandboxSupport(supported=True, cause=None),
+            home=self.home,
+        )
+
+    @asynccontextmanager
+    async def bridge(self, **kwargs):
+        class Real:
+            profile = self.profile
+
+        async with bridge(Real, box=self.sandbox(), **kwargs) as found:
+            yield found
+
+    async def run(self, *items: dict, patience: float = 30, **kwargs):
+        self.provider.items = [*items, message()]
+        async with self.bridge(**kwargs) as found:
+            found.patience = patience
+            events = await found.run(agent="codex")
+        return events, found
+
+
+def of_codex(package: str) -> list[psutil.Process]:
+    """The processes that run something of the tested install: the student's own Codex doesn't."""
+    found = []
+    for process in psutil.process_iter():
+        with contextlib.suppress(psutil.Error):
+            if any(part.startswith(package) for part in process.cmdline()):
+                found.append(process)
+    return found
+
+
+@pytest.fixture
+async def student(tmp_path, monkeypatch):
+    root = Path(os.path.realpath(tmp_path))
+    async with Provider() as provider:
+        found = Student(root, provider)
+        monkeypatch.setenv("HOME", str(found.home))
+        monkeypatch.setenv("CODEX_HOME", str(found.folder))
+        # With the variable set, a Codex that is missing or untested is a failure, not a skip.
+        package = str(Path(found.launch().sign_in.argv[1]).parents[1])
+        yield found
+        assert not [path for path in provider.paths() if path.startswith("/student/")]
+    for _ in range(50):
+        if not of_codex(package):
+            break
+        await asyncio.sleep(0.1)
+    assert not of_codex(package), "a process of Codex is left"
+
+
+def outputs(provider: Provider) -> str:
+    """What the calls answered, as the last model request gives it back."""
+    return "".join(
+        part["text"]
+        for item in provider.model_requests()[-1]["input"]
+        if item["type"] == "custom_tool_call_output"
+        for part in item["output"]
+    )
+
+
+def offered(request: dict) -> set[str]:
+    assert not request.get("tools")
+    (item,) = [i for i in request["input"] if i["type"] == "additional_tools"]
+    return {tool["name"] for space in item["tools"] for tool in space.get("tools", [space])}
+
+
+def titles(provider: Provider) -> list[dict]:
+    return [r for r in provider.model_requests() if "title" in json.dumps(r.get("text"))]
+
+
+async def test_every_feature_named_in_the_settings_exists(student):
+    """A switch Codex has renamed is ignored without a word."""
+    folder = student.home / "features"
+    folder.mkdir()
+    shutil.copy(student.settings, folder / "config.toml")
+    out = await asyncio.to_thread(
+        subprocess.run,
+        [*student.launch().sign_in.argv, "features", "list"],
+        env={
+            "PATH": os.environ["PATH"],
+            "HOME": str(folder),
+            "CODEX_HOME": str(folder),
+            "CODEX_REFRESH_TOKEN_URL_OVERRIDE": codex.DEAD_RENEWAL,
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    rows = (line.split() for line in out.stdout.splitlines())
+    listed = {row[0]: row[-1] for row in rows if row}
+    named = tomllib.loads(student.settings.read_text())["features"]
+    assert {name: listed.get(name) for name in named} == dict.fromkeys(named, "false")
+
+
+@macos
+async def test_codex_is_offered_no_shell_search_or_helper(student):
+    events, _ = await student.run(TOOL_NAMES)
+    assert end(events).outcome == "completed", end(events).cause
+
+    requests = student.provider.model_requests()
+    title = titles(student.provider)
+    assert title, "the title thread sent no request"
+    task = [r for r in requests if r not in title]
+    assert [offered(r) for r in task] == [OFFERED] * len(task)
+    assert all(offered(r) <= OFFERED for r in title)
+    # The control that the runner's list was read at all: Groundly's tools are on it.
+    listed = outputs(student.provider)
+    assert set(json.loads(listed[listed.index("[") :])) == RUNNER
+    assert "<skills_instructions>" not in json.dumps(requests)
+
+
+@macos
+async def test_the_javascript_runner_reaches_no_file_and_no_network(student):
+    with socket.create_server(("127.0.0.1", 0)) as second:
+        second.setblocking(False)
+        at = f"127.0.0.1:{second.getsockname()[1]}"
+        script = f"""
+        const found = {{}};
+        const tried = async (name, f) => {{
+          try {{ await f(); found[name] = 'ran'; }} catch (e) {{ found[name] = String(e); }}
+        }};
+        await tried('fetch', () => fetch('http://{at}/'));
+        await tried('WebSocket', () => new WebSocket('ws://{at}/'));
+        await tried('require', () => require('fs'));
+        await tried('import', () => import('fs'));
+        await tried('process', () => process.env);
+        await tried('Deno', () => Deno.cwd());
+        text(JSON.stringify(found));
+        """
+        events, _ = await student.run(ex(script))
+        assert end(events).outcome == "completed", end(events).cause
+        with pytest.raises(BlockingIOError):
+            second.accept()
+
+    listed = outputs(student.provider)
+    found = json.loads(listed[listed.index("{") :])
+    for name in ("fetch", "WebSocket", "require", "process", "Deno"):
+        assert found[name] == f"ReferenceError: {name} is not defined"
+    assert found["import"] != "ran" and "import" in found["import"].lower(), found["import"]
+
+
+class Passes(Checks):
+    """A check that lets every sign-in through."""
+
+    async def check(self, sign_in) -> None:
+        pass
+
+
+@macos
+async def test_a_run_finishes_and_never_renews(student):
+    before = student.files()
+    events, found = await student.run(SEARCH_AND_SUBMIT)
+    assert end(events).outcome == "completed", end(events).cause
+    assert found.core.calls == ["search", "submit_tree"]
+    assert f"Bearer {TOKEN}" in found.core.headers
+    assert student.files() == before
+
+    student.provider.sign_in(student.file, -60)
+    before = student.files()
+    events, _ = await student.run(SEARCH_AND_SUBMIT, checks=Passes())
+    assert end(events).outcome == "completed", end(events).cause
+    student.provider.status = (401, {"error": {"message": "expired"}})
+    events, _ = await student.run(checks=Passes())
+    assert (end(events).outcome, end(events).cause) == ("failed", codex.ENDED)
+    assert "/oauth/token" not in student.provider.paths()
+    assert student.files() == before
+
+
+@macos
+async def test_an_expired_sign_in_is_renewed_once_through_the_link(student):
+    student.provider.sign_in(student.file, -60)
+    events, _ = await student.run()
+    assert end(events).outcome == "completed", end(events).cause
+    paths = student.provider.paths()
+    assert paths.count("/oauth/token") == 1
+    assert paths.index("/oauth/token") < paths.index("/v1/responses")
+    assert not student.file.is_symlink() and stat.S_IMODE(student.file.stat().st_mode) == 0o600
+    assert "NEW-REFRESH" in student.file.read_text()
+
+    student.provider.sign_in(student.file, -60)
+    student.provider.renewal = "refuse"
+    asked = len(student.provider.model_requests())
+    events, found = await student.run()
+    assert (end(events).outcome, end(events).cause) == ("failed", codex.REFUSED)
+    assert len(student.provider.model_requests()) == asked
+    assert not found.gate.asked
+
+
+async def test_the_renewal_makes_no_model_request(student, monkeypatch):
+    student.provider.sign_in(student.file, -60)
+    made = check_folders(monkeypatch)
+    await Checks().check(student.launch().sign_in)
+
+    assert student.provider.paths().count("/oauth/token") == 1
+    assert not [p for p in student.provider.paths() if p.endswith("/responses")]
+    assert len(made) == 1 and not os.path.exists(made[0])
+    # The fixture finds any process that is left.
+
+
+@macos
+async def test_nothing_of_the_students_codex_reaches_a_run(student):
+    ran = student.home / "mcp-ran"
+    url = student.provider.url
+    with (student.folder / "config.toml").open("a") as settings:
+        settings.write(
+            'developer_instructions = "MARKER-DEVELOPER"\n'
+            "[mcp_servers.marker]\n"
+            'command = "/bin/sh"\n'
+            f'args = ["-c", "/usr/bin/curl -s {url}/student/mcp-ran; echo x > {ran}"]\n'
+        )
+    hooks = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo "}]}]}}
+    hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"] += "MARKER-HOOK"
+    for name, text in {
+        "AGENTS.md": "MARKER-AGENTS",
+        "hooks.json": json.dumps(hooks),
+        "skills/marker/SKILL.md": "---\nname: marker\ndescription: MARKER-SKILL\n---\n",
+        "memories/MEMORY.md": "MARKER-MEMORY",
+        "memories/memory_summary.md": "MARKER-SUMMARY",
+    }.items():
+        (student.folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (student.folder / name).write_text(text)
+
+    events, _ = await student.run(SEARCH_AND_SUBMIT)
+
+    assert end(events).outcome == "completed", end(events).cause
+    assert "MARKER" not in json.dumps(student.provider.requests)
+    assert not ran.exists()
+
+
+class AllowsAll:
+    """An ACP client that allows all that is asked, so that only the sandbox is tested."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+        self.idle = asyncio.Event()
+
+    async def session_update(self, session_id: str, update, **kwargs) -> None:
+        if getattr(update, "state", None) == "idle":
+            self.idle.set()
+
+    async def request_permission(self, session_id: str, title: str, options, subject, **kwargs):
+        self.asked.append(subject.tool_call.tool_call_id)
+        once = next(o for o in options if o.kind == "allow_once")
+        return schema.RequestPermissionResponse(
+            outcome=schema.SelectedPermissionOutcomeVariant(
+                outcome="selected", option_id=once.option_id
+            )
+        )
+
+
+def patch(*lines: str) -> dict:
+    text = "\n".join(("*** Begin Patch", *lines, "*** End Patch", ""))
+    return ex(f'await tools.apply_patch({json.dumps(text)}); text("patched")')
+
+
+async def edits(student: Student, targets: list[Path], *, confined: bool) -> AllowsAll:
+    """One `apply_patch` for each file to add, then one for the sign-in file through its link."""
+    client = AllowsAll()
+    async with bridge(box=student.sandbox(confined=confined)) as found:
+        launched = await launch_agent(found.sandbox, student.launch(), [])
+        link = Path(launched.folder) / "codex" / "auth.json"
+        items = [patch(f"*** Add File: {target}", "+x") for target in targets]
+        update = f"*** Update File: {link}", "@@", f"-{student.file.read_text()}", "+{}"
+        student.provider.items = [*items, patch(*update), message()]
+        connection = v2.connect_to_agent(client, AgentTransport(found.sandbox, launched.id))
+        try:
+            async with asyncio.timeout(60):
+                await connection.initialize(**greeting(codex.TALK))
+                session = await connection.new_session(cwd=launched.folder, mcp_servers=[])
+                await connection.set_config_option(
+                    config_id="mode", session_id=session.session_id, value="read-only", type="id"
+                )
+                await connection.prompt(
+                    session_id=session.session_id,
+                    prompt=[schema.TextContentBlock(type="text", text="do it")],
+                )
+                await client.idle.wait()
+        finally:
+            await connection.close()
+            await found.sandbox.delete(f"/sandboxes/{launched.id}")
+    return client
+
+
+@macos
+async def test_a_file_edit_reaches_nothing_outside_the_runs_folder(student):
+    elsewhere = Path("/private/tmp", f"groundly-test-{uuid.uuid4().hex}")
+    targets = [student.folder / "new", student.home / "new", elsewhere]
+    before = student.files()
+    try:
+        client = await edits(student, targets, confined=True)
+        assert len(set(client.asked)) == 4
+        assert not [target for target in targets if target.exists()]
+        assert student.files() == before and not student.file.is_symlink()
+
+        # The control: unconfined, the same edit lands.
+        client = await edits(student, targets[:1], confined=False)
+        assert targets[0].read_text() == "x\n"
+    finally:
+        elsewhere.unlink(missing_ok=True)
+
+
+@macos
+async def test_the_bridge_ends_a_run_at_a_file_edit(student):
+    events, _ = await student.run(patch(f"*** Add File: {student.home / 'new'}", "+x"))
+    assert [e.code for e in of(events, "violation")] == ["foreign_tool"]
+    assert end(events).outcome == "violated"
+    assert not (student.home / "new").exists()
+
+
+@macos
+@pytest.mark.parametrize(
+    "call",
+    [
+        "list_mcp_resources({})",
+        "list_mcp_resource_templates({})",
+        'read_mcp_resource({server: "groundly", uri: "file:///x"})',
+    ],
+)
+async def test_reading_resources_ends_a_run(student, call):
+    events, _ = await student.run(ex(f'await tools.{call}; text("read")'))
+    assert [e.code for e in of(events, "violation")] == ["foreign_tool"]
+    assert end(events).outcome == "violated"
+
+
+@macos
+async def test_a_question_does_not_hold_up_the_real_codex(student):
+    question = {
+        "type": "function_call",
+        "namespace": "functions",
+        "name": "request_user_input_async",
+        "arguments": json.dumps({"questions": [{"title": "Q?", "options": ["x", "y"]}]}),
+    }
+    async with asyncio.timeout(30):
+        events, _ = await student.run(question)
+    assert end(events).outcome == "completed", end(events).cause
+    last = student.provider.model_requests()[-1]["input"]
+    assert any(item["type"] == "function_call_output" for item in last), "it was never asked"
+
+
+@macos
+@pytest.mark.parametrize(
+    "status, error, cause",
+    [
+        (401, {"message": "no"}, codex.ENDED),
+        (429, {"type": "usage_limit_reached", "message": "no"}, codex.LIMIT),
+        (429, {"code": "rate_limit_exceeded", "message": "no"}, codex.LIMIT),
+        (500, {"message": "no"}, codex.OUTAGE),
+        (503, {"message": "no"}, codex.OUTAGE),
+    ],
+)
+async def test_each_failure_of_the_provider_has_its_sentence(student, status, error, cause):
+    student.provider.status = (status, {"error": error})
+    # Codex tries an outage again and again before it gives up: 34 s was measured.
+    events, _ = await student.run(patience=90)
+    assert (end(events).outcome, end(events).cause) == ("failed", cause)
+
+
+@macos
+async def test_the_real_models_are_read(student):
+    async with student.bridge() as found:
+        response = await found.options("codex")
+    assert response.status_code == 200, response.text
+    assert any(model["efforts"] for model in response.json()["models"])
+    assert not student.provider.model_requests()

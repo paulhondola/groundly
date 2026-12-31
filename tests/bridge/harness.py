@@ -138,6 +138,7 @@ class Bridge:
         self.client, self.sandbox, self.core, self.app = client, sandbox, core, app
         self.launched: list[LaunchRequest] = []  # as the sandbox service received them
         self.gate = Gate()
+        self.patience = 30.0  # how long `until` waits
 
     def request(self, run_id: int = 1, agent: str = "fake", **change) -> BridgeRunRequest:
         fields = {
@@ -168,7 +169,7 @@ class Bridge:
 
     async def until(self, ready, run_id: int = 1) -> list[BridgeEvent]:
         events: list[BridgeEvent] = []
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(self.patience):
             while not any(ready(e) for e in events):
                 events += await self.events(run_id, len(events))
         return events
@@ -186,14 +187,16 @@ class Bridge:
 
 
 @asynccontextmanager
-async def bridge(*fakes: Fake, **kwargs):
+async def bridge(*fakes: Fake, box=None, **kwargs):
+    """`box` is a sandbox app to use in place of the unconfined one, which records nothing in
+    `launched`."""
     launched: list[LaunchRequest] = []
 
     def confine(request: LaunchRequest, folder: Path) -> list[str]:
         launched.append(request)
         return request.argv
 
-    box = create_sandbox(
+    box = box or create_sandbox(
         token=SANDBOX_TOKEN,
         confine=confine,
         supported=SandboxSupport(supported=True, cause=None),

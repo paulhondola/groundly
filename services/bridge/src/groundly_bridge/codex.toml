@@ -20,7 +20,6 @@ enabled = false
 
 [features]
 shell_tool = false
-unified_exec = false
 shell_snapshot = false
 apps = false
 browser_use = false
