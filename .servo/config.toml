@@ -37,6 +37,11 @@ implementer = "claude:sonnet"
 fixer = "claude:sonnet"
 retro = "claude:opus"
 
+# Servo fixes small bugs by itself when no approved card can start, and merges the PR. Remove to stop.
+[fixes]
+max_issues = 3
+max_lines = 300
+
 [verification]
 surfaces = ["browser", "benchmark"]
 allowed_app_bundle_ids = []
