@@ -21,6 +21,8 @@ SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "
         (["docs/superpowers/plans/x.md", "README.md"], set()),
         (["docs/v2/parity.md"], {"quick"}),
         ([".claude/skills/review/SKILL.md"], {"quick"}),
+        ([".servo/config.toml"], {"quick"}),
+        (["docs/superpowers/specs/2026-12-09-v2-architecture-design.md"], set()),
         ([".github/moved-site/index.html"], {"quick", "browser"}),
         (["apps/ui/src/app.html"], {"quick", "ui", "browser"}),
         (
@@ -53,6 +55,7 @@ def test_no_comparison_runs_everything() -> None:
 def test_main_runs_everything_unless_only_docs_changed() -> None:
     assert jobs_for(["docs/superpowers/plans/x.md"], on_main=True) == set()
     assert jobs_for(["docs/v2/parity.md"], on_main=True) == {"quick"}
+    assert jobs_for([".servo/config.toml"], on_main=True) == every
     assert jobs_for(["apps/ui/src/app.html"], on_main=True) == every
     assert jobs_for(["docs/v2/parity.md", "tooling/x.py"], on_main=True) == every
     assert jobs_for(["tests/fixtures/corpus/Labs/README.md"], on_main=True) == every
