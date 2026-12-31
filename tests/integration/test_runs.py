@@ -145,6 +145,8 @@ async def test_a_write_run_stores_questions_through_the_gate(served):
     rc.script(_submit_questions(topic_id, question))
     job = await rc.finished(await rc.start("write", topic_id=topic_id))
     _succeeded(job, questions=1)
+    # The prompt names the topic as the run's tools take it.
+    assert f"topic id {topic_id}:" in rc.seen["prompts"][0]
     topic = await _tool(rc, "topic", subject="demo", topic_id=topic_id)
     assert len(topic["questions"]) == 1
 

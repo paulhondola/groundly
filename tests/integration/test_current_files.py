@@ -23,7 +23,7 @@ from groundly_server.modules.subjects.adapters import FileRegistry
 from mcp.shared.exceptions import MCPError
 
 from tests.conftest import indexed, wait_job
-from tests.ids import number, tagged
+from tests.ids import number
 from tests.integration.test_topic_map import _insert_blank_first_page
 
 PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
@@ -190,16 +190,10 @@ async def pdf_words(client) -> str:
     return " ".join((await search(client, QUERY))["hits"][0]["text"].split()[:12])
 
 
-async def shown(client, topic: str) -> str:
-    """The same topic as the course now at the name shows it, which a round trip replaces."""
-    bank = (await client.get(f"{BASE}/test")).json()["bank"]
-    return tagged(number(topic), bank)
-
-
 async def stored(client, mcp, topic: str) -> list[tuple[dict, str | None]]:
     """A topic's passages as the page shows them, each with the handle an agent gets."""
     tree = (await client.get(f"{BASE}/tree")).json()["topics"]
-    detail = await call(mcp, "topic", topic_id=await shown(client, topic))
+    detail = await call(mcp, "topic", topic_id=topic)
     (node,) = [t for t in tree if t["id"] == number(topic)]
     handles = [s.pop("handle") for s in detail["sources"]]
     assert detail["sources"] == node["sources"]

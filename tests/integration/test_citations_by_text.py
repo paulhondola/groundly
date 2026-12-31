@@ -24,6 +24,7 @@ from groundly_server.infra.workers import RagFailed
 from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
+from tests.ids import number
 from tests.integration import test_current_files as current
 from tests.integration.test_current_files import (
     BASE,
@@ -31,7 +32,6 @@ from tests.integration.test_current_files import (
     call,
     cite,
     pdf_words,
-    shown,
     stored,
 )
 from tests.integration.test_import_http import _export, _imported
@@ -317,6 +317,13 @@ async def test_a_stopped_run_leaves_every_handle(
         await unchanged()
 
 
+async def reread(mcp, topics: list[str]) -> list[str]:
+    """The same topics as the replaced course shows them: its own IDs, on the numbers it kept."""
+    found = (await call(mcp, "outline"))["topics"]
+    now = {number(t["id"]): t["id"] for t in found}
+    return [now[number(topic)] for topic in topics]
+
+
 async def round_trip(client, tmp_path) -> list[dict]:
     """The course exported and imported over itself; the confirmations the bundle held."""
     path = await _export(client, tmp_path)
@@ -389,6 +396,7 @@ async def test_an_edited_course_survives_two_round_trips(core, tmp_path, index):
         for _ in range(2):
             confirmations = await round_trip(client, tmp_path)
             assert confirmations and all(c["handle"] is None for c in confirmations)
+            topics = await reread(mcp, topics)
             after = await cited(client, mcp, topics)
             assert reading(after) == reading(before)
             await assert_handles(client, after)
@@ -400,8 +408,7 @@ async def test_an_edited_course_survives_two_round_trips(core, tmp_path, index):
             "reference_answer": "a",
             "handles": [handle],
         }
-        own = await shown(client, topics[0])
-        result = await call(mcp, "submit_questions", topic_id=own, questions=[question])
+        result = await call(mcp, "submit_questions", topic_id=topics[0], questions=[question])
     assert result["accepted"], result
 
 
@@ -417,7 +424,7 @@ async def test_a_course_with_rebuilt_settings_round_trips(tmp_path, cached_model
         async with Client(app.state.mcp) as mcp:
             before = await cited(client, mcp, topics)
             await round_trip(client, tmp_path)
-            after = await cited(client, mcp, topics)
+            after = await cited(client, mcp, await reread(mcp, topics))
         assert reading(after) == reading(before)
         await assert_handles(client, after)
 
