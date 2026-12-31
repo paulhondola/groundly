@@ -39,6 +39,7 @@ _NOT_ACP = "the agent sent something that is not ACP"
 _NO_SANDBOX = "the sandbox did not answer"
 _NO_MODE = "the agent did not accept the permission mode"
 _LEFT_MODE = "the agent left the permission mode"
+_NO_TOOLS = "Groundly's tools did not start in the agent — try again"
 # The cause for each of the protocol's own stop reasons. The field is free text, so any other is
 # the agent's writing.
 _REASONS = {
@@ -101,6 +102,11 @@ def _cancelled() -> schema.RequestPermissionResponse:
     return schema.RequestPermissionResponse(
         outcome=schema.CancelledPermissionOutcome(outcome="cancelled")
     )
+
+
+def _unasked() -> schema.CancelElicitationResponse:
+    """The answer to a question for the student: nobody is there to read it."""
+    return schema.CancelElicitationResponse(action="cancel")
 
 
 class AgentTransport:
@@ -463,6 +469,16 @@ class Run:
             self._name(update)
             status = update.status if "status" in update.model_fields_set else None
             call = update.tool_call_id
+            startup = self.profile.talk.startup
+            if (
+                startup
+                and update.title == startup
+                and status == "failed"
+                and call not in self._names
+            ):
+                # A report, not a call: it is neither judged nor counted as unnamed.
+                self._decide("failed", _NO_TOOLS)
+                return
             self._statuses[call] = status or self._statuses.get(call)
             self._judge(call)
         elif kind == "config_option_update" and self._prompted:
@@ -510,6 +526,9 @@ class Run:
                 outcome="selected", option_id=once.option_id
             )
         )
+
+    async def create_elicitation(self, message: str, mode: str, **kwargs):
+        return _unasked()
 
     def _name(self, call) -> None:
         if (name := self.profile.talk.call_name(call)) is not None:

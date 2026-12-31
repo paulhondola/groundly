@@ -24,6 +24,7 @@ from groundly_bridge.session import (
     _failure,
     _Fault,
     _holds,
+    _unasked,
     _whole,
     cause_of,
     delete_sandbox,
@@ -76,6 +77,9 @@ class _Client:
 
     async def request_permission(self, session_id: str, title: str, options, **kwargs):
         return _cancelled()
+
+    async def create_elicitation(self, message: str, mode: str, **kwargs):
+        return _unasked()
 
 
 class Reading:

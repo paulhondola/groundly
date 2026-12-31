@@ -282,7 +282,7 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests** in `tests/bridge/test_codex.py`:
+- [x] **Step 1: Write the failing tests** in `tests/bridge/test_codex.py`:
   - `test_a_run_with_codex_finishes`: `search`, then `submit_tree`. Both are reported as started and finished, Core's stand-in got both calls with the run's token, the fake saw the mode `read-only`, and exactly one permission was asked, for `submit_tree`, answered `allow_once`.
   - `test_what_ends_a_run_with_codex`, parametrized: an edit, a shell command that doesn't ask, one that asks, `["other", "search"]`, `["groundly", "review_answers"]` (not on the run's list), `["codex", "list_mcp_resources"]`, and `{"tool_update": null}`. Each has one `violation` event and the outcome `violated`, and the sandbox is deleted. The call without a name ends the run at idle, the others when they are reported or asked about. No permission was answered `allow_once`, so for the edit the file isn't there. That the token is revoked is Core's part, in Task 8.
   - `test_arguments_that_look_like_a_groundly_call_are_not_one`: an update with `rawInput` `{"server": "groundly", "tool": "search"}` without the mark ends the run.
@@ -293,10 +293,10 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
   - `test_a_question_does_not_hold_up_a_run`: `ask_student`, then `search`. The run completes, and `seen["answers"]` is `["cancel"]`.
   - `test_groundlys_tools_that_do_not_start_are_named`: the sentence above, no `violation` event.
   - `test_a_reading_of_codex`: the options come back, and a request refused with code -32003 gives `LIMIT`. A reading has no turn: its failures are `RequestError`s without `_meta`, so no category reaches it.
-- [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_codex.py -q`. There is no `groundly_bridge.codex`.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `uv run --locked pytest tests/bridge tests/integration/test_runs.py tests/integration/test_run_choice.py -q`. All pass.
-- [ ] **Step 5: Commit:** `feat(bridge): speak with Codex as its adapter does`.
+- [x] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_codex.py -q`. There is no `groundly_bridge.codex`.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `uv run --locked pytest tests/bridge tests/integration/test_runs.py tests/integration/test_run_choice.py -q`. All pass.
+- [x] **Step 5: Commit:** `feat(bridge): speak with Codex as its adapter does`.
 
 ### Task 4: Codex's profile
 

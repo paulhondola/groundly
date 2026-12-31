@@ -10,8 +10,9 @@ from pathlib import Path
 import httpx
 import uvicorn
 from fastmcp import FastMCP
+from groundly_bridge import codex
 from groundly_bridge.app import create_app
-from groundly_bridge.profiles import Launch, Profile
+from groundly_bridge.profiles import CLAUDE_TALK, Launch, Profile, Talk
 from groundly_contracts.acp import (
     Address,
     BridgeEvent,
@@ -40,7 +41,7 @@ async def core():
     found = Core()
     mcp = FastMCP("core")
 
-    @mcp.tool
+    @mcp.tool(annotations={"readOnlyHint": True})
     async def search(subject: str, query: str) -> list[dict]:
         found.calls.append("search")
         return [{"subject": subject, "text": query}]
@@ -81,8 +82,11 @@ class Fake:
         id: str = "fake",
         argv: tuple[str, ...] | None = None,
         enforces: bool = True,
+        talk: Talk = CLAUDE_TALK,
         **script,
     ) -> None:
+        if talk is codex.TALK:
+            script = {"form": "codex", **script}
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "script.json").write_text(
             json.dumps({"protocol_version": 2, "summary": "Stored 2 questions.", **script})
@@ -99,7 +103,7 @@ class Fake:
             (),
             (),
         )
-        self.profile = Profile(id, "Fake", enforces, {}, lambda path: launch)
+        self.profile = Profile(id, "Fake", enforces, {}, lambda path: launch, talk)
 
     def seen(self) -> dict:
         return json.loads(self.seen_file.read_text())
