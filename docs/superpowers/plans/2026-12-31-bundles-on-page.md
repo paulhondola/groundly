@@ -22,14 +22,17 @@
 
 **Removed guards and accepted limits:**
 
-- No guard, refusal or check is removed or weakened. Task 1 restores one: a course folder that can't be read is again a named refusal of the info request (#185).
-- **Limit:** a prepared bundle takes as much disk as the course until it is downloaded, for 10 minutes at most. Closing the dialog while it is being prepared starts no download, but Core finishes the bundle and keeps it for that time. Several unfetched ones add up. Nothing caps their number, because only the page can ask for one.
+- No guard, refusal or check is removed or weakened.
+- **Limit:** a prepared bundle takes as much disk as the course until it is downloaded, for 10 minutes at most. Closing the dialog while it is being prepared starts no download, but Core finishes the bundle and keeps it for that time. Several unfetched ones add up. Nothing caps their number. Another site can't ask for one, but a program on this computer that sends the page's `Origin` can.
 - **Limit:** a download that breaks off can't be resumed. The student presses Download again.
 - **Limit:** the 10 minutes may not advance while the computer sleeps.
 - **Limit:** Core's causes show word for word, and some name an option of the command line, such as `--parts` or `--as`.
 - **Limit:** on a disk that ignores case, `apd` is taken by a course `APD`. The page then offers a replacement, and Core refuses it, naming `APD`. The student types that name or another one.
 - **Limit:** the percentage counts the bytes that are unpacked, as in the CLI. It stays at 100% while the index is built.
 - **Limit:** while an import works and a tab is visible, the page reads the job list once a second.
+- **Limit:** if an import over a course failed or was interrupted, and that course was then removed before the student opened it, the import keeps a row until it is opened, like one into a new course. The job list doesn't say that it was to replace something. The page says only that there is no such course now, and Retry imports the bundle under that name.
+- **Limit:** on a phone without courses, an import started elsewhere puts its row in the place of the form "Add a course". What was typed there is gone, and so is Core's refusal of an import just sent from it. The plus opens a new form.
+- **Changed from 8d:** a refused Stop or Cancel in the sidebar stays until the action is repeated or that job ends. Until now it went at the next read of the job list, which would now be within about a second (Task 4).
 
 **Paul's part:**
 
@@ -84,7 +87,7 @@
 
 ### Task 1: Prepare a bundle, and send it once
 
-Items 15, 16 and 48. The two routes that only the page uses, and the named refusal of #185, which the dialog needs because it asks for the info first.
+Items 15, 16 and 48. The two routes that only the page uses.
 
 **Files:**
 
@@ -108,7 +111,6 @@ Items 15, 16 and 48. The two routes that only the page uses, and the named refus
 - `PrepareExportHandler(export: ExportBundleHandler, prepared: PreparedExports)` runs the present export and keeps its result. Dishka provides registered handlers, so it can take one. `TakeExportHandler(prepared: PreparedExports)` returns `prepared.take(id)`.
 - `container.py`: provide one `PreparedExports` for the app's life, through a `@provide` method. Handlers are made anew for each message, so the map can't live in one. Register both commands.
 - `hosts/api.py`: the `POST` has `dependencies=[Depends(_needs_origin)]`. The `GET` answers with `_BundleResponse`, and is declared with `response_class=FileResponse` and `application/zip` like the present export route. `_STATUS[ExportGone] = 404`. Both stand above the catch-all route. The CLI's two routes stay as they are.
-- **#185:** `GetExportInfoHandler.handle` turns an `OSError` into `NotExportable(subject, f"its data can't be read: {kind}")`, where `kind` is the error's name from `errno.errorcode`, or `an I/O error`. The error's own text holds paths, so it is never used. If `main` already has a fix for #185, keep that one and skip this.
 - `.claude/rules/architecture.md`: "(answer checks, test submission and starting a run)" becomes "(answer checks, test submission, starting a run and preparing a bundle to download)". Change nothing else there.
 - `docs/v2/architecture-map.md`: the row on `transfers/` says that a bundle prepared for the page waits there until it is downloaded, 10 minutes at most.
 
@@ -118,7 +120,6 @@ Items 15, 16 and 48. The two routes that only the page uses, and the named refus
   - `test_a_prepared_bundle_is_taken_once`: `keep` then `take` gives the same `Exported`; a second `take` and an unknown ID raise `ExportGone`.
   - `test_a_prepared_bundle_nobody_took_is_deleted`: with `KEEP_SECONDS` set to 0.05, the staging is gone soon after and `take` raises `ExportGone`.
   - `test_a_taken_bundle_outlives_its_time`: taken, then 0.2 s later with `KEEP_SECONDS` 0.05, its file is still there until `close()`.
-  - `test_info_names_a_course_that_cannot_be_read`: a `course()` that raises `PermissionError(13, "x", "/secret/path")` gives `NotExportable` whose text has `EACCES` and not `/secret/path`.
 
   `tests/integration/test_export_http.py`, with `_course` and `ORIGIN`:
   - `test_a_prepared_bundle_is_sent_once_and_imports`: `POST` with `{}` gives 200, `file_name` is `demo.groundly` and `size` is the length of the download. The `GET` gives `application/zip` with that name, and `transfers/` is empty afterwards. A second `GET` is 404 with the message above. The file imports under another name, and the job succeeds.
@@ -207,29 +208,32 @@ Items 17, 19 and 48.
 **Interfaces:**
 
 - Consumes: `POST /api/import/info` with `{path, name: string | null}` returns `ImportInfo {subject, title, target, parts, files, passages, topics, questions, written_at, groundly_version, exists, existing_questions}`, where `target` is the name it would get and `exists` says that this name is taken. `POST /api/import` with `{path, name, replace}` returns 202 and a `JobInfo`. Both refuse with `{detail}`. `when(iso)` from `#lib/activity/words.js`.
-- Produces: `ImportCourse` and `AddCourse`, each with an optional prop `onqueued?: () => void`.
+- Produces: `ImportCourse` and `AddCourse`, each with an optional prop `onqueued?: (name: string) => void`, which gets the name that was sent as `target`.
 
 **What to build:**
 
 - `AddCourse` keeps the command it shows now, under a heading "From a folder", and gains the section "Import a course" with `ImportCourse`. It stands in three places: the sidebar's dialog, the phone's empty list and the empty page at `/`. All three get the import. In the dialog, `onqueued` closes it. The dialog's content gets `max-h-[85dvh] overflow-y-auto [overflow-wrap:anywhere]`.
 - **Look.** A form with the field "Path of the bundle" and the line `In Finder, select the file and press Option-Command-C to copy its path.` Its button "Show what it holds" asks for the info with the trimmed path and no name. An empty field asks nothing. Nothing is uploaded, and there is no file picker.
+- **A refused look** shows its cause and also the field "Name on this computer", empty. When it is filled, "Show what it holds" sends it as `name`. Core reads the course that has the bundle's own name, so a course that can't be read refuses the look, and only another name gets past it.
 - **What it holds:** the title and name of the course; files, passages, topics and questions; whether the course files are in it (`materials` in `parts`), and otherwise `Without the course files, citations open no page.`; when it was written and by which Groundly. If `index` isn't in `parts`: `It holds only files. After the import, read the folder again on the course's Material tab.`
 - **The name:** a field "Name on this computer", filled with `target`. A name counts as taken only while the field holds the name that was asked about, so typing another one enables Import. Pressing it then first asks for the info with that name. If that name is taken, it shows this and imports nothing.
 - **A taken name:** `<target> is already here. Give another name, or replace it.` Below it stands a checkbox "Replace `<target>`", not ticked, described by `Its index, topic map, <n> questions, test history and copied files on this computer are deleted. Linked folders are not touched.` Import is disabled while the name is taken and the box isn't ticked.
 - **Once more:** with the box ticked, Import doesn't send anything yet. In its place come `Delete the present <target> and import? This can't be undone.` and the buttons "Delete and import" and "Keep it". The focus goes to "Keep it", which returns to the step before.
-- A changed path clears everything that was found. A changed name clears the tick and the confirmation. Only the answer to the newest question is shown.
-- **Send** `{path, name: target, replace}`. `replace` is true only if this `target` was shown as taken, ticked and confirmed. On 202, read `["jobs"]` again, clear the form and call `onqueued`. Without `onqueued`, a `role="status"` says `<target> is waiting to be imported.`
+- A changed path clears everything that was found, and the name field with it. A changed name clears the tick and the confirmation. Only the answer to the newest question is shown.
+- **Send** `{path, name: target, replace}`. `replace` is true only if this `target` was shown as taken, ticked and confirmed. On 202, call `onqueued` with `target`, then clear the form and read `["jobs"]` again. Take `onqueued` before the request, and call it even if the form was removed meanwhile. Without `onqueued`, a `role="status"` says `<target> is waiting to be imported.` That is for the empty page at `/` in a wide window.
+- **In the phone's empty list** the import's row is the feedback, not the status: `Sidebar.svelte` shows the form only while there are no rows. The row and the focus on its link come with Task 4, so this task tests only the job there.
 - A refusal at any step shows its cause as `role="alert"` and keeps what was typed. After a refused import, the info is asked for again, so a name that was taken meanwhile shows as taken.
 - While a request is under way, its button is disabled, so a second press sends nothing.
 
 - [ ] **Step 1: Write the failing tests** in `tests/browser/test_sharing.py`, with bundles from `sound_bundle` in `tests/server/bundles.py` (course `apd`, title `Parallel algorithms`, one file, three passages, two topics, one question):
   - `test_importing_by_path_shows_what_the_bundle_holds_first`: the title, name, counts and date show, and `/api/jobs` is still empty. Import closes the dialog, the job succeeds, and `apd` is in the sidebar.
   - `test_a_taken_name_needs_another_name`: with `apd` there, Import is disabled. After the name `apd-2`, it imports beside `apd`, whose `created_at` is unchanged.
+  - `test_a_name_held_by_a_course_that_cannot_be_read_needs_another_name`: import `apd`, then write `{` to its `manifest.json`. The look shows Core's refusal and the empty name field. With the name `apd-2`, the look shows what the bundle holds, and Import makes `apd-2`. The damaged file is unchanged.
   - `test_another_taken_name_is_shown_and_nothing_is_imported`: with `apd` and `other` there, typing `other` and pressing Import shows `other is already here` with the count of `other`'s questions. The tick is off, and no job was made.
   - `test_a_replacement_is_confirmed_after_reading_what_is_deleted`: ticking shows what is deleted. Import sends nothing until "Delete and import", and "Keep it" goes back with nothing sent. After the confirmation the job succeeds, and the course's `created_at` is new.
   - `test_a_changed_name_drops_the_tick`: tick, type another name, type the first one again. The box isn't ticked, and nothing was sent with `replace` true.
   - `test_a_bad_path_or_bundle_says_why`: for a path without a file, a relative path and a text file, Core's cause shows as an alert and no job is made.
-  - `test_import_stands_wherever_a_course_can_be_added`: the dialog, the empty page at 1280 px and the empty list at 375 px. In the last two, an import works without the dialog.
+  - `test_import_stands_wherever_a_course_can_be_added`: the dialog, the empty page at 1280 px and the empty list at 375 px. On the empty page, an import shows the status. In the phone's list, assert only that the job was queued with the right name, not the status text: Task 4's row removes the form.
   - `test_import_works_by_keyboard_on_a_phone`: at 375×600 in the dialog, the whole replacement by Tab, Space and Enter, then Escape. The document is never wider than 375 px.
   - `test_markup_in_a_bundle_shows_as_text`: `MARKUP` in the bundle's title, and in the name and the cause of a stubbed reply, shows as text, and `window.hacked` stays undefined.
 - [ ] **Step 2: See them fail:** `uv run --locked pytest tests/browser/test_sharing.py -q -n 4`.
@@ -269,24 +273,33 @@ Items 18, 19 and 48. This takes over the row on #87's list.
   5. It succeeded: that job if it finished after `readAt`, or else null. So the row stays until the list that holds the course arrives, and a course removed since has none.
 - **`importLine`:** an unfinished job has `jobWords`, the tone `waiting` or `live`, and the job for Stop or Cancel. A failed one says `Import failed` and an interrupted one `Import stopped early`, both with the tone `trouble`. One that succeeded says `Importing`, with the tone `live` and no job.
 - **`jobWords`** adds the percentage to a working import: `Importing, 42%`, rounded down. Without `progress`, or with a `total` of 0, it stays `Importing`. This holds for a replacing import too.
-- **Sidebar:** after the courses, one `CourseRow` for each of `newImports`, with the job's `subject` as its name and no title. A failed or interrupted one is left out if `seenAt(name)` isn't before its `finished_at` and its page isn't open. Rows keep the name as their key, so the row becomes the course's. The phone's list counts these rows, so it doesn't say that there is no course.
+- **Sidebar:** after the courses, one `CourseRow` for each of `newImports`, with the job's `subject` as its name and no title. A failed or interrupted one is left out if `seenAt(name)` isn't before its `finished_at` and its page isn't open. Rows keep the name as their key, so the row becomes the course's. The phone's list counts these rows, so the first one takes the place of the form "Add a course".
+- **After an import sent from the phone's form,** its row is the feedback. `Sidebar.svelte` gives that form an `onqueued` that keeps the name. As soon as a row with that name stands in the list, its link takes the focus, once, and only if the focus is in the form or on nothing (`document.body`). The row may appear before the reply does, so check on both. An import started elsewhere sets no name, so it never moves the focus, and a half-filled form is gone, as the header says.
+- **A refused Stop or Cancel** is kept in `Sidebar.svelte` by job ID, no longer by the time the list was read. A row shows it while that job is unfinished and belongs to the row. Repeating the action clears it first. One row's refusal doesn't clear another's.
 - **`stream.ts`:** when a read of exactly `["jobs"]` succeeds, the page holds a stream and a listed import is `running`, call the present `read(["jobs"])`. That function already waits until a second has passed since the last read. In a hidden tab, with Core gone and after the import's end, the reads stop by themselves.
 - **Course page:** when no course has the name but `importOf` gives a job, `ImportState` stands where "There is no course named …" would be. While the job list was never read and didn't fail, it says `Loading…` instead of that sentence. The page marks an ended import as seen, as it does for a course's jobs.
 - **`ImportState`** takes `job: JobInfo`:
   - Unfinished: `importLine(job).text` and a Stop or Cancel button, by the same rule as the row's.
-  - Failed or interrupted: the line's text as heading, the cause (`job.error`, or else `job.reason`, or else `Groundly stopped before this finished.`), `No course was made.` and a Retry button.
-  - A refused Stop or Retry shows its cause as `role="alert"`, and goes when the action is repeated or another job is shown. Either way `["jobs"]` is read again, so the state follows the new job.
+  - Failed or interrupted: the line's text as heading, the cause (`job.error`, or else `job.reason`, or else `Groundly stopped before this finished.`), `There is no course named <name> now. Retry imports the bundle under that name.` and a Retry button. Never say that no course was made: the import may have been over a course that was removed since.
+  - Succeeded, while the course list doesn't have the course yet: `importLine(job).text`, with no button and no cause.
+  - A refused Stop, Cancel or Retry shows its cause as `role="alert"`, and goes when the action is repeated or another job is shown. That of a Stop or Cancel also goes when the job ends. Either way `["jobs"]` is read again, so the state follows the new job.
 
 - [ ] **Step 1: Write the failing tests** in `tests/browser/test_sidebar.py`, with `World` and `index_job` unless a line says "real". `test_a_first_import_shows_in_activity_until_its_course_exists` states the opposite of item 18, so the first test replaces it. `test_an_imported_course_that_was_removed_has_no_row` stays as it is.
   - `test_an_import_into_a_new_course_has_a_row_until_the_course_exists`: queued shows `Waiting to import`; running with 42 of 100 shows `Importing, 42%`, and without progress `Importing`. A succeeded one that finished after the list was read keeps its row. Once the list has the course, there is one row with the course's own line. Read it folded too.
   - `test_the_percentage_rises_by_itself`: change only `World.jobs` from 10 of 100 to 60 of 100, without focus, reload or event. The line follows. After the job ended, no further read of `/api/jobs` happens within 2.5 s.
-  - `test_a_failed_import_stays_until_it_is_opened`, for `failed` and `interrupted`: the row stays over a reload. Opening it shows the cause, `No course was made.` and Retry. After going to Settings, the row is gone, also after a reload, and the job is still listed there.
+  - `test_a_failed_import_stays_until_it_is_opened`, for `failed` and `interrupted`: the row stays over a reload. Opening it shows the cause, `There is no course named incoming now. Retry imports the bundle under that name.` and Retry. After going to Settings, the row is gone, also after a reload, and the job is still listed there.
+  - `test_a_course_removed_after_a_failed_import_over_it_keeps_the_row_until_opened`, for `failed` and `interrupted`: on Settings, `demo` is listed and the import over it ended badly. Then take `demo` out of the course list. Its row stays with the import's line. Opening it shows the cause and the same two sentences with `demo`, and nothing says that no course was made. After going to Settings, the row is gone.
+  - `test_an_import_that_just_succeeded_shows_as_importing`: on `/s/incoming` with a working import, hold back the next reads of the course list and let the job list give it as succeeded. The page says `Importing`, with no Stop, Cancel or Retry, no cause and no "There is no course named". After the release with the course in the list, the page is the course's.
   - `test_retry_on_a_failed_import_makes_the_course`, real, without `World`: add a failed import `Job` for `apd` to the store, as `add_job` in `tests/browser/test_settings.py` does, whose `path` is where `sound_bundle` then writes a sound file. Open the row and press Retry by keyboard. The page becomes the course's without a reload.
   - `test_a_refused_retry_says_why`: a 409 with a cause shows as an alert, and the row stays.
   - `test_two_new_imports_have_two_rows`: one running and one queued. Cancel on the second leaves the first.
   - `test_a_cancelled_import_leaves_no_row`, and none for a failed import that a later successful import or reading of that name followed, before that course was removed.
   - `test_an_import_beside_a_course_of_the_same_name_in_another_case_has_no_row_of_its_own`.
   - `test_a_failed_import_on_a_phone`: at 375 px, the row in the list at `/`, then its page with Retry, never wider than 375 px. With no course at all, the list shows the row and not the way to add a course.
+  - `test_an_import_sent_from_the_phones_form_focuses_its_row`, real, at 375 px without a course: hold the import as `_held_build` in `tests/integration/test_import_http.py` does, and send it from the form by keyboard. The form is gone, and the row stands there with its link focused. Move the focus to Settings: later reads don't take it back.
+  - `test_an_import_from_elsewhere_takes_no_focus`: at 375 px without a course, type a path, then let the job list give an import. The row replaces the form, and its link isn't focused.
+  - `test_a_refused_stop_shows_its_cause`, which exists: add the case of a running import, `Stop importing in demo`. Its last step becomes: after the focus event and 2.5 s, in which the list was read again, the cause still shows. Pressing again with the reply held clears it. After a second refusal, a list in which the job has ended clears it.
+  - `test_a_refusal_on_one_row_stays_when_another_is_stopped`: two courses with a working job each. Both causes show.
   - `test_markup_in_an_imports_cause_shows_as_text`: `MARKUP` in `error` shows as text, and `window.hacked` stays undefined.
 - [ ] **Step 2: See them fail:** `uv run --locked pytest tests/browser/test_sidebar.py -q -n 4`.
 - [ ] **Step 3: Build it,** then format, lint, check and build.
