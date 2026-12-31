@@ -238,7 +238,7 @@ async def test_submit_tree_names_a_material_removed_during_the_check(database, s
     await store.replace("os", "default", [_topic("Kept")], ())
     before = _everything(database)
     _change(database, "b.pdf", **change)
-    with pytest.raises(MaterialChanged, match="b.pdf changed"):
+    with pytest.raises(MaterialChanged, match="^'b.pdf' changed"):
         await store.replace(
             "os",
             "default",

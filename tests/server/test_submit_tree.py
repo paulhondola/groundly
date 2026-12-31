@@ -229,7 +229,7 @@ async def test_a_file_changed_before_the_commit_stores_nothing(demo):
         await replace(*args)
 
     demo.maps.replace = change_then_replace
-    with pytest.raises(MaterialChanged, match="a.pdf changed"):
+    with pytest.raises(MaterialChanged, match="^'a.pdf' changed"):
         await demo.submit(_draft("Processes"))
     assert [t.title for t in await demo.topics()] == ["Kept"]
 
