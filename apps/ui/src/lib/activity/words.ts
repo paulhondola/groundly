@@ -107,6 +107,8 @@ const ERRORS = new Map([
   ["ProgressUnreadable", "the progress can't be read"],
   ["InvalidTest", "not a valid test"],
   ["ValidationError", "wrong arguments"],
+  ["MalformedId", "wrong arguments"],
+  ["OutdatedId", "the ID is from an earlier version of the course"],
   ["CancelledError", "cancelled"],
   ["RagUnavailable", "the search service isn't available"],
   ["RagStartFailed", "the search service didn't start"],

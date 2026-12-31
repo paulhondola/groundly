@@ -307,7 +307,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   - Others: `tests/security/test_bundle_import.py`, `tests/security/test_perimeter.py`, `tests/browser/course.py` (`ask`: its `topic_id` is an HTTP number; the marker is `bank` of `GET /api/subjects/{subject}/test`) and the browser tests that import `_mapped`, `tests/e2e/{test_acceptance,test_confined_run,test_linux_run}.py`, `tests/relay/test_relay.py`, `tests/bench/test_question_gate.py`, `tests/contracts/test_dtos.py`.
   - **Three tests use one course's ID in another:** `test_index_presets.py:400-435`, `test_index_switch.py:503-541`, `test_import_http.py:100-107` and `:198-227`. Read each course's own ID there; don't rewrite the tag.
 - [x] **Step 6: Check HTTP.** `uv run --locked pytest tests/architecture/test_openapi_drift.py -q` passes, and `git diff --exit-code $(git merge-base origin/main HEAD) -- apps/ui` shows nothing. The TypeScript types are generated from that same `openapi.json`.
-- [ ] **Step 7:** Run the test files named in this task, except those marked `slow` or `models`, and `uv run --locked pytest tests/browser -q -n 4`, because `ask` in `course.py` serves most of those files. Run `tests/architecture` with `-m "not slow"`, and the checks. Commit: `feat(mcp): tie topic IDs to their course`.
+- [x] **Step 7:** Run the test files named in this task, except those marked `slow` or `models`, and `uv run --locked pytest tests/browser -q -n 4`, because `ask` in `course.py` serves most of those files. Run `tests/architecture` with `-m "not slow"`, and the checks. Commit: `feat(mcp): tie topic IDs to their course`.
 
 ### Task 5: Question and answer IDs carry it too
 
