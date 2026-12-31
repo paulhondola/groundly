@@ -67,8 +67,8 @@ def _offline() -> FastMCP:
 
     @mcp.tool
     async def outline(subject: str, path: str | None = None) -> dict:
-        """Show a subject's files, topic map or headings. Groundly isn't running, so this names
-        how to start it."""
+        """Show a subject's files, topic map or headings. Groundly isn't running, so this names how
+        to start it. An ID is copied whole, as in `42-k7f3`."""
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool
@@ -79,46 +79,48 @@ def _offline() -> FastMCP:
 
     @mcp.tool
     async def submit_tree(subject: str, tree: list[TopicInput]) -> dict:
-        """Check and store a course's topic map. Groundly isn't running, so this names how to
-        start it."""
+        """Check and store a course's topic map. Groundly isn't running, so this names how to start
+        it. An ID is copied whole, as in `42-k7f3`."""
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool(annotations={"readOnlyHint": True})
-    async def topic(subject: str, topic_id: int) -> dict:
-        """Read a topic before writing questions. Groundly isn't running, so this names how to
-        start it."""
+    async def topic(subject: str, topic_id: str) -> dict:
+        """Read a topic before writing questions. Groundly isn't running, so this names how to start
+        it. An ID is copied whole, as in `42-k7f3`."""
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool
-    async def submit_questions(subject: str, topic_id: int, questions: list[QuestionInput]) -> dict:
-        """Check and store questions for a topic. Groundly isn't running, so this names how to
-        start it."""
+    async def submit_questions(subject: str, topic_id: str, questions: list[QuestionInput]) -> dict:
+        """Check and store questions for a topic. Groundly isn't running, so this names how to start
+        it. An ID is copied whole, as in `42-k7f3`."""
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool(annotations={"destructiveHint": True})
     async def remove_questions(
-        subject: str, question_ids: Annotated[list[int], Field(min_length=1)]
+        subject: str, question_ids: Annotated[list[str], Field(min_length=1)]
     ) -> dict:
-        """Remove questions. Groundly isn't running, so this names how to start it."""
+        """Remove questions. Groundly isn't running, so this names how to start it. An ID is copied
+        whole, as in `42-k7f3`."""
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool(annotations={"readOnlyHint": True})
     async def progress(subject: str) -> dict:
-        """Show the student's progress. Groundly isn't running, so this names how to start it."""
+        """Show the student's progress. Groundly isn't running, so this names how to start it. An ID
+        is copied whole, as in `42-k7f3`."""
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool(annotations={"readOnlyHint": True})
     async def answers_to_review(subject: str) -> dict:
-        """List written answers awaiting review. Groundly isn't running, so this names how to
-        start it."""
+        """List written answers awaiting review. Groundly isn't running, so this names how to start
+        it. An ID is copied whole, as in `42-k7f3`."""
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool
     async def review_answers(
         subject: str, reviews: Annotated[list[ReviewInput], Field(min_length=1, max_length=20)]
     ) -> dict:
-        """Record reviews of written answers. Groundly isn't running, so this names how to
-        start it."""
+        """Record reviews of written answers. Groundly isn't running, so this names how to start it.
+        An ID is copied whole, as in `42-k7f3`."""
         raise ToolError(NOT_RUNNING)
 
     return mcp

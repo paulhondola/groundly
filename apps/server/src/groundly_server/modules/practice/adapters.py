@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import TypeVar
 
+from groundly_contracts.ids import CourseId
 from sqlalchemy import select, update
 from sqlalchemy.exc import StatementError
 
@@ -140,14 +141,14 @@ class SqlAttemptStore:
                     row.id: row
                     for row in conn.execute(
                         select(_answers.id, _answers.kind, _answers.correct).where(
-                            _answers.id.in_([i for i in ids if 0 < i <= MAX_ID])
+                            _answers.id.in_([i.number for i in ids if 0 < i.number <= MAX_ID])
                         )
                     )
                 }
-                faults: list[tuple[int, ReviewReason]] = []
-                seen: set[int] = set()
+                faults: list[tuple[CourseId, ReviewReason]] = []
+                seen: set[CourseId] = set()
                 for i in ids:
-                    row = rows.get(i)
+                    row = rows.get(i.number)
                     reason: ReviewReason | None = None
                     if row is None or row.kind != "open":
                         reason = "unknown_answer_id"
@@ -164,7 +165,7 @@ class SqlAttemptStore:
                 for r in reviews:
                     conn.execute(
                         update(answers_table)
-                        .where(_answers.id == r.answer_id)
+                        .where(_answers.id == r.answer_id.number)
                         .values(correct=r.correct, comment=r.comment, reviewed_at=now)
                     )
                 check()

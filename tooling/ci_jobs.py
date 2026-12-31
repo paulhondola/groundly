@@ -108,7 +108,7 @@ JOBS = {
 # Shared by all jobs.
 EVERYTHING = (
     ".github/workflows/ci.yml tooling/ci_jobs.py pyproject.toml uv.lock .python-version"
-    " tests/__init__.py tests/conftest.py tests/worker.py"
+    " tests/__init__.py tests/conftest.py tests/worker.py tests/ids.py"
 )
 # Read by the checks in `quick`.
 QUICK = (

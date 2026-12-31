@@ -7,6 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
+    created_at,
     index_lost,
     index_name,
     topic_evidence_table,
@@ -29,8 +30,9 @@ from groundly_server.modules.grounding.domain import (
     Topic,
     lost_questions,
     shape,
+    tree_ids,
 )
-from groundly_server.modules.subjects import IndexChanged
+from groundly_server.modules.subjects import IndexChanged, refuse_other_course
 
 _topics = topics_table.c
 
@@ -66,6 +68,7 @@ class SqlMapStore:
                 # The write lock comes before anything is read, so what is checked here still
                 # holds at the commit.
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
+                refuse_other_course(subject, created_at(conn), tree_ids(topics))
                 _replace(conn, subject, index, topics, expected, first_map)
                 check()
 
@@ -130,7 +133,7 @@ def _replace(
             if topic.id is None:
                 topic_id = conn.execute(insert(topics_table).values(values)).lastrowid
             else:
-                topic_id = topic.id
+                topic_id = topic.id.number
                 conn.execute(update(topics_table).where(_topics.id == topic_id).values(values))
             kept.append(topic_id)
             for rank, passage in enumerate(topic.sources):

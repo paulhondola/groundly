@@ -18,7 +18,8 @@ from groundly_server.modules.sharing.adapters import ZipBundles
 from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
-from tests.integration.test_practice_http import ORIGIN, _course, _draw
+from tests.ids import number, own_topic
+from tests.integration.test_practice_http import ORIGIN, _course, _draw, _shown_questions
 from tests.integration.test_topic_map import PDF
 from tests.server.bundles import SHA, _evidence, sound_bundle
 from tests.worker import FixedWorker, no_agents
@@ -99,13 +100,15 @@ async def test_a_round_trip_keeps_search_the_map_and_the_bank_and_starts_without
         assert opened.status_code == 200 and opened.content == PDF.read_bytes()
 
         async with Client(app.state.mcp) as mcp:
-            read = {
-                s: (await mcp.call_tool("topic", {"subject": s, "topic_id": topic_id}))
-                for s in ("demo", "copy")
-            }
-        assert read["copy"].structured_content == _renamed(
-            read["demo"].structured_content, "demo", "copy"
-        )
+            read = {}
+            for s in ("demo", "copy"):
+                own = await own_topic(mcp, s)
+                found = await mcp.call_tool("topic", {"subject": s, "topic_id": own})
+                # Each course tags its own IDs; the numbers are the same.
+                reply = found.structured_content
+                questions = [q | {"id": number(q["id"])} for q in reply["questions"]]
+                read[s] = reply | {"id": number(own), "questions": questions}
+        assert read["copy"] == _renamed(read["demo"], "demo", "copy")
 
         assert not (tmp_path / "home/subjects/copy/progress.db").exists()
         r = await client.get("/api/subjects/copy/test", params={"topic": topic_id})
@@ -198,12 +201,14 @@ async def test_a_bundle_of_9a_imports_with_its_confirmations(core, tmp_path, mon
 async def test_new_ids_start_above_the_highest_ever_given(core, tmp_path):
     app, _ = core
     async with _course(core, tmp_path) as (mcp, client, topic_id, ids):
+        last = (await _shown_questions(mcp))[-1]
         removed = await mcp.call_tool(
-            "remove_questions", {"subject": "demo", "question_ids": [ids[-1]]}
+            "remove_questions", {"subject": "demo", "question_ids": [last]}
         )
         assert not removed.is_error
         await _imported(client, await _export(client, tmp_path), name="copy")
         async with Client(app.state.mcp) as fresh:
+            topic_id = await own_topic(fresh, "copy")
             read = (
                 await fresh.call_tool("topic", {"subject": "copy", "topic_id": topic_id})
             ).structured_content
@@ -224,7 +229,7 @@ async def test_new_ids_start_above_the_highest_ever_given(core, tmp_path):
                 },
             )
         (accepted,) = added.structured_content["accepted"]
-        assert accepted["id"] > ids[-1]
+        assert number(accepted["id"]) > ids[-1]
 
 
 async def test_an_existing_name_is_refused_and_as_imports_beside_it(core, tmp_path):
@@ -322,7 +327,7 @@ async def test_replace_replaces_and_drops_the_old_history(core, tmp_path):
         assert "mutual exclusion" in r.json()["hits"][0]["text"]
         await _attempt(client, "new")
         assert len(await _attempts(client)) == 1
-        assert list((tmp_path / "home/transfers/replaced").iterdir()) == []
+        assert not list((tmp_path / "home/transfers").glob("set-aside-*"))
 
 
 async def test_a_test_drawn_before_the_replace_is_refused_at_check_and_submit(core, tmp_path):

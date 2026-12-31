@@ -300,7 +300,8 @@ async def test_a_second_mirror_follows_added_changed_and_removed_files(tmp_path:
         "b.md": "missing",
         "c.md": "indexed",
     }
-    assert not list((c.transfers / "replaced-copies").rglob("*.md"))
+    assert not list(c.transfers.rglob("*.md"))
+    assert not list(c.transfers.glob("set-aside-*")) + list(c.transfers.glob("done-*"))
 
 
 def _rewrite_in_place(file: Path, text: str) -> None:

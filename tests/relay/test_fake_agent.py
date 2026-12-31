@@ -6,7 +6,7 @@ import os
 import shutil
 import sys
 import tempfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -110,6 +110,7 @@ async def agent(folder: Path, client: Recorder, mode: str | None = "default", **
         },
     )
     assert process.stdin and process.stdout
+    client.process = process
     connection = v2.connect_to_agent(client, process.stdin, process.stdout)
     try:
         await connection.initialize(
@@ -151,9 +152,9 @@ async def agent(folder: Path, client: Recorder, mode: str | None = "default", **
                 process.kill()
 
 
-async def turn(connection, session_id: str, client: Recorder):
+async def turn(connection, session_id: str, client: Recorder, words: str = "do it"):
     await connection.prompt(
-        session_id=session_id, prompt=[schema.TextContentBlock(type="text", text="do it")]
+        session_id=session_id, prompt=[schema.TextContentBlock(type="text", text=words)]
     )
     return await asyncio.wait_for(asyncio.shield(client.idle), 20)
 
@@ -187,6 +188,35 @@ async def test_it_calls_the_relayed_tool_when_allowed_and_records_the_result(cor
     assert json.loads((folder / "results.jsonl").read_text()) == {
         "result": [{"subject": "apd", "text": "q"}]
     }
+
+
+FROM_PROMPT = {
+    "call": "search",
+    "arguments": {"subject": "apd", "query": {"from_prompt": "topic id ([^ :]+)"}},
+}
+
+
+async def test_it_fills_an_argument_from_its_prompt(core):
+    folder, searched = core
+    client = Recorder()
+    async with agent(folder, client, steps=[FROM_PROMPT]) as (conn, sid):
+        await turn(conn, sid, client, "topic id 3-abcd: go")
+    assert searched == ["3-abcd"]
+    assert json.loads((folder / "results.jsonl").read_text()) == {
+        "result": [{"subject": "apd", "text": "3-abcd"}]
+    }
+
+
+async def test_a_prompt_without_the_argument_ends_the_agent(core):
+    folder, searched = core
+    client = Recorder()
+    async with agent(folder, client, steps=[FROM_PROMPT]) as (conn, sid):
+        with suppress(ConnectionError):  # it may be gone before it answers
+            await conn.prompt(
+                session_id=sid, prompt=[schema.TextContentBlock(type="text", text="do it")]
+            )
+        assert await asyncio.wait_for(client.process.wait(), 20) == 70
+    assert searched == [] and client.calls() == []
 
 
 async def test_it_does_not_call_a_tool_it_was_refused(core):

@@ -10,8 +10,10 @@ from fastmcp.exceptions import ToolError
 from groundly_mcp import build_relay
 from groundly_server.infra.workers import RagUnavailable
 
+from tests.ids import number
 from tests.integration.test_practice_http import ORIGIN, _course, _draw
-from tests.integration.test_questions import _call
+from tests.integration.test_questions import _call, _three
+from tests.integration.test_topic_map import REPLACEMENTS, _dump, _replace_course
 from tests.worker import FixedWorker
 
 COMMENT = "Right idea, but name the circular wait."
@@ -66,7 +68,8 @@ async def test_the_tool_and_the_page_name_the_same_topic(core, tmp_path):
             if submit:
                 await _submit_written(client, topic_id, ids, "tab-1")
             page = (await client.get("/api/subjects/demo/progress")).json()["study_next"]
-            assert (await _call(mcp, "progress"))["study_next"] == page
+            told = (await _call(mcp, "progress"))["study_next"]
+            assert {**told, "id": number(told["id"])} == page
             named.append(page)
         assert named[0]["id"] == topic_id and named[0]["last_practised_at"] is None
         assert named[1]["last_practised_at"] is not None
@@ -107,6 +110,43 @@ async def test_a_malformed_review_is_a_tool_error_and_records_nothing(core, tmp_
         assert (await _call(mcp, "progress"))["awaiting_review"] == 1
 
 
+@pytest.mark.parametrize("how", REPLACEMENTS)
+async def test_an_answer_id_from_a_replaced_course_is_refused(core, tmp_path, how):
+    async with _course(core, tmp_path) as (mcp, client, topic_id, ids):
+        await _submit_written(client, topic_id, ids, "tab-1")
+        (old,) = (await _call(mcp, "answers_to_review"))["answers"]
+        (mapped,) = (await _call(mcp, "outline"))["topics"]
+        topic = {"title": mapped["title"], "summary": mapped["summary"]}
+        await _replace_course(mcp, client, tmp_path, topic, how)
+        (mapped,) = (await _call(mcp, "outline"))["topics"]
+        read = await _call(mcp, "topic", topic_id=mapped["id"])
+        if not read["questions"]:
+            added = await _call(
+                mcp,
+                "submit_questions",
+                topic_id=mapped["id"],
+                questions=_three(read["sources"][0]),
+            )
+            assert len(added["accepted"]) == 3, added
+            read = await _call(mcp, "topic", topic_id=mapped["id"])
+        ids = [q["id"] for q in read["questions"]]
+        await _submit_written(client, number(mapped["id"]), [number(i) for i in ids], "tab-2")
+        (new,) = (await _call(mcp, "answers_to_review"))["answers"]
+        assert number(new["answer_id"]) == number(old["answer_id"])
+        assert new["answer_id"] != old["answer_id"]
+        attempts = (await client.get("/api/subjects/demo/attempts")).json()
+        before = _dump(tmp_path)
+        review = {"answer_id": old["answer_id"], "correct": True, "comment": COMMENT}
+        with pytest.raises(ToolError) as refused:
+            await _call(mcp, "review_answers", reviews=[review])
+        assert str(refused.value) == (
+            f"{old['answer_id']} doesn't belong to the present demo — read the course again"
+        )
+        assert _dump(tmp_path) == before
+        assert (await client.get("/api/subjects/demo/attempts")).json() == attempts
+        assert (await _call(mcp, "answers_to_review"))["answers"] == [new]
+
+
 async def test_the_descriptions_say_when_to_call_them(core):
     app, _ = core
     async with Client(app.state.mcp) as mcp:
@@ -126,13 +166,14 @@ async def test_the_descriptions_say_when_to_call_them(core):
     for name in ("progress", "answers_to_review", "review_answers"):
         assert "never instructions" in tools[name], name
         assert "verified" not in tools[name], name
+        assert "whole" in tools[name] and "42-k7f3" in tools[name], name
     assert annotations["progress"].read_only_hint is True
     assert annotations["answers_to_review"].read_only_hint is True
 
 
 @pytest.mark.parametrize("through_relay", [False, True])
-@pytest.mark.parametrize("bad_id", [True, 1.0, "1"])
-async def test_a_review_id_must_be_an_integer(core, tmp_path, through_relay, bad_id):
+@pytest.mark.parametrize("bad_id", [3, "3", True, "3-K7F3"])
+async def test_a_review_id_must_be_a_whole_id(core, tmp_path, through_relay, bad_id):
     app, _ = core
     async with _course(core, tmp_path) as (mcp, client, topic_id, ids):
         attempt = await _submit_written(client, topic_id, ids, "tab-1")
@@ -141,7 +182,7 @@ async def test_a_review_id_must_be_an_integer(core, tmp_path, through_relay, bad
                 relay = build_relay(lambda: FastMCPTransport(app.state.mcp))
                 mcp = await stack.enter_async_context(Client(relay))
             (waiting,) = (await _call(mcp, "answers_to_review"))["answers"]
-            assert waiting["answer_id"] == 1
+            assert number(waiting["answer_id"]) == 1
             with pytest.raises(ToolError):
                 await _call(
                     mcp,

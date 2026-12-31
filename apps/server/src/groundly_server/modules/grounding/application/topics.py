@@ -18,9 +18,11 @@ from groundly_contracts.api import (
     TreeRejection,
     TreeResult,
 )
+from groundly_contracts.ids import CourseId
 from groundly_contracts.rag import RagBatchSearchRequest
 from mediary.cqrs import Command, Query, command, query
 
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed
 from groundly_server.modules.grounding.application.evidence import (
     file_states,
     files_waiting,
@@ -39,6 +41,7 @@ from groundly_server.modules.grounding.domain import (
     MapChanged,
     MapExists,
     Passage,
+    Question,
     Rejection,
     Topic,
     TopicDraft,
@@ -48,27 +51,40 @@ from groundly_server.modules.grounding.domain import (
     queries,
     shape,
     structural_rejections,
+    tree_ids,
 )
 from groundly_server.modules.grounding.ports import (
     Admissions,
+    BankStore,
     CourseFiles,
     MapStore,
     PassageSearch,
 )
 from groundly_server.modules.retrieval import citation_uri
-from groundly_server.modules.subjects import SubjectNotFound, index_kept
+from groundly_server.modules.subjects import (
+    IndexChanged,
+    OutdatedId,
+    SubjectNotFound,
+    index_kept,
+    refuse_other_course,
+)
 
 
-def _summary(topic: Topic) -> TopicSummary:
+def _id(stored: Topic | Question, marker: str | None) -> str:
+    assert marker is not None  # what is stored is in a course
+    return str(CourseId.of(stored.id, marker))
+
+
+def _summary(topic: Topic, marker: str | None) -> TopicSummary:
     return TopicSummary(
-        id=topic.id,
+        id=_id(topic, marker),
         title=topic.title,
         summary=topic.summary,
         source_count=len(topic.sources),
         source_changed=topic.source_changed,
         question_count=topic.question_count,
         changed_question_count=topic.changed_question_count,
-        subtopics=[_summary(t) for t in topic.subtopics],
+        subtopics=[_summary(t, marker) for t in topic.subtopics],
     )
 
 
@@ -126,11 +142,13 @@ class SubmitTreeHandler:
         files: CourseFiles,
         rag: PassageSearch,
         maps: MapStore,
+        bank: BankStore,
         admissions: Admissions,
     ) -> None:
         self._files = files
         self._rag = rag
         self._maps = maps
+        self._bank = bank
         self._admissions = admissions
 
     async def handle(self, cmd: SubmitTree) -> TreeResult:
@@ -140,48 +158,55 @@ class SubmitTreeHandler:
         subject = known_subject(self._files, cmd.subject)
         created = self._files.created(subject)
         tree = clean(cmd.tree)
-        stored = await self._maps.read(subject)
+        marker, stored = await self._bank.overview(subject)
         if cmd.first_map and stored:
             return _map_exists(subject)
-        if rejections := structural_rejections(tree, stored):
+        ids = list(tree_ids(tree))
+        refuse_other_course(subject, marker, ids)
+        if rejections := structural_rejections(tree, stored, marker):
             return _rejected(subject, rejections)
-        course = await self._files.course(subject)
-        before = course.materials
-        times = outcome_times(before)
-        async with index_kept(self._files, subject, course):
-            response = await self._rag.search_batch(
-                RagBatchSearchRequest(
-                    subject=subject,
-                    representation=course.index,
-                    queries=queries(tree),
-                    k=POOL,
-                    channels=list(CHANNELS),
-                    depth=DEPTH,
-                    fusion=FUSION,
-                    rerank=True,
-                    leave_out=leave_out(before),
+        # A replaced course is named even when it is why RAG failed.
+        try:
+            course = await self._files.course(subject)
+            before = course.materials
+            times = outcome_times(before)
+            async with index_kept(self._files, subject, course):
+                response = await self._rag.search_batch(
+                    RagBatchSearchRequest(
+                        subject=subject,
+                        representation=course.index,
+                        queries=queries(tree),
+                        k=POOL,
+                        channels=list(CHANNELS),
+                        depth=DEPTH,
+                        fusion=FUSION,
+                        rerank=True,
+                        leave_out=leave_out(before),
+                    )
                 )
-            )
-        results = [
-            [
-                Passage(
-                    h.handle,
-                    h.source,
-                    h.relative_path,
-                    h.sha256,
-                    h.page,
-                    h.heading_path,
-                    h.text,
-                    h.score,
-                    times.get((h.source, h.relative_path)),
-                )
-                for h in hits
+            results = [
+                [
+                    Passage(
+                        h.handle,
+                        h.source,
+                        h.relative_path,
+                        h.sha256,
+                        h.page,
+                        h.heading_path,
+                        h.text,
+                        h.score,
+                        times.get((h.source, h.relative_path)),
+                    )
+                    for h in hits
+                ]
+                for hits in response.results
             ]
-            for hits in response.results
-        ]
-        # Another subject's files must not be what these results are judged against.
-        self._check_same(subject, created)
-        after = await self._files.reread(subject, course)
+            # Another subject's files must not be what these results are judged against.
+            self._check_same(subject, created, ids)
+            after = await self._files.reread(subject, course)
+        except (IndexChanged, IndexNotBuilt, RagFailed):
+            self._check_same(subject, created, ids)
+            raise
         topics, rejections = plan(tree, results, file_states(subject, after))
         if rejections:
             if files_waiting(before, after):
@@ -196,20 +221,24 @@ class SubmitTreeHandler:
         async with self._admissions.admission(subject):
             # A removal and an import's placing hold this admission too, so the subject cannot
             # change from here on.
-            self._check_same(subject, created)
+            self._check_same(subject, created, ids)
             try:
                 await self._maps.replace(
                     subject, course.index, topics, shape(stored), cmd.first_map
                 )
             except MapExists:
                 return _map_exists(subject)
-            stored = await self._maps.read(subject)
-        return TreeResult(accepted=True, rejections=[], topics=[_summary(t) for t in stored])
+            marker, stored = await self._bank.overview(subject)
+        topics = [_summary(t, marker) for t in stored]
+        return TreeResult(accepted=True, rejections=[], topics=topics)
 
-    def _check_same(self, subject: str, created: str | None) -> None:
+    def _check_same(self, subject: str, created: str | None, ids: list[CourseId]) -> None:
+        """Another course at the name: the tree's first ID is named, else the map."""
         if (now := self._files.created(subject)) is None:
             raise SubjectNotFound(subject)
         if now != created:
+            if ids:
+                raise OutdatedId(ids[0], subject)
             raise MapChanged(replaced=True)
 
 
@@ -240,12 +269,13 @@ class GetTopics(Query[list[TopicSummary]]):
 
 
 class GetTopicsHandler:
-    def __init__(self, files: CourseFiles, maps: MapStore) -> None:
+    def __init__(self, files: CourseFiles, bank: BankStore) -> None:
         self._files = files
-        self._maps = maps
+        self._bank = bank
 
     async def handle(self, q: GetTopics) -> list[TopicSummary]:
-        return [_summary(t) for t in await self._maps.read(known_subject(self._files, q.subject))]
+        marker, stored = await self._bank.overview(known_subject(self._files, q.subject))
+        return [_summary(t, marker) for t in stored]
 
 
 def _locate(topics: Sequence[Topic], topic_id: int, parent: Topic | None = None):
@@ -263,31 +293,33 @@ class GetTopic(Query[TopicDetail]):
     """One topic with what an agent needs before writing questions for it."""
 
     subject: str
-    topic_id: int
+    topic: CourseId
 
 
 class GetTopicHandler:
-    def __init__(self, files: CourseFiles, maps: MapStore) -> None:
+    def __init__(self, files: CourseFiles, bank: BankStore) -> None:
         self._files = files
-        self._maps = maps
+        self._bank = bank
 
     async def handle(self, q: GetTopic) -> TopicDetail:
         subject = known_subject(self._files, q.subject)
-        found = _locate(await self._maps.read(subject), q.topic_id)
+        marker, stored = await self._bank.overview(subject)
+        refuse_other_course(subject, marker, [q.topic])
+        found = _locate(stored, q.topic.number)
         if found is None:
-            raise UnknownTopic(subject, q.topic_id)
+            raise UnknownTopic(subject, q.topic)
         topic, parent = found
         present = await self._files.source_availability(subject)
         return TopicDetail(
             subject=subject,
-            id=topic.id,
+            id=_id(topic, marker),
             title=topic.title,
             summary=topic.summary,
             source_changed=topic.source_changed,
-            parent=None if parent is None else TopicRef(id=parent.id, title=parent.title),
+            parent=None if parent is None else TopicRef(id=_id(parent, marker), title=parent.title),
             subtopics=[
                 SubtopicRef(
-                    id=t.id,
+                    id=_id(t, marker),
                     title=t.title,
                     question_count=t.question_count,
                     changed_question_count=t.changed_question_count,
@@ -300,7 +332,7 @@ class GetTopicHandler:
             ],
             questions=[
                 TopicQuestion(
-                    id=question.id,
+                    id=_id(question, marker),
                     kind=cast(Any, question.kind),
                     stem=question.stem,
                     source_changed=question.source_changed,
