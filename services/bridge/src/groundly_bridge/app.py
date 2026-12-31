@@ -54,7 +54,8 @@ def create_app(
     options_limit: float = 30.0,
 ) -> FastAPI:
     if profiles is None:
-        profiles = (claude_profile(), codex_profile())  # the first is Core's default agent
+        # With no agent chosen, the page takes the first one that can run.
+        profiles = (claude_profile(), codex_profile())
     known = {p.id: p for p in profiles}
     connect = sandbox or _sandbox_client
     relay = relay_argv or (sys.executable, "-P", "-m", "groundly_mcp")
