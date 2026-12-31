@@ -21,10 +21,14 @@ def rule(start: str) -> str:
 
 def test_paul_merges_unless_a_typed_green_flag_covers_a_clean_delivery() -> None:
     merging = rule("Servo merges")
-    for words in ("`servo greenflag`", "no conflict resolution", "CI is green", "waived"):
+    for words in ("`servo greenflag`", "CI is green", "waived", "protected or forbidden file"):
         assert words in merging, words
     assert "`--chat`" in merging and "Paul merges" in merging
     assert "Never type the terminal form for Paul" in merging
+    # Without these three, Servo leaves every resolved conflict to Paul.
+    readers = SERVO["reviewers"]["hold_roles"]
+    assert readers == ["correctness", "requirements", "testing"]
+    assert f"the {readers[0]}, {readers[1]} and {readers[2]} reviewers must first read" in merging
 
 
 def test_a_delivery_cannot_change_what_steers_its_agents() -> None:
