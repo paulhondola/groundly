@@ -1,13 +1,17 @@
 """An agent's review of written answers, against a real question bank and progress.db."""
 
 import asyncio
+from contextlib import asynccontextmanager
 
 import pytest
+from groundly_contracts.ids import CourseId
 from groundly_server.modules.grounding.domain import Passage
 from groundly_server.modules.practice import Review, ReviewRefused
 from groundly_server.modules.practice.application import GetProgress
+from groundly_server.modules.subjects import OutdatedId
 
-from tests.server.practice_bank import Bank, passage
+from tests.ids import number, present
+from tests.server.practice_bank import Admissions, Bank, passage
 
 
 @pytest.fixture
@@ -20,7 +24,15 @@ def _open(bank, topic=None):
 
 
 async def _waiting_ids(bank):
-    return [a.answer_id for a in (await bank.waiting()).answers]
+    return [number(a.answer_id) for a in (await bank.waiting()).answers]
+
+
+def _faults(err):
+    return tuple((i.number, reason) for i, reason in err.value.faults)
+
+
+def _old(n):
+    return CourseId.of(n, "an earlier course")
 
 
 async def _open_attempt(bank, text="Threads wait on each other.", topic=None, token="t1"):
@@ -32,7 +44,11 @@ async def _open_attempt(bank, text="Threads wait on each other.", topic=None, to
 async def test_pending_reviews_carry_the_stem_reference_answer_and_sources(bank):
     qid, answer_id = await _open_attempt(bank)
     (p,) = (await bank.waiting()).answers
-    assert (p.answer_id, p.question_id, p.stem) == (answer_id, qid, f"open {bank.subs[0]} 4")
+    assert (p.answer_id, p.question_id) == (
+        str(present(bank.home, answer_id)),
+        str(present(bank.home, qid)),
+    )
+    assert p.stem == f"open {bank.subs[0]} 4"
     assert (p.reference_answer, p.answer) == ("The reference.", "Threads wait on each other.")
     assert [(s.source, s.page, s.heading_path, s.text) for s in p.sources] == [
         ("course", 1, "Intro", f"text of h{bank.subs[0]}-4")
@@ -45,7 +61,7 @@ async def test_a_verdict_makes_the_score_final_and_counts_toward_mastery(bank):
     before = await bank.result(attempt.id)
     assert (before.score.graded, before.score.awaiting) == (0, 1)
     done = await bank.review(Review(answer_id, True, "Yes."))
-    assert (done.ids, done.remaining) == ([answer_id], 0)
+    assert (done.ids, done.remaining) == ([str(present(bank.home, answer_id))], 0)
     after = await bank.result(attempt.id)
     assert (after.score.correct, after.score.graded, after.score.awaiting) == (1, 1, 0)
     assert after.answers[0].state == "correct"
@@ -68,10 +84,10 @@ async def test_a_second_verdict_and_an_unknown_id_are_refused(bank):
     await bank.review(Review(answer_id, True, "ok"))
     with pytest.raises(ReviewRefused) as err:
         await bank.review(Review(answer_id, True, "ok"))
-    assert err.value.faults == ((answer_id, "already_reviewed"),)
+    assert _faults(err) == ((answer_id, "already_reviewed"),)
     with pytest.raises(ReviewRefused) as err:
         await bank.review(Review(9999, True, "ok"))
-    assert err.value.faults == ((9999, "unknown_answer_id"),)
+    assert _faults(err) == ((9999, "unknown_answer_id"),)
 
 
 async def test_one_bad_verdict_records_none(bank):
@@ -87,7 +103,7 @@ async def test_an_unreviewable_answer_is_not_listed_and_cannot_be_reviewed(bank)
     assert (await bank.waiting()).answers == []
     with pytest.raises(ReviewRefused) as err:
         await bank.review(Review(answer_id, True, "ok"))
-    assert err.value.faults == ((answer_id, "unknown_answer_id"),)
+    assert _faults(err) == ((answer_id, "unknown_answer_id"),)
 
 
 async def test_answers_awaiting_review_come_in_batches_oldest_first(bank):
@@ -95,7 +111,10 @@ async def test_answers_awaiting_review_come_in_batches_oldest_first(bank):
     await bank.submit([bank.given(first, text="a")], token="a")
     await bank.submit([bank.given(second, text="b")], token="b")
     shown = await bank.waiting()
-    assert [a.question_id for a in shown.answers] == [first, second] and shown.remaining == 0
+    assert [number(a.question_id) for a in shown.answers] == [
+        first,
+        second,
+    ] and shown.remaining == 0
 
 
 async def _many(bank, count, size):
@@ -116,7 +135,9 @@ async def test_the_reply_stays_under_40000_characters(bank):
     assert len(shown.model_dump_json()) < 40_000
     assert 0 < len(shown.answers) < 20
     assert len(shown.answers) + shown.remaining == 25
-    assert [a.answer_id for a in shown.answers] == sorted(a.answer_id for a in shown.answers)
+    assert [number(a.answer_id) for a in shown.answers] == sorted(
+        number(a.answer_id) for a in shown.answers
+    )
     assert shown.answers[0].answer == "y" * 1_000
 
 
@@ -134,7 +155,7 @@ async def test_one_oversized_answer_still_comes_whole(bank):
     await bank.submit([bank.given(qid, text="w" * 4_000)], token="huge")
     await bank.submit([bank.given(_open(bank), text="small")], token="small")
     shown = await bank.waiting()
-    assert [a.question_id for a in shown.answers] == [qid] and shown.remaining == 1
+    assert [number(a.question_id) for a in shown.answers] == [qid] and shown.remaining == 1
     assert len(shown.answers[0].answer) == 4_000 and len(shown.answers[0].sources) == 5
     assert len(shown.model_dump_json()) > 40_000
 
@@ -156,7 +177,7 @@ async def test_a_question_removed_between_the_two_reads_is_not_offered(bank):
             return marker, {i: q for i, q in found.items() if i != qid}
 
     shown = await bank.waiting(Racing())
-    assert [a.question_id for a in shown.answers] == [other] and shown.remaining == 0
+    assert [number(a.question_id) for a in shown.answers] == [other] and shown.remaining == 0
 
 
 async def test_every_id_at_fault_is_named(bank):
@@ -181,7 +202,7 @@ async def test_every_id_at_fault_is_named(bank):
     ]
     with pytest.raises(ReviewRefused) as err:
         await bank.review(*reviews)
-    assert err.value.faults == (
+    assert _faults(err) == (
         (9999, "unknown_answer_id"),
         (2**63, "unknown_answer_id"),
         (choice, "unknown_answer_id"),
@@ -198,7 +219,7 @@ async def test_a_blank_answer_needs_no_review(bank):
     (attempt,) = await bank.stored()
     with pytest.raises(ReviewRefused) as err:
         await bank.review(Review(attempt.answers[0].id, True, "ok"))
-    assert err.value.faults == ((attempt.answers[0].id, "already_reviewed"),)
+    assert _faults(err) == ((attempt.answers[0].id, "already_reviewed"),)
 
 
 async def test_two_agents_recording_at_once_record_once(bank):
@@ -210,7 +231,7 @@ async def test_two_agents_recording_at_once_record_once(bank):
     )
     assert sum(isinstance(r, ReviewRefused) for r in results) == 1
     refused = next(r for r in results if isinstance(r, ReviewRefused))
-    assert refused.faults == ((answer_id, "already_reviewed"),)
+    assert [(i.number, r) for i, r in refused.faults] == [(answer_id, "already_reviewed")]
     assert len([r for r in results if not isinstance(r, BaseException)]) == 1
 
 
@@ -255,7 +276,7 @@ async def test_removed_questions_are_excluded_from_all_waiting_answers(bank):
             return marker, {i: q for i, q in found.items() if i != oldest}
 
     shown = await bank.waiting(Racing())
-    assert [a.question_id for a in shown.answers] == [newest, newest]
+    assert [number(a.question_id) for a in shown.answers] == [newest, newest]
     assert shown.remaining == 0
 
 
@@ -280,5 +301,48 @@ async def test_review_hydrates_only_the_first_batch_of_existing_questions(bank):
 
     shown = await bank.waiting(Recording())
     assert len(shown.answers) == 20 and shown.remaining == 4
-    assert [a.answer_id for a in shown.answers] == list(range(2, 22))
-    assert calls == [(), tuple(a.question_id for a in shown.answers)]
+    assert [number(a.answer_id) for a in shown.answers] == list(range(2, 22))
+    assert calls == [(), tuple(number(a.question_id) for a in shown.answers)]
+
+
+async def test_an_outdated_answer_id_records_none(bank):
+    _, first = await _open_attempt(bank)
+    _, second = await _open_attempt(bank, topic=bank.subs[1], token="t2")
+    with pytest.raises(OutdatedId) as err:
+        await bank.review(Review(first, True, "ok"), Review(_old(second), True, "ok"))
+    assert str(err.value) == (
+        f"{_old(second)} doesn't belong to the present os — read the course again"
+    )
+    assert await _waiting_ids(bank) == [first, second]
+
+
+async def test_an_outdated_answer_id_wins_over_already_reviewed(bank):
+    _, answer_id = await _open_attempt(bank)
+    await bank.review(Review(answer_id, True, "ok"))
+    with pytest.raises(OutdatedId):
+        await bank.review(Review(_old(answer_id), True, "ok"))
+
+
+async def test_a_course_replaced_before_the_admission_refuses_its_ids(bank):
+    _, answer_id = await _open_attempt(bank)
+    review = Review(present(bank.home, answer_id), True, "ok")
+
+    class Replacing(Admissions):
+        @asynccontextmanager
+        async def admission(self, subject):
+            bank.replace_bank()
+            async with super().admission(subject):
+                yield
+
+    bank.admissions = Replacing()
+    with pytest.raises(OutdatedId):
+        await bank.review(review)
+    (attempt,) = await bank.stored()
+    assert attempt.answers[0].correct is None
+
+
+async def test_a_refusal_shows_whole_ids(bank):
+    await _open_attempt(bank)
+    with pytest.raises(ReviewRefused) as err:
+        await bank.review(Review(9999, True, "ok"))
+    assert f"answer {present(bank.home, 9999)} (unknown_answer_id)" in str(err.value)

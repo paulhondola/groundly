@@ -145,7 +145,9 @@ class SubmitQuestionsHandler:
             # of unknown handles can't hide one.
             await self._files.reread(subject, course)
             stored, refused = await self._questions.add(subject, course.index, cmd.topic, checked)
-        return _result(stored, [*rejected, *refused])
+        # The store has just checked the topic's tag, so it is the course's own.
+        shown = [(i, str(CourseId(q, cmd.topic.tag))) for i, q in stored]
+        return _result(shown, [*rejected, *refused])
 
     def _check_same(self, subject: str, created: str | None, topic: CourseId) -> None:
         if (now := self._files.created(subject)) is None:
@@ -243,7 +245,7 @@ def _call_fault(topic: Topic | None, count: int) -> Fault | None:
 
 
 def _result(
-    stored: Sequence[tuple[int, int]], rejected: Sequence[tuple[int | None, Fault]]
+    stored: Sequence[tuple[int, str]], rejected: Sequence[tuple[int | None, Fault]]
 ) -> QuestionResult:
     return QuestionResult(
         accepted=[AcceptedQuestion(index=i, id=q) for i, q in sorted(stored)],
@@ -258,7 +260,7 @@ def _result(
 @dataclass(frozen=True)
 class RemoveQuestions(Command[QuestionsRemoved]):
     subject: str
-    question_ids: tuple[int, ...]
+    question_ids: tuple[CourseId, ...]
 
 
 class RemoveQuestionsHandler:
@@ -276,4 +278,4 @@ class RemoveQuestionsHandler:
             if not self._files.exists(subject):
                 raise SubjectNotFound(subject)
             await self._questions.remove(subject, ids)
-        return QuestionsRemoved(ids=ids)
+        return QuestionsRemoved(ids=[str(i) for i in ids])

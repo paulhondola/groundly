@@ -477,7 +477,10 @@ async def test_one_unknown_id_removes_nothing_and_names_only_the_unknown_ones(
     before = _tables(database)
     with pytest.raises(UnknownQuestions) as caught:
         await store.remove("os", [real, 998, 999])
-    assert str(caught.value) == "os has no question 998, 999 — nothing was removed"
+    home = database._path("os").parents[2]
+    assert str(caught.value) == (
+        f"os has no question {present(home, 998)}, {present(home, 999)} — nothing was removed"
+    )
     assert _tables(database) == before
 
 
@@ -537,4 +540,21 @@ async def test_a_question_for_another_courses_topic_is_refused_under_the_lock(
     stale = CourseId.of(topic, "another course")
     with pytest.raises(OutdatedId):
         await store.add("os", "default", stale, [_checked(0, "Late?", _passage("h2"))])
+    assert _tables(database) == before
+
+
+async def test_one_outdated_id_removes_nothing(database, maps, store):
+    topic = await _leaf(maps)
+    accepted, _ = await store.add(
+        "os",
+        "default",
+        topic,
+        [_checked(0, "Why?", _passage("h1")), _checked(1, "How?", _passage("h1"))],
+    )
+    (_, first), (_, second) = accepted
+    old = CourseId.of(second, "an earlier course")
+    before = _tables(database)
+    with pytest.raises(OutdatedId) as caught:
+        await store.remove("os", [first, old])
+    assert str(caught.value) == f"{old} doesn't belong to the present os — read the course again"
     assert _tables(database) == before

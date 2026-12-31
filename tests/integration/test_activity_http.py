@@ -105,7 +105,7 @@ async def test_the_newest_calls_and_each_agent_are_listed(served, traces, tmp_pa
     assert searched["tool"] == "search" and searched["subject"] == "demo"
     assert (searched["agent"], searched["count"]) == ("codex", len(hits))
 
-    refused = {"subject": "demo", "question_ids": [999]}
+    refused = {"subject": "demo", "question_ids": ["999-abcd"]}
     await call(client, "remove_questions", {**refused, "subject": "nosuch"}, agent="codex")
     found = await _activity(client)
     failed = found["calls"][0]

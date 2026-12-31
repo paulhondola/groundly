@@ -401,23 +401,30 @@ def _dump(tmp_path):
         return list(conn.iterdump())
 
 
-@pytest.mark.parametrize("how", ["replaced by an import", "removed and made again"])
+REPLACEMENTS = ["replaced by an import", "removed and made again"]
+
+
+async def _replace_course(mcp, client, tmp_path, topic, how):
+    """Another course at the name, mapped with `topic`, so the stored numbers come back."""
+    if how == "replaced by an import":
+        r = await client.get("/api/subjects/demo/export")
+        bundle = tmp_path / "demo.groundly"
+        bundle.write_bytes(r.content)
+        r = await client.post("/api/import", json={"path": str(bundle), "replace": True})
+        assert r.status_code == 202, r.text
+        assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+    else:
+        r = await client.post("/api/subjects/demo/remove", json={})
+        assert r.status_code == 200, r.text
+        await indexed(client, "demo", path=str(tmp_path / "corpus"))
+        assert (await _call(mcp, "submit_tree", tree=[topic]))["accepted"]
+
+
+@pytest.mark.parametrize("how", REPLACEMENTS)
 async def test_an_id_from_a_replaced_course_is_refused(core, tmp_path, how):
     async with _mapping(core, tmp_path) as (mcp, client, (topic, *_)):
         (old,) = (await _call(mcp, "submit_tree", tree=[topic]))["topics"]
-        if how == "replaced by an import":
-            r = await client.get("/api/subjects/demo/export")
-            bundle = tmp_path / "demo.groundly"
-            bundle.write_bytes(r.content)
-            body = {"path": str(bundle), "replace": True}
-            r = await client.post("/api/import", json=body)
-            assert r.status_code == 202, r.text
-            assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
-        else:
-            r = await client.post("/api/subjects/demo/remove", json={})
-            assert r.status_code == 200, r.text
-            await indexed(client, "demo", path=str(tmp_path / "corpus"))
-            assert (await _call(mcp, "submit_tree", tree=[topic]))["accepted"]
+        await _replace_course(mcp, client, tmp_path, topic, how)
         (new,) = (await _call(mcp, "outline"))["topics"]
         assert CourseId.parse(new["id"]).number == CourseId.parse(old["id"]).number
         assert new["id"] != old["id"]

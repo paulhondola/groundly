@@ -53,7 +53,7 @@ class TopicChanged(RuntimeError):
 
 
 class UnknownQuestions(LookupError):
-    def __init__(self, subject: str, ids: Sequence[int]) -> None:
+    def __init__(self, subject: str, ids: Sequence[CourseId]) -> None:
         super().__init__(
             f"{subject} has no question {', '.join(map(str, ids))} — nothing was removed"
         )

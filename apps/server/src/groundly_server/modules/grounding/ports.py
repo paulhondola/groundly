@@ -138,8 +138,8 @@ class QuestionStore(Protocol):
         still a leaf."""
         ...
 
-    async def remove(self, subject: str, ids: Sequence[int]) -> None:
-        """All of them or none. Raises UnknownQuestions."""
+    async def remove(self, subject: str, ids: Sequence[CourseId]) -> None:
+        """All of them or none. Raises OutdatedId, then UnknownQuestions."""
         ...
 
 

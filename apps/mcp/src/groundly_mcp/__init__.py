@@ -97,7 +97,7 @@ def _offline() -> FastMCP:
 
     @mcp.tool(annotations={"destructiveHint": True})
     async def remove_questions(
-        subject: str, question_ids: Annotated[list[int], Field(min_length=1)]
+        subject: str, question_ids: Annotated[list[str], Field(min_length=1)]
     ) -> dict:
         """Remove questions. Groundly isn't running, so this names how to start it."""
         raise ToolError(NOT_RUNNING)

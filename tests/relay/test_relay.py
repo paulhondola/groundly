@@ -56,12 +56,15 @@ async def test_no_server_means_every_call_names_it():
         ("submit_tree", {"subject": "demo", "tree": [{"title": "t", "summary": "s"}]}),
         ("topic", {"subject": "demo", "topic_id": "1-aaaa"}),
         ("submit_questions", {"subject": "demo", "topic_id": "1-aaaa", "questions": []}),
-        ("remove_questions", {"subject": "demo", "question_ids": [1]}),
+        ("remove_questions", {"subject": "demo", "question_ids": ["1-abcd"]}),
         ("progress", {"subject": "demo"}),
         ("answers_to_review", {"subject": "demo"}),
         (
             "review_answers",
-            {"subject": "demo", "reviews": [{"answer_id": 1, "correct": True, "comment": "ok"}]},
+            {
+                "subject": "demo",
+                "reviews": [{"answer_id": "1-abcd", "correct": True, "comment": "ok"}],
+            },
         ),
     ]
     async with Client(build_relay(lambda: None)) as relay:

@@ -162,7 +162,7 @@ async def _answer_written(client, subject, topic_id, question_id, text, token) -
             "token": token,
             "bank": drawn["bank"],
             "topic_id": number(topic_id),
-            "answers": [{"question_id": question_id, "text": text}],
+            "answers": [{"question_id": number(question_id), "text": text}],
         },
         headers={"Origin": str(client.base_url).rstrip("/")},
     )
@@ -412,7 +412,7 @@ async def test_no_private_text_reaches_the_file(served, traces, tmp_path):
         "submit_tree": {"tree": tree},
         "topic": {"topic_id": 1},
         "submit_questions": {"topic_id": 1, "questions": [single]},
-        "remove_questions": {"question_ids": [1]},
+        "remove_questions": {"question_ids": ["1-abcd"]},
         "progress": {},
         "answers_to_review": {},
         "review_answers": {"reviews": [review]},

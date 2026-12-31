@@ -336,7 +336,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/server/test_question_store.py`: `remove` with one good and one outdated ID, both numbers present: `OutdatedId`, and every question is still there.
   - `tests/server/test_practice_reviews.py`: an outdated answer ID beside a good one gives the exact message and records nothing. It wins over `already_reviewed`. A course replaced before the admission is taken is refused the same way. A refusal shows whole IDs.
   - `tests/integration/test_questions.py`, `test_every_question_id_is_taken_by_every_tool`: the ID from `submit_questions`, from `topic` and as `question_id` in `answers_to_review` is one text, and `remove_questions` takes it.
@@ -344,12 +344,12 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   - `test_a_review_id_must_be_an_integer` becomes `test_a_review_id_must_be_a_whole_id`: `3`, `"3"`, `true` and `"3-K7F3"` are refused and nothing is recorded.
   - `tests/integration/test_runs.py`, `test_each_chore_works_with_the_ids_of_its_prompt`, with the fake agent: `map` stores a map; `write` sends `{"from_prompt": "topic id ([^ :]+)"}` as `topic_id` to `topic` and `submit_questions`, and stores a question; `grade` reviews an answer with an ID that the test read from `answers_to_review` before the run, because the prompt for `grade` holds none. Every run succeeds. The test never writes the ID for `write` into the script.
   - `tests/relay/test_fake_agent.py`, `test_it_fills_an_argument_from_its_prompt`: the tool receives the matched text, and other arguments stay as they are. A prompt without a match ends the agent, and no call is made.
-- [ ] **Step 2:** Run them. They fail.
-- [ ] **Step 3:** Build it.
-- [ ] **Step 4: Adapt the callers in tests:** `test_practice_reviews.py` (its `Review(...)` calls), `test_progress_db.py`, `test_practice_results.py`, `test_practice_http.py`, `test_practice_tools.py`, `test_questions.py`, `test_runs.py` (`_answered`, `_submit_questions`), `test_agent_calls.py`, `test_trace_privacy.py`, `test_index_presets.py`, `test_index_switch.py`, `test_import_http.py`, `test_bank_transfer.py` (its `QuestionStore.remove`), `tests/browser/course.py` (`ask` returns numbers for HTTP; `remove_questions` sends texts), `tests/e2e`, `tests/relay/test_relay.py`, `tests/contracts/test_dtos.py`.
-- [ ] **Step 5:** Search for what was missed: `grep -nE "(topic_id|question_id|answer_id|ids?): (list\[)?int" packages/contracts/src/groundly_contracts/*.py apps/mcp/src/groundly_mcp/__init__.py` shows only models that HTTP uses.
-- [ ] **Step 6:** Check HTTP: `uv run --locked pytest tests/architecture/test_openapi_drift.py -q` passes, and `git diff --exit-code $(git merge-base origin/main HEAD) -- apps/ui` shows nothing.
-- [ ] **Step 7:** Run the test files named in this task, except `slow` and `models`, `uv run --locked pytest tests/browser -q -n 4`, `tests/architecture` with `-m "not slow"`, and the checks. Commit: `feat(mcp): tie question and answer IDs to their course`.
+- [x] **Step 2:** Run them. They fail.
+- [x] **Step 3:** Build it.
+- [x] **Step 4: Adapt the callers in tests:** `test_practice_reviews.py` (its `Review(...)` calls), `test_progress_db.py`, `test_practice_results.py`, `test_practice_http.py`, `test_practice_tools.py`, `test_questions.py`, `test_runs.py` (`_answered`, `_submit_questions`), `test_agent_calls.py`, `test_trace_privacy.py`, `test_index_presets.py`, `test_index_switch.py`, `test_import_http.py`, `test_bank_transfer.py` (its `QuestionStore.remove`), `tests/browser/course.py` (`ask` returns numbers for HTTP; `remove_questions` sends texts), `tests/e2e`, `tests/relay/test_relay.py`, `tests/contracts/test_dtos.py`.
+- [x] **Step 5:** Search for what was missed: `grep -nE "(topic_id|question_id|answer_id|ids?): (list\[)?int" packages/contracts/src/groundly_contracts/*.py apps/mcp/src/groundly_mcp/__init__.py` shows only models that HTTP uses.
+- [x] **Step 6:** Check HTTP: `uv run --locked pytest tests/architecture/test_openapi_drift.py -q` passes, and `git diff --exit-code $(git merge-base origin/main HEAD) -- apps/ui` shows nothing.
+- [x] **Step 7:** Run the test files named in this task, except `slow` and `models`, `uv run --locked pytest tests/browser -q -n 4`, `tests/architecture` with `-m "not slow"`, and the checks. Commit: `feat(mcp): tie question and answer IDs to their course`.
 
 ### Task 6: Tool texts, skills and the rule
 

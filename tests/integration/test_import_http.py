@@ -19,7 +19,7 @@ from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
 from tests.ids import number, own_topic
-from tests.integration.test_practice_http import ORIGIN, _course, _draw
+from tests.integration.test_practice_http import ORIGIN, _course, _draw, _shown_questions
 from tests.integration.test_topic_map import PDF
 from tests.server.bundles import SHA, _evidence, sound_bundle
 from tests.worker import FixedWorker, no_agents
@@ -105,7 +105,9 @@ async def test_a_round_trip_keeps_search_the_map_and_the_bank_and_starts_without
                 own = await own_topic(mcp, s)
                 found = await mcp.call_tool("topic", {"subject": s, "topic_id": own})
                 # Each course tags its own IDs; the numbers are the same.
-                read[s] = found.structured_content | {"id": number(own)}
+                reply = found.structured_content
+                questions = [q | {"id": number(q["id"])} for q in reply["questions"]]
+                read[s] = reply | {"id": number(own), "questions": questions}
         assert read["copy"] == _renamed(read["demo"], "demo", "copy")
 
         assert not (tmp_path / "home/subjects/copy/progress.db").exists()
@@ -199,8 +201,9 @@ async def test_a_bundle_of_9a_imports_with_its_confirmations(core, tmp_path, mon
 async def test_new_ids_start_above_the_highest_ever_given(core, tmp_path):
     app, _ = core
     async with _course(core, tmp_path) as (mcp, client, topic_id, ids):
+        last = (await _shown_questions(mcp))[-1]
         removed = await mcp.call_tool(
-            "remove_questions", {"subject": "demo", "question_ids": [ids[-1]]}
+            "remove_questions", {"subject": "demo", "question_ids": [last]}
         )
         assert not removed.is_error
         await _imported(client, await _export(client, tmp_path), name="copy")
@@ -226,7 +229,7 @@ async def test_new_ids_start_above_the_highest_ever_given(core, tmp_path):
                 },
             )
         (accepted,) = added.structured_content["accepted"]
-        assert accepted["id"] > ids[-1]
+        assert number(accepted["id"]) > ids[-1]
 
 
 async def test_an_existing_name_is_refused_and_as_imports_beside_it(core, tmp_path):

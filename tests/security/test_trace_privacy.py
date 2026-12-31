@@ -258,7 +258,7 @@ async def test_no_answer_or_review_reaches_a_trace(core, tmp_path, caplog):
                 },
             ]
             added = await call("submit_questions", topic_id=topic_id, questions=questions)
-            single, open_ = (a["id"] for a in added["accepted"])
+            single, open_ = (number(a["id"]) for a in added["accepted"])
 
             drawn = (await client.get(f"{base}/test", params={"topic": number(topic_id)})).json()
             checked = await client.post(

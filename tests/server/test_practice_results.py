@@ -14,6 +14,7 @@ from groundly_server.modules.practice import (
 )
 from groundly_server.modules.subjects import Manifest
 
+from tests.ids import present
 from tests.server.practice_bank import Bank, passage
 
 
@@ -106,7 +107,7 @@ async def test_an_open_answer_is_awaiting_and_the_result_provisional(bank):
     answer = result.answers[1]
     assert answer.state == "awaiting" and answer.text == "An answer." and answer.selected is None
     assert answer.reference_answer == "The reference." and answer.comment is None
-    await bank.attempts.record("os", [Review(answer.answer_id, True, "Good")])
+    await bank.attempts.record("os", [Review(present(bank.home, answer.answer_id), True, "Good")])
     reviewed = await bank.result(made)
     assert reviewed.score.awaiting == 0 and reviewed.score.graded == 2
     assert reviewed.answers[1].state == "correct" and reviewed.answers[1].comment == "Good"

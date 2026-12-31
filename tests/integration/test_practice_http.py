@@ -27,7 +27,7 @@ async def _course(core, tmp_path):
         added = await _call(
             mcp, "submit_questions", topic_id=topic_id, questions=_three(read["sources"][0])
         )
-        ids = [a["id"] for a in added["accepted"]]
+        ids = [number(a["id"]) for a in added["accepted"]]
         assert len(ids) == 3, added
         yield mcp, client, number(topic_id), ids
 
@@ -35,6 +35,12 @@ async def _course(core, tmp_path):
 async def _shown(mcp) -> str:
     """The course's one topic, as the tools take it."""
     return (await _call(mcp, "outline"))["topics"][0]["id"]
+
+
+async def _shown_questions(mcp) -> list[str]:
+    """The course's question IDs, as the tools take them."""
+    read = await _call(mcp, "topic", topic_id=await _shown(mcp))
+    return [q["id"] for q in read["questions"]]
 
 
 async def _draw(client, **params):
@@ -167,7 +173,7 @@ async def test_each_refusal_has_its_status_and_cause(core, tmp_path):
         assert wrong_type.status_code == 422
 
         # Every question is removed after the draw: nothing is left to grade.
-        await _call(_mcp, "remove_questions", question_ids=ids)
+        await _call(_mcp, "remove_questions", question_ids=await _shown_questions(_mcp))
         gone = await attempt()
         assert gone.status_code == 409 and gone.json()["code"] == "nothing_left", gone.text
 

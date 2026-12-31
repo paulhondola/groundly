@@ -29,6 +29,7 @@ from groundly_contracts.api import (
     SubjectProgress,
     TopicProgress,
 )
+from groundly_contracts.ids import CourseId
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.modules.grounding import BankAvailability, BankQuestion, BankTopic
@@ -65,7 +66,12 @@ from groundly_server.modules.practice.ports import (
     QuestionBank,
     Subjects,
 )
-from groundly_server.modules.subjects import SubjectName, SubjectNotFound, broken
+from groundly_server.modules.subjects import (
+    SubjectName,
+    SubjectNotFound,
+    broken,
+    refuse_other_course,
+)
 
 
 def _require_subject(subjects: Subjects, subject: str) -> None:
@@ -575,9 +581,10 @@ class GetAnswersToReviewHandler:
             size = 0
             for a in batch:
                 f = found[a.question_id]
+                assert marker is not None  # a waiting answer is on a question of the bank
                 item = AwaitingAnswer(
-                    answer_id=a.id,
-                    question_id=a.question_id,
+                    answer_id=str(CourseId.of(a.id, marker)),
+                    question_id=str(CourseId.of(a.question_id, marker)),
                     stem=f.stem,
                     reference_answer=f.reference_answer or "",
                     answer=str(a.response),
@@ -621,12 +628,12 @@ class ReviewAnswersHandler:
                 raise SubjectNotFound(subject)
             if not cmd.reviews:
                 raise InvalidTest("give at least one review")
-            present = _question_ids(
-                tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
-            )
+            overview = await self._bank.overview(subject)
+            refuse_other_course(subject, overview.marker, [r.answer_id for r in cmd.reviews])
+            present = _question_ids(tuple(_topic(t) for t in overview.topics))
             history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
             if faults := review_faults(cmd.reviews, {a.id: a for a in history}, present):
                 raise ReviewRefused(faults)
             await self._attempts.record(subject, cmd.reviews)
             remaining = len(_awaiting(history, present)) - len(cmd.reviews)
-        return ReviewsRecorded(ids=[r.answer_id for r in cmd.reviews], remaining=remaining)
+        return ReviewsRecorded(ids=[str(r.answer_id) for r in cmd.reviews], remaining=remaining)

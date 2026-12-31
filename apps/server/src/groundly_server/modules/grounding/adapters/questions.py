@@ -70,17 +70,19 @@ class SqlQuestionStore:
 
         return await run_unit_of_work(work)
 
-    async def remove(self, subject: str, ids: Sequence[int]) -> None:
+    async def remove(self, subject: str, ids: Sequence[CourseId]) -> None:
         engine = self._database.engine(subject)
-        wanted = sorted(set(ids))
+        wanted = sorted(set(ids), key=lambda i: i.number)
+        numbers = [i.number for i in wanted]
 
         def work(check) -> None:
             with engine.begin() as conn:
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
-                known = set(conn.scalars(select(_questions.id).where(_questions.id.in_(wanted))))
-                if unknown := [i for i in wanted if i not in known]:
+                refuse_other_course(subject, created_at(conn), ids)
+                known = set(conn.scalars(select(_questions.id).where(_questions.id.in_(numbers))))
+                if unknown := [i for i in wanted if i.number not in known]:
                     raise UnknownQuestions(subject, unknown)
-                conn.execute(delete(questions_table).where(_questions.id.in_(wanted)))
+                conn.execute(delete(questions_table).where(_questions.id.in_(numbers)))
                 drop_unused_evidence(conn)
                 check()
 

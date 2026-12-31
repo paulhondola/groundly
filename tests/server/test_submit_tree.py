@@ -524,7 +524,9 @@ async def test_questions_stored_during_the_search_under_a_topic_it_removes_or_sp
         assert [t.title for t in await demo.topics()] == ["One", "Two"]
         stored = await demo.maps.read("os")
         assert [t.question_count for t in stored] == [1, 0]
-        await demo.questions.remove("os", [q.id for t in stored for q in t.questions])
+        await demo.questions.remove(
+            "os", [present(demo.home, q.id) for t in stored for q in t.questions]
+        )
 
 
 async def test_questions_stored_during_the_search_under_a_topic_it_keeps_do_not_matter(demo):

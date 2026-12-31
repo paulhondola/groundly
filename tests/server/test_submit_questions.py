@@ -197,6 +197,14 @@ class Demo:
 
     async def remove(self, *ids, subject="os"):
         handler = RemoveQuestionsHandler(self.catalog, self.questions, self.admissions)
+        known = (self.home / "subjects" / subject).exists()
+
+        def given(i):
+            if isinstance(i, str):
+                return CourseId.parse(i)
+            return present(self.home, i, subject) if known else CourseId.of(i, "gone")
+
+        ids = tuple(map(given, ids))
         return await handler.handle(RemoveQuestions(subject, ids))
 
     async def bank(self):

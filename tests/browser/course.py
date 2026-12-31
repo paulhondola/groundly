@@ -101,7 +101,7 @@ async def ask(
     site, text: str, topic_id: int | str, kind="single", count=1, mark="", suffix="", **extra
 ) -> list[int]:
     """Store `count` questions on the first passage that `text` finds, through the agent's
-    tool; returns their ids. `suffix` ends each stem; `extra` (code, options) overrides fields."""
+    tool; returns their numbers, as the page takes them. `suffix` ends each stem; `extra` (code, options) overrides fields."""
     # The page's topics have numbers; the tool takes the ID that carries the course's tag.
     if isinstance(topic_id, str):
         topic_id = number(topic_id)
@@ -118,7 +118,7 @@ async def ask(
         arguments = {"subject": "demo", "topic_id": shown, "questions": questions}
         stored = (await mcp.call_tool("submit_questions", arguments)).structured_content
     assert stored["rejected"] == [], stored
-    return [q["id"] for q in stored["accepted"]]
+    return [number(q["id"]) for q in stored["accepted"]]
 
 
 async def all_kinds(site, text: str, topic_id: int | str) -> dict[str, int]:
@@ -129,8 +129,10 @@ async def all_kinds(site, text: str, topic_id: int | str) -> dict[str, int]:
 
 
 async def remove_questions(site, *ids: int) -> None:
+    bank = (await site.client.get("/api/subjects/demo/test")).json()["bank"]
+    ids = [tagged(i, bank) for i in ids]
     async with Client(site.app.state.mcp) as mcp:
-        await mcp.call_tool("remove_questions", {"subject": "demo", "question_ids": list(ids)})
+        await mcp.call_tool("remove_questions", {"subject": "demo", "question_ids": ids})
 
 
 async def take(site, topic_id: int | None = None, n: int = 10, right: int | None = None) -> int:

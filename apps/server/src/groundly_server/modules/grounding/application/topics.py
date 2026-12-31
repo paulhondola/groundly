@@ -41,6 +41,7 @@ from groundly_server.modules.grounding.domain import (
     MapChanged,
     MapExists,
     Passage,
+    Question,
     Rejection,
     Topic,
     TopicDraft,
@@ -69,9 +70,9 @@ from groundly_server.modules.subjects import (
 )
 
 
-def _id(topic: Topic, marker: str | None) -> str:
-    assert marker is not None  # a stored topic is in a course
-    return str(CourseId.of(topic.id, marker))
+def _id(stored: Topic | Question, marker: str | None) -> str:
+    assert marker is not None  # what is stored is in a course
+    return str(CourseId.of(stored.id, marker))
 
 
 def _summary(topic: Topic, marker: str | None) -> TopicSummary:
@@ -331,7 +332,7 @@ class GetTopicHandler:
             ],
             questions=[
                 TopicQuestion(
-                    id=question.id,
+                    id=_id(question, marker),
                     kind=cast(Any, question.kind),
                     stem=question.stem,
                     source_changed=question.source_changed,
