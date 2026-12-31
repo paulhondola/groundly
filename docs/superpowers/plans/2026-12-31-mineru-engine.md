@@ -240,16 +240,16 @@ Everything runs on this Mac, one measurement at a time, on AC power. No live age
 **Files:**
 - Modify: `docs/v2/baseline.md`
 
-- [ ] **Step 1: Prepare.** `git fetch origin main`. If `git log --oneline HEAD..origin/main -- services/rag apps/server packages uv.lock bench` lists a commit, return `blocked`: the delivery takes `main` in first. `pgrep -fl "bench\.|groundly index|groundly_rag"` must be empty before each measurement; if it isn't, wait, and return `blocked` after an hour.
-- [ ] **Step 2: A plain install, as a student has it** (item 12). `uv sync --locked --all-packages`. In a temporary home with the models of `~/.cache/groundly-tests/models` copied in, and a copy of `tests/fixtures/corpus` without `expected.json`:
+- [x] **Step 1: Prepare.** `git fetch origin main`. If `git log --oneline HEAD..origin/main -- services/rag apps/server packages uv.lock bench` lists a commit, return `blocked`: the delivery takes `main` in first. `pgrep -fl "bench\.|groundly index|groundly_rag"` must be empty before each measurement; if it isn't, wait, and return `blocked` after an hour.
+- [x] **Step 2: A plain install, as a student has it** (item 12). `uv sync --locked --all-packages`. In a temporary home with the models of `~/.cache/groundly-tests/models` copied in, and a copy of `tests/fixtures/corpus` without `expected.json`:
   1. `groundly start`, `groundly index demo <folder>` and `groundly search demo <words>` work. `groundly index demo --index mineru` is refused, naming the offered presets.
   2. Restart with `GROUNDLY_RAG_ALL_PRESETS=1`: `groundly index demo2 <folder> --index mineru` fails with "MinerU isn't part of this install — install `groundly[research]`". `groundly indexes demo2` shows no index, and `models/` is unchanged.
-- [ ] **Step 3: With the extra.** `uv sync --locked --all-packages --extra research`, and start again with the variable:
+- [x] **Step 3: With the extra.** `uv sync --locked --all-packages --extra research`, and start again with the variable:
   1. The same index command fails with "MinerU's model isn't installed", and nothing was downloaded.
   2. Copy `mineru` from `~/.cache/groundly-tests/optional/models` into the home's `models/`: the command succeeds, and `groundly search demo2` cites a PDF page that holds the words.
   3. Remove `models/mineru`: the search still works, and an index job is refused as in 1.
   4. Stop the server you started, and delete the home.
-- [ ] **Step 4: First readings** (item 19). RAG and Core changed since Granite's measurements, so Docling is measured again. `HOMES=<main checkout>/bench/results/homes`. Never touch `$HOMES/granite` or `$HOMES/default`. Run one after the other:
+- [x] **Step 4: First readings** (item 19). RAG and Core changed since Granite's measurements, so Docling is measured again. `HOMES=<main checkout>/bench/results/homes`. Never touch `$HOMES/granite` or `$HOMES/default`. Run one after the other:
 
   ```sh
   uv run --locked --all-packages --extra research python -m bench.retrieval.run --label mineru-engine --preset default --home $HOMES/default-mineru-engine
@@ -257,9 +257,9 @@ Everything runs on this Mac, one measurement at a time, on AC power. No live age
   ```
 
   The second may take over three hours, longer than a background command may run: start it detached with `nohup caffeinate -is … > <scratch log> 2>&1 &` and look at it from time to time. If more than a quarter of the files fail on `mineru`, look for a fault of the adapter before you accept it. After a fix in `mineru.py`, delete only `$HOMES/mineru` and read again. Keep `$HOMES/mineru` afterwards: `engine-choice` needs it. The gates on `mineru` belong to that card and aren't run.
-- [ ] **Step 5: Accuracy** (item 19). `uv run --locked --all-packages --extra research python -m bench.accuracy.run --sources <main checkout>/bench/reference/accuracy --engine docling --engine mineru`.
-- [ ] **Step 6: Write `docs/v2/baseline.md`,** a new last section "v2: a third engine (`mineru-engine`)", in the form of Granite's: machine, commit, package versions, settings and model revision; accuracy per language with the difference to Docling and its interval, failed pages, pages at the limit, empty pages, median seconds and peak memory; the 50 queries on `default` and `mineru`; time and peak memory of the first reading of `apd` and `passc`; failed files by kind, with `timeout` named apart from `output limit`. It says that Docling was measured again in the same session, that Granite's figures come from an earlier one and its times aren't compared with these, that the accuracy pages are clean pictures, and that nothing is said about scans, photos or handwriting. Counts and scores only.
-- [ ] **Step 7: Keep the raw results and commit.** Copy this card's new files of `bench/results/` to the main checkout's with `cp -n`. `git status` shows only the baseline. Commit: `docs: measure MinerU beside Docling`.
+- [x] **Step 5: Accuracy** (item 19). `uv run --locked --all-packages --extra research python -m bench.accuracy.run --sources <main checkout>/bench/reference/accuracy --engine docling --engine mineru`.
+- [x] **Step 6: Write `docs/v2/baseline.md`,** a new last section "v2: a third engine (`mineru-engine`)", in the form of Granite's: machine, commit, package versions, settings and model revision; accuracy per language with the difference to Docling and its interval, failed pages, pages at the limit, empty pages, median seconds and peak memory; the 50 queries on `default` and `mineru`; time and peak memory of the first reading of `apd` and `passc`; failed files by kind, with `timeout` named apart from `output limit`. It says that Docling was measured again in the same session, that Granite's figures come from an earlier one and its times aren't compared with these, that the accuracy pages are clean pictures, and that nothing is said about scans, photos or handwriting. Counts and scores only.
+- [x] **Step 7: Keep the raw results and commit.** Copy this card's new files of `bench/results/` to the main checkout's with `cp -n`. `git status` shows only the baseline. Commit: `docs: measure MinerU beside Docling`.
 
 ---
 

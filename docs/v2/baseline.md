@@ -229,3 +229,58 @@ These 100 pages are rendered pictures, so this compares Docling's OCR with Grani
 **Prepared-home reuse and gates.** Running `bench.retrieval.run --preset granite` a second time against the saved `granite` home read only the previously failed files (`apd`: 13 read, 187 reused; `passc`: 3 read, 12 reused), produced identical retrieval scores (`0.920` / `0.960` / `0.775`; `search` p50/p95 `567.1` / `819.7` ms) and left the saved home byte-identical (SHA-256 over all 218 relative file paths and bytes before and after: `f52ae2d6d9a1ea22c1ee4ba340b14a85b6c754c86852cd15cb7b377cd70d98d2`). On `default`, both gates from the prepared home (untimed) exited 0 with 233 of 233 topic gate decisions and 688 of 688 question gate decisions equal to Task 1's fresh runs (apd 79 of 80 topics and 78 of 80 questions accepted; passc 47 of 47 topics and 10 of 10 questions accepted). The gates on `granite` belong to `engine-choice`.
 
 **NVIDIA GPU check (Colab Tesla T4, generated pages only).** Verified on commit `10f6ee7d` on Linux x86_64 (Tesla T4, 15,360 MiB VRAM, driver `580.82.07`, `torch` 2.15.0+cu132, `transformers` 5.24.1, no locked version changed). Groundly's model fetcher downloaded `granite` (`cfc93c2fafd4-torch`, 12 pinned files verified) in 9.1 s. `pytest tests/rag/test_granite.py` passed 53 of 54 tests (1 skipped, Apple Silicon MLX only), including `test_granite_reads_a_generated_file` (36.2 s, offline through a recording proxy with zero network connections). In an offline probe on two generated pages, cold load took 4.3 s (491 MiB allocated), reading took 5.1 s (heading and paragraph, 934 tokens) and 3.5 s (ruled table, 918 tokens), peak PyTorch CUDA allocation was 2,286 MiB and peak `nvidia-smi` memory was 2,581 MiB (2.5 GiB).
+
+## v2: a third engine (`mineru-engine`)
+
+Measured on 31 December 2026 and 1 January 2027 on the same machine as Granite (MacBook Pro, Apple M1 Pro, 16 GB, macOS 27.3, Python 3.14.6), on commit `8e484c33`, on AC power. Each measurement ran with no other Groundly or benchmark process of its own; other sessions on the machine ran test suites at times, which is named below where it happened. Docling was measured again in the same session. Granite's figures above come from an earlier session, so its times are not compared with these. Not comparable with the v1 rows.
+
+**Packages (`uv.lock`, `--extra research`):** `docling` 2.115.0, `docling-core` 2.110.0, `mlx` 0.32.4, `mlx-vlm` 0.7.12, `mineru-vl-utils` 2.1.2, `pypdfium2` 5.14.0, `transformers` 5.24.1, `torch` 2.15.0, `sentence-transformers` 6.3.0, `huggingface-hub` 1.33.0, `onnxruntime` 1.32.0, `pillow` 12.3.0.
+
+**Presets and engines:**
+
+| Preset | Settings in `manifest.json` | Engine version and settings |
+|---|---|---|
+| `default` | chunker `structural`, version 1, size 512, overlap 64, engine `docling` | `2.115.0+groundly.2`; `max_image_pixels=100000000`, `max_pages=2000`, `ocr_lang=null` |
+| `mineru` | chunker `structural`, version 1, size 512, overlap 64, engine `mineru` (`offered=false`) | `2.115.0+2.1.2+0.7.12+groundly.1`; `runtime=mlx`, `output_limit=8192`, `render_scale=2.0`, `max_image_pixels=100000000`, `max_pages=2000` |
+
+**Model revisions:** `opendatalab/MinerU2.5-Pro-2605-1.2B` `08aaea840498d49ce16247b6263196cf02814885`; `bge-m3`, the reranker and Docling's two models as in the section above.
+
+### Reading accuracy on 100 rendered pages
+
+`bench.accuracy.run --engine docling --engine mineru` (`render_scale=2`, 10,000 bootstrap resamples, seed `0`), the same 100 pages as above (50 English, 50 Romanian).
+
+| Engine | Language | Pages | F1 | Precision | Recall | Pair F1 | Romanian-letter words right | Failed pages | Pages at limit | Empty (`no text`) pages | Median s/page | Peak footprint (MB) | Mean F1 diff vs `docling` (95% CI) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `docling` | `en` | 50 | 0.9693 | 0.9737 | 0.9696 | 0.9334 | 1 / 1 | 0 | 0 | 0 | 1.111 | 5,672 | — |
+| `docling` | `ro` | 50 | 0.9448 | 0.9728 | 0.9221 | 0.9031 | 2,373 / 2,561 (92.7%) | 0 | 0 | 0 | 1.930 | 5,709 | — |
+| `mineru` | `en` | 50 | 0.9276 | 0.9645 | 0.9174 | 0.9015 | 0 / 1 | 0 | 0 | 0 | 12.065 | 7,372 | −0.0418 [−0.0857, −0.0094] |
+| `mineru` | `ro` | 50 | 0.9569 | 0.9622 | 0.9582 | 0.9346 | 2,444 / 2,561 (95.4%) | 0 | 0 | 0 | 17.661 | 7,845 | +0.0121 [−0.0117, +0.0367] |
+
+On English the interval excludes 0: MinerU scored below Docling. On Romanian the two are not distinguishable on 50 pages.
+
+The times are loaded times: other sessions' work was seen in 34 of this run's 60 half-minute samples. An earlier run of the same command, also loaded, gave the same scores to within 0.0002 and median seconds per page of 1.479 / 3.159 (`docling`) and 10.376 / 16.251 (`mineru`), English / Romanian. No quiet run was obtained.
+
+These 100 pages are clean rendered pictures, so this compares Docling's OCR with MinerU rather than Docling's copying of digital text. Nothing here says anything about scans, photos or handwriting.
+
+### 50 queries on apd, first reading and reuse
+
+`bench.retrieval.run --label mineru-engine --preset <preset> --home <home>`, `k=8`, reranked, from an empty home.
+
+| Metric | `default` | `mineru` |
+|---|---|---|
+| `hit_exact@8` | 0.960 | 0.940 |
+| `hit_within1@8` | 1.000 | 0.980 |
+| `mrr_within1@8` | 0.840 | 0.847 |
+| `search` p50 / p95 (ms) | 550.7 / 808.3 | 511.0 / 788.3 |
+| Model load before first search (s) | 1.16 | 0.75 |
+| Size of `index.db` on apd (bytes) | 19,763,200 | 19,697,664 |
+| First reading, apd (200 files): time (s) / peak footprint (MB) | 249.3 / 9,004 | 6,633.0 / 10,216 |
+| First reading, passc (15 files): time (s) / peak footprint (MB) | 95.3 / 7,553 | 3,944.8 / 9,845 |
+| Failed files, apd | 0 | 3 (`no text`: 3, all PNG; `timeout`: 0, `output limit`: 0) |
+| Failed files, passc | 0 | 0 |
+
+`mineru`'s search latencies and model load come from a second run on the saved home, on a quiet machine, which read only the 3 failed files again and reused 197 (`apd`) and 15 (`passc`), with the same retrieval scores. The first run's search (p50 / p95 1,031.8 / 2,417.6 ms) ran while other test suites did and is not used.
+
+The first readings were not monitored for other work; the trace of the `mineru` run shows `apd`'s long PDFs read at a steady 7–10 s per page. Other sessions' test suites also overlapped the end of `passc`'s first reading. A second reading of `passc` alone took 3,800.8 s / 9,820 MB with no failed file; other work was seen in 98 of its 30-second samples, so it is not a quiet figure either. The two readings differ by under 4%.
+
+The gates on `mineru` belong to `engine-choice` and were not run.
