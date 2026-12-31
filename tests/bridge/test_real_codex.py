@@ -31,6 +31,7 @@ from groundly_bridge import codex
 from groundly_bridge.profiles import Launch, Profile
 from groundly_bridge.session import AgentTransport, greeting, launch_agent
 from groundly_bridge.signin import Checks
+from groundly_contracts.api import AnswersToReview, AwaitingAnswer, TopicSource
 from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
 from groundly_contracts.skills import skill_text
 from groundly_sandbox import policy
@@ -299,6 +300,75 @@ async def test_the_skill_is_in_the_runs_first_request(student):
     first = tasks(student.provider)[0]["input"]
     given = [p["text"] for item in first for p in item.get("content") or [] if "text" in p]
     assert any(line in text for text in given), line
+
+
+def _waiting_answers() -> AnswersToReview:
+    """A reply of `answers_to_review` near its budget of 39,500 characters, in Romanian."""
+    line = "Planificarea dinamică împarte în bucăți mai mici și păstrează rezultatele. "
+
+    def item(number: int, length: int, stem: str) -> AwaitingAnswer:
+        source = TopicSource(
+            uri=f"groundly://apd/curs/c{number}.pdf#page=1",
+            source="curs",
+            relative_path=f"c{number}.pdf",
+            page=1,
+            heading_path="A > B",
+            text=(line * 40)[:length],
+            state="current",
+            available=True,
+        )
+        return AwaitingAnswer(
+            answer_id=number,
+            question_id=number,
+            stem=stem,
+            reference_answer=line,
+            answer=line,
+            sources=[source],
+        )
+
+    stems = ["MARK-START", *["Întrebare?"] * 9, "MARK-MIDDLE", *["Întrebare?"] * 8, "MARK-END"]
+    bare = sum(len(item(n, 0, stem).model_dump_json()) + 1 for n, stem in enumerate(stems))
+    length = (39_500 - bare) // len(stems)
+    answers = [item(n, length, stem) for n, stem in enumerate(stems)]
+    return AnswersToReview(subject="apd", answers=answers, remaining=0)
+
+
+async def test_a_large_reply_printed_in_two_calls_arrives_whole(student):
+    """As the advice says. That a model follows it is not tested: it takes a real account."""
+    reply = _waiting_answers()
+    assert 39_000 < len(reply.model_dump_json()) < 40_000
+    called = []
+
+    def more(mcp) -> None:
+        @mcp.tool(annotations={"readOnlyHint": True})
+        async def answers_to_review(subject: str) -> AnswersToReview:
+            called.append(subject)
+            return reply
+
+    keep = (
+        'const r = await tools.mcp__groundly__answers_to_review({subject: "apd"});'
+        'store("reply", JSON.stringify(r.structuredContent));'
+        'const s = load("reply"); text(s.slice(0, s.length / 2));'
+    )
+    rest = 'const s = load("reply"); text(s.slice(s.length / 2));'
+    student.provider.items = [ex(keep), ex(rest), message()]
+    student.provider.await_tools = True
+    async with student.bridge(more_tools=more) as found:
+        found.patience = 90
+        tools = ["search", "submit_tree", "answers_to_review"]
+        events = await found.run(agent="codex", tools=tools)
+
+    assert end(events).outcome == "completed", end(events).cause
+    assert called == ["apd"]
+    assert codex.TALK.advice in json.dumps(tasks(student.provider)[0]["input"])
+    assert "truncated output" not in outputs(student.provider)
+    # What each of the two calls printed: the last text of its output.
+    printed = [
+        item["output"][-1]["text"]
+        for item in tasks(student.provider)[-1]["input"]
+        if item["type"] == "custom_tool_call_output"
+    ][-2:]
+    assert AnswersToReview.model_validate_json("".join(printed)) == reply
 
 
 async def test_the_javascript_runner_reaches_no_file_and_no_network(student):

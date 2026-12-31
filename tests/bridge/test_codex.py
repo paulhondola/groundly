@@ -17,6 +17,7 @@ import pytest
 from groundly_bridge import codex, options, profiles
 from groundly_bridge.profiles import Failure, Launch, Unavailable, provider
 from groundly_bridge.signin import Checks
+from groundly_contracts.skills import skill_text
 
 from tests.bridge.harness import SEARCH, TOKEN, Fake, bridge, end, of
 from tests.bridge.test_profiles import native, program, versions  # noqa: F401
@@ -40,6 +41,17 @@ def signed_in(found: Fake) -> Fake:
 class Passes(Checks):
     async def check(self, sign_in) -> None:
         pass
+
+
+async def test_only_codexs_prompt_says_how_to_read_a_large_reply(tmp_path):
+    codexs, claudes = fake(tmp_path / "codex"), Fake(tmp_path / "claude", id="claude")
+    async with bridge(codexs, claudes) as b:
+        await b.run(1, "fake")
+        await b.run(2, "claude")
+    skill = skill_text("groundly-questions")
+    assert codexs.seen()["system_prompt"] == f"{skill}\n\n{codex.TALK.advice}"
+    assert claudes.seen()["system_prompt"] == skill
+    assert "in separate calls" in codex.TALK.advice
 
 
 async def test_a_run_with_codex_finishes(tmp_path):

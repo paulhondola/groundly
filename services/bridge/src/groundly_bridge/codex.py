@@ -118,6 +118,14 @@ def _cause(failure: Failure, checked: bool) -> str | None:
     return OUTAGE if category in ("connection", "service") else None
 
 
+# Codex cuts what one call shows the model at 10,000 tokens, its default, which is left alone.
+# The largest reply Groundly gives is longer, and a tool that writes must not be called again.
+_LARGE_REPLIES = (
+    "A call shows about 30,000 characters and cuts the rest. Keep a larger reply with store() "
+    "and print it from load() in parts, in separate calls. Never call a Groundly tool again to "
+    "see the rest."
+)
+
 TALK = Talk(
     "codex-acp",
     "read-only",
@@ -126,6 +134,7 @@ TALK = Talk(
     _cause,
     capabilities=_CAPABILITIES,
     startup="mcp__groundly__startup",
+    advice=_LARGE_REPLIES,
 )
 
 

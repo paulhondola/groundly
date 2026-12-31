@@ -4,6 +4,7 @@ agent, the real relay and a stand-in Core that records what each request carried
 import asyncio
 import json
 import sys
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -37,9 +38,12 @@ class Core:
 
 
 @asynccontextmanager
-async def core():
+async def core(more: Callable[[FastMCP], object] | None = None):
+    """`more` registers tools that only one test needs."""
     found = Core()
     mcp = FastMCP("core")
+    if more:
+        more(mcp)
 
     @mcp.tool(annotations={"readOnlyHint": True})
     async def search(subject: str, query: str) -> list[dict]:
@@ -187,7 +191,7 @@ class Bridge:
 
 
 @asynccontextmanager
-async def bridge(*fakes: Fake, box=None, **kwargs):
+async def bridge(*fakes: Fake, box=None, more_tools=None, **kwargs):
     """`box` is a sandbox app to use in place of the unconfined one, which records nothing in
     `launched`."""
     launched: list[LaunchRequest] = []
@@ -217,7 +221,7 @@ async def bridge(*fakes: Fake, box=None, **kwargs):
         **kwargs,
     )
     async with (
-        core() as stand_in,
+        core(more_tools) as stand_in,
         box.router.lifespan_context(box),
         app.router.lifespan_context(app),
         client(app, "http://bridge", "b") as http,

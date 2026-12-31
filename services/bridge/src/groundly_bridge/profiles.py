@@ -109,6 +109,7 @@ class Talk:
     cause: Callable[[Failure, bool], str | None]
     capabilities: dict[str, object] | None = None  # sent with `initialize`
     startup: str | None = None  # the title of the report that Groundly's tools didn't start
+    advice: str = ""  # follows the skill in a run's system prompt
 
 
 def _claude_name(call: Any) -> str | None:

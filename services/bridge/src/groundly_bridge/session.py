@@ -386,6 +386,9 @@ class Run:
     async def _talk(self, connection, transport: AgentTransport, launched: Launched) -> None:
         try:
             await connection.initialize(**greeting(self.profile.talk))
+            prompt = skill_text(self.request.skill)
+            if advice := self.profile.talk.advice:
+                prompt = f"{prompt}\n\n{advice}"
             session = await connection.new_session(
                 cwd=launched.folder,
                 mcp_servers=[
@@ -399,9 +402,7 @@ class Run:
                 ],
                 system_prompt=schema.SystemPrompt(
                     mode="append",
-                    content=[
-                        schema.TextContentBlock(type="text", text=skill_text(self.request.skill))
-                    ],
+                    content=[schema.TextContentBlock(type="text", text=prompt)],
                 ),
                 **self.profile.session_meta,
             )
