@@ -30,6 +30,7 @@
 - A request the provider refuses as malformed (400) can't be told from an outage: both arrive in the category `service`. Both get the outage sentence.
 - With the provider out of reach on macOS, a run doesn't fail quickly: a probe had not ended after 50 s. The student can stop it. On Linux the launch itself fails and names the host.
 - If the model lists or reads MCP resources by itself, the run ends as a violation: Codex reports that as server `codex` or as a tool that isn't on the list. Task 10 says what to do if a real run does it.
+- On Linux, an account whose workspace the provider routes to an origin other than `chatgpt.com` can't reach it, and its run fails with the outage sentence. The free account isn't expected to be one; Task 10 looks at the hosts.
 - Each CI run of `macos` and of the four `linux-sandbox` runners downloads the adapter, 389 MB installed.
 
 **Paul's part:** item 54, *Access*: a Linux computer where Codex is signed in, for one real run. Due before the merge. Without it Codex ships unavailable on Linux (Task 10, step 6). The macOS runs also need the signed-in Codex account of this Mac, under the budget above.
@@ -62,6 +63,8 @@
 On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented sign-in and a local stand-in for the provider. No prompt went to a real account.
 
 - **The whole chain works under the real Seatbelt profile**, with `auth.json` and `config.toml` as links to files opened read-only. A tool call finished, the sign-in file stayed as it was, and nothing reached the sign-in address, also with an expired sign-in.
+- **The pinned Python SDK passes all of it on.** With it as the client, every update of a run with calls, a permission, a file edit, a 401 and a usage limit reached `session_update`, with `rawInput`, `_meta` and `error` whole.
+- **`openai_base_url` decides where model requests go,** also when `accounts/check` names another origin.
 - **A settings file reaches every thread.** `CODEX_CONFIG` misses the title thread.
 - **Tools aren't in the request's `tools`**, which is empty. They are in the `input` item of type `additional_tools`, and the runner lists its own in `ALL_TOOLS`. A test that reads `tools` passes without checking anything.
 - **What stays with the settings of Task 4:** namespace `functions` with `exec`, `wait`, `request_user_input_async` and `send_message_to_user_async`; in the runner `apply_patch`, `clock__curr_time`, `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`, `message_user__request_user_input` and Groundly's tools.
@@ -141,7 +144,7 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 | 32 | 3, 8 | 37 | 5, 6 | 42 | 10 |
 | 33 | 3 | 38 | 5 | 43 | 9 |
 | 34 | 4, 6, 7 | 39 | 3, 4, 5 | 54 (Paul) | 10 |
-| 35 | 2, 6 | 40 | 3, 6 | | |
+| 35 | 2, 4, 6 | 40 | 3, 6 | | |
 
 ---
 
@@ -218,6 +221,8 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 
 ### Task 3: Speak with Codex
 
+**Read first,** in `docs/superpowers/plans/2026-12-31-codex-runs.md`: "What was measured for this plan" with its tables "Recorded messages" and "Recorded failures", and "Decisions".
+
 **Files:**
 - Create: `services/bridge/src/groundly_bridge/codex.py`, `tests/bridge/test_codex.py`
 - Modify: `services/bridge/src/groundly_bridge/session.py`, `services/bridge/src/groundly_bridge/options.py`, `tests/fake_agent.py`, `tests/bridge/harness.py`
@@ -283,6 +288,8 @@ On this Mac on 31 December, with codex-acp 2.18.0, Codex 0.180.0, an invented si
 - [ ] **Step 5: Commit:** `feat(bridge): speak with Codex as its adapter does`.
 
 ### Task 4: Codex's profile
+
+**Read first,** in `docs/superpowers/plans/2026-12-31-codex-runs.md`: "Global Constraints", for the install snippet, and "Decisions".
 
 **Files:**
 - Modify: `services/bridge/src/groundly_bridge/codex.py`, `services/bridge/src/groundly_bridge/profiles.py`
@@ -372,6 +379,7 @@ skill_mcp_dependency_install = false
   - `test_where_the_sign_in_is_kept`: no file, no key, `"file"`, invalid TOML → available; `"keyring"`, `"auto"`, `"ephemeral"` → the cause that names the setting.
   - `test_the_launch_opens_exactly_what_it_names`, for each platform: the whole `Launch` compared field by field, with `CODEX_HOME` unset, set, and with `auth.json` as a link into another folder, whose real path is then opened. Nothing in `read` is the Codex folder or a parent of it.
   - `test_the_run_can_not_renew`: `CODEX_REFRESH_TOKEN_URL_OVERRIDE` is `DEAD_RENEWAL` although the environment of the bridge holds another one, and `OPENAI_API_KEY` of the bridge's environment is in no launch.
+  - `test_codexs_launch_reads_the_sign_in_and_nothing_else_of_the_students`, `slow`, macOS only, as `confined()` in `test_claude_sandbox.py` does it: `/bin/sh` under the profile's own launch and a real `sandbox-exec`, with a fake install in a stand-in home. Reading the student's `AGENTS.md`, `config.toml` and `sessions/x` fails, listing their Codex folder fails, and writing `auth.json`, a file beside it and `AGENTS.md` fails, each by its own path. Reading `$CODEX_HOME/auth.json` and `$CODEX_HOME/config.toml` through the links works: that is the control.
   - `test_the_settings_are_valid_and_installed`: `codex.toml` parses, no feature is true, and the built wheel holds it (`uv build --package groundly-bridge --wheel -o <tmp_path>`, `slow`).
   - `tests/bridge/test_profiles.py`: `("node-22", "")` leaves `test_these_nodes_are_refused`. New `test_a_versioned_node_outside_usr_gets_a_link_named_node`: `node-22` and `node-22.11.0` under a folder that stands for `/opt`, found through a link named `node`; the launch has `links == {"bin/node": <real path>}` and `PATH` starts with `{folder}/bin`. The nvm, fnm, Debian and Fedora scenes have no links.
   - `tests/sandbox/test_bubblewrap.py`: `test_a_versioned_node_runs_a_script_that_asks_for_node`: a copy of the runner's node as `node-22` in a folder outside `/usr` and the home, a script with `#!/usr/bin/env node` that prints `process.version`, and a launch with that link and `PATH`. It prints the version.
@@ -382,6 +390,8 @@ skill_mcp_dependency_install = false
 - [ ] **Step 6: Commit:** `feat(bridge): find a tested Codex and give it a home of its own`.
 
 ### Task 5: Codex renews its sign-in before a run
+
+**Read first,** in `docs/superpowers/plans/2026-12-31-codex-runs.md`: "What was measured for this plan", its table "Codex's server outside the sandbox", and the sentences in Task 3.
 
 **Files:**
 - Modify: `services/bridge/src/groundly_bridge/codex.py`, `services/bridge/src/groundly_bridge/signin.py`
@@ -421,6 +431,8 @@ skill_mcp_dependency_install = false
 - [ ] **Step 5: Commit:** `feat(bridge): let Codex renew its sign-in before a run`.
 
 ### Task 6: The real Codex on macOS, with a stand-in provider
+
+**Read first,** in `docs/superpowers/plans/2026-12-31-codex-runs.md`: "Global Constraints", "What was measured for this plan" with all its tables, and "Decisions". If `$DIR` of Task 4 is gone, make it again with the snippet there.
 
 **Files:**
 - Create: `tests/bridge/codex_provider.py`, `tests/bridge/test_real_codex.py`
@@ -473,13 +485,15 @@ skill_mcp_dependency_install = false
 
 ### Task 7: Codex on Linux
 
+**Read first,** in `docs/superpowers/plans/2026-12-31-codex-runs.md`: "Global Constraints", "What was measured for this plan" with all its tables, and Task 6, whose tests and stand-in this task extends.
+
 **Files:**
 - Modify: `tests/bridge/test_real_codex.py`, `tests/bridge/codex_provider.py`, `.github/workflows/ci.yml`, `tooling/ci_jobs.py`, `tests/architecture/test_ci_jobs.py`; `services/bridge/src/groundly_bridge/codex.py` where a test finds a fault
 
 **Behavior:**
 - A run inside bubblewrap has a network of its own and leaves it only through the service's proxy, over HTTPS to a named host. So the stand-in speaks TLS, the settings' base URLs are `https://chatgpt.com/backend-api` and `https://chatgpt.com/v1`, and the sandbox app gets `resolve` and `connect` that lead `chatgpt.com` to the stand-in, as `tests/sandbox/stand_in.py` does. No packet leaves the runner.
-- The certificate is made in the test with `openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=chatgpt.com -addext subjectAltName=DNS:chatgpt.com`. The launch gets it as an opened file and in `CODEX_CA_CERTIFICATE`: the profile under test is wrapped with `dataclasses.replace` on its `Launch`, and nothing in the product knows about it.
-- The renewal runs outside the sandbox and reaches the stand-in directly, on a second, plain listener of the same `Provider`.
+- The fixture makes two certificates with `openssl`: a test CA, and a server certificate that it signs, with `basicConstraints=CA:FALSE` and `subjectAltName=DNS:chatgpt.com`. A CA certificate used as the server's own is refused by common Rust TLS stacks. The launch gets the CA as an opened file and in `CODEX_CA_CERTIFICATE`: the profile under test is wrapped with `dataclasses.replace` on its `Launch`, and nothing in the product knows about it.
+- **The renewal must not see those settings.** It runs outside the sandbox, where `resolve` and `connect` don't apply, and `https://chatgpt.com` would be the real provider. So the same wrapper replaces `launch.sign_in.settings` with a second copy, whose two base URLs point at a plain listener of the same `Provider` on 127.0.0.1, and `renewal_env` points there too. The fixture asserts after each test that this listener got the renewal's `accounts/check`.
 
 **Steps:**
 
@@ -539,6 +553,8 @@ One commit holds all of it. Neither spec is edited.
 - [ ] **Step 6: Commit:** `docs: record Codex runs as built`.
 
 ### Task 10: Check it for real
+
+**Read first,** in `docs/superpowers/plans/2026-12-31-codex-runs.md`: "Approved runs" and "Global Constraints". If `$DIR` of Task 4 is gone, make it again with the snippet there.
 
 Before the first review. Budget: at most 2 runs each of map, write and grade on macOS, at most 2 on Linux.
 
