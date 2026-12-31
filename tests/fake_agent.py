@@ -367,7 +367,7 @@ class FakeAgent:
                 "Run MCP tool?",
                 {"tool_call_id": call_id, "kind": "execute"},
                 _TOOL_OPTIONS,
-                _meta={"is_mcp_tool_approval": True},
+                is_mcp_tool_approval=True,  # the SDK puts these in `_meta`
             )
         else:
             await self._update(call_id, "pending", name=name)

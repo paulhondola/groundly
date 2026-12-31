@@ -4,7 +4,7 @@ and its sentences."""
 import dataclasses
 
 import pytest
-from groundly_bridge import codex
+from groundly_bridge import codex, options
 from groundly_bridge.profiles import Failure
 from groundly_bridge.signin import Checks
 
@@ -158,6 +158,11 @@ async def test_a_question_does_not_hold_up_a_run(tmp_path):
         events = await b.run()
     assert end(events).outcome == "completed"
     assert agent.seen()["answers"] == ["cancel"]
+
+
+async def test_a_readings_client_cancels_a_question():
+    answer = await options._Client().create_elicitation(message="Which chapter?", mode="form")
+    assert answer.action == "cancel"
 
 
 async def test_groundlys_tools_that_do_not_start_are_named(tmp_path):
