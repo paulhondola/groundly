@@ -24,10 +24,3 @@ pre-commit:
     - name: ui
       root: apps/ui/
       run: pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check
-    - name: web
-      root: web/
-      run: pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check
-    - name: factory
-      root: factory/
-      glob: "*.{ts,json}"
-      run: pnpm check
