@@ -322,7 +322,7 @@ async def test_replace_replaces_and_drops_the_old_history(core, tmp_path):
         assert "mutual exclusion" in r.json()["hits"][0]["text"]
         await _attempt(client, "new")
         assert len(await _attempts(client)) == 1
-        assert list((tmp_path / "home/transfers/replaced").iterdir()) == []
+        assert not list((tmp_path / "home/transfers").glob("set-aside-*"))
 
 
 async def test_a_test_drawn_before_the_replace_is_refused_at_check_and_submit(core, tmp_path):

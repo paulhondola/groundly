@@ -142,7 +142,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.** Reuse `_stage`, `_old`, `_renames`, `_tree`, `_Cut` and `_done`. Let `_set_aside` also list `set-aside-*` folders. Raise `_Cut` through `_renames(after={n: …})` to stop after the nth rename. Give `_old` an optional marker that writes a real `subject.db` through `SubjectDatabase`, so both kinds of marker are used.
+- [x] **Step 1: Write the failing tests.** Reuse `_stage`, `_old`, `_renames`, `_tree`, `_Cut` and `_done`. Let `_set_aside` also list `set-aside-*` folders. Raise `_Cut` through `_renames(after={n: …})` to stop after the nth rename. Give `_old` an optional marker that writes a real `subject.db` through `SubjectDatabase`, so both kinds of marker are used.
   - `test_a_removal_whose_rename_fails_keeps_the_course`: the rename in `remove` fails. It raises, the course's tree is unchanged, and `recover` clears the empty folder. This may already pass.
   - `test_a_marker_is_read_without_leaving_a_file`: after `marker_at` the folder's list of files is unchanged. The result is None for a missing file, for a file that isn't a database, and for a database without the table.
   - `test_a_replace_records_whom_it_replaced`: after `place`, `manifest("os").replaced` is the old course's marker, once from `subject.db` and once from a manifest without a database. A first placing has no `replaced` key in its JSON.
@@ -159,10 +159,10 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   - `test_a_set_aside_folder_without_a_readable_owner_is_kept`, each time **with a payload**, for broken JSON, a name of `../x`, a number as marker, and no `owner.json`. The payload is unchanged. The log holds neither a path nor a name.
   - `test_recover_never_follows_a_linked_set_aside`: a linked folder and a linked payload. What they point to is unchanged.
   - `test_a_name_that_cannot_be_reached_is_not_free`: `present` meets an `OSError`. The set-aside is kept.
-- [ ] **Step 2:** Run `uv run --locked pytest tests/server/test_subject_registry.py -q`. The new tests fail.
-- [ ] **Step 3:** Build it as described above.
-- [ ] **Step 4:** Update the tests that compare whole trees after a replace, such as `test_a_replace_removes_everything_the_old_subject_had`: compare every file but `manifest.json`, and check that the manifest differs only in `replaced`. In `tests/integration/test_import_http.py`, the last line of `test_replace_replaces_and_drops_the_old_history` (line 325) looks in `transfers/replaced`, where nothing goes any more: assert instead that `transfers/` holds no `set-aside-*` folder. Change no other expectation.
-- [ ] **Step 5:** Run `uv run --locked pytest tests/server/test_subject_registry.py tests/server/test_import.py tests/server/test_subject_catalog.py tests/integration/test_import_http.py tests/security/test_bundle_import.py -q -m "not slow"` and the checks. Commit: `feat(subjects): give a set-aside course an owner`.
+- [x] **Step 2:** Run `uv run --locked pytest tests/server/test_subject_registry.py -q`. The new tests fail.
+- [x] **Step 3:** Build it as described above.
+- [x] **Step 4:** Update the tests that compare whole trees after a replace, such as `test_a_replace_removes_everything_the_old_subject_had`: compare every file but `manifest.json`, and check that the manifest differs only in `replaced`. In `tests/integration/test_import_http.py`, the last line of `test_replace_replaces_and_drops_the_old_history` (line 325) looks in `transfers/replaced`, where nothing goes any more: assert instead that `transfers/` holds no `set-aside-*` folder. Change no other expectation.
+- [x] **Step 5:** Run `uv run --locked pytest tests/server/test_subject_registry.py tests/server/test_import.py tests/server/test_subject_catalog.py tests/integration/test_import_http.py tests/security/test_bundle_import.py -q -m "not slow"` and the checks. Commit: `feat(subjects): give a set-aside course an owner`.
 
 ### Task 2: Give a set-aside copy an owner, and let `remove` go by it
 

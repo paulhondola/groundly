@@ -170,8 +170,8 @@ class SubjectRegistry(Protocol):
     def place(self, staged_home: Path, subject: str, replace: bool) -> None:
         """Rename the staged home's subject into place. Raises SubjectExists without
         `replace`, LeftoverSubjectData for a folder there without a manifest. With `replace`
-        the present subject waits in `transfers/replaced/<subject>` until the new one is in
-        place, and comes back when that fails."""
+        the present subject waits in a folder of its own under `transfers/` until the new one
+        is in place, and comes back when that fails."""
         ...
 
     def recover(self) -> None:

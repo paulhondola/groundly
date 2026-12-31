@@ -5,10 +5,12 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import threading
 from pathlib import Path
 
 import pytest
+from groundly_server.infra.subject_db import SubjectDatabase, marker_at, subject_table
 from groundly_server.modules.subjects import (
     Imported,
     LeftoverSubjectData,
@@ -23,6 +25,7 @@ from groundly_server.modules.subjects.adapters import FileRegistry, files
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 from groundly_server.modules.subjects.domain import (
     InvalidSourceName,
+    ReplacedSubjectSetAside,
     SourceNameTaken,
     SourceNested,
 )
@@ -304,10 +307,14 @@ def _stage(home: Path, name: str = "os", note: Imported | None = None) -> Path:
     return staged
 
 
-def _old(home: Path, name: str = "os") -> Path:
+def _old(home: Path, name: str = "os", marker: str | None = None) -> Path:
+    """With `marker`, the course has a real subject.db created at that time."""
     reg = FileRegistry(home)
     reg.write_manifest(Manifest(name, "old", "t1"))
     folder = home / "subjects" / name
+    if marker is not None:
+        with SubjectDatabase(home).engine(name).begin() as conn:
+            conn.execute(subject_table.update().values(created_at=marker))
     for relative in ("progress.db", "cache/extraction.json", "materials/lab/old.pdf"):
         _write(folder / relative, "old")
     return folder
@@ -349,8 +356,24 @@ def _done(home: Path) -> list[Path]:
 
 
 def _set_aside(home: Path) -> list[str]:
+    """What an earlier Groundly set aside, by name, then the folders that have an owner."""
     replaced = home / "transfers" / "replaced"
-    return sorted(p.name for p in replaced.iterdir()) if replaced.is_dir() else []
+    legacy = sorted(p.name for p in replaced.iterdir()) if replaced.is_dir() else []
+    return legacy + sorted(p.name for p in (home / "transfers").glob("set-aside-*"))
+
+
+def _manifest_json(folder: Path) -> dict:
+    return json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+
+
+def _but_manifest(tree: dict[str, str]) -> dict[str, str]:
+    return {name: digest for name, digest in tree.items() if name != "manifest.json"}
+
+
+def _replaced_by(folder: Path, files: dict, note: dict, marker: str = "t1") -> None:
+    """The staged course stands at `folder`, and only its manifest gained whom it replaced."""
+    assert _but_manifest(_tree(folder)) == _but_manifest(files)
+    assert _manifest_json(folder) == {**note, "replaced": marker}
 
 
 def test_a_manifest_keeps_its_imported_note(tmp_path):
@@ -406,8 +429,9 @@ def test_a_replace_removes_everything_the_old_subject_had(tmp_path):
     folder, staged = _old(tmp_path), _stage(tmp_path)
     _write(tmp_path / "transfers/replaced-copies/os/lab/old.pdf", "old")
     files = _tree(staged / "subjects" / "os")
+    note = _manifest_json(staged / "subjects" / "os")
     FileRegistry(tmp_path).place(staged, "os", replace=True)
-    assert _tree(folder) == files
+    _replaced_by(folder, files, note)
     assert _set_aside(tmp_path) == []
     assert not (tmp_path / "transfers/replaced-copies/os").exists()
 
@@ -427,12 +451,16 @@ def test_a_folder_recreated_between_the_two_renames_does_not_lose_the_old_subjec
 ):
     folder, staged = _old(tmp_path), _stage(tmp_path)
     before, new = _tree(folder), _tree(staged / "subjects" / "os")
+    note = _manifest_json(staged / "subjects" / "os")
     # As a reader that passed the manifest check just before the first rename would.
     after = {1: lambda: _write(folder / "subject.db", "fresh")}
     _renames(monkeypatch, fail=(2,) if second_fails else (), after=after)
     with pytest.raises(OSError) if second_fails else contextlib.nullcontext():
         FileRegistry(tmp_path).place(staged, "os", replace=True)
-    assert _tree(folder) == (before if second_fails else new)
+    if second_fails:
+        assert _tree(folder) == before
+    else:
+        _replaced_by(folder, new, note)
 
 
 @pytest.mark.parametrize("damaged", ["other", 7])
@@ -459,6 +487,8 @@ def test_a_folder_without_a_manifest_at_the_target_refuses_the_placing(tmp_path,
 def test_a_failed_delete_of_the_old_subject_still_counts_as_placed(tmp_path, monkeypatch, caplog):
     folder, staged = _old(tmp_path), _stage(tmp_path)
     new = _tree(staged / "subjects" / "os")
+    note = _manifest_json(staged / "subjects" / "os")
+    note = _manifest_json(staged / "subjects" / "os")
 
     def boom(path, *args, **kwargs):
         raise OSError(5, "boom", str(path))
@@ -466,7 +496,7 @@ def test_a_failed_delete_of_the_old_subject_still_counts_as_placed(tmp_path, mon
     with monkeypatch.context() as patch:
         patch.setattr(shutil, "rmtree", boom)
         FileRegistry(tmp_path).place(staged, "os", replace=True)
-    assert _tree(folder) == new
+    _replaced_by(folder, new, note)
     assert "OSError" in caplog.text and str(tmp_path) not in caplog.text
     assert _set_aside(tmp_path) == [] and _done(tmp_path)
     FileRegistry(tmp_path).recover()
@@ -479,6 +509,7 @@ async def test_a_task_cancelled_during_placing_still_ends_with_one_whole_subject
 ):
     folder, staged = _old(tmp_path), _stage(tmp_path)
     new = _tree(staged / "subjects" / "os")
+    note = _manifest_json(staged / "subjects" / "os")
     moving, release = threading.Event(), threading.Event()
 
     def slow():
@@ -503,7 +534,7 @@ async def test_a_task_cancelled_during_placing_still_ends_with_one_whole_subject
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert _tree(folder) == new
+    _replaced_by(folder, new, note)
 
 
 def test_recover_puts_back_a_subject_moved_aside_and_clears_the_rest(tmp_path):
@@ -851,3 +882,292 @@ def test_remove_deletes_no_set_aside_folder_when_the_manifest_cannot_be_read(tmp
 
     FileRegistry(tmp_path).remove("os")
     assert not folder.exists() and all(aside.is_dir() for aside in asides)
+
+
+def test_a_removal_whose_rename_fails_keeps_the_course(tmp_path, monkeypatch):
+    folder = _old(tmp_path)
+    before = _tree(folder)
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(1,))
+        with pytest.raises(OSError, match="boom"):
+            FileRegistry(tmp_path).remove("os")
+    assert _tree(folder) == before
+    FileRegistry(tmp_path).recover()
+    assert _tree(folder) == before and not list((tmp_path / "transfers").iterdir())
+
+
+@pytest.mark.parametrize("content", [None, "not a database", "without the table"])
+def test_a_marker_is_read_without_leaving_a_file(tmp_path, content):
+    path = tmp_path / "subject.db"
+    if content == "without the table":
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("CREATE TABLE other (id)")
+    elif content is not None:
+        _write(path, content)
+    before = _tree(tmp_path)
+    assert marker_at(tmp_path) is None
+    assert _tree(tmp_path) == before
+
+
+def test_a_marker_is_the_time_the_database_was_created(tmp_path):
+    folder = _old(tmp_path, marker="m1")
+    before = _tree(folder)
+    assert marker_at(folder) == "m1"
+    assert _tree(folder) == before
+
+
+@pytest.mark.parametrize("marker, recorded", [("m1", "m1"), (None, "t1")])
+def test_a_replace_records_whom_it_replaced(tmp_path, marker, recorded):
+    _old(tmp_path, marker=marker)
+    registry = FileRegistry(tmp_path)
+    registry.place(_stage(tmp_path), "os", replace=True)
+    assert registry.manifest("os").replaced == recorded
+    registry.place(_stage(tmp_path, "db"), "db", replace=True)
+    assert "replaced" not in _manifest_json(tmp_path / "subjects" / "db")
+
+
+def test_the_owner_is_written_before_the_course_moves(tmp_path, monkeypatch):
+    folder, staged = _old(tmp_path, marker="m1"), _stage(tmp_path)
+    before = _tree(folder)
+    with monkeypatch.context() as patch:
+        patch.setattr(files.os, "rename", _cut)
+        with pytest.raises(_Cut):
+            FileRegistry(tmp_path).place(staged, "os", replace=True)
+    [aside] = (tmp_path / "transfers").glob("set-aside-*")
+    owner = json.loads((aside / "owner.json").read_text(encoding="utf-8"))
+    assert (owner["subject"], owner["marker"]) == ("os", "m1") and owner["at"]
+    assert _tree(folder) == before
+    FileRegistry(tmp_path).recover()
+    assert _tree(folder) == before and _set_aside(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "module, name, of_aside",
+    [
+        (files.tempfile, "mkstemp", lambda _a, k: k["dir"]),
+        (files.os, "replace", lambda a, _k: Path(a[1]).parent),
+    ],
+    ids=["after mkdir", "before the owner rename"],
+)
+def test_a_cut_before_the_owner_is_in_place_leaves_nothing(
+    tmp_path, monkeypatch, module, name, of_aside
+):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    before, real = _tree(folder), getattr(module, name)
+
+    def cut(*args, **kwargs):
+        if Path(of_aside(args, kwargs)).name.startswith("set-aside-"):
+            raise _Cut
+        return real(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, name, cut)
+        patch.setattr(files.Path, "unlink", lambda *_a, **_k: None)  # a cut runs no cleanup
+        with pytest.raises(_Cut):
+            FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert _set_aside(tmp_path) and _tree(folder) == before
+    FileRegistry(tmp_path).recover()
+    assert _tree(folder) == before and _set_aside(tmp_path) == []
+
+
+def _replace_stopped(home: Path, monkeypatch, how: str) -> None:
+    """A real replace that leaves the old course set aside and nothing at its name: `cut` after
+    the first rename, or `failed` when neither the new course nor the old one could be moved."""
+    staged = _stage(home)
+    with monkeypatch.context() as patch:
+        if how == "cut":
+            _renames(patch, after={1: _cut})
+            raised = _Cut
+        else:
+            _renames(patch, fail=(2, 3))
+            raised = ReplacedSubjectSetAside
+        with pytest.raises(raised):
+            FileRegistry(home).place(staged, "os", replace=True)
+
+
+def test_a_replace_cut_between_its_renames_is_put_back(tmp_path, monkeypatch):
+    folder = _old(tmp_path, marker="m1")
+    before = _tree(folder)
+    _replace_stopped(tmp_path, monkeypatch, "cut")
+    assert not folder.exists()
+    FileRegistry(tmp_path).recover()
+    assert _tree(folder) == before and _set_aside(tmp_path) == []
+
+
+@pytest.mark.parametrize("marker", ["m1", None])
+def test_a_replace_cut_after_its_renames_is_finished(tmp_path, monkeypatch, marker):
+    folder, staged = _old(tmp_path, marker=marker), _stage(tmp_path)
+    new, note = _tree(staged / "subjects" / "os"), _manifest_json(staged / "subjects" / "os")
+    with monkeypatch.context() as patch:
+        _renames(patch, after={2: _cut})
+        with pytest.raises(_Cut):
+            FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert _set_aside(tmp_path)
+    FileRegistry(tmp_path).recover()
+    _replaced_by(folder, new, note, marker or "t1")
+    assert _set_aside(tmp_path) == [] and _done(tmp_path) == []
+
+
+def test_a_finished_replace_whose_retire_failed_is_finished(tmp_path, monkeypatch):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    new, note = _tree(staged / "subjects" / "os"), _manifest_json(staged / "subjects" / "os")
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(3,))
+        FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert _set_aside(tmp_path)
+    FileRegistry(tmp_path).recover()
+    _replaced_by(folder, new, note)
+    assert _set_aside(tmp_path) == []
+
+
+def test_a_put_back_that_failed_is_done_by_the_next_start(tmp_path, monkeypatch):
+    folder = _old(tmp_path)
+    before = _tree(folder)
+    _replace_stopped(tmp_path, monkeypatch, "failed")
+    FileRegistry(tmp_path).recover()
+    assert _tree(folder) == before and _set_aside(tmp_path) == []
+
+
+def test_a_failed_put_back_at_start_is_tried_again(tmp_path, monkeypatch, caplog):
+    folder = _old(tmp_path)
+    before = _tree(folder)
+    _replace_stopped(tmp_path, monkeypatch, "cut")
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(1,))
+        FileRegistry(tmp_path).recover()
+    assert _set_aside(tmp_path) and not (folder / "manifest.json").exists()
+    assert "OSError" in caplog.text and str(tmp_path) not in caplog.text
+    FileRegistry(tmp_path).recover()
+    assert _tree(folder) == before and _set_aside(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        Manifest("os", None, "t"),
+        Manifest("os", None, "t", imported=NOTE),
+        Manifest("os", None, "t", replaced="another"),
+    ],
+    ids=["indexed", "imported", "replaced another"],
+)
+@pytest.mark.parametrize("how, marker", [("failed", "m1"), ("cut", None)])
+def test_a_set_aside_course_is_kept_while_another_is_at_its_name(
+    tmp_path, monkeypatch, how, marker, later
+):
+    folder = _old(tmp_path, marker=marker)
+    before = _tree(folder)
+    _replace_stopped(tmp_path, monkeypatch, how)
+    [aside] = (tmp_path / "transfers").glob("set-aside-*")
+    held = _tree(aside)
+    registry = FileRegistry(tmp_path)
+    registry.write_manifest(later)
+    registry.recover()
+    assert _tree(aside) == held and _manifest_json(folder)["created_at"] == "t"
+    shutil.rmtree(folder)
+    registry.recover()
+    assert _tree(folder) == before and _set_aside(tmp_path) == []
+
+
+def _aside(
+    home: Path,
+    folder: str,
+    owner: str | None,
+    payload: str = "course",
+    replaced: str | None = None,
+    name: str = "os",
+) -> Path:
+    """A set-aside folder written by hand: `owner` is the text of its owner.json."""
+    aside = home / "transfers" / f"set-aside-{folder}"
+    course = Manifest(name, folder, "t", replaced=replaced)
+    FileRegistry(aside).write_manifest(course)
+    os.rename(aside / "subjects" / name, aside / payload)
+    shutil.rmtree(aside / "subjects")
+    if owner is not None:
+        _write(aside / "owner.json", owner)
+    return aside
+
+
+def _owner(marker: str, at: str = "2026-01-01T00:00:00.000000+00:00", **more) -> str:
+    return json.dumps({"subject": "os", "marker": marker, "at": at, **more})
+
+
+@pytest.mark.parametrize("replaced_older", [False, True])
+def test_the_newest_set_aside_course_comes_back_first(tmp_path, replaced_older):
+    _aside(tmp_path, "a-older", _owner("m1", "2026-01-01T00:00:00.000000+00:00"))
+    _aside(
+        tmp_path,
+        "b-newer",
+        _owner("m2", "2026-02-01T00:00:00.000000+00:00"),
+        replaced="m1" if replaced_older else None,
+    )
+    registry = FileRegistry(tmp_path)
+    registry.recover()
+    assert registry.manifest("os").title == "b-newer"
+    assert _set_aside(tmp_path) == ([] if replaced_older else ["set-aside-a-older"])
+
+
+def test_a_second_replace_takes_what_the_first_left(tmp_path, monkeypatch):
+    _old(tmp_path)
+    registry = FileRegistry(tmp_path)
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(3,))
+        registry.place(_stage(tmp_path), "os", replace=True)
+    assert _set_aside(tmp_path)
+    registry.place(_stage(tmp_path), "os", replace=True)
+    assert _set_aside(tmp_path) == [] and _done(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "owner",
+    [
+        None,
+        "{",
+        "[]",
+        _owner("m", subject="../x"),
+        _owner("m", source="../x"),
+        _owner("m", source=None),
+        json.dumps({"subject": "secretcourse", "marker": 7, "at": "t"}),
+        json.dumps({"subject": "secretcourse", "marker": "m"}),
+    ],
+    ids=["missing", "broken", "list", "subject", "source", "null source", "marker", "no time"],
+)
+def test_a_set_aside_folder_without_a_readable_owner_is_kept(tmp_path, caplog, owner):
+    payload = "copy" if owner and '"source"' in owner else "course"
+    aside = _aside(tmp_path, "secretcourse", owner, payload, name="secretcourse")
+    held = _tree(aside)
+    FileRegistry(tmp_path).recover()
+    assert _tree(aside) == held and not (tmp_path / "subjects").exists()
+    assert caplog.records
+    assert str(tmp_path) not in caplog.text and "secretcourse" not in caplog.text
+
+
+def test_recover_never_follows_a_linked_set_aside(tmp_path):
+    outside, transfers = tmp_path / "outside", tmp_path / "home" / "transfers"
+    _write(outside / "whole/course/manifest.json", "{}")
+    _write(outside / "whole/owner.json", _owner("m1"))
+    _write(outside / "course/manifest.json", "{}")
+    before = _tree(outside)
+    transfers.mkdir(parents=True)
+    (transfers / "set-aside-folder").symlink_to(outside / "whole", target_is_directory=True)
+    _write(transfers / "set-aside-payload/owner.json", _owner("m2"))
+    (transfers / "set-aside-payload/course").symlink_to(
+        outside / "course", target_is_directory=True
+    )
+    FileRegistry(tmp_path / "home").recover()
+    assert _tree(outside) == before and not list(transfers.iterdir())
+    assert not (tmp_path / "home/subjects").exists()
+
+
+def test_a_name_that_cannot_be_reached_is_not_free(tmp_path, monkeypatch):
+    aside = _aside(tmp_path, "a", _owner("m1"))
+    held, real = _tree(aside), files._exists
+
+    def unreachable(path):
+        if path.parent.name == "os":
+            raise OSError(5, "boom", str(path))
+        return real(path)
+
+    monkeypatch.setattr(files, "_exists", unreachable)
+    FileRegistry(tmp_path).recover()
+    assert _tree(aside) == held and not (tmp_path / "subjects/os").exists()

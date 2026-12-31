@@ -8,10 +8,12 @@ import shutil
 import stat
 import tempfile
 import tomllib
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from groundly_server.infra.subject_db import marker_at
 from groundly_server.modules.subjects.application import REGISTRY_WRITE
 from groundly_server.modules.subjects.domain import (
     Imported,
@@ -24,12 +26,24 @@ from groundly_server.modules.subjects.domain import (
     SourceName,
     SourcesFileInvalid,
     SubjectExists,
+    SubjectName,
     Unreadable,
     own_spelling,
 )
 
 logger = logging.getLogger(__name__)
 _KEYS = {"name", "mode", "path"}
+_PAYLOADS = ("course", "copy")
+
+
+@dataclass(frozen=True)
+class _Owner:
+    """Whose a set-aside folder is, as its owner.json records it."""
+
+    subject: str
+    marker: str
+    source: str | None  # set for a source's copy, None for a whole course
+    at: str  # UTC ISO time with microseconds, so text order is time order
 
 
 def _exists(path: Path) -> bool:
@@ -66,6 +80,56 @@ def _replace_finished(manifest: Manifest | None) -> bool:
     """Whether the subject now at a name proves that what was set aside under it was replaced.
     Only an import's subject does: one made by indexing does not."""
     return manifest is not None and manifest.imported is not None
+
+
+def _payload(owner: _Owner) -> str:
+    return "course" if owner.source is None else "copy"
+
+
+def _read_owner(aside: Path) -> _Owner:
+    """owner.json is input from disk: anything but the expected strings raises."""
+    path = aside / "owner.json"
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        raise ValueError("not a file")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise TypeError("not an object")
+    subject, marker, at = data.get("subject"), data.get("marker"), data.get("at")
+    source = data.get("source", "")
+    if not (
+        isinstance(subject, str)
+        and isinstance(marker, str)
+        and isinstance(at, str)
+        and isinstance(source, str)
+    ):
+        raise TypeError("not a string")
+    source = SourceName.parse(source) if "source" in data else None
+    return _Owner(SubjectName.parse(subject), marker, source, at)
+
+
+def _drop_set_aside(aside: Path) -> None:
+    """Delete a set-aside folder whose payload has left it."""
+    try:
+        shutil.rmtree(aside)
+    except OSError as error:
+        _log("deleting a set-aside folder", error)
+
+
+def _clear_without_payload(aside: Path) -> None:
+    """Delete a set-aside folder that surely holds nothing: a cut came before its payload. A
+    link, as the folder or as the payload, is dropped and never followed. One that cannot be
+    listed stays."""
+    if aside.is_symlink() or not stat.S_ISDIR(os.lstat(aside).st_mode):
+        aside.unlink()
+        return
+    held = False
+    for name in set(os.listdir(aside)).intersection(_PAYLOADS):
+        if (aside / name).is_symlink():
+            (aside / name).unlink()
+        else:
+            held = True
+    if not held:
+        _drop_set_aside(aside)
 
 
 def _clear_unclaimed(folder: Path) -> None:
@@ -163,7 +227,8 @@ class FileRegistry:
     def write_manifest(self, manifest: Manifest) -> None:
         folder = self._folder(manifest.name)
         folder.mkdir(parents=True, exist_ok=True)
-        data = {k: v for k, v in asdict(manifest).items() if k != "imported" or v is not None}
+        optional = ("imported", "replaced")
+        data = {k: v for k, v in asdict(manifest).items() if k not in optional or v is not None}
         _atomic_write(folder / "manifest.json", json.dumps(data, ensure_ascii=False))
 
     def manifests(self) -> list[Manifest | SourcesFileInvalid | Unreadable]:
@@ -339,6 +404,53 @@ class FileRegistry:
         if not unfinished and os.path.lexists(copies):
             self._retire(copies)
 
+    def _markers(self, folder: Path, manifest: Manifest) -> set[str]:
+        """Every time that names this course: a course without a readable database has only its
+        manifest's, and keeps matching once a database appears."""
+        found = (str(manifest.created_at), marker_at(folder))
+        return {marker for marker in found if marker is not None}
+
+    def _marker(self, folder: Path, manifest: Manifest) -> str:
+        return marker_at(folder) or str(manifest.created_at)
+
+    def _put_aside(self, path: Path, owner: _Owner) -> Path:
+        """Move `path` into a set-aside folder of its own, whose owner is written first: a cut
+        leaves an owner without a payload, never a payload without an owner."""
+        aside = self.transfer("set-aside")
+        data = {k: v for k, v in asdict(owner).items() if v is not None}
+        try:
+            _atomic_write(aside / "owner.json", json.dumps(data))
+            os.rename(path, aside / _payload(owner))
+        except OSError:
+            shutil.rmtree(aside, ignore_errors=True)
+            raise
+        return aside
+
+    def _owned(self) -> list[tuple[Path, _Owner]]:
+        """Each set-aside folder with a readable owner and its payload, the newest first."""
+        owned = []
+        for aside in _entries(self.home / "transfers"):
+            if not aside.name.startswith("set-aside-") or aside.is_symlink():
+                continue
+            try:
+                owner = _read_owner(aside)
+                if not stat.S_ISLNK(os.lstat(aside / _payload(owner)).st_mode):
+                    owned.append((aside, owner))
+            except Exception as error:  # noqa: BLE001 - one folder never hides the others
+                _log("reading a set-aside folder", error)
+        return sorted(owned, key=lambda pair: pair[1].at, reverse=True)
+
+    def _discard_replaced(self, manifest: Manifest, subject: str) -> None:
+        """Delete the set-aside course that the one at the name records as replaced: that
+        replace had finished."""
+        for aside, owner in self._owned():
+            if (
+                owner.source is None
+                and owner.subject == subject
+                and owner.marker == manifest.replaced
+            ):
+                self._discard(aside)
+
     def at(self, home: Path) -> "FileRegistry":
         return FileRegistry(home)
 
@@ -353,41 +465,49 @@ class FileRegistry:
             if (other := self.other_case(subject)) is not None:
                 raise SubjectExists(other, subject)
             exists = (target / "manifest.json").is_file()
-            if exists:
-                held = self.manifest(subject)
-                if held is not None:
-                    name = own_spelling(subject, held.name)
-                    if not replace or name != subject:
-                        raise SubjectExists(name, subject)
+            held = self.manifest(subject) if exists else None
+            if held is not None:
+                name = own_spelling(subject, held.name)
+                if not replace or name != subject:
+                    raise SubjectExists(name, subject)
+                self._discard_replaced(held, subject)
             target.parent.mkdir(parents=True, exist_ok=True)
-            replaced.mkdir(parents=True, exist_ok=True)
             # A subject an earlier failure left here is the student's only copy of it: it is
             # kept under a name recover() never deletes.
             kept = replaced / f"{target.name}.kept-{uuid4().hex}" if old.exists() else None
             if kept is not None:
                 os.rename(old, kept)
+            aside = None
             try:
-                if exists:
-                    os.rename(target, old)
+                if held is not None:
+                    marker = self._marker(target, held)
+                    twin = self.at(staged_home)
+                    placed = twin.manifest(subject)
+                    assert placed is not None  # the staged home was staged with one
+                    placed.replaced = marker
+                    twin.write_manifest(placed)
+                    at = datetime.now(UTC).isoformat(timespec="microseconds")
+                    aside = self._put_aside(target, _Owner(subject, marker, None, at))
                 try:
-                    if exists:
+                    if aside is not None:
                         _clear_unclaimed(target)
                     os.rename(staged, target)
                 except OSError:
-                    if exists:
+                    if aside is not None:
                         try:
                             _clear_unclaimed(target)
-                            os.rename(old, target)
+                            os.rename(aside / "course", target)
                         except OSError as error:
                             _log("putting a replaced subject back", error)
                             raise ReplacedSubjectSetAside(subject, error) from error
+                        _drop_set_aside(aside)
                     raise
             except OSError:
                 if kept is not None and not old.exists():
                     os.rename(kept, old)
                 raise
-        if exists:
-            self._discard(old)
+        if aside is not None:
+            self._discard(aside)
         # Copies the old subject had set aside belong to it.
         copies = self.home / "transfers" / "replaced-copies" / target.name
         if os.path.lexists(copies):
@@ -396,8 +516,22 @@ class FileRegistry:
     def recover(self) -> None:
         transfers = self.home / "transfers"
         replaced, copies = transfers / "replaced", transfers / "replaced-copies"
-        entries = _entries(transfers)
+        entries = []
+        for entry in _entries(transfers):
+            if not entry.name.startswith("set-aside-"):
+                entries.append(entry)
+                continue
+            try:
+                _clear_without_payload(entry)
+            except OSError as error:
+                _log("clearing a set-aside folder", error)
         # Subjects first: a copy belongs to a subject that may be about to come back.
+        for aside, owner in self._owned():
+            if owner.source is None:
+                try:
+                    self._recover_owned(aside, owner)
+                except Exception as error:  # noqa: BLE001 - one entry never stops the start
+                    _log("restoring a set-aside subject", error)
         for old in _entries(replaced):
             try:
                 self._recover_subject(old)
@@ -443,6 +577,25 @@ class FileRegistry:
                     os.rmdir(folder.path)
             except OSError as error:
                 _log("clearing an unregistered subject", error)
+
+    def _recover_owned(self, aside: Path, owner: _Owner) -> None:
+        """Put a set-aside course back when its name is free, delete it when the course there
+        replaced it, and otherwise keep it."""
+        subject = owner.subject
+        if not self.present(subject) and self.other_case(subject) is None:
+            target = self._folder(subject)
+            _clear_unclaimed(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(aside / "course", target)
+            _drop_set_aside(aside)
+            return
+        manifest = self.manifest(subject)
+        if (
+            manifest is not None
+            and manifest.replaced == owner.marker
+            and own_spelling(subject, manifest.name) == subject
+        ):
+            self._discard(aside)
 
     def _recover_subject(self, old: Path) -> None:
         if old.is_symlink():

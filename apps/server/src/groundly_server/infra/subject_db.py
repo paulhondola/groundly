@@ -2,6 +2,7 @@
 onto these tables. It holds what cannot be rebuilt from the sources, so an earlier file is
 upgraded in place, never rebuilt."""
 
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 from groundly_server.infra.db import sqlite_engine
 from groundly_server.modules.subjects import CourseIndex, StoreTooNew, SubjectNotFound
@@ -199,6 +201,24 @@ question_evidence_index = Index(
 def created_at(conn: Connection) -> str:
     """When the subject's database was created: it changes if the subject is removed and made again."""
     return conn.execute(select(subject_table.c.created_at)).scalar_one()
+
+
+def marker_at(folder: Path) -> str | None:
+    """`created_at` of the subject.db in `folder`; None when it is missing or cannot be read as
+    one. Creates and upgrades nothing, and leaves no connection open: the folder is renamed next."""
+    path = folder / "subject.db"
+    try:
+        if not path.is_file():
+            return None
+        engine = sqlite_engine(path, existing=True)
+        try:
+            with engine.connect() as conn:
+                marker = created_at(conn)
+        finally:
+            engine.dispose()
+    except (OSError, sqlite3.Error, SQLAlchemyError):
+        return None
+    return marker if isinstance(marker, str) else None
 
 
 def course_index(conn: Connection) -> CourseIndex | None:

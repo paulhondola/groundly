@@ -399,6 +399,7 @@ class Manifest:
     created_at: str
     format: int = 1
     imported: Imported | None = None
+    replaced: str | None = None  # the marker of the course that this one replaced
 
 
 def _identity(folder: Path) -> tuple[int, int] | None:
