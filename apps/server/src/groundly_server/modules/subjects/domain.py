@@ -480,3 +480,36 @@ def build_outline(sources: list[tuple[str, bool]], materials: list[Material]) ->
             node.children.sort(key=lambda c: (c.kind != "folder", c.name))
         roots.append(root)
     return roots
+
+
+class CourseNames(Protocol):
+    """What says whether a course's name is taken."""
+
+    def leftover(self, subject: str) -> Path | None:
+        """The subject's folder when it exists but holds no manifest."""
+        ...
+
+    def other_case(self, subject: str) -> str | None:
+        """The registered subject that differs from this name only in case, when none has
+        exactly it."""
+        ...
+
+    def manifest(self, subject: str) -> Manifest | None: ...
+
+
+def refuse_taken(names: CourseNames, subject: str, replace: bool) -> Manifest | None:
+    """Whether an import may take the name. Returns the manifest of the course it replaces,
+    None when the name is free. Raises LeftoverSubjectData for a folder without a manifest,
+    and SubjectExists for a course that differs only in case, or for one at the name unless
+    `replace` is set and the name is its own spelling."""
+    if (folder := names.leftover(subject)) is not None:
+        raise LeftoverSubjectData(folder)
+    if (other := names.other_case(subject)) is not None:
+        raise SubjectExists(other, subject)
+    manifest = names.manifest(subject)
+    if manifest is not None:
+        # A disk that ignores case finds another spelling's folder here: never replaced.
+        name = own_spelling(subject, manifest.name)
+        if not replace or name != subject:
+            raise SubjectExists(name, subject)
+    return manifest

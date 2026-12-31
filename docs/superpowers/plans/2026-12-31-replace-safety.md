@@ -233,11 +233,11 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing test** `test_the_request_the_job_and_the_placing_refuse_a_name_alike` in `test_import.py`. For a leftover folder, a course in another case (use `CaseTellingRegistry` from `tests/server/bundles.py`), and a course at the name without `replace`: the request, the running job and `FileRegistry.place` give the same exception type and message. For the job and the placing, put the course there after the earlier step passed; `rig.hooks` does this.
-- [ ] **Step 2:** Run `uv run --locked pytest tests/server/test_import.py -q -k refuse_a_name_alike`. The test may already pass, because it pins the behavior that both copies share. If it does, note that and go on.
-- [ ] **Step 3:** Move the rule into `refuse_taken`. Delete sharing's `_refuse_taken` and the copy in `place`, which now uses the returned manifest as "a course is at the name". `place` still calls it under `REGISTRY_WRITE`.
-- [ ] **Step 4:** Check that one definition is left: `grep -rn "LeftoverSubjectData(" apps/server/src` shows only `refuse_taken`, besides the class and any caller that isn't about an import's name.
-- [ ] **Step 5:** Run `uv run --locked pytest tests/server/test_import.py tests/server/test_subject_registry.py tests/integration/test_import_http.py tests/architecture -q -m "not slow"` and the checks. Commit: `refactor(subjects): decide a taken name in one place`.
+- [x] **Step 1: Write the failing test** `test_the_request_the_job_and_the_placing_refuse_a_name_alike` in `test_import.py`. For a leftover folder, a course in another case (use `CaseTellingRegistry` from `tests/server/bundles.py`), and a course at the name without `replace`: the request, the running job and `FileRegistry.place` give the same exception type and message. For the job and the placing, put the course there after the earlier step passed; `rig.hooks` does this.
+- [x] **Step 2:** Run `uv run --locked pytest tests/server/test_import.py -q -k refuse_a_name_alike`. The test may already pass, because it pins the behavior that both copies share. If it does, note that and go on.
+- [x] **Step 3:** Move the rule into `refuse_taken`. Delete sharing's `_refuse_taken` and the copy in `place`, which now uses the returned manifest as "a course is at the name". `place` still calls it under `REGISTRY_WRITE`.
+- [x] **Step 4:** Check that one definition is left: `grep -rn "LeftoverSubjectData(" apps/server/src` shows only `refuse_taken`, besides the class and any caller that isn't about an import's name.
+- [x] **Step 5:** Run `uv run --locked pytest tests/server/test_import.py tests/server/test_subject_registry.py tests/integration/test_import_http.py tests/architecture -q -m "not slow"` and the checks. Commit: `refactor(subjects): decide a taken name in one place`.
 
 ### Task 4: Topic IDs carry their course's tag
 

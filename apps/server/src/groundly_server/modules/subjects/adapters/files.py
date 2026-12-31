@@ -18,18 +18,17 @@ from groundly_server.modules.subjects.application import REGISTRY_WRITE
 from groundly_server.modules.subjects.domain import (
     Imported,
     InvalidSourceName,
-    LeftoverSubjectData,
     Manifest,
     ReplacedCopySetAside,
     ReplacedSubjectSetAside,
     Source,
     SourceName,
     SourcesFileInvalid,
-    SubjectExists,
     SubjectName,
     SubjectNotFound,
     Unreadable,
     own_spelling,
+    refuse_taken,
 )
 
 logger = logging.getLogger(__name__)
@@ -533,16 +532,8 @@ class FileRegistry:
         replaced = self.home / "transfers" / "replaced"
         old = replaced / target.name
         with REGISTRY_WRITE:
-            if (leftover := self.leftover(subject)) is not None:
-                raise LeftoverSubjectData(leftover)
-            if (other := self.other_case(subject)) is not None:
-                raise SubjectExists(other, subject)
-            exists = (target / "manifest.json").is_file()
-            held = self.manifest(subject) if exists else None
+            held = refuse_taken(self, subject, replace)
             if held is not None:
-                name = own_spelling(subject, held.name)
-                if not replace or name != subject:
-                    raise SubjectExists(name, subject)
                 self._discard_replaced(held, subject)
             target.parent.mkdir(parents=True, exist_ok=True)
             # A subject an earlier failure left here is the student's only copy of it: it is

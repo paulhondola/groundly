@@ -52,6 +52,7 @@ from groundly_server.modules.subjects.domain import (
     coverage,
     index_kept,
     own_spelling,
+    refuse_taken,
     short_name,
     unread_cause,
 )
@@ -110,6 +111,7 @@ __all__ = [
     "coverage",
     "index_kept",
     "own_spelling",
+    "refuse_taken",
     "short_name",
     "unread_cause",
 ]

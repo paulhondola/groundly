@@ -63,15 +63,14 @@ from groundly_server.modules.sharing.ports import (
 from groundly_server.modules.subjects import (
     Coverage,
     Imported,
-    LeftoverSubjectData,
     Manifest,
     Material,
     SubjectBusy,
-    SubjectExists,
     SubjectName,
     SubjectNotFound,
     coverage,
     own_spelling,
+    refuse_taken,
 )
 
 
@@ -334,19 +333,6 @@ def _target(manifest: BundleManifest, name: str | None) -> str:
     return SubjectName.parse(manifest.subject if name is None else name)
 
 
-def _refuse_taken(subjects: SubjectFiles, subject: str, replace: bool) -> None:
-    if (folder := subjects.leftover(subject)) is not None:
-        raise LeftoverSubjectData(folder)
-    if (other := subjects.other_case(subject)) is not None:
-        raise SubjectExists(other, subject)
-    manifest = subjects.manifest(subject)
-    if manifest is not None:
-        # A disk that ignores case finds another spelling's folder here: never replaced.
-        name = own_spelling(subject, manifest.name)
-        if not replace or name != subject:
-            raise SubjectExists(name, subject)
-
-
 class GetImportInfoHandler:
     def __init__(self, subjects: SubjectFiles, map_data: MapData, bundles: Bundles) -> None:
         self._subjects = subjects
@@ -384,7 +370,7 @@ class EnqueueImportHandler:
         bundle = await asyncio.to_thread(self._bundles.manifest, Path(cmd.path))
         target = _target(bundle, cmd.name)
         async with self._admissions.admission(target):
-            _refuse_taken(self._subjects, target, cmd.replace)
+            refuse_taken(self._subjects, target, cmd.replace)
             if (active := self._admissions.active(target)) is not None:
                 raise SubjectBusy(*active)
             return await self._admissions.enqueue_import(target, cmd.path, cmd.replace)
@@ -465,7 +451,7 @@ class RunImportJobHandler:
         try:
             async with self._admissions.admission(cmd.subject):
                 manifest = await run_to_end(self._bundles.manifest, Path(cmd.path))
-                _refuse_taken(self._subjects, cmd.subject, cmd.replace)
+                refuse_taken(self._subjects, cmd.subject, cmd.replace)
             await self._build(cmd, home, manifest)
             async with self._admissions.admission(cmd.subject):
                 _check(cmd.cancel)
