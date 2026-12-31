@@ -100,6 +100,8 @@
   }
 
   async function keepIt() {
+    // Once sent, the deletion can't be taken back.
+    if (sending) return;
     confirming = false;
     await tick();
     importButton?.focus();
@@ -124,9 +126,10 @@
       if (mine === latest) {
         changedPath();
         path = "";
-        if (!done) waiting = target;
-        pathField?.focus();
+        // With `done` the focus is its business: it closes the dialog.
+        if (!done) pathField?.focus();
       }
+      if (!done) waiting = target;
       void client.invalidateQueries({ queryKey: ["jobs"], exact: true });
     } catch (error) {
       // A refusal is always said; the bundle is asked about again only if nothing was typed.
@@ -149,6 +152,8 @@
         bind:value={path}
         oninput={changedPath}
         autocomplete="off"
+        autocapitalize="none"
+        autocorrect="off"
         spellcheck={false}
         aria-describedby="{uid}-hint"
       />
@@ -211,7 +216,7 @@
         </p>
       {/if}
       {#if confirming}
-        <p class="font-medium">Delete the present {found.target} and import? This can't be undone.</p>
+        <p id="{uid}-confirm" class="font-medium">Delete the present {found.target} and import? This can't be undone.</p>
         <div class="flex flex-wrap gap-2">
           <Button
             variant="destructive"
@@ -222,7 +227,17 @@
           >
             Delete and import
           </Button>
-          <Button bind:ref={keepButton} variant="outline" size="sm" onclick={keepIt}>Keep it</Button>
+          <Button
+            bind:ref={keepButton}
+            variant="outline"
+            size="sm"
+            class="aria-disabled:opacity-50"
+            aria-disabled={busy}
+            aria-describedby="{uid}-confirm"
+            onclick={keepIt}
+          >
+            Keep it
+          </Button>
         </div>
       {:else}
         <Button
@@ -249,6 +264,13 @@
 {#snippet nameField()}
   <label class="flex flex-col gap-1">
     Name on this computer
-    <Input bind:value={name} oninput={changedName} autocomplete="off" spellcheck={false} />
+    <Input
+      bind:value={name}
+      oninput={changedName}
+      autocomplete="off"
+      autocapitalize="none"
+      autocorrect="off"
+      spellcheck={false}
+    />
   </label>
 {/snippet}

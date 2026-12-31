@@ -501,7 +501,9 @@ async def test_a_name_held_by_a_course_that_cannot_be_read_needs_another_name(si
 async def two_courses(site, tmp_path):
     bundle = sound_bundle(tmp_path)
     await imported(site, bundle)
-    await imported(site, bundle, "other")
+    (tmp_path / "bare").mkdir()
+    bare = sound_bundle(tmp_path / "bare", parts=("materials", "index", "map"))
+    await imported(site, bare, "other")
     return bundle
 
 
@@ -515,7 +517,7 @@ async def test_another_taken_name_is_shown_and_nothing_is_imported(site, page, t
     await expect(dialog_.get_by_text("other is already here")).to_be_visible()
     replace = dialog_.get_by_role("checkbox", name="Replace other")
     await expect(replace).not_to_be_checked()
-    await expect(replace).to_have_accessible_description(re.compile("1 question,"))
+    await expect(replace).to_have_accessible_description(re.compile("0 questions,"))
     assert seen == [] and len(await jobs(site)) == 2
 
 
@@ -547,6 +549,50 @@ async def test_a_replacement_is_confirmed_after_reading_what_is_deleted(site, pa
     await last_job_succeeds(site, 2)
     assert seen == [{"path": str(bundle), "name": "apd", "replace": True}]
     assert created(site, "apd") != before
+
+
+async def test_a_sent_replacement_cannot_be_taken_back(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    await imported(site, bundle)
+    release = asyncio.Event()
+
+    async def hold(route):
+        await release.wait()
+        await route.fulfill(status=409, json={"detail": "apd is being indexed"})
+
+    await page.route("**/api/import", hold)
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    await dialog_.get_by_role("checkbox", name="Replace apd").check()
+    await button(dialog_, "Import").click()
+    async with page.expect_request("**/api/import"):
+        await button(dialog_, "Delete and import").click()
+    await expect(button(dialog_, "Keep it")).to_be_disabled()
+    await button(dialog_, "Keep it").press("Enter")
+    await expect(button(dialog_, "Delete and import")).to_be_visible()
+    release.set()
+    await expect(dialog_.get_by_role("alert")).to_have_text("apd is being indexed")
+
+
+async def test_a_success_is_said_after_more_typing(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+    release = asyncio.Event()
+
+    async def hold(route):
+        await release.wait()
+        job = {"id": 1, "kind": "import", "subject": "apd", "state": "queued"}
+        await route.fulfill(status=202, json=job)
+
+    await page.route("**/api/import", hold)
+    await page.goto(site.url)
+    main = page.get_by_role("main")
+    await look(main, bundle)
+    async with page.expect_request("**/api/import"):
+        await button(main, "Import").click()
+    await course_form(None, main).fill("/typed/after")
+    release.set()
+    await expect(main.get_by_role("status")).to_have_text("apd is waiting to be imported.")
+    await expect(course_form(None, main)).to_have_value("/typed/after")
 
 
 async def test_a_changed_name_drops_the_tick(site, page, tmp_path):
@@ -686,7 +732,7 @@ async def test_import_works_by_keyboard_on_a_phone(site, page, tmp_path):
     await expect(shown).to_have_count(0)
     await last_job_succeeds(site, 2)
     assert created(site, "apd") != before
-    await opener.focus()
+    await expect(opener).to_be_focused()
     await page.keyboard.press("Enter")
     await expect(shown).to_be_visible()
     await page.keyboard.press("Escape")
