@@ -23,7 +23,7 @@ from groundly_contracts.skills import skill_text
 from groundly_telemetry import inject_headers, traced
 
 from groundly_bridge.forward import SocketFailed, forwarding
-from groundly_bridge.profiles import Failure, Launch, Profile, SignIn, Talk
+from groundly_bridge.profiles import AnySignIn, Failure, Launch, Profile, Talk
 from groundly_bridge.signin import Checks, NotSignedIn
 
 _log = logging.getLogger(__name__)
@@ -322,7 +322,7 @@ class Run:
                 )
                 self.ended = True
 
-    async def _check(self, sign_in: SignIn) -> None:
+    async def _check(self, sign_in: AnySignIn) -> None:
         """Wait for the sign-in check, or for the run to be stopped, which leaves a check that
         has started to finish."""
         check = asyncio.create_task(self.checks.check(sign_in))

@@ -135,13 +135,27 @@ class SignIn:
 
 
 @dataclass(frozen=True)
+class CodexSignIn:
+    """Codex's server, run outside the sandbox to renew the sign-in, and what it is linked to."""
+
+    argv: tuple[str, ...]
+    file: str  # the student's auth.json, by its real path; never read
+    settings: str
+    env: dict[str, str] = field(default_factory=dict)
+    limit: float = 20.0
+
+
+AnySignIn = SignIn | CodexSignIn
+
+
+@dataclass(frozen=True)
 class Launch:
     argv: tuple[str, ...]
     env: dict[str, str]  # a value may hold "{folder}"; the sandbox fills in the run's folder
     read: tuple[str, ...]
     write: tuple[str, ...]
     hosts: tuple[str, ...] = ()
-    sign_in: SignIn | None = None
+    sign_in: AnySignIn | None = None
     links: dict[str, str] = field(default_factory=dict)  # a name in the run's folder -> target
 
 
@@ -187,7 +201,7 @@ def _found(name: str, path_env: str) -> Path | None:
     return Path(os.path.realpath(found)) if found else None
 
 
-def _is_adapter(entry: Path) -> bool:
+def _is_adapter(entry: Path, adapter: str, package: str) -> bool:
     """Whether `entry` is the bin that the adapter's own npm package declares."""
     for parent in entry.parents[:6]:
         if parent.name == "node_modules":
@@ -200,8 +214,8 @@ def _is_adapter(entry: Path) -> bool:
             # An ESM package commonly holds a dist/package.json of only {"type": "module"}.
             if not isinstance(data.get("name"), str):
                 continue
-            declared = data["bin"] if isinstance(data["bin"], str) else data["bin"][_ADAPTER]
-            return data["name"] == _PACKAGE and Path(os.path.realpath(parent / declared)) == entry
+            declared = data["bin"] if isinstance(data["bin"], str) else data["bin"][adapter]
+            return data["name"] == package and Path(os.path.realpath(parent / declared)) == entry
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return False
     return False
@@ -266,11 +280,8 @@ def _run_node(node: str, env: dict[str, str]) -> bytes:
 
 
 def _usable(node: Path, path_env: str) -> bool:
-    """Whether this node can run the adapter inside the Linux sandbox, which opens this one file
-    and, of the links to it, only those outside /usr that the launch names."""
-    # Elsewhere than under /usr, a file of another name has no `node` beside it inside.
-    versioned = node.is_relative_to(_USR) and re.fullmatch(r"node-\d+", node.name)
-    if node.name != "node" and not versioned:
+    """Whether this node can run the adapter inside the Linux sandbox."""
+    if not re.fullmatch(r"node(-\d+(\.\d+){0,2})?", node.name):
         return False
     if any(node.is_relative_to(root) for root in _REFUSED_ROOTS):
         return False
@@ -290,6 +301,22 @@ def _usable(node: Path, path_env: str) -> bool:
     return major >= _NODE_MAJOR
 
 
+def _linux_node(node: Path, path_env: str) -> tuple[str, dict[str, str]]:
+    """The folder a Linux run's PATH starts with, so that `#!/usr/bin/env node` finds this node,
+    and the links the run's folder needs for that."""
+    if not _usable(node, path_env):
+        raise Unavailable(_BAD_NODE)
+    if node.name != "node":
+        # The sandbox opens /usr with its links, and no link to the node outside it.
+        first = shutil.which("node", path=path_env)
+        inside = (
+            first and Path(first).is_relative_to(_USR) and Path(os.path.realpath(first)) == node
+        )
+        if not inside:
+            return "{folder}/bin", {"bin/node": str(node)}
+    return str(node.parent), {}
+
+
 def _programs(path_env: str) -> tuple[Path, Path, Path, Path]:
     """Claude, the adapter's entry, its package and the node that runs it."""
     claude = _found("claude", path_env)
@@ -298,7 +325,7 @@ def _programs(path_env: str) -> tuple[Path, Path, Path, Path]:
     adapter = _found(_ADAPTER, path_env)
     if adapter is None:
         raise Unavailable(f"Claude Code is installed — it needs the {_ADAPTER} adapter", _INSTALL)
-    if not _is_adapter(adapter):
+    if not _is_adapter(adapter, _ADAPTER, _PACKAGE):
         raise Unavailable(f"the {_ADAPTER} on your PATH isn't the {_PACKAGE} package", _INSTALL)
     package = _package_root(adapter)
     node = _node(package, path_env)
@@ -307,13 +334,13 @@ def _programs(path_env: str) -> tuple[Path, Path, Path, Path]:
     return claude, adapter, package, node
 
 
-def _env(node: Path, path_env: str, sign_in: str) -> dict[str, str]:
+def _env(node_dir: str, path_env: str, sign_in: str) -> dict[str, str]:
     return {
         "CLAUDE_CODE_TMPDIR": "{folder}",
         # Claude defers MCP tools behind a tool-search tool, which no run is given.
         "ENABLE_TOOL_SEARCH": "false",
         # The adapter's `#!/usr/bin/env node` must find the node that is opened for it.
-        "PATH": f"{node.parent}{os.pathsep}{path_env}",
+        "PATH": f"{node_dir}{os.pathsep}{path_env}",
         # The run's own config folder, so that it can plant nothing in the student's.
         "CLAUDE_CONFIG_DIR": "{folder}/config",
         # Where the sign-in stays. Claude names its Keychain item after this text, and after
@@ -326,7 +353,7 @@ def _claude(path_env: str) -> Launch:
     claude, adapter, package, node = _programs(path_env)
     home = Path.home()
     own = os.environ.get("CLAUDE_CONFIG_DIR", "")
-    env = _env(node, path_env, own)
+    env = _env(str(node.parent), path_env, own)
     config = Path(own or home / ".claude")
     write = (*(str(config / name) for name in _SIGN_IN), str(home / "Library" / "Keychains"))
     read = dict.fromkeys(
@@ -338,8 +365,7 @@ def _claude(path_env: str) -> Launch:
 def _claude_linux(path_env: str) -> Launch:
     """Everything is opened read-only: the sign-in is renewed before the run, outside it."""
     _, adapter, package, node = _programs(path_env)
-    if not _usable(node, path_env):
-        raise Unavailable(_BAD_NODE)
+    node_dir, links = _linux_node(node, path_env)
     # As found, links and all: a version manager's link runs under its own name only.
     claude = shutil.which("claude", path=path_env)
     assert claude, "it was just found"
@@ -349,11 +375,12 @@ def _claude_linux(path_env: str) -> Launch:
     )
     return Launch(
         (str(adapter),),
-        _env(node, path_env, config) | SWITCHES,
+        _env(node_dir, path_env, config) | SWITCHES,
         tuple(read),
         (),
         hosts=_HOSTS,
         sign_in=SignIn(str(Path(claude).absolute()), config),
+        links=links,
     )
 
 

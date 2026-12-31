@@ -894,3 +894,25 @@ async def test_a_refused_link_starts_nothing(tmp_path):
         assert r.json()["detail"] == "../x: a link's name must lie in the run's folder"
         nothing_left()
     assert run_folders() == before
+
+
+async def test_a_versioned_node_runs_a_script_that_asks_for_node(tmp_path):
+    found = shutil.which("node")
+    assert found, "the job's runner has Node.js"
+    base = tmp_path.resolve()  # outside /usr and the home
+    node = base / "node-22"
+    shutil.copy(os.path.realpath(found), node)
+    script = base / "script"
+    script.write_text("#!/usr/bin/env node\nconsole.log(process.version)\n")
+    script.chmod(0o755)
+    async with sandbox() as client:
+        run = await launch(
+            client,
+            [str(script)],
+            env={"PATH": "{folder}/bin"},  # the link is the only `node` there is
+            read=[str(script), str(node)],
+            links={"bin/node": str(node)},
+        )
+        text, exit_code = await finish(client, run)
+    version = await asyncio.to_thread(subprocess.check_output, [str(node), "--version"], text=True)
+    assert (text, exit_code) == (version, 0)

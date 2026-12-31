@@ -388,7 +388,7 @@ skill_mcp_dependency_install = false
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.** In `tests/bridge/test_codex.py`, with a fake install made like `install()` of `test_profiles.py`:
+- [x] **Step 1: Write the failing tests.** In `tests/bridge/test_codex.py`, with a fake install made like `install()` of `test_profiles.py`:
   - `test_codex_is_found_in_its_tested_versions`: available, with an install key.
   - `test_why_codex_is_unavailable`: one parameter per row of the table with its cause and command, among them the adapter one patch newer, the nested Codex one patch newer, and no nested Codex. Two more, both without `codex` on the PATH and without a sign-in file: with the tested adapter the profile is available, and its `sign_in.file` is the missing file; with an untested adapter, the cause and `INSTALL` of its row. Every cause is at most 200 characters.
   - `test_where_the_sign_in_is_kept`: no file, no key, `"file"`, invalid TOML → available; `"keyring"`, `"auto"`, `"ephemeral"` → the cause that names the setting.
@@ -398,11 +398,11 @@ skill_mcp_dependency_install = false
   - `test_the_settings_are_valid_and_installed`: `codex.toml` parses, no feature is true, and the built wheel holds it (`uv build --package groundly-bridge --wheel -o <tmp_path>`, `slow`).
   - `tests/bridge/test_profiles.py`: `("node-22", "")` leaves `test_these_nodes_are_refused`. New `test_a_versioned_node_outside_usr_gets_a_link_named_node`: `node-22` and `node-22.11.0` under a folder that stands for `/opt`, found through a link named `node`; the launch has `links == {"bin/node": <real path>}` and `PATH` starts with `{folder}/bin`. The same for `usr/local/lib/nodejs/node-22` under the folder that stands for `/usr`, found through a link outside it. In `test_these_nodes_are_accepted` the Fedora scene's `node` link moves from `fedora/fedora-path` to `fedora/usr/bin/node`, beside `node-22`, and the scene's `linked` becomes None, so that folder is on the PATH. Its assertions stay as they are. The nvm, fnm, Debian and Fedora scenes have no `Launch.links`, which the test now also asserts.
   - `tests/sandbox/test_bubblewrap.py`: `test_a_versioned_node_runs_a_script_that_asks_for_node`: a copy of the runner's node as `node-22` in a folder outside `/usr` and the home, a script with `#!/usr/bin/env node` that prints `process.version`, and a launch with that link and `PATH`. It prints the version.
-- [ ] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_codex.py tests/bridge/test_profiles.py -q`.
-- [ ] **Step 3: Implement.** `codex_profile` isn't offered yet: Task 8 does that.
-- [ ] **Step 4: Confirm the install command.** Run it as in the Global Constraints in a new folder. `node_modules/@agentclientprotocol/codex-acp/package.json` under `$DIR/lib` says 2.18.0 and its nested `@openai/codex/package.json` says 0.180.0; `codex_profile().resolve("$DIR/bin:$PATH")` finds it. `codex-acp --version` of this Mac still says 2.13.0. Keep `$DIR` for Task 6 and name it in the task's note.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/bridge -q` and `uv run --locked pytest tests/bridge/test_codex.py -m slow -q`. All pass.
-- [ ] **Step 6: Commit:** `feat(bridge): find a tested Codex and give it a home of its own`.
+- [x] **Step 2: Watch them fail:** `uv run --locked pytest tests/bridge/test_codex.py tests/bridge/test_profiles.py -q`.
+- [x] **Step 3: Implement.** `codex_profile` isn't offered yet: Task 8 does that.
+- [x] **Step 4: Confirm the install command.** Run it as in the Global Constraints in a new folder. `node_modules/@agentclientprotocol/codex-acp/package.json` under `$DIR/lib` says 2.18.0 and its nested `@openai/codex/package.json` says 0.180.0; `codex_profile().resolve("$DIR/bin:$PATH")` finds it. `codex-acp --version` of this Mac still says 2.13.0. Keep `$DIR` for Task 6 and name it in the task's note.
+- [x] **Step 5: Run** `uv run --locked pytest tests/bridge -q` and `uv run --locked pytest tests/bridge/test_codex.py -m slow -q`. All pass.
+- [x] **Step 6: Commit:** `feat(bridge): find a tested Codex and give it a home of its own`.
 
 ### Task 5: Codex renews its sign-in before a run
 

@@ -1,14 +1,26 @@
 """A run with Codex, on the fake agent's Codex form: how its calls are named, what ends a run,
 and its sentences."""
 
+# `versions` is a fixture of the profile tests, named again by each test that takes it.
+# ruff: noqa: F811
+
 import dataclasses
+import json
+import os
+import subprocess
+import sys
+import tomllib
+import zipfile
+from pathlib import Path
 
 import pytest
-from groundly_bridge import codex, options
-from groundly_bridge.profiles import Failure
+from groundly_bridge import codex, options, profiles
+from groundly_bridge.profiles import Failure, Launch, Unavailable, provider
 from groundly_bridge.signin import Checks
 
 from tests.bridge.harness import SEARCH, TOKEN, Fake, bridge, end, of
+from tests.bridge.test_profiles import native, program, versions  # noqa: F401
+from tests.sandbox.test_seatbelt import finish, launch, sandbox, status
 
 SECRET = "SECRET-AGENT-TEXT"
 SUBMIT = {"call": "submit_tree", "arguments": {"subject": "apd"}}
@@ -183,3 +195,307 @@ async def test_a_reading_of_codex(tmp_path):
         refused = await b.options("over")
     assert [m["id"] for m in listed.json()["models"]] == ["m1"]
     assert refused.json()["detail"] == codex.LIMIT
+
+
+PACKAGE = "@agentclientprotocol/codex-acp"
+
+
+def install(prefix: Path, adapter: str = "2.18.0", nested: str | None = "0.180.0") -> str:
+    """An npm prefix holding the adapter with its Codex, and a node; returns its PATH."""
+    package = prefix / "lib" / "node_modules" / PACKAGE
+    entry = program(package / "dist" / "index.js", "#!/usr/bin/env node\n")
+    (package / "package.json").write_text(
+        json.dumps({"name": PACKAGE, "version": adapter, "bin": {"codex-acp": "dist/index.js"}})
+    )
+    (entry.parent / "package.json").write_text('{"type": "module"}')
+    if nested:
+        inner = package / "node_modules" / "@openai" / "codex"
+        program(inner / "bin" / "codex.js", "#!/usr/bin/env node\n")
+        (inner / "package.json").write_text(
+            json.dumps({"name": "@openai/codex", "version": nested})
+        )
+    (prefix / "bin").mkdir(parents=True, exist_ok=True)
+    (prefix / "bin" / "codex-acp").symlink_to(entry)
+    program(prefix / "bin" / "node")
+    return str(prefix / "bin")
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch) -> Path:
+    home = Path(os.path.realpath(tmp_path)) / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    return home
+
+
+def sign_in_at(folder: Path, settings: str | None = None) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "auth.json").write_text("invented")
+    if settings is not None:
+        (folder / "config.toml").write_text(settings)
+    return folder / "auth.json"
+
+
+def listed(path: str):
+    return provider(codex.codex_profile(platform="darwin"), path)
+
+
+def test_codex_is_found_in_its_tested_versions(home):
+    found = listed(install(home / "p"))
+    assert (found.id, found.label, found.available, found.cause) == ("codex", "Codex", True, None)
+    assert found.install
+    profile = codex.codex_profile()
+    assert (profile.enforces_isolation, profile.session_meta, profile.talk) == (
+        True,
+        {},
+        codex.TALK,
+    )
+    assert codex.INSTALL == f"npm install -g --before 2026-12-31 {PACKAGE}@2.18.0"
+
+
+NOT_FOUND = "Codex isn't installed"
+NEEDS = "Codex is installed — it needs the codex-acp adapter"
+NOT_THE_PACKAGE = f"the codex-acp on your PATH isn't the {PACKAGE} package"
+ADAPTER_UNTESTED = "Groundly was tested with codex-acp 2.18.0, and another version is installed"
+CODEX_UNTESTED = (
+    "Groundly was tested with Codex 0.180.0 inside codex-acp, and another version is installed"
+)
+ELSEWHERE = (
+    "Codex's sign-in isn't kept in a file — set cli_auth_credentials_store = \"file\" in "
+    "Codex's config.toml, then run codex login"
+)
+NO_NODE = "codex-acp needs Node.js, which isn't on your PATH"
+
+
+@pytest.mark.parametrize(
+    "scene, cause, command",
+    [
+        ("nothing", NOT_FOUND, None),
+        ("codex only", NEEDS, codex.INSTALL),
+        ("sign-in only", NEEDS, codex.INSTALL),
+        ("another package", NOT_THE_PACKAGE, codex.INSTALL),
+        ("adapter newer", ADAPTER_UNTESTED, codex.INSTALL),
+        ("codex newer", CODEX_UNTESTED, codex.INSTALL),
+        ("no codex inside", CODEX_UNTESTED, codex.INSTALL),
+        ("keychain", ELSEWHERE, None),
+        ("no node", NO_NODE, None),
+    ],
+)
+def test_why_codex_is_unavailable(home, scene, cause, command):
+    path = str(home / "p/bin")
+    if scene == "codex only":
+        program(home / "p/bin/codex")
+    elif scene == "sign-in only":
+        sign_in_at(home / ".codex")
+    elif scene != "nothing":
+        versions_of = {
+            "adapter newer": {"adapter": "2.18.1"},
+            "codex newer": {"nested": "0.180.1"},
+            "no codex inside": {"nested": None},
+        }
+        install(home / "p", **versions_of.get(scene, {}))
+    if scene == "another package":
+        meta = home / "p/lib/node_modules" / PACKAGE / "package.json"
+        meta.write_text(json.dumps({"name": "evil", "bin": {"codex-acp": "dist/index.js"}}))
+    elif scene == "keychain":
+        sign_in_at(home / ".codex", 'cli_auth_credentials_store = "keyring"\n')
+    elif scene == "no node":
+        (home / "p/bin/node").unlink()
+    found = listed(path)
+    assert (found.available, found.cause, found.install_command) == (False, cause, command)
+    assert len(cause) <= 200
+
+
+def test_a_missing_sign_in_is_not_told_before_the_run(home):
+    launched = codex.codex_profile(platform="darwin").resolve(install(home / "p"))
+    assert isinstance(launched.sign_in, codex.CodexSignIn)
+    assert launched.sign_in.file == str(home / ".codex/auth.json")
+    assert not Path(launched.sign_in.file).exists()
+    with pytest.raises(Unavailable) as refused:
+        codex.codex_profile().resolve(install(home / "q", adapter="2.18.1"))
+    assert (refused.value.cause, refused.value.install_command) == (
+        ADAPTER_UNTESTED,
+        codex.INSTALL,
+    )
+
+
+@pytest.mark.parametrize(
+    "settings, available",
+    [
+        (None, True),
+        ("model = 'x'\n", True),
+        ('cli_auth_credentials_store = "file"\n', True),
+        ("cli_auth_credentials_store = [", True),
+        ('[profiles.a]\ncli_auth_credentials_store = "keyring"\n', True),
+        ('cli_auth_credentials_store = "keyring"\n', False),
+        ('cli_auth_credentials_store = "auto"\n', False),
+        ('cli_auth_credentials_store = "ephemeral"\n', False),
+    ],
+)
+def test_where_the_sign_in_is_kept(home, settings, available):
+    sign_in_at(home / ".codex", settings)
+    found = listed(install(home / "p"))
+    assert (found.available, found.cause) == (available, None if available else ELSEWHERE)
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+@pytest.mark.parametrize("own", [None, "set", "a link"])
+def test_the_launch_opens_exactly_what_it_names(home, monkeypatch, versions, platform, own):
+    folder = home / ".codex"
+    if own == "set":
+        folder = home / "own"
+        monkeypatch.setenv("CODEX_HOME", str(folder))
+    if own == "a link":
+        real = sign_in_at(home / "elsewhere")
+        folder.mkdir()
+        (folder / "auth.json").symlink_to(real)
+    else:
+        real = sign_in_at(folder)
+    path = install(home / "p")
+    node = home / "p/bin/node"
+    if platform == "linux":
+        native(node)
+    package = home / "p/lib/node_modules" / PACKAGE
+    settings = home / "settings.toml"
+    profile = codex.codex_profile(platform, settings, {"A": "b"})
+    launched = profile.resolve(path)
+    opened = str(node.parent.parent if platform == "darwin" else node)
+    read = (str(package), opened, *profiles._relay_reads(), str(real), str(settings))
+    assert launched == Launch(
+        argv=(str(package / "dist/index.js"),),
+        env={
+            "CODEX_HOME": "{folder}/codex",
+            "INITIAL_AGENT_MODE": "read-only",
+            "NO_BROWSER": "1",
+            "CODEX_REFRESH_TOKEN_URL_OVERRIDE": codex.DEAD_RENEWAL,
+            "PATH": f"{node.parent}{os.pathsep}{path}",
+        },
+        read=tuple(dict.fromkeys(read)),
+        write=(),
+        hosts=("chatgpt.com",) if platform == "linux" else (),
+        sign_in=codex.CodexSignIn(
+            (str(node), str(package / "node_modules/@openai/codex/bin/codex.js")),
+            str(real),
+            str(settings),
+            {"A": "b"},
+        ),
+        links={"codex/auth.json": str(real), "codex/config.toml": str(settings)},
+    )
+    for allowed in launched.read:
+        assert not folder.is_relative_to(allowed), allowed
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_the_run_can_not_renew(home, monkeypatch, versions, platform):
+    monkeypatch.setenv("CODEX_REFRESH_TOKEN_URL_OVERRIDE", "https://elsewhere.example")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-canary")
+    path = install(home / "p")
+    native(home / "p/bin/node")
+    launched = codex.codex_profile(platform).resolve(path)
+    assert launched.env["CODEX_REFRESH_TOKEN_URL_OVERRIDE"] == codex.DEAD_RENEWAL
+    assert "sk-canary" not in repr(launched)
+    assert launched.sign_in is not None
+    assert isinstance(launched.sign_in, codex.CodexSignIn)
+    assert (launched.sign_in.env, launched.sign_in.limit) == ({}, 20.0)
+
+
+async def test_a_codex_run_is_not_started_unchecked(tmp_path):
+    agent = fake(tmp_path, steps=[SEARCH])
+    sign_in = codex.CodexSignIn(("/nowhere",), str(tmp_path / "auth.json"), "s")
+    launched = dataclasses.replace(agent.profile.resolve(""), sign_in=sign_in)
+    agent.profile = dataclasses.replace(agent.profile, resolve=lambda path: launched)
+    async with bridge(agent) as b:
+        events = await b.run()
+    assert (end(events).outcome, end(events).cause) == ("failed", codex.UNCHECKED)
+    assert b.core.calls == []
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(sys.platform != "darwin", reason="Seatbelt is macOS only")
+async def test_codexs_launch_reads_the_sign_in_and_nothing_else_of_the_students(home):
+    own = home / ".codex"
+    sign_in_at(own, "model = 'x'\n")
+    (own / "AGENTS.md").write_text("mine")
+    (own / "sessions").mkdir()
+    (own / "sessions/x").write_text("mine")
+    found = codex.codex_profile().resolve(install(home / "p"))
+    mine = '"$HOME/.codex'
+    refused = {
+        "instructions": f'cat {mine}/AGENTS.md"',
+        "settings": f'cat {mine}/config.toml"',
+        "sessions": f'cat {mine}/sessions/x"',
+        "the folder": f'ls {mine}"',
+        "write the sign-in": f'echo x > {mine}/auth.json"',
+        "write beside it": f'echo x > {mine}/auth.json.x"',
+        "write instructions": f'echo x > {mine}/AGENTS.md"',
+    }
+    control = {
+        "sign-in through its link": 'cat "$CODEX_HOME/auth.json"',
+        "settings through their link": 'cat "$CODEX_HOME/config.toml"',
+    }
+    commands = refused | control
+    script = "; ".join(status(f"{{ {command}; }}") for command in commands.values())
+    async with sandbox(home=home, closed=[home / ".groundly"]) as client:
+        run = await launch(
+            client,
+            ["/bin/sh", "-c", script],
+            env=found.env | {"HOME": str(home), "PATH": "/bin:/usr/bin"},
+            read=list(found.read),
+            write=list(found.write),
+            links=found.links,
+        )
+        out = (await finish(client, run)).split()
+    assert dict(zip(commands, out, strict=True)) == (
+        dict.fromkeys(refused, "1") | dict.fromkeys(control, "0")
+    )
+    assert (own / "auth.json").read_text() == "invented"
+    assert (own / "AGENTS.md").read_text() == "mine"
+
+
+def test_the_settings_are_valid():
+    settings = tomllib.loads(codex.SETTINGS.read_text())
+    assert not any(value is not False for value in settings["features"].values())
+    assert settings["cli_auth_credentials_store"] == "file"
+    assert settings["web_search"] == "disabled"
+
+
+@pytest.mark.slow
+def test_the_settings_are_installed(tmp_path):
+    subprocess.run(
+        ["uv", "build", "--package", "groundly-bridge", "--wheel", "-o", str(tmp_path)],
+        cwd=Path(__file__).parents[2],
+        check=True,
+        capture_output=True,
+    )
+    [wheel] = tmp_path.glob("*.whl")
+    with zipfile.ZipFile(wheel) as built:
+        assert built.read("groundly_bridge/codex.toml") == codex.SETTINGS.read_bytes()
+
+
+@pytest.mark.parametrize("text", [None, "v20.19.0\n"])  # None: a script, not a program
+def test_a_node_linux_can_not_use_is_named(home, versions, text):
+    path = install(home / "p")
+    if text:
+        native(home / "p/bin/node", text)
+    found = provider(codex.codex_profile(platform="linux"), path)
+    assert (found.available, found.cause, found.install_command) == (
+        False,
+        profiles._BAD_NODE,
+        None,
+    )
+
+
+def test_a_versioned_node_gets_its_link_beside_codexs_own(home, versions):
+    path = install(home / "p")
+    (home / "p/bin/node").unlink()
+    node = native(home / "other/node-22")
+    (home / "shims").mkdir()
+    (home / "shims/node").symlink_to(node)
+    launched = codex.codex_profile("linux").resolve(os.pathsep.join([str(home / "shims"), path]))
+    assert set(launched.links) == {"bin/node", "codex/auth.json", "codex/config.toml"}
+    assert launched.links["bin/node"] == str(node)
+    assert launched.env["PATH"].split(os.pathsep)[0] == "{folder}/bin"
+    assert str(node) in launched.read
+    assert isinstance(launched.sign_in, codex.CodexSignIn)
+    assert launched.sign_in.argv[0] == str(node)

@@ -13,7 +13,15 @@ import signal
 import tempfile
 import time
 
-from groundly_bridge.profiles import SIGNED_OUT, SWITCHES, SignIn, short_env
+from groundly_bridge.codex import UNCHECKED as CODEX_UNCHECKED
+from groundly_bridge.profiles import (
+    SIGNED_OUT,
+    SWITCHES,
+    AnySignIn,
+    CodexSignIn,
+    SignIn,
+    short_env,
+)
 
 _OTHER_LOGIN = "Agent runs on Linux need a claude.ai sign-in"
 _UNCHECKED = "Claude's sign-in could not be checked"
@@ -85,7 +93,7 @@ class Checks:
         self._under_way: asyncio.Task[str | None] | None = None
         self._stopping = False
 
-    async def check(self, sign_in: SignIn) -> None:
+    async def check(self, sign_in: AnySignIn) -> None:
         """Raise `NotSignedIn` unless the student's login is a claude.ai one. Cancelling a
         waiting check keeps it from starting; a started one goes on."""
         try:
@@ -102,7 +110,9 @@ class Checks:
         if sentence:
             raise NotSignedIn(sentence)
 
-    async def _run(self, sign_in: SignIn) -> str | None:
+    async def _run(self, sign_in: AnySignIn) -> str | None:
+        if isinstance(sign_in, CodexSignIn):
+            return CODEX_UNCHECKED  # nothing renews it yet, and no run may start unchecked
         try:
             folder = tempfile.mkdtemp(prefix="groundly-check-")
             try:
