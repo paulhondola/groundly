@@ -6,7 +6,7 @@ Map: [architecture-map.md](../../v2/architecture-map.md) draws these decisions w
 
 ## 1. Intent
 
-The initial rebuild replaced v1 on `main`. Subsequent main phases merge directly into `main` from phase branches. The target is full study-loop parity before thesis submission (defense June/July 2027, `docs/v1/groundly-spec.md` §12).
+The initial rebuild replaced v1 on `main`. Subsequent main phases merge directly into `main` from phase branches. 2.0 ships once the study loop is whole on Apple Silicon, and the rest of v1 follows in 2.x ([Release](2026-12-31-release-design.md)). Full parity before thesis submission stays the target (defense June/July 2027, `docs/v1/groundly-spec.md` §12).
 
 Two things drive it:
 
@@ -146,7 +146,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 ### Group 6 — Packaging
 
 - **uv workspace** with one lockfile: `apps/{server,cli,mcp,web}`, `services/{rag,bridge,sandbox}`, `packages/{contracts,client}`. Each member installs and tests in its own environment.
-- **One bundled student install** (`uv tool install groundly`) that includes the RAG, ACP bridge and Sandbox services. `groundly[research]` adds the MinerU adapter. A future `services/memo` carries MeMo's dependencies.
+- **One bundled student install** (`uv tool install groundly`) that includes the RAG, ACP bridge and Sandbox services. From `install-macos` it is one wheel with every package, and its requirements are pinned to the lockfile's versions. *Why:* a student installs what CI tested, and one name can't be published by halves. *Cost:* a fix in a dependency needs a Groundly release. *Alternative:* ten packages with version ranges. `groundly[research]` adds the MinerU adapter. A future `services/memo` carries MeMo's dependencies.
 
 ### Group 7 — Contracts and frontend
 
@@ -162,7 +162,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - **An agent's call is a span (`activity`).** Each MCP tool call has a span with the tool, the agent's own name for itself (cut to 64 characters), the course when the call succeeded, counts and the kind of error. Settings lists the newest. *Why:* pruning, background writes that can't fail a call and the filter on what may be stored exist already, and a call opens its own trace. *Cost:* a crash loses the last seconds, and Core can say when an agent last called but never that it is connected. *Alternative:* `activity.db`, as in v1: a second store with its own schema, owner and prune for the same facts.
 - **No OTLP export (`activity`).** *Why:* the filter that keeps course text out of traces is inside the SQLite writer, so a second exporter would bypass it, and nothing uses one. *Cost:* looking at traces in another tool means reading `traces.db`. *Alternative:* an opt-in exporter: a dependency, settings, set-up in four processes and a filter in front of both exporters.
 - **Enforcement level:** structural plus contractual, with selected conventions — import-linter layer contracts (packages and module layers; hosts reach only the mediator: they may not import a module's `application`, `ports`, `domain` or `adapters`, and a module's package exports only messages, their results, errors and domain values, which an architecture test checks), pyrefly, ruff, isolated per-package installs, OpenAPI drift checks, web lint import restrictions with cycle detection, architecture tests for storage ownership and grounding rules.
-- **Testing:** risk-based coverage. Mandatory behavioral tests for verification, evidence persistence, authorization, transactions, import/export and worker isolation. A security control is tested by its effect where it is received, and fakes record what they are sent. Small synthetic fixtures in git; realistic thesis datasets managed separately (`bench/`). CI on Linux; macOS for MLX; Windows for install, lifecycle, filesystem and CPU inference; Chromium, Firefox and WebKit for critical page flows: from 6b Playwright for Python runs the committed page against a real Core with stub models, in Chromium on every PR that can affect the page, and Phase 10 adds the other two. The alternative, component tests in the web project, needs Node and doesn't test the page students get.
+- **Testing:** risk-based coverage. Mandatory behavioral tests for verification, evidence persistence, authorization, transactions, import/export and worker isolation. A security control is tested by its effect where it is received, and fakes record what they are sent. Small synthetic fixtures in git; realistic thesis datasets managed separately (`bench/`). CI on Linux; macOS for MLX; Windows for install, lifecycle, filesystem and CPU inference; Chromium, Firefox and WebKit for critical page flows: from 6b Playwright for Python runs the committed page against a real Core with stub models, in Chromium on every PR that can affect the page, and from `install-macos` in the other two when the page changes, on `main` and before a release. 2.0 supports Apple Silicon Macs only. The Linux and Windows jobs stay, and both systems wait for `install-linux-windows`. The alternative, component tests in the web project, needs Node and doesn't test the page students get.
 
 ## 6. Scope
 
@@ -174,7 +174,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 | `groundly skill` installs | Keep; each phase ships the skill whose tools it adds |
 | In-app reader for PDFs, rendered Markdown and code (new) | Later, not scheduled; until then a PDF opens in a new tab |
 | Backup/restore | Keep, on the bundle's reader and writer (`backup-restore`, `backup-hourly-page`). A restore reads a folder, no longer the zips that a drive's website makes, and no settings travel |
-| Tailscale pairing | Keep (`remote-pairing`), better after every other page card. `release-2-0` reviews the security of the final routes |
+| Tailscale pairing | Keep (`remote-pairing`), better after every other page card. It ships after 2.0, with a security review of its own routes; `release-2-0` reviews what 2.0 contains |
 | Provider quota display | Keep (8b, with the bridge's quota probes) |
 | Header status pill | Replaced in 8d by a line under each course and a group with Groundly's own state |
 | Devices popover | Keep, as a row in Settings (9c) |
