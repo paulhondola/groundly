@@ -123,13 +123,18 @@ async def _answers_everywhere(client, home, index="default") -> None:
 
 def test_both_presets_are_pinned():
     pinned = "a changed preset needs bundles that say which settings built their index first"
-    default, fixed, granite = PRESETS
+    default, fixed, granite, mineru = PRESETS
     for preset, expected, chunker_type in (
         (default, ("default", "Standard", DEFAULT, True), StructuralChunker),
         (fixed, ("fixed", "Fixed-size", FIXED, True), FixedChunker),
         (
             granite,
             ("granite", "Granite", replace(DEFAULT, engine="granite"), False),
+            StructuralChunker,
+        ),
+        (
+            mineru,
+            ("mineru", "MinerU", replace(DEFAULT, engine="mineru"), False),
             StructuralChunker,
         ),
     ):
@@ -179,6 +184,10 @@ def test_the_presets_keep_their_chunkers():
             "granite",
             {"chunker": "structural", "version": 1, "settings": window, "engine": "granite"},
         ),
+        (
+            "mineru",
+            {"chunker": "structural", "version": 1, "settings": window, "engine": "mineru"},
+        ),
     ]
 
 
@@ -215,6 +224,7 @@ async def test_the_list_holds_only_offered_presets(tmp_path):
     assert listed["items"] == [
         *offered,
         {"name": "granite", "title": "Granite"},
+        {"name": "mineru", "title": "MinerU"},
         {"name": "by-line", "title": "By line"},
     ]
 
