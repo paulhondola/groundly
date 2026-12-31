@@ -54,14 +54,17 @@ async def test_no_server_means_every_call_names_it():
         ("outline", {"subject": "demo", "path": "corpus"}),
         ("get_page", {"uri": "groundly://demo/corpus/a.pdf"}),
         ("submit_tree", {"subject": "demo", "tree": [{"title": "t", "summary": "s"}]}),
-        ("topic", {"subject": "demo", "topic_id": 1}),
-        ("submit_questions", {"subject": "demo", "topic_id": 1, "questions": []}),
-        ("remove_questions", {"subject": "demo", "question_ids": [1]}),
+        ("topic", {"subject": "demo", "topic_id": "1-aaaa"}),
+        ("submit_questions", {"subject": "demo", "topic_id": "1-aaaa", "questions": []}),
+        ("remove_questions", {"subject": "demo", "question_ids": ["1-abcd"]}),
         ("progress", {"subject": "demo"}),
         ("answers_to_review", {"subject": "demo"}),
         (
             "review_answers",
-            {"subject": "demo", "reviews": [{"answer_id": 1, "correct": True, "comment": "ok"}]},
+            {
+                "subject": "demo",
+                "reviews": [{"answer_id": "1-abcd", "correct": True, "comment": "ok"}],
+            },
         ),
     ]
     async with Client(build_relay(lambda: None)) as relay:
@@ -108,6 +111,14 @@ async def test_the_relay_lists_the_servers_tools(core):
         off = {t.name: (t.input_schema, t.annotations) for t in await offline.list_tools()}
     assert list(on) == list(off) == TOOLS
     assert on == off
+
+
+async def test_the_offline_tools_say_to_copy_an_id_whole():
+    async with Client(build_relay(lambda: None)) as relay:
+        tools = {t.name: " ".join(t.description.split()) for t in await relay.list_tools()}
+    for name in set(TOOLS) - {"search", "list_subjects", "get_page"}:
+        for phrase in ("whole", "42-k7f3", "isn't running"):
+            assert phrase in tools[name], (name, phrase)
 
 
 async def test_a_server_started_after_the_relay_is_found(core, tmp_path):

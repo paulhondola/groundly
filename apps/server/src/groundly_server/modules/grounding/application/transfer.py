@@ -262,7 +262,7 @@ def _read_topics(folder: Path) -> dict[int, tuple[_Line, dict[str, Any]]]:
         if len(topics) >= MAX_TOPICS:
             raise line.refuse(f"the map has more than {MAX_TOPICS} topics")
         (draft,) = clean((TopicDraft(row["title"], row["summary"]),))
-        if rejections := structural_rejections((draft,), ()):
+        if rejections := structural_rejections((draft,), (), None):
             raise line.refuse(rejections[0].detail)
         cited = [c["handle"] for c in row["evidence"]]
         if not 1 <= len(cited) <= MAX_SOURCES or len(set(cited)) != len(cited):

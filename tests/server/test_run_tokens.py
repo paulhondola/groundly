@@ -11,6 +11,7 @@ from groundly_contracts.api import (
     ReviewsRecorded,
     TreeResult,
 )
+from groundly_contracts.ids import CourseId
 from groundly_server.infra.mediation import build_mediator
 from groundly_server.modules.grounding import (
     GetTopic,
@@ -64,7 +65,7 @@ DISPATCHES = {
     "answers_to_review": [GetAnswersToReview],
     "review_answers": [lambda s: ReviewAnswers(s, ())],
     "list_subjects": [lambda s: ListSubjects()],
-    "remove_questions": [lambda s: RemoveQuestions(s, (1,))],
+    "remove_questions": [lambda s: RemoveQuestions(s, (CourseId(1, "abcd"),))],
 }
 # Every flow against every tool it lacks.
 OUTSIDE = [(f, t) for f in FLOWS for t in DISPATCHES if t not in TOOLS[f]]
@@ -264,7 +265,7 @@ async def test_gate_writes_are_counted_from_results():
 
     token = core.issue("write", job_id=2)
     core.result = QuestionResult(
-        accepted=[AcceptedQuestion(index=i, id=i + 1) for i in range(3)],
+        accepted=[AcceptedQuestion(index=i, id=str(i + 1)) for i in range(3)],
         rejected=[
             QuestionRejection(index=i, reason="duplicate_question", detail="d") for i in (3, 4)
         ],
@@ -283,7 +284,7 @@ async def test_gate_writes_are_counted_from_results():
     assert core.tokens.writes(token)["rejected"] == 0
 
     token = core.issue("grade", job_id=3)
-    core.result = ReviewsRecorded(ids=[1, 2, 3, 4], remaining=0)
+    core.result = ReviewsRecorded(ids=["1", "2", "3", "4"], remaining=0)
     await core.send(ReviewAnswers("demo", ()), token)
     core.tokens.revoke(token)
     assert core.tokens.writes(token)["reviews"] == 4
@@ -309,7 +310,7 @@ async def test_settled_waits_for_a_message_in_flight_and_its_count():
         await release.wait()
 
     core.during = during
-    core.result = ReviewsRecorded(ids=[1], remaining=0)
+    core.result = ReviewsRecorded(ids=["1"], remaining=0)
     call = asyncio.create_task(core.send(ReviewAnswers("demo", ()), token))
     await entered.wait()
     core.tokens.revoke(token)

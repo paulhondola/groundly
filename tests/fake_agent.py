@@ -27,6 +27,9 @@ that model is set, `asks` asks for a permission while it is set, and an id that 
 changes nothing. "efforts_error" refuses every effort. "grouped"
 puts the models in one group. Without "models" only the mode is offered.
 
+In a `call` step, a top-level argument `{"from_prompt": "<regex>"}` is replaced by the first
+group the expression finds in the last prompt. A prompt without a match ends the agent.
+
 `read`, `listdir` and `connect` try that action and record "ok" or the name of the OSError;
 `env` records the names of the agent's environment variables. FAKE_AGENT_RESULTS, when set,
 receives one JSON line per tool call and per such step, and FAKE_AGENT_SEEN what the session, its
@@ -47,6 +50,7 @@ error; the category is sent only to a client that announced it reads one."""
 import asyncio
 import json
 import os
+import re
 import socket
 import traceback
 from pathlib import Path
@@ -360,6 +364,7 @@ class FakeAgent:
 
     async def _call(self, tool: str, arguments: dict) -> None:
         assert self.mcp, "a call step needs a session with a stdio MCP server"
+        arguments = {name: self._from_prompt(value) for name, value in arguments.items()}
         call_id, name = self._next_id(), f"mcp__{self.server}__{tool}"
         if self.codex:
             await self._mcp_call(call_id, self.server, tool, arguments)
@@ -444,6 +449,13 @@ class FakeAgent:
         self.seen.setdefault("chosen", []).append(chosen)
         self._record()
         return chosen is not None and chosen.startswith(("allow", "accept"))
+
+    def _from_prompt(self, value: Any) -> Any:
+        if not (isinstance(value, dict) and value.keys() == {"from_prompt"}):
+            return value
+        if found := re.search(value["from_prompt"], self.seen["prompts"][-1]):
+            return found[1]
+        raise ValueError(f"the prompt holds no {value['from_prompt']}")
 
     def _next_id(self) -> str:
         self.calls += 1

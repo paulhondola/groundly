@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import BankOverview
-from groundly_server.modules.grounding.adapters import SqlBankStore, SqlMapStore, SqlQuestionStore
+from groundly_server.modules.grounding.adapters import SqlBankStore
 from groundly_server.modules.grounding.application import BankReader, GetTree, GetTreeHandler
 from groundly_server.modules.grounding.application.bank import BankItem
 from groundly_server.modules.grounding.domain import (
@@ -20,6 +20,7 @@ from groundly_server.modules.subjects import Manifest, Source
 from groundly_server.modules.subjects.adapters import FileRegistry
 
 from tests.server.material_rows import change_material, insert_material
+from tests.server.present_stores import PresentMaps, PresentQuestions
 
 
 class _Files:
@@ -76,7 +77,7 @@ def _reader(database, present=None):
 
 
 async def test_the_overview_lists_topics_in_map_order_with_their_questions(database):
-    maps, questions = SqlMapStore(database), SqlQuestionStore(database)
+    maps, questions = PresentMaps(database), PresentQuestions(database)
     await maps.replace(
         "os",
         "default",
@@ -124,7 +125,7 @@ async def test_the_overview_lists_topics_in_map_order_with_their_questions(datab
 
 
 async def test_a_question_comes_in_full(database):
-    maps, questions = SqlMapStore(database), SqlQuestionStore(database)
+    maps, questions = PresentMaps(database), PresentQuestions(database)
     cited = [_passage("h1"), _passage("h2", "b.pdf", page=None), _passage("h3", "c.pdf")]
     await maps.replace("os", "default", [_topic("One", sources=tuple(cited))], ())
     topic = (await maps.read("os"))[0].id

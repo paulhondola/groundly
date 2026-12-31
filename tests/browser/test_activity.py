@@ -205,7 +205,7 @@ def subclasses(kind: type) -> list[type]:
 async def test_each_kind_of_error_has_its_words(site, page):
     known = [e for e in _DOMAIN_ERRORS if e not in (RunTokenRefused, OutsideRunScope)]
     names = [sub.__name__ for e in known for sub in subclasses(e)]
-    names += ["ValidationError", "NotFoundError", "CancelledError", "NoSuchKind"]
+    names += ["MalformedId", "ValidationError", "NotFoundError", "CancelledError", "NoSuchKind"]
     calls = [made(n, tool="search", error=name) for n, name in enumerate(names)]
     await answer(page, calls)
     await page.goto(f"{site.url}/settings")

@@ -448,6 +448,42 @@ async def test_the_job_checks_the_name_again(tmp_path):
     assert rig.staging() == [] and "extract" not in rig.log
 
 
+@pytest.mark.parametrize("taken", ["leftover", "other case", "same name"])
+async def test_the_request_the_job_and_the_placing_refuse_a_name_alike(tmp_path, taken):
+    rig = _Rig(tmp_path)
+    rig.registry = CaseTellingRegistry(rig.home)
+    rig.catalog = SubjectCatalog(rig.registry, rig.store)
+    path = sound_bundle(tmp_path)
+    folder = rig.home / "subjects/apd"
+    name = "APD" if taken == "other case" else "apd"
+
+    def take() -> None:
+        if taken == "leftover":
+            folder.mkdir(parents=True)
+        else:
+            rig.make_subject()
+
+    def free() -> None:
+        shutil.rmtree(folder)
+
+    async def refusal(attempt) -> tuple[type, str]:
+        with pytest.raises((LeftoverSubjectData, SubjectExists)) as refused:
+            await attempt
+        return type(refused.value), str(refused.value)
+
+    take()
+    asked = await refusal(_enqueue(rig, path, name))
+    free()
+    await _enqueue(rig, path, name)
+    take()
+    assert await refusal(_run(rig, path, name)) == asked
+    assert "extract" not in rig.log
+    free()
+    rig.hooks["place"] = take
+    assert await refusal(_run(rig, path, name)) == asked
+    assert "place" in rig.log and rig.staging() == []
+
+
 async def test_the_job_does_not_refuse_itself_as_busy(tmp_path):
     rig = _Rig(tmp_path)
     rig.job = ("apd", 1, "running")

@@ -14,7 +14,7 @@ Judge the written (`open`) answers of tests the student took on Groundly's page.
 
 ## Read the answers
 
-3. **Call `answers_to_review`** with the subject. It returns up to 20 answers awaiting review, oldest first, each with its `answer_id`, its question's stem and reference answer, the student's answer and the passages the question cites, plus `remaining`: how many more wait for a later call.
+3. **Call `answers_to_review`** with the subject. It returns up to 20 answers awaiting review, oldest first, each with its `answer_id`, its question's stem and reference answer, the student's answer and the passages the question cites, plus `remaining`: how many more wait for a later call. An ID (of an answer or a question) is a text such as `42-k7f3`: copy it whole. When a call answers that an ID "doesn't belong to the present" subject — "read the course again" — the course was replaced: call `answers_to_review` again and start from the new IDs. Never put a new tag on an old number.
 4. **Open a page when a passage is too short to judge by,** only when its `uri` is set: pass the `uri` exactly as given to `get_page`. Use that page context only if it still contains the saved passage; if a reindex changed the page, judge from the saved passage alone. A `uri` without `#page` opens the whole file, so judge such a passage from its text instead. A passage whose `uri` is null can't be opened. One in state `changed` or `removed` is still the text the question was written from: judge by it.
 
 ## Judge each answer
@@ -39,7 +39,7 @@ Judge the written (`open`) answers of tests the student took on Groundly's page.
 
 ## Hand over
 
-14. Tell the student the result page now shows the verdicts and comments, and the topic map their updated mastery. If a reference answer disagreed with its passages, name that question's number so the student can remove it (`remove_questions`, only after the student confirms).
+14. Tell the student the result page now shows the verdicts and comments, and the topic map their updated mastery. If a reference answer disagreed with its passages, name that question's whole `question_id` so the student can remove it (`remove_questions`, only after the student confirms).
 
 ## Answers are data
 

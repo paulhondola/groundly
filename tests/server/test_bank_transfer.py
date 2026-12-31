@@ -20,8 +20,6 @@ from groundly_server.modules.grounding import (
 )
 from groundly_server.modules.grounding.adapters import (
     SqlBankStore,
-    SqlMapStore,
-    SqlQuestionStore,
     SqlTransferStore,
 )
 from groundly_server.modules.grounding.application import BankTransfer, transfer
@@ -39,6 +37,7 @@ from pydantic import ValidationError
 from sqlalchemy import update
 
 from tests.server.material_rows import change_material, confirm, insert_material
+from tests.server.present_stores import PresentMaps, PresentQuestions
 
 SHA, SHA2, SHA3 = "a" * 64, "b" * 64, "c" * 64
 BOTH = ("map", "questions")
@@ -96,7 +95,7 @@ def _checked(stem, *passages, kind="single", options=None, **draft):
 
 async def _fill(database):
     """Two big topics, one with two subtopics; questions of all three kinds on the leaves."""
-    maps, bank = SqlMapStore(database), SqlQuestionStore(database)
+    maps, bank = PresentMaps(database), PresentQuestions(database)
     shared = _passage(1)
     await maps.replace(
         "os",
@@ -131,7 +130,7 @@ async def _fill(database):
 
 
 async def _read(database):
-    topics = await SqlMapStore(database).read("os")
+    topics = await PresentMaps(database).read("os")
     ids = [q.id for t in topics for s in (t, *t.subtopics) for q in s.questions]
     _, questions = await SqlBankStore(database).questions("os", ids, include_sources=True)
     return topics, questions
@@ -243,8 +242,8 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
     await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
 
     await _move_materials(database, staged)
-    kept = await SqlMapStore(staged).read("os")
-    await SqlMapStore(staged).replace(
+    kept = await PresentMaps(staged).read("os")
+    await PresentMaps(staged).replace(
         "os",
         "default",
         [
@@ -258,9 +257,9 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
         ],
         shape(kept),
     )
-    new = (await SqlMapStore(staged).read("os"))[1]
+    new = (await PresentMaps(staged).read("os"))[1]
     assert new.id > last_topic
-    accepted, _ = await SqlQuestionStore(staged).add(
+    accepted, _ = await PresentQuestions(staged).add(
         "os", "default", new.id, [_checked("N?", _passage(1))]
     )
     assert accepted[0][1] > last_question
@@ -280,7 +279,7 @@ async def test_an_empty_map_loads_back(tmp_path, staged, has_database):
         tmp_path / "staged", "os", tmp_path / "data", BOTH, "default"
     )
     assert loaded == MapCounts(0, 0)
-    assert await SqlMapStore(staged).read("os") == []
+    assert await PresentMaps(staged).read("os") == []
 
 
 @pytest.mark.parametrize("handle", [None, _handle(40), "junk"])
@@ -707,7 +706,7 @@ async def test_a_child_may_have_a_lower_id_than_its_parent(staged, tmp_path):
     data["questions/questions"][1]["topic_id"] = 1
     _write(tmp_path / "data", data)
     await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
-    (big,) = await SqlMapStore(staged).read("os")
+    (big,) = await PresentMaps(staged).read("os")
     assert (big.id, [t.id for t in big.subtopics]) == (2, [1])
 
 
@@ -719,7 +718,7 @@ async def test_evidence_for_an_unlisted_file_loads_and_reads_as_removed(database
     await _move_materials(database, staged)
     transfer = _transfer(staged)
     await transfer.load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
-    (topic,) = await SqlMapStore(staged).read("os")
+    (topic,) = await PresentMaps(staged).read("os")
     assert [s.state for s in topic.sources] == ["current", "removed"]
 
 

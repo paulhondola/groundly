@@ -61,7 +61,7 @@ def _submit_tree(topic: dict, subject: str = "demo") -> dict:
     return {"call": "submit_tree", "arguments": {"subject": subject, "tree": [topic]}}
 
 
-async def _mapped(rc: RunCore) -> tuple[int, dict]:
+async def _mapped(rc: RunCore) -> tuple[str, dict]:
     """An indexed, mapped course: the topic's id and a question the gate accepts for it."""
     await rc.course()
     stored = await _tool(rc, "submit_tree", subject="demo", tree=[await _topic(rc)])
@@ -76,15 +76,20 @@ async def _mapped(rc: RunCore) -> tuple[int, dict]:
     return topic_id, question
 
 
-def _submit_questions(topic_id: int, question: dict) -> dict:
+def _submit_questions(topic_id: str, question: dict) -> dict:
     arguments = {"subject": "demo", "topic_id": topic_id, "questions": [question]}
     return {"call": "submit_questions", "arguments": arguments}
 
 
-async def _answered(rc: RunCore) -> int:
+async def _answered(rc: RunCore) -> str:
     """A written answer awaiting review; its id."""
     topic_id, question = await _mapped(rc)
     await _tool(rc, "submit_questions", subject="demo", topic_id=topic_id, questions=[question])
+    return await _answer(rc)
+
+
+async def _answer(rc: RunCore) -> str:
+    """Take the course's test; the id of the written answer that now awaits review."""
     drawn = (await rc.client.get("/api/subjects/demo/test")).json()
     answers = [{"question_id": q["id"], "text": "my answer"} for q in drawn["questions"]]
     body = {
@@ -147,6 +152,8 @@ async def test_a_write_run_stores_questions_through_the_gate(served):
     rc.script(_submit_questions(topic_id, question))
     job = await rc.finished(await rc.start("write", topic_id=topic_id))
     _succeeded(job, questions=1)
+    # The prompt names the topic as the run's tools take it.
+    assert f"topic id {topic_id}:" in rc.seen["prompts"][0]
     topic = await _tool(rc, "topic", subject="demo", topic_id=topic_id)
     assert len(topic["questions"]) == 1
 
@@ -183,6 +190,31 @@ async def test_a_grade_run_records_reviews(served):
     rc.script({"call": "review_answers", "arguments": {"subject": "demo", "reviews": [review]}})
     _succeeded(await rc.finished(await rc.start("grade")), reviews=1)
     assert (await _tool(rc, "answers_to_review", subject="demo"))["answers"] == []
+
+
+async def test_each_chore_works_with_the_ids_of_its_prompt(served):
+    rc = served
+    await rc.course()
+    rc.script(_submit_tree(await _topic(rc)))
+    _succeeded(await rc.finished(await rc.start("map")), maps=1)
+    outline = await _tool(rc, "outline", subject="demo")
+    topic_id = outline["topics"][0]["id"]
+    passage = (await _tool(rc, "topic", subject="demo", topic_id=topic_id))["sources"][0]
+    question = {
+        "kind": "open",
+        "stem": " ".join(passage["text"].split()[:12]),
+        "reference_answer": "an answer",
+        "handles": [passage["handle"]],
+    }
+
+    named = {"from_prompt": "topic id ([^ :]+)"}
+    read = {"call": "topic", "arguments": {"subject": "demo", "topic_id": named}}
+    rc.script(read, _submit_questions(named, question))
+    _succeeded(await rc.finished(await rc.start("write", topic_id=topic_id)), questions=1)
+
+    review = {"answer_id": await _answer(rc), "correct": True, "comment": "yes"}
+    rc.script({"call": "review_answers", "arguments": {"subject": "demo", "reviews": [review]}})
+    _succeeded(await rc.finished(await rc.start("grade")), reviews=1)
 
 
 @pytest.mark.parametrize(
@@ -463,7 +495,7 @@ async def test_each_flow_finishes_with_codex(with_codex):
     rc.script(_submit_tree(await _topic(rc)), agent="codex")
     job = await _codex_run(rc, "map")
     assert (job["state"], job["run"]["gate_writes"]) == ("succeeded", _writes(maps=1)), job
-    (topic,) = (await rc.client.get("/api/subjects/demo/tree")).json()["topics"]
+    (topic,) = (await _tool(rc, "outline", subject="demo"))["topics"]
 
     passage = (await _tool(rc, "topic", subject="demo", topic_id=topic["id"]))["sources"][0]
     question = {
@@ -472,19 +504,14 @@ async def test_each_flow_finishes_with_codex(with_codex):
         "reference_answer": "an answer",
         "handles": [passage["handle"]],
     }
-    rc.script(_submit_questions(topic["id"], question), agent="codex")
+    named = {"from_prompt": "topic id ([^ :]+)"}
+    rc.script(_submit_questions(named, question), agent="codex")
     job = await _codex_run(rc, "write", topic_id=topic["id"])
     assert (job["state"], job["run"]["gate_writes"]) == ("succeeded", _writes(questions=1)), job
     stored = await _tool(rc, "topic", subject="demo", topic_id=topic["id"])
     assert len(stored["questions"]) == 1
 
-    drawn = (await rc.client.get("/api/subjects/demo/test")).json()
-    answers = [{"question_id": q["id"], "text": "my answer"} for q in drawn["questions"]]
-    body = {"token": "attempt-1", "bank": drawn["bank"], "topic_id": None, "answers": answers}
-    r = await rc.client.post("/api/subjects/demo/attempts", json=body, headers={"Origin": rc.url})
-    assert r.status_code == 200, r.text
-    (waiting,) = (await _tool(rc, "answers_to_review", subject="demo"))["answers"]
-    review = {"answer_id": waiting["answer_id"], "correct": True, "comment": "yes"}
+    review = {"answer_id": await _answer(rc), "correct": True, "comment": "yes"}
     rc.script(
         {"call": "review_answers", "arguments": {"subject": "demo", "reviews": [review]}},
         agent="codex",

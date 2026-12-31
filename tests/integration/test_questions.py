@@ -10,6 +10,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.client.transports import FastMCPTransport
 from fastmcp.exceptions import ToolError
+from groundly_contracts.ids import CourseId
 from groundly_mcp import build_relay
 from groundly_server.infra.rag import HttpRag
 from groundly_server.infra.workers import IndexNotBuilt, RagUnavailable
@@ -17,7 +18,16 @@ from groundly_server.modules.grounding import PassageMismatch, TopicChanged, Unk
 from groundly_server.modules.grounding.adapters import SqlQuestionStore
 
 from tests.conftest import indexed
-from tests.integration.test_topic_map import PDF, _call, _insert_blank_first_page, _mapping
+from tests.ids import number
+from tests.integration.test_topic_map import (
+    PDF,
+    REPLACEMENTS,
+    _call,
+    _dump,
+    _insert_blank_first_page,
+    _mapping,
+    _replace_course,
+)
 from tests.worker import FixedWorker
 
 OPTIONS = ("OPTMARK-a", "OPTMARK-b", "OPTMARK-c")
@@ -92,6 +102,61 @@ async def test_an_agent_reads_a_topic_writes_questions_and_removes_them(core, tm
         (mapped,) = (await _call(mcp, "outline"))["topics"]
         assert mapped["question_count"] == 0
         assert (await _call(mcp, "topic", topic_id=topic_id))["questions"] == []
+
+
+async def test_every_question_id_is_taken_by_every_tool(core, tmp_path):
+    async with _mapping(core, tmp_path) as (mcp, client, (topic, *_)):
+        topic_id, read = await _read(mcp, topic)
+        open_ = _three(read["sources"][0])[2]
+        (added,) = (await _call(mcp, "submit_questions", topic_id=topic_id, questions=[open_]))[
+            "accepted"
+        ]
+        (listed,) = (await _call(mcp, "topic", topic_id=topic_id))["questions"]
+        drawn = (await client.get("/api/subjects/demo/test")).json()
+        body = {
+            "token": "tab-1",
+            "bank": drawn["bank"],
+            "topic_id": None,
+            "answers": [{"question_id": number(added["id"]), "text": "my answer"}],
+        }
+        r = await client.post(
+            "/api/subjects/demo/attempts", json=body, headers={"Origin": "http://127.0.0.1:8765"}
+        )
+        assert r.status_code == 200, r.text
+        (waiting,) = (await _call(mcp, "answers_to_review"))["answers"]
+        assert added["id"] == listed["id"] == waiting["question_id"]
+        removed = await _call(mcp, "remove_questions", question_ids=[waiting["question_id"]])
+        assert removed == {"ids": [added["id"]]}
+
+
+@pytest.mark.parametrize("how", REPLACEMENTS)
+async def test_a_question_id_from_a_replaced_course_is_refused(core, tmp_path, how):
+    async with _mapping(core, tmp_path) as (mcp, client, (topic, *_)):
+        topic_id, read = await _read(mcp, topic)
+        (old,) = (
+            await _call(
+                mcp,
+                "submit_questions",
+                topic_id=topic_id,
+                questions=_three(read["sources"][0])[:1],
+            )
+        )["accepted"]
+        await _replace_course(mcp, client, tmp_path, topic, how)
+        (mapped,) = (await _call(mcp, "outline"))["topics"]
+        new = await _call(mcp, "topic", topic_id=mapped["id"])
+        if not new["questions"]:
+            questions = _three(new["sources"][0])[:1]
+            await _call(mcp, "submit_questions", topic_id=mapped["id"], questions=questions)
+            new = await _call(mcp, "topic", topic_id=mapped["id"])
+        (kept,) = new["questions"]
+        assert number(kept["id"]) == number(old["id"]) and kept["id"] != old["id"]
+        before = _dump(tmp_path)
+        with pytest.raises(ToolError) as refused:
+            await _call(mcp, "remove_questions", question_ids=[old["id"]])
+        assert str(refused.value) == (
+            f"{old['id']} doesn't belong to the present demo — read the course again"
+        )
+        assert _dump(tmp_path) == before
 
 
 async def test_topic_answers_while_rag_is_unreachable(core, tmp_path, monkeypatch):
@@ -183,14 +248,17 @@ async def test_the_refusals_of_a_call_are_tool_errors_with_their_own_message(
         topic_id, read = await _read(mcp, topic)
         questions = _three(read["sources"][0])
 
+        given = CourseId.parse(topic_id)
+        absent = str(CourseId(given.number + 100, given.tag))
         with pytest.raises(ToolError) as unknown:
-            await _call(mcp, "topic", topic_id=topic_id + 100)
+            await _call(mcp, "topic", topic_id=absent)
         assert str(unknown.value) == (
-            f"topic {topic_id + 100} is not in demo's map — call outline for topic ids"
+            f"topic {absent} is not in demo's map — call outline for topic ids"
         )
+        unstored = CourseId(10_000, given.tag)
         with pytest.raises(ToolError) as nothing:
-            await _call(mcp, "remove_questions", question_ids=[topic_id + 100])
-        assert str(nothing.value) == str(UnknownQuestions("demo", [topic_id + 100]))
+            await _call(mcp, "remove_questions", question_ids=[str(unstored)])
+        assert str(nothing.value) == str(UnknownQuestions("demo", [unstored]))
 
         async def refuse(error):
             async def raise_it(*args):
@@ -264,6 +332,9 @@ async def test_the_descriptions_say_what_the_gate_does_and_does_not_show(core):
     assert "can't be left out or given subtopics" in tools["submit_tree"]
     for name in ("topic", "submit_questions", "remove_questions", "submit_tree"):
         assert "verified" not in tools[name]
+    for name in ("topic", "submit_questions", "remove_questions"):
+        assert "whole" in tools[name] and "42-k7f3" in tools[name], name
+    assert "exported" in tools["topic"] and "Groundly chose for it" not in tools["topic"]
 
 
 async def test_the_tools_are_annotated_for_the_host(core):

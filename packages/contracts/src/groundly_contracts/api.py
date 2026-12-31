@@ -723,8 +723,8 @@ class AttemptResult(AttemptSummary):
 
 
 class AwaitingAnswer(_Strict):
-    answer_id: int
-    question_id: int
+    answer_id: str
+    question_id: str
     stem: str
     reference_answer: str
     answer: str
@@ -740,13 +740,13 @@ class AnswersToReview(_Strict):
 class ReviewInput(BaseModel):
     """A verdict as an agent sends it. Unknown fields are ignored."""
 
-    answer_id: StrictInt
+    answer_id: str
     correct: StrictBool
     comment: str = Field(max_length=1000)
 
 
 class ReviewsRecorded(_Strict):
-    ids: list[int]
+    ids: list[str]
     remaining: int
 
 
@@ -767,7 +767,7 @@ class SubjectTree(_Strict):
 
 
 class TopicSummary(_Strict):
-    id: int
+    id: str
     title: str
     summary: str
     source_count: int
@@ -785,7 +785,7 @@ class TopicPassage(TopicSource):
 
 
 class TopicRef(_Strict):
-    id: int
+    id: str
     title: str
 
 
@@ -797,7 +797,7 @@ class SubtopicRef(TopicRef):
 class TopicQuestion(_Strict):
     """What a topic lists of a stored question: never its options, code or answer."""
 
-    id: int
+    id: str
     kind: Literal["single", "multiple", "open"]
     stem: str
     source_changed: bool
@@ -805,7 +805,7 @@ class TopicQuestion(_Strict):
 
 class TopicDetail(_Strict):
     subject: str
-    id: int
+    id: str
     title: str
     summary: str
     source_changed: bool
@@ -864,7 +864,7 @@ class AcceptedQuestion(_Strict):
     """`index` is the question's 0-based position in the call."""
 
     index: int
-    id: int
+    id: str
 
 
 class QuestionRejection(_Strict):
@@ -883,7 +883,7 @@ class QuestionResult(_Strict):
 
 
 class QuestionsRemoved(_Strict):
-    ids: list[int]
+    ids: list[str]
 
 
 class TopicInput(BaseModel):
@@ -892,7 +892,7 @@ class TopicInput(BaseModel):
 
     title: str
     summary: str
-    id: int | None = None
+    id: str | None = None
     subtopics: list["TopicInput"] = []
 
 

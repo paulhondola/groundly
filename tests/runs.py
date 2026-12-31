@@ -33,6 +33,7 @@ from groundly_server.settings import Settings
 from uvicorn import Config, Server
 
 from tests.conftest import indexed, wait_job
+from tests.ids import number
 from tests.worker import FixedService, FixedWorker
 
 __all__ = ["RunCore", "run_core", "wait_job"]
@@ -87,6 +88,9 @@ class RunCore:
     async def request(
         self, flow: str = "map", subject: str = "demo", **body: object
     ) -> httpx.Response:
+        """`topic_id` may be the text a tool gave: the page sends the number."""
+        if isinstance(topic := body.get("topic_id"), str):
+            body = body | {"topic_id": number(topic)}
         return await self.client.post(
             f"/api/subjects/{subject}/runs",
             json={"flow": flow, **body},

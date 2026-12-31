@@ -12,12 +12,14 @@ from contextlib import closing
 
 import httpx
 import pytest
+from groundly_contracts.ids import CourseId
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_telemetry import flush_tracing, setup_tracing, shutdown_tracing
 
 from tests.conftest import indexed, until_jobs_traced
+from tests.ids import number
 from tests.integration.test_run_scope import ALL_TOOLS, _index, _issue, _serving, _topic, served
 from tests.worker import FixedWorker
 
@@ -135,6 +137,12 @@ def test_the_counts_cover_the_pinned_tools():
     assert set(COUNTS) == ALL_TOOLS
 
 
+def _past(topic_id: str) -> str:
+    """An ID of the same course that names no topic."""
+    given = CourseId.parse(topic_id)
+    return str(CourseId(given.number + 100, given.tag))
+
+
 def _open_question(passage) -> dict:
     return {
         "kind": "open",
@@ -147,14 +155,14 @@ def _open_question(passage) -> dict:
 async def _answer_written(client, subject, topic_id, question_id, text, token) -> None:
     """Take a test on the page with one written answer, which then awaits review."""
     base = f"/api/subjects/{subject}"
-    drawn = (await client.get(f"{base}/test", params={"topic": topic_id})).json()
+    drawn = (await client.get(f"{base}/test", params={"topic": number(topic_id)})).json()
     made = await client.post(
         f"{base}/attempts",
         json={
             "token": token,
             "bank": drawn["bank"],
-            "topic_id": topic_id,
-            "answers": [{"question_id": question_id, "text": text}],
+            "topic_id": number(topic_id),
+            "answers": [{"question_id": number(question_id), "text": text}],
         },
         headers={"Origin": str(client.base_url).rstrip("/")},
     )
@@ -201,7 +209,7 @@ async def test_each_tool_leaves_one_span_with_its_counts(served, traces, tmp_pat
     )
     whole = await ran(
         "submit_questions",
-        {"subject": "demo", "topic_id": topic_id + 100, "questions": [good]},
+        {"subject": "demo", "topic_id": _past(topic_id), "questions": [good]},
         count=0,
         rejected=1,
     )
@@ -358,6 +366,8 @@ async def test_no_private_text_reaches_the_file(served, traces, tmp_path):
     read = await good("topic", topic_id=topic_id, **course)
     handle = read["sources"][0]["handle"]
     await bad("topic", topic_id="SECRET_topic", **course)
+    await bad("submit_questions", topic_id="SECRET_id", questions=[], **course)
+    await bad("submit_tree", tree=[{**absent[0], "id": "SECRET_id"}], **course)
 
     single = {
         "kind": "single",
@@ -400,9 +410,9 @@ async def test_no_private_text_reaches_the_file(served, traces, tmp_path):
         "outline": {},
         "search": {"query": "SECRET_query"},
         "submit_tree": {"tree": tree},
-        "topic": {"topic_id": 1},
-        "submit_questions": {"topic_id": 1, "questions": [single]},
-        "remove_questions": {"question_ids": [1]},
+        "topic": {"topic_id": "1-abcd"},
+        "submit_questions": {"topic_id": "1-abcd", "questions": [single]},
+        "remove_questions": {"question_ids": ["1-abcd"]},
         "progress": {},
         "answers_to_review": {},
         "review_answers": {"reviews": [review]},

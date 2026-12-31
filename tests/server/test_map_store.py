@@ -5,6 +5,7 @@ import sqlite3
 import threading
 
 import pytest
+from groundly_contracts.ids import CourseId
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
     index_outcomes_table,
@@ -27,11 +28,12 @@ from groundly_server.modules.grounding.domain import (
     QuestionDraft,
     shape,
 )
-from groundly_server.modules.subjects import IndexChanged, Manifest
+from groundly_server.modules.subjects import IndexChanged, Manifest, OutdatedId
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 
+from tests.ids import present
 from tests.server.material_rows import (
     change_material,
     confirm,
@@ -41,6 +43,7 @@ from tests.server.material_rows import (
     replace_by_line,
     use_by_line,
 )
+from tests.server.present_stores import PresentMaps
 
 
 @pytest.fixture
@@ -54,7 +57,7 @@ def database(tmp_path):
 
 @pytest.fixture
 def store(database):
-    return SqlMapStore(database)
+    return PresentMaps(database)
 
 
 def _file(database, path, sha="s1", available=True, status="indexed"):
@@ -464,7 +467,10 @@ async def test_a_tests_citations_use_the_courses_index(database, store):
         "single", "Why?", None, (Option("yes", True), Option("no", False)), None, ("h1",)
     )
     accepted, _ = await SqlQuestionStore(database).add(
-        "os", "by-line", topic.id, [Checked(0, draft, (passage,), None, True)]
+        "os",
+        "by-line",
+        present(database._path("os").parents[2], topic.id),
+        [Checked(0, draft, (passage,), None, True)],
     )
     ((_, question_id),) = accepted
     _, found = await SqlBankStore(database).questions("os", [question_id], include_sources=True)
@@ -502,3 +508,16 @@ async def test_replace_raises_index_changed_before_other_checks_when_deletion_ha
     with pytest.raises(IndexChanged):
         await store.replace("os", "default", [_topic("New", _passage("h1"))], (), first_map=True)
     assert _everything(database) == before
+
+
+async def test_a_tree_with_another_courses_id_is_refused_under_the_lock(database, store):
+    await store.replace("os", "default", [_topic("Kept")], ())
+    (kept,) = await store.read("os")
+    before = [_rows(database, t) for t in _TABLES]
+    stale = CourseId.of(kept.id, "another course")
+    with pytest.raises(OutdatedId):
+        await store.replace("os", "default", [_topic("Late", id=stale)], await _shape(store))
+    assert [_rows(database, t) for t in _TABLES] == before
+
+
+_TABLES = ("topics", "topic_evidence", "evidence", "evidence_handles")

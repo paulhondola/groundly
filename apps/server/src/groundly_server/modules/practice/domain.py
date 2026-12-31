@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from itertools import chain
 from typing import Literal
 
+from groundly_contracts.ids import CourseId
+
 LENGTHS, MAX_ANSWERS, MAX_TEXT = (5, 10, 20), 20, 4_000
 WINDOW, MASTERED_AT = 10, 9
 MAX_TOKEN = 100
@@ -37,7 +39,7 @@ class Attempt:
 
 @dataclass(frozen=True)
 class Review:
-    answer_id: int
+    answer_id: CourseId
     correct: bool
     comment: str
 
@@ -46,7 +48,7 @@ ReviewReason = Literal["unknown_answer_id", "already_reviewed", "duplicate_answe
 
 
 class ReviewRefused(ValueError):
-    def __init__(self, faults: Sequence[tuple[int, ReviewReason]]) -> None:
+    def __init__(self, faults: Sequence[tuple[CourseId, ReviewReason]]) -> None:
         self.faults = tuple(faults)
         super().__init__(
             "reviews refused, none recorded: "
@@ -325,13 +327,13 @@ def score(answers: Sequence[Answer], exists: Callable[[int], bool]) -> tuple[int
 
 def review_faults(
     reviews: Sequence[Review], answers: dict[int, Answer], present: set[int]
-) -> list[tuple[int, ReviewReason]]:
+) -> list[tuple[CourseId, ReviewReason]]:
     """Each faulty id once, with the first reason that applies; a removed question's answer
     cannot be reviewed."""
-    faults: list[tuple[int, ReviewReason]] = []
-    seen: set[int] = set()
+    faults: list[tuple[CourseId, ReviewReason]] = []
+    seen: set[CourseId] = set()
     for r in reviews:
-        answer = answers.get(r.answer_id)
+        answer = answers.get(r.answer_id.number)
         reason: ReviewReason | None = None
         if answer is None or answer.kind != "open" or answer.question_id not in present:
             reason = "unknown_answer_id"

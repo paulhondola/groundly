@@ -169,7 +169,7 @@ async def test_a_call_for_another_subject_is_refused_and_revokes_the_token(serve
 @pytest.mark.parametrize(
     ("flow", "tool", "arguments"),
     [
-        ("map", "remove_questions", {"subject": "demo", "question_ids": [1]}),
+        ("map", "remove_questions", {"subject": "demo", "question_ids": ["1-abcd"]}),
         ("map", "list_subjects", {}),
         ("write", "submit_tree", {"subject": "demo", "tree": []}),
         ("write", "outline", {"subject": "demo"}),

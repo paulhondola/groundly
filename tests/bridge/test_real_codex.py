@@ -318,8 +318,8 @@ def _waiting_answers() -> AnswersToReview:
             available=True,
         )
         return AwaitingAnswer(
-            answer_id=number,
-            question_id=number,
+            answer_id=f"{number + 1}-k7f3",
+            question_id=f"{number + 1}-k7f3",
             stem=stem,
             reference_answer=line,
             answer=line,
