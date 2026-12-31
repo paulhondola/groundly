@@ -174,6 +174,7 @@ def _html(name: str, cell: str) -> Case:
 
 
 _BROKEN = at("image", 0) + "<|box_start|>"
+_COVERED = "<fcel>w0q<nl><ucel><nl><fcel>w1q<nl>"
 # pages without any text of their own
 UNREADABLE = [
     Case("stray words", "stray words"),
@@ -251,6 +252,12 @@ UNREADABLE = [
     _html("less-than before y", "if x<y then"),
     _html("less-than before col", "if i<col and j>0"),
     _html("superscript", "10<sup>3</sup> m"),
+    # Docling doesn't count a row that row spans cover whole, so the next row's cells get no place
+    _table(
+        "row under a row span",
+        '<table><tr><td rowspan="2">A</td></tr><tr></tr><tr><td>zz</td></tr></table>',
+    ),
+    Case("row under a row span, own format", at("table", 0), (_COVERED,), library=True),
     Case(
         "table crop under one pixel",
         _PARAGRAPH + box("table", 100, 150, 900, 151),
@@ -351,6 +358,7 @@ def _read_with_the_real_library(folder: str) -> None:
     assert set(client.helper.sampling_params) == set(client.sampling_params)
 
     client.client.processor = _Processor()
+    _check_what_the_model_is_sent(client)
 
     def read(layout, replies, size=(1000, 1000)):
         client.client.predict = lambda image, prompt, params: layout
@@ -372,6 +380,18 @@ def _read_with_the_real_library(folder: str) -> None:
     )
     assert [b.text for b in blocks] == ["alpha\tbeta"]
 
+    # formulas stay as the model wrote them
+    for formula in ("x_{1}_{2} + y", "a_{i}_{j} = 3"):
+        _, [block] = read(at("equation", 0), [formula])
+        assert block.text == formula, block.text
+    _, blocks = read(
+        box("equation_block", 100, 0, 900, 300)
+        + box("equation", 100, 0, 900, 100)
+        + box("equation", 100, 150, 900, 250),
+        ["a = 1", "b = 2"],
+    )
+    assert [b.text for b in blocks] == ["a = 1", "b = 2"]
+
     wrong = []
     for case in [c for c in UNREADABLE if c.for_the_library]:
         try:
@@ -389,6 +409,41 @@ def _read_with_the_real_library(folder: str) -> None:
             wrong.append((case.name, str(error)))
     assert not wrong, wrong
     client.helper.parse_layout_output("secret words")
+
+
+def _check_what_the_model_is_sent(client) -> None:
+    """A page with a text and a table: each call's picture, prompt and sampling parameters."""
+    from pathlib import Path
+
+    from PIL import Image, ImageDraw
+
+    sent = []
+
+    def predict(image, prompt, params):
+        sent.append((image, prompt, params))
+        return at("text", 1) + at("table", 3)
+
+    def batch_predict(images, prompts, params):
+        sent.extend(zip(images, prompts, params, strict=True))
+        return ["words", "<fcel>alpha<nl>"]
+
+    client.client.predict, client.client.batch_predict = predict, batch_predict
+    page = Image.new("RGB", (1000, 1000), "white")
+    draw = ImageDraw.Draw(page)
+    draw.rectangle((100, 100, 899, 179), fill="red")
+    draw.rectangle((100, 300, 899, 379), fill="blue")
+    page.save("page.png")
+    list(mineru.read_pages(Path("page.png"), [1], None))
+
+    layout, text, table = sent
+    assert "Layout" in layout[1] and "Text Recognition" in text[1], (layout[1], text[1])
+    assert "Table Recognition" in table[1], table[1]
+    for (_, _, params), kind in zip(sent, ("[layout]", "[default]", "table"), strict=True):
+        assert params == client.helper.sampling_params[kind], (kind, params)
+        assert params.max_new_tokens == 8192, (kind, params)
+    assert text[2].frequency_penalty and table[2].presence_penalty  # the library's own, kept
+    for (picture, _, _), colour in zip((text, table), ((255, 0, 0), (0, 0, 255)), strict=True):
+        assert (picture.size, picture.getcolors()) == ((800, 80), [(64000, colour)])
 
 
 if __name__ == "__main__":

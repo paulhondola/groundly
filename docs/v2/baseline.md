@@ -243,6 +243,8 @@ Measured on 31 December 2026 and 1 January 2027 on the same machine as Granite (
 | `default` | chunker `structural`, version 1, size 512, overlap 64, engine `docling` | `2.115.0+groundly.2`; `max_image_pixels=100000000`, `max_pages=2000`, `ocr_lang=null` |
 | `mineru` | chunker `structural`, version 1, size 512, overlap 64, engine `mineru` (`offered=false`) | `2.115.0+2.1.2+0.7.12+groundly.1`; `runtime=mlx`, `output_limit=8192`, `render_scale=2.0`, `max_image_pixels=100000000`, `max_pages=2000` |
 
+The figures below were measured with `+groundly.1`. `+groundly.2` keeps formulas as the model writes them and fails a page whose table has text the stored rows would lose; it hasn't been measured.
+
 **Model revisions:** `opendatalab/MinerU2.5-Pro-2605-1.2B` `08aaea840498d49ce16247b6263196cf02814885`; `bge-m3`, the reranker and Docling's two models as in the section above.
 
 ### Reading accuracy on 100 rendered pages

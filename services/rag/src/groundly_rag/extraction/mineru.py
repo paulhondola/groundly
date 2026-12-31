@@ -61,7 +61,7 @@ def _runtime() -> str:
 def version() -> str:
     library = "mlx-vlm" if _runtime() == "mlx" else "transformers"
     found = "+".join(metadata.version(n) for n in ("docling", "mineru-vl-utils", library))
-    return f"{found}+groundly.1"
+    return f"{found}+groundly.2"
 
 
 def settings() -> dict[str, str | int | float]:
@@ -83,6 +83,8 @@ def _client(model: Path) -> "MinerUClient":
             for key, value in DEFAULT_SAMPLING_PARAMS.items()
         },
         "use_tqdm": False,
+        # The library's other rewrites change formulas the model read, `x_{1}_{2}` to `x`.
+        "simple_post_process": True,
     }
     if _runtime() == "mlx":
         return MinerUClient(backend="mlx-engine", model_path=str(model), **options)
@@ -127,14 +129,25 @@ def _table(text: str) -> "TableData | None":
     return TableData(num_rows=data.num_rows, num_cols=data.num_cols, table_cells=cells)
 
 
+def _stored(data: "TableData") -> list[str]:
+    """The texts the worker stores: each cell of the grid, once, at its top-left place. A cell
+    outside the grid is in `table_cells` but in no passage."""
+    return [
+        cell.text
+        for r, row in enumerate(data.grid)
+        for c, cell in enumerate(row)
+        if (cell.start_row_offset_idx, cell.start_col_offset_idx) == (r, c)
+    ]
+
+
 def _lost_text(data: "TableData", reply: str, pictures: list[str]) -> bool:
-    """Whether the reply holds more of any letter or digit than the table's cells."""
+    """Whether the reply holds more of any letter or digit than the stored cells."""
     text = _CELL_TOKEN.sub("", _MARK.sub("", reply))
     for token in pictures:
         text = re.sub(rf"\[\s*{re.escape(token[1:-1])}\s*\]", "", text)
     if text.lower().startswith("<table") and text.lower().endswith("</table>"):
         text = html.unescape(_TAG.sub("", text))
-    cells = "".join(cell.text for cell in data.table_cells)
+    cells = "".join(_stored(data))
     return bool(Counter(filter(str.isalnum, text)) - Counter(filter(str.isalnum, cells)))
 
 
@@ -260,7 +273,7 @@ def _read_page(client: "MinerUClient", image: "Image", n: int) -> "DoclingDocume
             doc.add_text(label=DocItemLabel.TEXT, text=text)
 
     holds_text = any(item.text.strip() for item in doc.texts) or any(
-        cell.text.strip() for table in doc.tables for cell in table.data.table_cells
+        text.strip() for table in doc.tables for text in _stored(table.data)
     )
     if not holds_text and _unread(helper, layout, asked):
         raise unreadable

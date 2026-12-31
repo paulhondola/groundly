@@ -306,7 +306,7 @@ def test_the_cache_key_names_what_changes_minerus_output(monkeypatch, runtime, l
         found = key(name, ENGINES["mineru"])
         assert (found.adapter, found.adapter_version) == (
             "mineru",
-            f"docling-1+mineru-vl-utils-1+{library}-1+groundly.1",
+            f"docling-1+mineru-vl-utils-1+{library}-1+groundly.2",
         )
         assert found.model_revisions == {MINERU_MODEL: MINERU_REVISION}
         assert found.settings["runtime"] == runtime
