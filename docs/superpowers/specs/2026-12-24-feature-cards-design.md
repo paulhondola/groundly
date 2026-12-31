@@ -280,7 +280,7 @@ The [approved design](2026-12-26-v2-backup-and-sharing-design.md) replaces what 
 
 - Includes the body limit, the content security policy, the web manifest and a decision on the v1 `/connections` row. It never adopts a `remote.db` that v1 left behind.
 - **Better after:** every other page card, so each route is classified once. The code doesn't need that.
-- The review of the final routes moves to `release-2-0`.
+- It ships after 2.0, with a security review of its own routes. `release-2-0` reviews what 2.0 contains.
 - **Needs Paul:** what a paired device may do, and a check with a real phone and tablet.
 
 ### Activity

@@ -61,13 +61,13 @@ Not tried: agent runs, `groundly mcp`, `groundly skill install` and a model down
 
 - A tag `v<version>` on a commit of `main` starts `publish.yml` in the environment `pypi`. It refuses a tag that differs from the version in the package, or a commit that isn't on `main`.
 - It builds the wheel once, runs the [clean install](#the-clean-install) on that file, and uploads the same file. Only the upload step's job may ask for the identity PyPI checks.
-- `2.0.0rc1` goes first. An ordinary install skips it.
+- `2.0.0rc1` goes first. An ordinary install skips it. `install-macos` sets that version in every package, and `release-2-0` sets 2.0.0.
 - **Paul decides on every release and pushes every tag.** The head bot may suggest one when merged work is worth it. It never tags.
 - **Numbers after 2.0.0:** 2.1, 2.2 and so on when a student gets something new, and 2.0.1 for fixes alone.
 
 ### The clean install
 
-A macOS job of CI builds the wheel and installs it with `uv tool install`, in an environment that has neither the repository nor its packages. It checks that the version that answers is the one built. Then it starts Groundly, indexes the test course, searches, reads a page through `groundly mcp`, installs the skills, opens the local page and stops, and looks for processes left over. It runs on `main`, before a publish, and on a PR that changes packaging, a dependency or how a process starts. On a PR the models come from CI's cache.
+A macOS job of CI builds the wheel and installs it with `uv tool install`, in an environment that has neither the repository nor its packages. It checks that the version that answers is the one built. Then it starts Groundly, indexes the test course, searches, reads a page through `groundly mcp`, installs the skills, opens the local page and stops, and looks for processes left over. The whole run uses one Python version. On 3.11, the oldest one supported, the wheel is also installed and started. It runs on `main`, before a publish, and on a PR that changes packaging, a dependency or how a process starts. On a PR the models come from CI's cache.
 
 ## Browsers
 
@@ -85,7 +85,7 @@ Critical are: opening a course, adding one, reading a cited page, taking a test 
 
 **Leftovers.** Of the open `later` and `bug` issues, 2.0 waits only for what breaks the main path, study data, citations, privacy or security on a Mac. Each other item stays open. Paul gets one list with that split, and can move an item.
 
-**Security review.** It covers every HTTP route, MCP tool, worker route and process that 2.0 contains, and the wheel and its publishing. Findings go to Paul first, not into a public issue. Later cards that open something new, above all `remote-pairing` and `backup-restore`, get a review of their own before they ship.
+**Security review.** It covers every HTTP route, MCP tool, worker route and process that 2.0 contains, and the wheel and its publishing. It starts from the points that earlier phases kept out of the public issues, which Paul has. Findings go to Paul first, not into a public issue. Later cards that open something new, above all `remote-pairing` and `backup-restore`, get a review of their own before they ship.
 
 **Compared with v1.** The [baseline's](../../v2/baseline.md) 200 files and 50 queries, on the same Mac: median of three index runs from nothing, and one retrieval run. Each metric gets a verdict: better, the same (inside v1's range, where there is one) or worse. If a hit rate is worse, Paul decides whether to release. Anything else that is worse goes into the notes.
 
@@ -166,7 +166,7 @@ Counts and scores are public. Questions, file names, paths and course text never
 
 **Install**
 
-8. `install-macos`: The build gives one wheel, `groundly`, that holds every package, the page and the skills. Its requirements name no `groundly-*` package, and a test fails when they differ from `uv.lock`.
+8. `install-macos`: The build gives one wheel, `groundly`, that holds every package, the page and the skills. Its requirements name no `groundly-*` package, it carries every extra the root package declares by then, and a test fails when either differs from `uv.lock`. Every package has the version `2.0.0rc1`.
 9. `install-macos`: The [clean install](#the-clean-install) passes in CI on a Mac, with the pinned wheel, and fails if another version answers.
 10. `install-macos`: The version is right in the wheel, in the workspace and in each member installed alone.
 11. `install-macos`: On the Mac, from the installed wheel and an empty home: `groundly models install` downloads the models, and one real Claude run from the page builds a map in the sandbox.
@@ -177,15 +177,15 @@ Counts and scores are public. Questions, file names, paths and course text never
 
 **Release**
 
-16. `release-2-0`: Everything [2.0 waits for](#intent-and-scope) is merged, and Paul has seen the list of leftovers with its split.
-17. `release-2-0`: The security review is done. Nothing it found that breaks privacy or security is open, unless Paul accepted it.
+16. `release-2-0`: Everything [2.0 waits for](#intent-and-scope) is merged, and every open `later` and `bug` issue is on one list, split into what holds up 2.0 and what stays open.
+17. `release-2-0`: The security review is done and covers [everything named](#the-release). Each finding is fixed or given to Paul with what it would cost.
 18. `release-2-0`: The comparison with v1 is in the baseline, with a verdict for each metric.
 19. `release-2-0`: Each high-risk row of the parity matrix whose feature is in 2.0 names its v2 test, and the parity test checks it.
 20. `release-2-0`: On a copy of a v1 home, 2.0 starts and indexes a course, and every file v1 left for its courses is unchanged.
 21. `release-2-0`: The guide connects an agent over HTTP and over `groundly mcp`, and each command in it was run on an installed Groundly.
 22. `release-2-0`: The release notes name what is new, what 1.9 had and 2.0 doesn't, that v1's data isn't read, and the supported systems. The website agrees with them.
 23. `release-2-0`: The slowest reading of a course's test history is measured. Above half a second it is made lighter.
-24. `release-2-0`: The package's version is 2.0.0.
+24. `release-2-0`: Every package has the version 2.0.0.
 
 ## Acceptance: Later
 
@@ -196,9 +196,11 @@ Counts and scores are public. Questions, file names, paths and course text never
 ## Acceptance: Paul
 
 28. `install-macos`: Push `v2.0.0rc1` after the card's merge, and set up the publisher on PyPI if it refuses. *Access.* After the merge. An agent then installs it by name with its version and repeats the clean install.
-29. `thesis-results`: Check 10 questions of each course. *Judgment.* Before the measuring starts.
-30. `release-2-0`: Go through [#193](https://github.com/paulhondola/groundly/issues/193). *Judgment and access.* After the merge, before the tag.
-31. `release-2-0`: Push `v2.0.0`. *Access.* After the merge. PyPI never takes a version twice, so a fault after that means 2.0.1.
+29. `thesis-results`: Put the original files of the five courses where the data lives. *Access.* Before the card starts. The record then gives each course's digest.
+30. `thesis-results`: Check 10 questions of each course. *Judgment.* Before the measuring starts.
+31. `release-2-0`: Look through the list of leftovers, any security finding left open, and a hit rate that is worse than v1's, and say whether 2.0 can ship with them. *Judgment.* Before the merge.
+32. `release-2-0`: Go through [#193](https://github.com/paulhondola/groundly/issues/193). *Judgment and access.* After the merge, before the tag.
+33. `release-2-0`: Push `v2.0.0`, once `2.0.0rc1` was installed by name and passed. *Access.* After the merge. PyPI never takes a version twice, so a fault after that means 2.0.1.
 
 ## Risks accepted
 

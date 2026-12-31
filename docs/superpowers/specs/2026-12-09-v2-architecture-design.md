@@ -174,7 +174,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 | `groundly skill` installs | Keep; each phase ships the skill whose tools it adds |
 | In-app reader for PDFs, rendered Markdown and code (new) | Later, not scheduled; until then a PDF opens in a new tab |
 | Backup/restore | Keep, on the bundle's reader and writer (`backup-restore`, `backup-hourly-page`). A restore reads a folder, no longer the zips that a drive's website makes, and no settings travel |
-| Tailscale pairing | Keep (`remote-pairing`), better after every other page card. It ships after 2.0, with a security review of its own routes; `release-2-0` reviews what 2.0 contains |
+| Tailscale pairing | Keep (`remote-pairing`), better after every other page card. It ships after 2.0, with a security review of its own routes, as does `backup-restore`; `release-2-0` reviews what 2.0 contains |
 | Provider quota display | Keep (8b, with the bridge's quota probes) |
 | Header status pill | Replaced in 8d by a line under each course and a group with Groundly's own state |
 | Devices popover | Keep, as a row in Settings (9c) |
