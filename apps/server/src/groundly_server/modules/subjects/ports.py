@@ -148,7 +148,7 @@ class SubjectRegistry(Protocol):
 
     def place_copy(self, subject: str, source: str, staged: Path) -> None:
         """Replace the source's copy with `staged`, which is gone on return. The present copy
-        waits in `transfers/replaced-copies/<subject>/<source>` until the new one is in place,
+        waits in a folder of its own under `transfers/` until the new one is in place,
         and comes back when that fails."""
         ...
 

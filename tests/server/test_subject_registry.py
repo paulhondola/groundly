@@ -19,12 +19,14 @@ from groundly_server.modules.subjects import (
     SourceName,
     SourcesFileInvalid,
     SubjectExists,
+    SubjectNotFound,
     check_link,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, files
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 from groundly_server.modules.subjects.domain import (
     InvalidSourceName,
+    ReplacedCopySetAside,
     ReplacedSubjectSetAside,
     SourceNameTaken,
     SourceNested,
@@ -829,8 +831,8 @@ async def test_a_copy_with_a_long_source_name_leaves_nothing_set_aside(tmp_path)
         _write(staged / "a.pdf", text)
         registry.place_copy("os", source, staged)
     assert (registry.copy_path("os", source) / "a.pdf").read_text() == "second"
-    assert not list((tmp_path / "transfers/replaced-copies/os").iterdir())
-    assert _done(tmp_path) == []
+    assert not list((tmp_path / "transfers").rglob("*.pdf"))
+    assert _left(tmp_path) == []
 
 
 @pytest.mark.parametrize("damaged", ["../../subjects/other", "{home}/subjects/other", "", 7])
@@ -1171,3 +1173,353 @@ def test_a_name_that_cannot_be_reached_is_not_free(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "_exists", unreachable)
     FileRegistry(tmp_path).recover()
     assert _tree(aside) == held and not (tmp_path / "subjects/os").exists()
+
+
+def _staged_copy(registry: FileRegistry, text: str) -> Path:
+    staged = registry.transfer("copy")
+    _write(staged / "a.pdf", text)
+    return staged
+
+
+def _with_copy(home: Path, text: str = "first", marker: str | None = None) -> FileRegistry:
+    """A course "os" whose source "lab" holds `a.pdf`."""
+    _old(home, marker=marker)
+    registry = FileRegistry(home)
+    shutil.rmtree(home / "subjects/os/materials")
+    registry.place_copy("os", "lab", _staged_copy(registry, text))
+    return registry
+
+
+def _copy_stopped(registry: FileRegistry, monkeypatch, how: str) -> None:
+    """A real copy swap that leaves the old copy set aside and nothing in its place."""
+    staged = _staged_copy(registry, "second")
+    with monkeypatch.context() as patch:
+        if how == "cut":
+            _renames(patch, after={1: _cut})
+            raised = _Cut
+        else:
+            _renames(patch, fail=(2, 3))
+            raised = ReplacedCopySetAside
+        with pytest.raises(raised):
+            registry.place_copy("os", "lab", staged)
+
+
+def _asides(home: Path, payload: str) -> list[Path]:
+    return [p.parent for p in sorted((home / "transfers").glob(f"set-aside-*/{payload}"))]
+
+
+def _left(home: Path) -> list[str]:
+    """Whatever is under transfers/ but its legacy folders and staged homes."""
+    return [
+        p.name for p in (home / "transfers").iterdir() if p.name.startswith(("set-aside-", "done-"))
+    ]
+
+
+@pytest.mark.parametrize("marker", ["m1", None])
+def test_a_copy_swap_cut_between_its_renames_is_put_back(tmp_path, monkeypatch, marker):
+    registry = _with_copy(tmp_path, marker=marker)
+    source = registry.copy_path("os", "lab")
+    before = _tree(source)
+    _copy_stopped(registry, monkeypatch, "cut")
+    assert not source.exists()
+    registry.recover()
+    assert _tree(source) == before and _left(tmp_path) == []
+
+
+def test_a_copy_swap_cut_after_its_renames_is_finished(tmp_path, monkeypatch):
+    registry = _with_copy(tmp_path)
+    source = registry.copy_path("os", "lab")
+    staged = _staged_copy(registry, "second")
+    new = _tree(staged)
+    with monkeypatch.context() as patch:
+        _renames(patch, after={2: _cut})
+        with pytest.raises(_Cut):
+            registry.place_copy("os", "lab", staged)
+    assert _asides(tmp_path, "copy")
+    registry.recover()
+    assert _tree(source) == new and _left(tmp_path) == []
+
+
+def test_a_copy_whose_put_back_failed_comes_back(tmp_path, monkeypatch):
+    registry = _with_copy(tmp_path)
+    source = registry.copy_path("os", "lab")
+    before = _tree(source)
+    _copy_stopped(registry, monkeypatch, "failed")
+    registry.recover()
+    assert _tree(source) == before and _left(tmp_path) == []
+
+
+def test_a_finished_swap_whose_retire_failed_is_finished(tmp_path, monkeypatch):
+    registry = _with_copy(tmp_path)
+    source = registry.copy_path("os", "lab")
+    staged = _staged_copy(registry, "second")
+    new = _tree(staged)
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(3,))
+        registry.place_copy("os", "lab", staged)
+    assert _asides(tmp_path, "copy")
+    registry.recover()
+    assert _tree(source) == new and _left(tmp_path) == []
+
+
+def test_a_swap_takes_the_older_set_asides_of_its_source_only(tmp_path, monkeypatch):
+    registry = _with_copy(tmp_path)
+    _copy_stopped(registry, monkeypatch, "failed")
+    other = _aside_copy(tmp_path, "other", "another-course")
+    legacy = tmp_path / "transfers/replaced-copies/os/lab"
+    _write(legacy / "old.pdf", "old")
+    registry.place_copy("os", "lab", _staged_copy(registry, "third"))
+    assert _asides(tmp_path, "copy") == [other] and not legacy.exists()
+    assert _done(tmp_path) == []
+
+
+def test_a_copy_without_a_manifest_is_placed_only_where_none_is(tmp_path):
+    registry = FileRegistry(tmp_path)
+    registry.place_copy("os", "lab", _staged_copy(registry, "first"))
+    source = registry.copy_path("os", "lab")
+    before = _tree(source)
+    staged = _staged_copy(registry, "second")
+    with pytest.raises(SubjectNotFound):
+        registry.place_copy("os", "lab", staged)
+    assert _tree(source) == before and not staged.exists()
+    (tmp_path / "subjects/os/manifest.json").write_text("{", encoding="utf-8")
+    staged = _staged_copy(registry, "second")
+    with pytest.raises(SourcesFileInvalid):
+        registry.place_copy("os", "lab", staged)
+    assert _tree(source) == before and not staged.exists() and _left(tmp_path) == []
+
+
+def _aside_copy(home: Path, folder: str, marker: str, source: str = "lab") -> Path:
+    """A set-aside copy written by hand."""
+    aside = home / "transfers" / f"set-aside-{folder}"
+    _write(aside / "copy/a.pdf", folder)
+    _write(aside / "owner.json", _owner(marker, source=source))
+    return aside
+
+
+def _course_and_copy_aside(home: Path, monkeypatch, how: str) -> dict[str, str]:
+    """A real swap and then a real replace stop that way; returns the source's first tree."""
+    registry = _with_copy(home, marker="m1")
+    before = _tree(registry.copy_path("os", "lab"))
+    _copy_stopped(registry, monkeypatch, how)
+    _replace_stopped(home, monkeypatch, how)
+    assert _asides(home, "copy") and _asides(home, "course")
+    return before
+
+
+@pytest.mark.parametrize("how", ["failed", "cut"])
+def test_a_copy_stays_with_its_set_aside_course(tmp_path, monkeypatch, how):
+    before = _course_and_copy_aside(tmp_path, monkeypatch, how)
+    [copy], [course] = _asides(tmp_path, "copy"), _asides(tmp_path, "course")
+    held = _tree(copy), _tree(course)
+    registry = FileRegistry(tmp_path)
+    registry.write_manifest(Manifest("os", None, "t"))
+    registry.recover()
+    assert (_tree(copy), _tree(course)) == held
+    shutil.rmtree(tmp_path / "subjects/os")
+    registry.recover()
+    assert _tree(registry.copy_path("os", "lab")) == before and _left(tmp_path) == []
+
+
+@pytest.mark.parametrize("has", ["nothing", "the source", "no readable manifest"])
+@pytest.mark.parametrize("how", ["failed", "cut"])
+def test_a_copy_is_never_given_to_another_course(tmp_path, monkeypatch, how, has):
+    registry = _with_copy(tmp_path, marker="m1")
+    _copy_stopped(registry, monkeypatch, how)
+    [aside] = _asides(tmp_path, "copy")
+    held = _tree(aside)
+    folder = tmp_path / "subjects/os"
+    shutil.rmtree(folder)
+    registry.write_manifest(Manifest("os", None, "another"))
+    if has == "the source":
+        _write(folder / "materials/lab/theirs.pdf", "theirs")
+    if has == "no readable manifest":
+        (folder / "manifest.json").write_text("{", encoding="utf-8")
+    present = _tree(folder)
+    registry.recover()
+    assert _tree(aside) == held and _tree(folder) == present
+
+
+def test_a_copy_waits_while_a_set_aside_course_has_no_readable_owner(tmp_path, monkeypatch):
+    before = _course_and_copy_aside(tmp_path, monkeypatch, "cut")
+    [copy], [course] = _asides(tmp_path, "copy"), _asides(tmp_path, "course")
+    owner = (course / "owner.json").read_text(encoding="utf-8")
+    (course / "owner.json").write_text("{", encoding="utf-8")
+    held = _tree(copy), _tree(course)
+    registry = FileRegistry(tmp_path)
+    registry.recover()
+    assert (_tree(copy), _tree(course)) == held
+    (course / "owner.json").write_text(owner, encoding="utf-8")
+    registry.recover()
+    assert _tree(registry.copy_path("os", "lab")) == before and _left(tmp_path) == []
+
+
+def test_a_copy_waits_when_its_course_was_set_aside_under_another_marker(tmp_path, monkeypatch):
+    registry = _with_copy(tmp_path)  # no database yet: the marker is the manifest's time
+    before = _tree(registry.copy_path("os", "lab"))
+    _copy_stopped(registry, monkeypatch, "cut")
+    with SubjectDatabase(tmp_path).engine("os").begin() as conn:
+        conn.execute(subject_table.update().values(created_at="m1"))
+    _replace_stopped(tmp_path, monkeypatch, "cut")
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(1,))  # the course's put-back
+        registry.recover()
+    assert _asides(tmp_path, "copy") and _asides(tmp_path, "course")
+    registry.recover()
+    assert _tree(registry.copy_path("os", "lab")) == before and _left(tmp_path) == []
+
+
+def test_a_copy_finds_its_course_after_its_database_appears(tmp_path, monkeypatch):
+    registry = _with_copy(tmp_path)
+    before = _tree(registry.copy_path("os", "lab"))
+    _copy_stopped(registry, monkeypatch, "cut")
+    with SubjectDatabase(tmp_path).engine("os").begin() as conn:
+        conn.execute(subject_table.update().values(created_at="m1"))
+    registry.recover()
+    assert _tree(registry.copy_path("os", "lab")) == before and _left(tmp_path) == []
+
+
+def _earlier_and_replaced(home: Path) -> tuple[dict[str, Path], FileRegistry]:
+    """The course "os" records "replaced" as replaced, whose manifest's time is "manifest-time"
+    and whose database's marker is "replaced"."""
+    scratch = home / "scratch"
+    FileRegistry(scratch).write_manifest(Manifest("os", "replaced", "manifest-time"))
+    with SubjectDatabase(scratch).engine("os").begin() as conn:
+        conn.execute(subject_table.update().values(created_at="replaced"))
+    registry = FileRegistry(home)
+    registry.write_manifest(Manifest("os", "present", "present", replaced="replaced"))
+    course = home / "transfers" / "set-aside-replaced"
+    course.mkdir(parents=True)
+    os.rename(scratch / "subjects/os", course / "course")
+    _write(course / "owner.json", _owner("replaced"))
+    return {
+        "own": _aside_copy(home, "own", "present"),
+        "earlier copy": _aside_copy(home, "earlier-copy", "gone"),
+        "earlier": _aside(home, "earlier", _owner("t", "2025-01-01T00:00:00.000000+00:00")),
+        "replaced": course,
+        "database copy": _aside_copy(home, "database-copy", "replaced"),
+        "manifest copy": _aside_copy(home, "manifest-copy", "manifest-time", "exam"),
+    }, registry
+
+
+def test_remove_takes_its_own_set_asides_and_no_others(tmp_path):
+    asides, registry = _earlier_and_replaced(tmp_path)
+    _aside_copy(tmp_path, "earlier-own", "t", "old")
+    registry.remove("os")
+    kept = sorted(
+        [asides["earlier copy"], asides["earlier"], tmp_path / "transfers/set-aside-earlier-own"]
+    )
+    assert sorted((tmp_path / "transfers").glob("set-aside-*")) == kept
+    assert _done(tmp_path) == []
+    registry.recover()
+    assert registry.manifest("os").title == "earlier"
+    assert (registry.copy_path("os", "old") / "a.pdf").read_text() == "earlier-own"
+
+
+@pytest.mark.parametrize("cut_after", [0, 1, 2, 3, 4, 5])
+def test_a_cut_remove_never_brings_the_replaced_course_back(tmp_path, monkeypatch, cut_after):
+    """Renames: the own copy, the two copies of the replaced course, that course, the present
+    course."""
+    asides, registry = _earlier_and_replaced(tmp_path)
+    present = _tree(tmp_path / "subjects/os")
+    with monkeypatch.context() as patch:
+        if cut_after:
+            _renames(patch, after={cut_after: _cut})
+        else:
+            patch.setattr(files.os, "rename", _cut)
+        with pytest.raises(_Cut):
+            registry.remove("os")
+    registry.recover()
+    manifest = registry.manifest("os")
+    if cut_after < 5:
+        assert (
+            manifest.title == "present" and _tree(tmp_path / "subjects/os").keys() >= present.keys()
+        )
+        assert _manifest_json(tmp_path / "subjects/os")["title"] == "present"
+    else:
+        assert manifest is None or manifest.title == "earlier"
+    for name in ("replaced", "database copy", "manifest copy"):
+        assert not asides[name].exists()
+
+
+def test_remove_keeps_the_course_when_a_set_aside_cannot_be_moved(tmp_path, monkeypatch):
+    asides, registry = _earlier_and_replaced(tmp_path)
+    _renames(monkeypatch, fail=(1,))
+    with pytest.raises(OSError, match="boom"):
+        registry.remove("os")
+    assert (tmp_path / "subjects/os/manifest.json").is_file()
+    assert all(aside.is_dir() for aside in asides.values())
+
+
+def test_remove_touches_no_owned_set_aside_when_the_manifest_cannot_be_read(tmp_path):
+    asides, registry = _earlier_and_replaced(tmp_path)
+    (tmp_path / "subjects/os/manifest.json").write_text("{", encoding="utf-8")
+    registry.remove("os")
+    assert not (tmp_path / "subjects/os").exists()
+    assert all(aside.is_dir() for aside in asides.values())
+
+
+@pytest.mark.parametrize("by", ["recover", "place", "remove"])
+def test_a_cut_between_a_copy_and_its_course_leaves_nothing_for_good(tmp_path, monkeypatch, by):
+    registry = FileRegistry(tmp_path)
+    registry.write_manifest(Manifest("os", "new", "new", imported=NOTE, replaced="replaced"))
+    course = _aside(tmp_path, "replaced", _owner("replaced"))
+    copy = _aside_copy(tmp_path, "copy", "replaced")
+    with monkeypatch.context() as patch:
+        _renames(patch, after={1: _cut})
+        with pytest.raises(_Cut):
+            if by == "recover":
+                registry.recover()
+            elif by == "place":
+                registry.place(_stage(tmp_path), "os", replace=True)
+            else:
+                registry.remove("os")
+    assert course.exists() and not copy.exists()
+    registry.recover()
+    assert _left(tmp_path) == []
+
+
+def test_a_course_stays_while_its_copy_cannot_be_moved(tmp_path, monkeypatch):
+    registry = FileRegistry(tmp_path)
+    registry.write_manifest(Manifest("os", "new", "new", imported=NOTE, replaced="replaced"))
+    course = _aside(tmp_path, "replaced", _owner("replaced"))
+    copy = _aside_copy(tmp_path, "copy", "replaced")
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(1,))
+        registry.recover()
+    assert course.exists() and copy.exists()
+    registry.recover()
+    assert _left(tmp_path) == []
+
+
+def test_a_replace_that_cannot_move_a_copy_keeps_its_course(tmp_path, monkeypatch):
+    registry = _with_copy(tmp_path, marker="m1")
+    _copy_stopped(registry, monkeypatch, "failed")
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(3,))  # the copy's retire, after the two renames of the replace
+        registry.place(_stage(tmp_path), "os", replace=True)
+    assert _asides(tmp_path, "course") and _asides(tmp_path, "copy")
+    registry.recover()
+    assert _left(tmp_path) == []
+
+
+def test_a_replace_takes_the_old_courses_copies(tmp_path, monkeypatch):
+    registry = _with_copy(tmp_path, marker="m1")
+    with monkeypatch.context() as patch:
+        _renames(patch, fail=(3,))  # the old copy's retire
+        registry.place_copy("os", "lab", _staged_copy(registry, "second"))
+    assert _asides(tmp_path, "copy")
+    other = _aside_copy(tmp_path, "other", "another-course")
+    registry.place(_stage(tmp_path), "os", replace=True)
+    assert sorted((tmp_path / "transfers").glob("set-aside-*")) == [other]
+    assert _done(tmp_path) == []
+
+
+def test_a_newer_owned_copy_comes_back_before_a_legacy_one(tmp_path):
+    registry = FileRegistry(tmp_path)
+    registry.write_manifest(Manifest("os", None, "t"))
+    _write(tmp_path / "transfers/replaced-copies/os/lab/a.pdf", "legacy")
+    _aside_copy(tmp_path, "newer", "t")
+    registry.recover()
+    assert (registry.copy_path("os", "lab") / "a.pdf").read_text() == "newer"
+    assert _left(tmp_path) == [] and not list((tmp_path / "transfers").rglob("*.pdf"))

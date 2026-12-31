@@ -193,7 +193,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_a_copy_swap_cut_between_its_renames_is_put_back` and `test_a_copy_swap_cut_after_its_renames_is_finished`: cut after rename 1 and after rename 2. Compare the source's exact tree after `recover`.
   - `test_a_copy_whose_put_back_failed_comes_back`: renames 2 and 3 fail. `ReplacedCopySetAside` is raised, and `recover` restores the copy.
   - `test_a_finished_swap_whose_retire_failed_is_finished`: the discard's rename fails. The new copy stays and `recover` deletes the old one.
@@ -208,10 +208,10 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   - `test_remove_touches_no_owned_set_aside_when_the_manifest_cannot_be_read`.
   - `test_a_cut_between_a_copy_and_its_course_leaves_nothing_for_good`: a finished replace left a course and its copy, and the next `recover`, `place` or `remove` is cut after the first of the two discards. The following `recover` clears both.
   - `test_a_replace_takes_the_old_courses_copies`: nothing owned by the old course is left, and a copy owned by another marker stays.
-- [ ] **Step 2:** Run `uv run --locked pytest tests/server/test_subject_registry.py -q`. The new tests fail.
-- [ ] **Step 3:** Build it. In `ports.py`, correct only the location that `place_copy`'s docstring names.
-- [ ] **Step 4:** Adapt `test_a_copy_with_a_long_source_name_leaves_nothing_set_aside` and the checks in `test_scan.py` around lines 303 and 329 to the new location. They must still assert that nothing is left.
-- [ ] **Step 5:** Run `uv run --locked pytest tests/server/test_subject_registry.py tests/server/test_scan.py tests/server/test_import.py tests/server/test_subject_catalog.py -q` and the checks. Commit: `feat(subjects): give a set-aside copy an owner`.
+- [x] **Step 2:** Run `uv run --locked pytest tests/server/test_subject_registry.py -q`. The new tests fail.
+- [x] **Step 3:** Build it. In `ports.py`, correct only the location that `place_copy`'s docstring names.
+- [x] **Step 4:** Adapt `test_a_copy_with_a_long_source_name_leaves_nothing_set_aside` and the checks in `test_scan.py` around lines 303 and 329 to the new location. They must still assert that nothing is left.
+- [x] **Step 5:** Run `uv run --locked pytest tests/server/test_subject_registry.py tests/server/test_scan.py tests/server/test_import.py tests/server/test_subject_catalog.py -q` and the checks. Commit: `feat(subjects): give a set-aside copy an owner`.
 
 ### Task 3: One rule for a taken name
 

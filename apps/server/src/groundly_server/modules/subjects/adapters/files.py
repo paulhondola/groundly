@@ -27,6 +27,7 @@ from groundly_server.modules.subjects.domain import (
     SourcesFileInvalid,
     SubjectExists,
     SubjectName,
+    SubjectNotFound,
     Unreadable,
     own_spelling,
 )
@@ -105,6 +106,23 @@ def _read_owner(aside: Path) -> _Owner:
         raise TypeError("not a string")
     source = SourceName.parse(source) if "source" in data else None
     return _Owner(SubjectName.parse(subject), marker, source, at)
+
+
+def _read_manifest(path: Path) -> Manifest | None:
+    """None when there is no such file; anything but a manifest raises SourcesFileInvalid."""
+    if not _exists(path):
+        return None
+    try:
+        manifest = Manifest(**json.loads(path.read_text(encoding="utf-8")))
+        if manifest.imported is not None:
+            manifest.imported = Imported(**manifest.imported)  # pyrefly: ignore
+        return manifest
+    except (ValueError, TypeError) as error:  # bad JSON or UTF-8, a non-object, wrong keys
+        raise SourcesFileInvalid(path, "manifest", str(error)) from error
+
+
+def _same_name(left: str, right: str) -> bool:
+    return left.casefold() == right.casefold()
 
 
 def _drop_set_aside(aside: Path) -> None:
@@ -205,16 +223,7 @@ class FileRegistry:
             _log("setting aside a replaced folder", error)
 
     def manifest(self, subject: str) -> Manifest | None:
-        path = self._folder(subject) / "manifest.json"
-        if not _exists(path):
-            return None
-        try:
-            manifest = Manifest(**json.loads(path.read_text(encoding="utf-8")))
-            if manifest.imported is not None:
-                manifest.imported = Imported(**manifest.imported)  # pyrefly: ignore
-            return manifest
-        except (ValueError, TypeError) as error:  # bad JSON or UTF-8, a non-object, wrong keys
-            raise SourcesFileInvalid(path, "manifest", str(error)) from error
+        return _read_manifest(self._folder(subject) / "manifest.json")
 
     def other_case(self, subject: str) -> str | None:
         """The subject that differs from this name only in case, when none has exactly it: a
@@ -333,29 +342,52 @@ class FileRegistry:
 
     def place_copy(self, subject: str, source: str, staged: Path) -> None:
         target = self.copy_path(subject, source)
-        replaced = self.home / "transfers" / "replaced-copies" / SourceName.parse(subject)
-        old = replaced / target.name
+        legacy = self.home / "transfers" / "replaced-copies" / SourceName.parse(subject)
+        legacy /= target.name
+        aside = None
         try:
+            present = target.exists()
+            try:
+                manifest = self.manifest(subject)
+            except (SourcesFileInvalid, OSError):
+                if present:
+                    raise
+                manifest = None
+            if present and manifest is None:
+                raise SubjectNotFound(subject)
+            name = own_spelling(subject, manifest and manifest.name)
+            markers: set[str] = set()
+            if manifest is not None:
+                markers = self._markers(self._folder(subject), manifest)
             target.parent.mkdir(parents=True, exist_ok=True)
-            replaced.mkdir(parents=True, exist_ok=True)
-            if target.exists():
-                if old.exists():  # stale: the copy it stood in for is there
-                    shutil.rmtree(old)
-                os.rename(target, old)
+            if present:
+                assert manifest is not None  # refused above
+                marker = self._marker(self._folder(subject), manifest)
+                at = datetime.now(UTC).isoformat(timespec="microseconds")
+                aside = self._put_aside(target, _Owner(name, marker, target.name, at))
             try:
                 os.rename(staged, target)
             except OSError:
-                if old.exists() and not target.exists():
+                if aside is not None and not target.exists():
                     try:
-                        os.rename(old, target)
+                        os.rename(aside / "copy", target)
                     except OSError as error:
                         _log("putting a replaced copy back", error)
                         raise ReplacedCopySetAside(subject, source, error) from error
+                    _drop_set_aside(aside)
                 raise
         finally:
             shutil.rmtree(staged, ignore_errors=True)
-        if old.exists():
-            self._discard(old)
+        # The new copy supersedes every older one of this course's source.
+        for old, owner in self._owned():
+            if (
+                owner.source == target.name
+                and _same_name(owner.subject, name)
+                and owner.marker in markers
+            ):
+                self._discard(old)
+        if os.path.lexists(legacy):
+            self._discard(legacy)
 
     def leftover(self, subject: str) -> Path | None:
         folder = self._folder(subject)
@@ -385,7 +417,9 @@ class FileRegistry:
         """Delete what a finished replace of this subject set aside. An unfinished one's subject
         is the only copy: it stays, with the source copies set aside for it, and so does a
         `.kept-` folder. A manifest that cannot be read proves nothing, so nothing goes. What
-        cannot be deleted whole is never restored."""
+        cannot be deleted whole is never restored.
+
+        Of the owned folders, the course's copies go, then the course it records as replaced."""
         try:
             manifest = self.manifest(subject)
         except (SourcesFileInvalid, OSError):
@@ -403,6 +437,16 @@ class FileRegistry:
         copies = transfers / "replaced-copies" / name
         if not unfinished and os.path.lexists(copies):
             self._retire(copies)
+        if manifest is None:
+            return
+        self._retire_copies(subject, self._markers(self._folder(subject), manifest))
+        for aside, owner in self._owned():
+            if (
+                owner.source is None
+                and _same_name(owner.subject, subject)
+                and owner.marker == manifest.replaced
+            ):
+                self._retire_course(aside, owner)
 
     def _markers(self, folder: Path, manifest: Manifest) -> set[str]:
         """Every time that names this course: a course without a readable database has only its
@@ -440,6 +484,35 @@ class FileRegistry:
                 _log("reading a set-aside folder", error)
         return sorted(owned, key=lambda pair: pair[1].at, reverse=True)
 
+    def _retire_copies(self, subject: str, markers: set[str]) -> None:
+        for aside, owner in self._owned():
+            if (
+                owner.source is not None
+                and _same_name(owner.subject, subject)
+                and owner.marker in markers
+            ):
+                self._retire(aside)
+
+    def _retire_course(self, aside: Path, owner: _Owner) -> None:
+        """Delete a set-aside course that nothing may restore. Its copies go first: a cut or a
+        failed move must never leave copies whose course is nowhere."""
+        markers = {owner.marker}
+        try:
+            manifest = _read_manifest(aside / "course" / "manifest.json")
+            if manifest is not None:
+                markers |= self._markers(aside / "course", manifest)
+        except (SourcesFileInvalid, OSError) as error:
+            _log("reading a set-aside manifest", error)
+        self._retire_copies(owner.subject, markers)
+        self._retire(aside)
+
+    def _discard_course(self, aside: Path, owner: _Owner) -> None:
+        """`_retire_course` where a failed move is only logged and left to recover()."""
+        try:
+            self._retire_course(aside, owner)
+        except OSError as error:
+            _log("setting aside a replaced subject", error)
+
     def _discard_replaced(self, manifest: Manifest, subject: str) -> None:
         """Delete the set-aside course that the one at the name records as replaced: that
         replace had finished."""
@@ -449,7 +522,7 @@ class FileRegistry:
                 and owner.subject == subject
                 and owner.marker == manifest.replaced
             ):
-                self._discard(aside)
+                self._discard_course(aside, owner)
 
     def at(self, home: Path) -> "FileRegistry":
         return FileRegistry(home)
@@ -477,7 +550,7 @@ class FileRegistry:
             kept = replaced / f"{target.name}.kept-{uuid4().hex}" if old.exists() else None
             if kept is not None:
                 os.rename(old, kept)
-            aside = None
+            aside = owner = None
             try:
                 if held is not None:
                     marker = self._marker(target, held)
@@ -487,7 +560,8 @@ class FileRegistry:
                     placed.replaced = marker
                     twin.write_manifest(placed)
                     at = datetime.now(UTC).isoformat(timespec="microseconds")
-                    aside = self._put_aside(target, _Owner(subject, marker, None, at))
+                    owner = _Owner(subject, marker, None, at)
+                    aside = self._put_aside(target, owner)
                 try:
                     if aside is not None:
                         _clear_unclaimed(target)
@@ -507,7 +581,8 @@ class FileRegistry:
                     os.rename(kept, old)
                 raise
         if aside is not None:
-            self._discard(aside)
+            assert owner is not None  # set with it
+            self._discard_course(aside, owner)
         # Copies the old subject had set aside belong to it.
         copies = self.home / "transfers" / "replaced-copies" / target.name
         if os.path.lexists(copies):
@@ -537,6 +612,13 @@ class FileRegistry:
                 self._recover_subject(old)
             except Exception as error:  # noqa: BLE001 - one entry never stops the start
                 _log("restoring a replaced subject", error)
+        # Owned copies before legacy ones, which are older and only fill what is still missing.
+        for aside, owner in self._owned():
+            if owner.source is not None:
+                try:
+                    self._recover_owned_copy(aside, owner)
+                except Exception as error:  # noqa: BLE001 - one entry never stops the start
+                    _log("restoring a set-aside copy", error)
         for folder in _entries(copies):
             if not folder.is_dir():
                 entries.append(folder)
@@ -595,7 +677,50 @@ class FileRegistry:
             and manifest.replaced == owner.marker
             and own_spelling(subject, manifest.name) == subject
         ):
+            self._discard_course(aside, owner)
+
+    def _recover_owned_copy(self, aside: Path, owner: _Owner) -> None:
+        """Put a set-aside copy back into its own course, delete it when that course has another
+        or is surely gone, and otherwise keep it."""
+        subject, source = owner.subject, owner.source
+        assert source is not None  # a course is `_recover_owned`'s
+        courses = [o for _, o in self._owned() if o.source is None]
+        if any(o.marker == owner.marker and _same_name(o.subject, subject) for o in courses):
+            return
+        taken = self.present(subject) or self.other_case(subject) is not None
+        manifest = self.manifest(subject) if taken else None
+        if manifest is not None and owner.marker in self._markers(self._folder(subject), manifest):
+            target = self.copy_path(subject, source)
+            if _exists(target):
+                self._discard(aside)
+                return
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(aside / "copy", target)
+            _drop_set_aside(aside)
+        elif not taken and not self._course_may_wait(subject):
             self._discard(aside)
+
+    def _course_may_wait(self, subject: str) -> bool:
+        """Whether a course of this name, or one whose owner cannot be read, is still set
+        aside: a copy could be its own."""
+        transfers = self.home / "transfers"
+        if any(
+            _same_name(old.name.partition(".kept-")[0], subject)
+            for old in _entries(transfers / "replaced")
+        ):
+            return True
+        owned = dict(self._owned())
+        for aside in _entries(transfers):
+            if not aside.name.startswith("set-aside-"):
+                continue
+            try:
+                os.lstat(aside / "course")
+            except FileNotFoundError:
+                continue
+            owner = owned.get(aside)
+            if owner is None or (owner.source is None and _same_name(owner.subject, subject)):
+                return True
+        return False
 
     def _recover_subject(self, old: Path) -> None:
         if old.is_symlink():
