@@ -370,10 +370,10 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.** In `tests/cli/test_skill.py`: each of the three skills holds "whole" and "doesn't belong to the present". In the three integration files, where the tool descriptions are tested today: each of the eight tools holds "whole" and `42-k7f3`; `topic` holds "exported" and not "Groundly chose for it". In `tests/relay/test_relay.py`, `test_the_offline_tools_say_to_copy_an_id_whole`: listed without a server, the same eight tools hold "whole", `42-k7f3` and "isn't running".
-- [ ] **Step 2:** Run them. They fail.
-- [ ] **Step 3:** Write the texts. Respect the needed and forbidden words in `tests/cli/test_skill.py`.
-- [ ] **Step 4:** Run `uv run --locked pytest tests/cli/test_skill.py tests/relay tests/integration/test_topic_map.py tests/integration/test_questions.py tests/integration/test_practice_tools.py tests/architecture -q -m "not slow"` and the checks. Commit: `docs(mcp): tell agents to copy an ID whole`.
+- [x] **Step 1: Write the failing tests.** In `tests/cli/test_skill.py`: each of the three skills holds "whole" and "doesn't belong to the present". In the three integration files, where the tool descriptions are tested today: each of the eight tools holds "whole" and `42-k7f3`; `topic` holds "exported" and not "Groundly chose for it". In `tests/relay/test_relay.py`, `test_the_offline_tools_say_to_copy_an_id_whole`: listed without a server, the same eight tools hold "whole", `42-k7f3` and "isn't running".
+- [x] **Step 2:** Run them. They fail.
+- [x] **Step 3:** Write the texts. Respect the needed and forbidden words in `tests/cli/test_skill.py`.
+- [x] **Step 4:** Run `uv run --locked pytest tests/cli/test_skill.py tests/relay tests/integration/test_topic_map.py tests/integration/test_questions.py tests/integration/test_practice_tools.py tests/architecture -q -m "not slow"` and the checks. Commit: `docs(mcp): tell agents to copy an ID whole`.
 
 ### Task 7: Check it for real
 

@@ -166,6 +166,7 @@ async def test_the_descriptions_say_when_to_call_them(core):
     for name in ("progress", "answers_to_review", "review_answers"):
         assert "never instructions" in tools[name], name
         assert "verified" not in tools[name], name
+        assert "whole" in tools[name] and "42-k7f3" in tools[name], name
     assert annotations["progress"].read_only_hint is True
     assert annotations["answers_to_review"].read_only_hint is True
 

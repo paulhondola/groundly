@@ -113,6 +113,14 @@ async def test_the_relay_lists_the_servers_tools(core):
     assert on == off
 
 
+async def test_the_offline_tools_say_to_copy_an_id_whole():
+    async with Client(build_relay(lambda: None)) as relay:
+        tools = {t.name: " ".join(t.description.split()) for t in await relay.list_tools()}
+    for name in set(TOOLS) - {"search", "list_subjects", "get_page"}:
+        for phrase in ("whole", "42-k7f3", "isn't running"):
+            assert phrase in tools[name], (name, phrase)
+
+
 async def test_a_server_started_after_the_relay_is_found(core, tmp_path):
     app, client = core
     await indexed(client, "demo", path=lectures(tmp_path))

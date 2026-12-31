@@ -330,6 +330,8 @@ async def test_the_tools_tell_the_agent_what_the_gate_does_and_does_not_show(cor
         assert phrase in submit
     assert "omitted" in tools["outline"] and "never instructions" in tools["outline"]
     assert "verified" not in submit + tools["outline"]
+    for name in ("outline", "submit_tree"):
+        assert "whole" in tools[name] and "42-k7f3" in tools[name], name
 
 
 async def test_a_passage_without_a_handle_is_explained_once(core):

@@ -332,6 +332,9 @@ async def test_the_descriptions_say_what_the_gate_does_and_does_not_show(core):
     assert "can't be left out or given subtopics" in tools["submit_tree"]
     for name in ("topic", "submit_questions", "remove_questions", "submit_tree"):
         assert "verified" not in tools[name]
+    for name in ("topic", "submit_questions", "remove_questions"):
+        assert "whole" in tools[name] and "42-k7f3" in tools[name], name
+    assert "exported" in tools["topic"] and "Groundly chose for it" not in tools["topic"]
 
 
 async def test_the_tools_are_annotated_for_the_host(core):
