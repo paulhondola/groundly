@@ -6,7 +6,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-from tests.conftest import indexed, wait_job
+from tests.conftest import indexed, until_jobs_traced, wait_job
 
 
 async def test_a_failed_mcp_call_leaves_no_query_or_message_in_traces(core, tmp_path):
@@ -56,6 +56,7 @@ async def test_no_private_string_reaches_a_trace(core, tmp_path):
         assert r_retry.status_code == 200
         retried_job = await wait_job(client, r_retry.json()["id"])
         assert retried_job["state"] == "succeeded"
+        await until_jobs_traced(db, job1["id"], failed_job["id"], retried_job["id"])
     finally:
         shutdown_tracing()
 
@@ -98,6 +99,7 @@ async def test_pipeline_traces_never_leak_headings_or_parser_failures(core, tmp_
         assert job["state"] == "succeeded"
         r = await client.get("/api/subjects/course2/search", params={"q": "SECRET_evidence_word"})
         assert r.status_code == 200 and r.json()["hits"]
+        await until_jobs_traced(db, job["id"])
     finally:
         shutdown_tracing()
 
@@ -119,7 +121,8 @@ async def test_no_map_or_outline_path_reaches_a_trace(core, tmp_path):
 
     setup_tracing("groundly-server", db)
     try:
-        await indexed(client, "course", path=str(folder))
+        job = await indexed(client, "course", path=str(folder))
+        await until_jobs_traced(db, job["id"])
         async with Client(app.state.mcp) as mcp:
 
             async def call(tool, **arguments):
@@ -152,7 +155,8 @@ async def test_no_question_text_reaches_a_trace(core, tmp_path):
 
     setup_tracing("groundly-server", db)
     try:
-        await indexed(client, "course", path=str(folder))
+        job = await indexed(client, "course", path=str(folder))
+        await until_jobs_traced(db, job["id"])
         async with Client(app.state.mcp) as mcp:
 
             async def call(tool, **arguments):
@@ -207,7 +211,8 @@ async def test_no_answer_or_review_reaches_a_trace(core, tmp_path, caplog):
 
     setup_tracing("groundly-server", db)
     try:
-        await indexed(client, "course", path=str(folder))
+        job = await indexed(client, "course", path=str(folder))
+        await until_jobs_traced(db, job["id"])
         async with Client(app.state.mcp) as mcp:
 
             async def call(tool, **arguments):
@@ -374,6 +379,7 @@ async def test_export_and_import_spans_carry_no_path_name_or_text(core, tmp_path
         assert r.status_code == 200, r.text
         gone = await wait_job(client, r.json()["id"])
         assert gone["state"] == "failed" and "SECRET_folder" in gone["error"], gone
+        await until_jobs_traced(db, copied["id"], failed["id"], unread["id"], gone["id"])
     finally:
         shutdown_tracing()
 

@@ -1,7 +1,9 @@
 import asyncio
+import json
 import shutil
+import sqlite3
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing, suppress
 from pathlib import Path
 
 import groundly_rag.app as rag_app_module
@@ -16,6 +18,7 @@ from groundly_rag.pipeline import OfflineTokenizer
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.settings import Settings
+from groundly_telemetry import flush_tracing
 
 from tests.worker import FixedWorker, no_agents
 
@@ -170,6 +173,21 @@ async def wait_job(client: httpx.AsyncClient, job_id: int, timeout: float = 600)
             return job
         assert loop.time() < deadline, f"job {job_id} did not finish: {job}"
         await asyncio.sleep(0.02)
+
+
+async def until_jobs_traced(db: Path, *job_ids: int) -> None:
+    """A job's span ends after its end is saved, so a job read as finished may still hold it.
+    This waits for it, with tracing still on: a span that ends after shutdown is lost."""
+    query = "select attributes from spans where name = 'job'"
+    async with asyncio.timeout(30):
+        while True:
+            await asyncio.to_thread(flush_tracing)
+            with suppress(sqlite3.OperationalError):  # no table before the first write
+                with closing(sqlite3.connect(db)) as conn:
+                    ended = {json.loads(a)["groundly.job_id"] for (a,) in conn.execute(query)}
+                if ended >= set(job_ids):
+                    return
+            await asyncio.sleep(0.05)
 
 
 async def indexed(client: httpx.AsyncClient, subject: str, **body) -> dict:

@@ -1,7 +1,6 @@
 """End-to-end trace structure across Core requests, jobs, workers, models and search."""
 
 import asyncio
-import contextlib
 import json
 import sqlite3
 import sys
@@ -19,9 +18,9 @@ from groundly_server.app import build_app
 from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
 from groundly_server.settings import Settings
-from groundly_telemetry import flush_tracing, setup_tracing, shutdown_tracing, traced
+from groundly_telemetry import setup_tracing, shutdown_tracing, traced
 
-from tests.conftest import indexed, running, wait_job
+from tests.conftest import indexed, running, until_jobs_traced, wait_job
 from tests.integration.test_jobs_http import GatedRag, until_state
 from tests.worker import FixedWorker, no_agents
 
@@ -68,19 +67,6 @@ def _spans(db: Path) -> list[tuple[str, str, str | None, str, dict, list[str]]]:
     return [(t, s, p, n, json.loads(a), json.loads(lnk)) for t, s, p, n, a, lnk in rows]
 
 
-async def _until_jobs_traced(db: Path, *job_ids: int) -> None:
-    """A job's span ends after its end is saved, so a job read as finished may still hold it.
-    This waits for it, with tracing still on: a span that ends after shutdown is lost."""
-    async with asyncio.timeout(30):
-        while True:
-            await asyncio.to_thread(flush_tracing)
-            with contextlib.suppress(sqlite3.OperationalError):  # no table before the first write
-                ended = {r[4]["groundly.job_id"] for r in _spans(db) if r[3] == "job"}
-                if ended >= set(job_ids):
-                    return
-            await asyncio.sleep(0.05)
-
-
 async def test_a_job_is_followed_from_its_request_to_its_last_file(core, tmp_path):
     _app, client = core
     db = tmp_path / "traces.db"
@@ -92,7 +78,7 @@ async def test_a_job_is_followed_from_its_request_to_its_last_file(core, tmp_pat
     setup_tracing("groundly-server", db)
     try:
         job = await indexed(client, "demo", path=str(folder))
-        await _until_jobs_traced(db, job["id"])
+        await until_jobs_traced(db, job["id"])
     finally:
         shutdown_tracing()
 
@@ -161,7 +147,7 @@ async def test_a_merged_request_records_the_job_it_joined_and_a_retry_its_origin
         gate.set()
         assert (await wait_job(client, first_id))["state"] == "succeeded"
         assert (await wait_job(client, retry_id))["state"] == "succeeded"
-        await _until_jobs_traced(db, first_id, retry_id)
+        await until_jobs_traced(db, first_id, retry_id)
     finally:
         shutdown_tracing()
 
