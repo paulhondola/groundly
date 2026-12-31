@@ -545,13 +545,16 @@ async def test_a_run_on_linux_reaches_its_named_host_and_no_other(student, caplo
     for seen in (student.resolved, student.dialled, student.provider.requests):
         seen.clear()
     caplog.clear()
-    # Codex tries again and again before it gives up.
-    events, found = await student.run(patience=180)
+    student.provider.items = [message()]
+    # The run is not waited for: how long Codex tries a refused host isn't known.
+    async with student.bridge() as found:
+        response = await found.start(agent="codex")
+        assert response.status_code == 202, response.text
+        async with asyncio.timeout(90):
+            while refusal not in caplog.text:  # only a running agent asks for a host
+                await asyncio.sleep(0.1)
 
-    assert found.gate.asked[:1] == ["POST"]
-    assert end(events).outcome == "failed"
     assert set(student.resolved) == {"other.test"}
-    assert refusal in caplog.text
     assert not [r for r in student.provider.requests if r[0] == "tls"]
     assert renewed_plain(student.provider)
 
