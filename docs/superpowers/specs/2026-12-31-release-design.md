@@ -1,6 +1,6 @@
 # Groundly Release — 2.0 on Apple Silicon, and the thesis measurements
 
-**Draft · 31 December 2026** · [Component](https://github.com/paulhondola/groundly/issues/105) · [Architecture](2026-12-09-v2-architecture-design.md) · [Cards](2026-12-24-feature-cards-design.md) · [Parity matrix](../../v2/parity.md) · [Baseline](../../v2/baseline.md)
+**Design approved · 31 December 2026** · [Component](https://github.com/paulhondola/groundly/issues/105) · [Architecture](2026-12-09-v2-architecture-design.md) · [Cards](2026-12-24-feature-cards-design.md) · [Parity matrix](../../v2/parity.md) · [Baseline](../../v2/baseline.md)
 
 **Rule files changed:** `AGENTS.md`, `.claude/rules/architecture.md`, `.claude/rules/conventions.md`, `.github/workflows/ci.yml`, `.github/workflows/publish.yml`
 
