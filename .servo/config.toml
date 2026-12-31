@@ -7,7 +7,7 @@ invariants = ["main path", "study data", "citations", "privacy", "security"]
 [paths]
 specs_dir = "docs/superpowers/specs"
 plans_dir = "docs/superpowers/plans"
-retros_dir = "factory/retros"
+retros_dir = "docs/retros"
 protected_rules = ["AGENTS.md", "CLAUDE.md", ".claude/rules", ".github", ".servo/config.toml"]
 forbidden_delivery = [".servo/hooks", ".mcp.json"]
 

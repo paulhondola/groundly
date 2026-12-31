@@ -368,8 +368,8 @@ def files_of(job: str) -> list[str]:
     return named_in_ci(job)
 
 
-# `ui` and `factory` run no Python tests.
-TESTED = [job for job in JOBS if job not in ("ui", "factory")]
+# `ui` runs no Python tests.
+TESTED = [job for job in JOBS if job != "ui"]
 
 
 @pytest.mark.parametrize("job", TESTED)

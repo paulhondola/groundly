@@ -74,7 +74,6 @@ JOBS = {
         ),
     ),
     "ui": ("server contracts", "apps/ui"),
-    "factory": ("", "factory"),
     "macos": (
         ANY,
         (
