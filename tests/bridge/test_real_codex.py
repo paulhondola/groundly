@@ -35,7 +35,7 @@ from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
 from groundly_sandbox import policy
 from groundly_sandbox.app import create_app as create_sandbox
 
-from tests.bridge.codex_provider import Provider, certificate, ex, message
+from tests.bridge.codex_provider import Provider, certificate, ex, is_title, message
 from tests.bridge.harness import SANDBOX_TOKEN, TOKEN, bridge, end, of
 from tests.bridge.test_signin import check_folders
 from tests.sandbox.stand_in import PUBLIC
@@ -169,12 +169,15 @@ class Student:
         async with bridge(Real, box=self.sandbox(), **kwargs) as found:
             yield found
 
-    async def run(self, *items: dict, patience: float = 90, **kwargs):
+    async def run(self, *items: dict, patience: float = 90, titled: bool = False, **kwargs):
+        """`titled`: the run does not end before Codex has asked for its title."""
         self.provider.items = [*items, message()]
         self.provider.await_tools = True
+        self.provider.await_title = titled
         async with self.bridge(**kwargs) as found:
             found.patience = patience
             events = await found.run(agent="codex")
+        assert not self.provider.untitled, "the title thread sent no request"
         return events, found
 
 
@@ -221,10 +224,10 @@ def renewed_plain(provider: Provider) -> bool:
 
 
 def outputs(provider: Provider) -> str:
-    """What the calls answered, as the last model request gives it back."""
+    """What the calls answered, as the run's last model request gives it back."""
     return "".join(
         part["text"]
-        for item in provider.model_requests()[-1]["input"]
+        for item in tasks(provider)[-1]["input"]
         if item["type"] == "custom_tool_call_output"
         for part in item["output"]
     )
@@ -237,7 +240,12 @@ def offered(request: dict) -> set[str]:
 
 
 def titles(provider: Provider) -> list[dict]:
-    return [r for r in provider.model_requests() if "title" in json.dumps(r.get("text"))]
+    return [r for r in provider.model_requests() if is_title(r)]
+
+
+def tasks(provider: Provider) -> list[dict]:
+    """The run's own model requests: the title's can arrive after any of them."""
+    return [r for r in provider.model_requests() if not is_title(r)]
 
 
 async def test_every_feature_named_in_the_settings_exists(student):
@@ -266,13 +274,13 @@ async def test_every_feature_named_in_the_settings_exists(student):
 
 
 async def test_codex_is_offered_no_shell_search_or_helper(student):
-    events, _ = await student.run(TOOL_NAMES)
+    events, _ = await student.run(TOOL_NAMES, titled=True)
     assert end(events).outcome == "completed", end(events).cause
 
     requests = student.provider.model_requests()
     title = titles(student.provider)
     assert title, "the title thread sent no request"
-    task = [r for r in requests if r not in title]
+    task = tasks(student.provider)
     assert [offered(r) for r in task] == [OFFERED] * len(task)
     assert all(offered(r) <= OFFERED for r in title)
     # The control that the runner's list was read at all: Groundly's tools are on it.
@@ -298,7 +306,7 @@ async def test_the_javascript_runner_reaches_no_file_and_no_network(student):
         await tried('Deno', () => Deno.cwd());
         text(JSON.stringify(found));
         """
-        events, _ = await student.run(ex(script))
+        events, _ = await student.run(ex(script), titled=True)
         assert end(events).outcome == "completed", end(events).cause
         with pytest.raises(BlockingIOError):
             second.accept()
@@ -501,9 +509,9 @@ async def test_a_question_does_not_hold_up_the_real_codex(student):
         "arguments": json.dumps({"questions": [{"title": "Q?", "options": ["x", "y"]}]}),
     }
     async with asyncio.timeout(30):
-        events, _ = await student.run(question)
+        events, _ = await student.run(question, titled=True)
     assert end(events).outcome == "completed", end(events).cause
-    last = student.provider.model_requests()[-1]["input"]
+    last = tasks(student.provider)[-1]["input"]
     assert any(item["type"] == "function_call_output" for item in last), "it was never asked"
 
 

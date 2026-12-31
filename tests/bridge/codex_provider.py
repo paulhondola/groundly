@@ -17,11 +17,18 @@ from typing import Any, Self
 from groundly_bridge.codex import SETTINGS
 
 _USAGE = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+# Under the 30 s that the question test gives a run, so that a missing title is told as such.
+_TITLE_SECONDS = 15
 
 
 def message(text: str = "Done.") -> dict:
     content = [{"type": "output_text", "text": text}]
     return {"type": "message", "role": "assistant", "content": content}
+
+
+def is_title(body: dict) -> bool:
+    """A request of Codex's title thread, which runs beside the run's own."""
+    return "title" in json.dumps(body.get("text"))
 
 
 def ex(js: str) -> dict:
@@ -57,10 +64,15 @@ class Provider:
         self.tls = tls
         # (listener, method, path, JSON body or None), in order
         self.requests: list[tuple[str, str, str, Any]] = []
+        self._titled = threading.Event()
         self.items = [message()]
         self.status: tuple[int, dict] | None = None  # refuses every model request
         self.renewal = "ok"
         self.await_tools = False  # hold `items` back until Codex lists Groundly's tools
+        # Hold the closing message back until the title is asked for: a run that ends first
+        # takes Codex with it, and the title is never asked.
+        self.await_title = False
+        self.untitled = False  # a closing message waited in vain
         self.url = ""
         self.port = self.tls_port = 0
         self._ids = itertools.count(1)
@@ -75,6 +87,7 @@ class Provider:
     @items.setter
     def items(self, items: list[dict]) -> None:
         self._items, self._asked = items, 0
+        self._titled.clear()
 
     async def __aenter__(self) -> Self:
         self.port = self._listen("plain")
@@ -152,7 +165,8 @@ class Provider:
         if self.status:
             _json(handler, *self.status)
             return
-        if "title" in json.dumps(body.get("text")):
+        if is_title(body):
+            self._titled.set()
             item = message(json.dumps({"title": "A b c"}))
         elif self.await_tools and "listed:true" not in json.dumps(body["input"]):
             item = _LOOK
@@ -160,6 +174,8 @@ class Provider:
             with self._lock:
                 item = self.items[min(self._asked, len(self.items) - 1)]
                 self._asked += 1
+            if self.await_title and item["type"] == "message":
+                self.untitled = not self._titled.wait(_TITLE_SECONDS)
         number = next(self._ids)
         item = item | {"id": f"item{number}"}
         if item["type"] != "message":
