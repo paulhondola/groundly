@@ -1,5 +1,6 @@
 <script lang="ts">
   import { useQueryClient } from "@tanstack/svelte-query";
+  import { tick } from "svelte";
   import { api, UNREACHABLE } from "#lib/api/client.js";
   import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -28,6 +29,16 @@
     refusal && refusal.id === job.id && (refusal.retry || line.job) ? refusal.text : null,
   );
 
+  // Stopping and ending take the button away: its focus stays where it was.
+  let root = $state<HTMLElement>();
+  $effect.pre(() => {
+    void action;
+    if (!root?.querySelector("button")?.matches(":focus")) return;
+    void tick().then(() => {
+      if (document.activeElement === document.body) root?.focus();
+    });
+  });
+
   async function act() {
     const { id } = job;
     const retry = failed;
@@ -45,7 +56,11 @@
   }
 </script>
 
-<div class="flex flex-col items-start gap-2 [overflow-wrap:anywhere]">
+<div
+  bind:this={root}
+  tabindex="-1"
+  class="flex flex-col items-start gap-2 rounded-md [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+>
   {#if failed}
     <h2 class="font-semibold">{line.text}</h2>
     <p class="text-destructive">

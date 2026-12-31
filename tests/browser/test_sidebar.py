@@ -623,7 +623,7 @@ async def test_retry_on_a_failed_import_makes_the_course(site, page, tmp_path):
     await row(page, "apd").click()
     await page.wait_for_url("**/s/apd")
     # The client router moves the focus to the body a moment after it navigates.
-    await page.reload()
+    await page.wait_for_function("document.activeElement === document.body")
     retry = main(page).get_by_role("button", name="Retry")
     await retry.focus()
     await page.keyboard.press("Enter")
@@ -645,6 +645,24 @@ async def test_a_refused_retry_says_why(site, page):
     await main(page).get_by_role("button", name="Retry").click()
     await expect(main(page).get_by_role("alert")).to_have_text("a course named incoming exists")
     await expect(line(page, "incoming")).to_have_text("Import failed")
+
+
+async def test_the_focus_stays_on_the_page_when_stopping_takes_the_button(site, page):
+    world = await World().serve(page)
+    world.jobs = [import_job(4, "running")]
+
+    async def cancel(route):
+        world.jobs = [import_job(4, "cancelling")]
+        await route.fulfill(json=world.jobs[0])
+
+    await page.route("**/api/jobs/4/cancel", cancel)
+    await page.goto(f"{site.url}/s/incoming")
+    stop = main(page).get_by_role("button", name="Stop")
+    await stop.focus()
+    await page.keyboard.press("Enter")
+    await expect(stop).to_have_count(0)
+    await expect(main(page).get_by_text("Stopping")).to_be_visible()
+    await expect(page.locator("main [tabindex='-1']")).to_be_focused()
 
 
 async def test_two_new_imports_have_two_rows(site, page):
