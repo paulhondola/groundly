@@ -150,40 +150,6 @@ jobs:
           git add -N ../server/src/groundly_server/static
           git diff --exit-code ../server/src/groundly_server/static
 
-  web:
-    needs: changes
-    if: contains(fromJSON(needs.changes.outputs.jobs), 'web')
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12.26.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vp lint
-      - run: pnpm exec vp fmt --check
-      - run: pnpm run check
-      - run: pnpm run test
-      - run: pnpm run build:test
-      - uses: astral-sh/setup-uv@v6
-        with:
-          # Restoring 3 GB takes longer than downloading.
-          enable-cache: false
-      - run: uv sync --locked
-        working-directory: .
-      - run: uv run --locked playwright install --with-deps --only-shell chromium
-        working-directory: .
-      - run: uv run --locked pytest tests/web -q -n 4 --dist worksteal --durations=15
-        working-directory: .
-
   factory:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'factory')

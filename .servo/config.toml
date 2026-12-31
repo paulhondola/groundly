@@ -54,7 +54,7 @@ pre_ready = ["bun .servo/hooks/ponytail-debt.ts", "bun .servo/hooks/ui-anti-slop
 pre_land = ["bun .servo/hooks/schema-clash.ts"]
 
 [skills]
-ui_globs = ["apps/ui/**", "web/**", "**/*.svelte", "**/*.css"]
+ui_globs = ["apps/ui/**", "**/*.svelte", "**/*.css"]
 [skills.required]
 phase_grill = ["mattpocock:grilling"]
 phase_ui_direction = ["design-taste-frontend"]

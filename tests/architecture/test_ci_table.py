@@ -420,11 +420,11 @@ def test_a_doc_is_found_however_its_path_is_written(tmp_path: Path) -> None:
             "tests/architecture/test_a.py": f'{root}ROOT / "ONE.md"\n',
             "tests/architecture/test_b.py": f'{root}for n in ("TWO.md",):\n    ROOT / n\n',
             "tests/architecture/test_c.py": f'{root}ROOT / "docs" / "x" / "three.md"\n',
-            "tests/web/test_d.py": 'folder / "FOUR.md"\n',
+            "tests/cli/test_d.py": 'folder / "FOUR.md"\n',
             **dict.fromkeys(["ONE.md", "TWO.md", "docs/x/three.md", "FOUR.md"], ""),
         },
     )
-    files = [f"tests/architecture/test_{x}.py" for x in "abc"] + ["tests/web/test_d.py"]
+    files = [f"tests/architecture/test_{x}.py" for x in "abc"] + ["tests/cli/test_d.py"]
     assert docs_read(files, tmp_path) == {"ONE.md", "TWO.md", "docs/x/three.md"}
 
 
