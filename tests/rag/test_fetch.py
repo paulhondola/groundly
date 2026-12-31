@@ -303,7 +303,13 @@ def test_the_catalog_pins_full_commits_and_hashes():
         for spec in catalog(mlx=mlx).values():
             assert all(re.fullmatch(r"[0-9a-f]{40}", f.revision) for f in spec.files)
             assert all(re.fullmatch(r"[0-9a-f]{64}", f.sha256) and f.size > 0 for f in spec.files)
-    assert list(catalog(mlx=True)) == ["bge-m3", "bge-reranker-v2-m3", "docling", "granite"]
+    assert list(catalog(mlx=True)) == [
+        "bge-m3",
+        "bge-reranker-v2-m3",
+        "docling",
+        "granite",
+        "mineru",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -322,6 +328,22 @@ def test_granite_is_optional_and_lands_where_docling_looks(tmp_path, mlx, files,
     spec.finish(source, out)
     installed = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     assert installed == sorted(f"ibm-granite--{repo}/{file.path}" for file in spec.files)
+
+
+@pytest.mark.parametrize("mlx", [True, False])
+def test_mineru_is_optional_and_the_same_on_both_runtimes(tmp_path, mlx):
+    spec = catalog(mlx=mlx)["mineru"]
+    assert (spec.engine_title, spec.form, spec.scratch) == ("MinerU", "", 0)
+    assert spec.files == catalog(mlx=not mlx)["mineru"].files
+    assert len(spec.files) == 11
+    source, out = tmp_path / "source", tmp_path / "out"
+    source.mkdir()
+    for file in spec.files:
+        assert file.repo == "opendatalab/MinerU2.5-Pro-2605-1.2B"
+        (source / file.dest).write_bytes(file.path.encode())
+    spec.finish(source, out)
+    installed = sorted(p.relative_to(out).as_posix() for p in out.rglob("*"))
+    assert installed == sorted(file.path for file in spec.files)
 
 
 def test_http_404_is_named(server, tmp_path):

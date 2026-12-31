@@ -102,13 +102,13 @@
 **Interfaces:**
 - Produces: `MINERU_MODEL`, `MINERU_REVISION` in `R/pins.py`; the model `mineru` in `catalog(mlx=...)`, with `engine_title="MinerU"`; the extra `research` of `groundly` and of `groundly-rag`; the fixture `cached_mineru` in `tests/rag/test_mineru.py`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/rag/test_fetch.py`: `test_the_catalog_pins_full_commits_and_hashes` expects `mineru` last. New `test_mineru_is_optional_and_the_same_on_both_runtimes`: for `mlx` true and false, `catalog(mlx=mlx)["mineru"]` has `engine_title` "MinerU", `form` "", `scratch` 0 and the same 11 files; every repository is `opendatalab/MinerU2.5-Pro-2605-1.2B`; `finish` leaves each file under its own name directly in the model's folder.
   - `tests/architecture/test_research_extra.py`: run `uv export --frozen --offline --no-dev --no-hashes --no-emit-workspace` as a list, without and with `--extra research`, from the root, and compare the sets of package names. `test_a_plain_install_has_no_mineru`: the first set holds neither `mineru-vl-utils` nor `mineru`. `test_the_extra_adds_only_its_own_packages`: the second set is the first plus exactly `mineru-vl-utils`, `aiofiles`, `httpx-retries`, `loguru` and `win32-setctime` (Windows only), so it has no `mineru` either (item 12).
   - `tests/architecture/test_ci_matrix.py`, `test_the_macos_job_installs_the_extra`: the block of `macos` holds `uv sync --locked --extra research` and `uv run --locked --extra research pytest`, and no other job's block holds `--extra`.
   - `tests/rag/test_mineru.py`, `test_the_child_can_import_mineru`: a copy of `test_the_child_can_import_mlx_vlm` in `tests/rag/test_granite.py`, `slow` and skipped off Apple Silicon, whose child runs `import mlx_vlm; from mineru_vl_utils import MinerUClient`. It is also skipped when `importlib.util.find_spec("mineru_vl_utils")` is None. The fixture `cached_mineru` follows `cached_granite` with the name `mineru`.
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_fetch.py tests/architecture/test_research_extra.py tests/architecture/test_ci_matrix.py -q --continue-on-collection-errors`.
-- [ ] **Step 3: Pin the model.** Repository `opendatalab/MinerU2.5-Pro-2605-1.2B`, revision `08aaea840498d49ce16247b6263196cf02814885`. `dest` is the file's own name, and `finish` is `partial(_move_files, <files>)`. The files:
+- [x] **Step 2: Watch them fail.** `uv run --locked pytest tests/rag/test_fetch.py tests/architecture/test_research_extra.py tests/architecture/test_ci_matrix.py -q --continue-on-collection-errors`.
+- [x] **Step 3: Pin the model.** Repository `opendatalab/MinerU2.5-Pro-2605-1.2B`, revision `08aaea840498d49ce16247b6263196cf02814885`. `dest` is the file's own name, and `finish` is `partial(_move_files, <files>)`. The files:
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -124,11 +124,11 @@
 | `tokenizer_config.json` | 6596 | `d762430b9c668b5c3ad95e26626e3982d5b2a59c18ff214d621d1de4318ff376` |
 | `vocab.json` | 2776833 | `ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910` |
 
-- [ ] **Step 4: Add the extra.** In `services/rag/pyproject.toml`: `[project.optional-dependencies]` with `research = ["mineru-vl-utils[transformers]==2.1.2"]`; `mlx-vlm` is already a dependency on a Mac. In the root `pyproject.toml`: `research = ["groundly-rag[research]==2.0.0.dev0"]`. Run `uv lock`. `git diff uv.lock` may only add the five packages of Step 1 and the extras' own lines (checked with uv 0.14.0 on `d55c41c2`). If a locked version changes, return `blocked`.
-- [ ] **Step 5: Keep the checks honest.** In the root `pyproject.toml`, add `mineru_vl_utils.*` and `loguru` to pyrefly's `ignore-missing-imports`, and `mineru_vl_utils` to the modules that the import contract "Core loads no model" forbids.
-- [ ] **Step 6: CI.** In the job `macos` of `ci.yml`, change `uv sync --locked` to `uv sync --locked --extra research`, and `uv run --locked pytest` to `uv run --locked --extra research pytest`. Its marks stay, and no job is added: `test_the_macos_jobs_share_out_every_slow_test` allows one pytest command there. In `tooling/ci_jobs.py`, add `tests/rag/test_mineru.py` beside `tests/rag/test_granite.py` in `macos` and `macos-models`.
-- [ ] **Step 7: Fetch the model as a benchmark does.** `uv run --locked python -m groundly_rag.models.fetch --engine mlx mineru ~/.cache/groundly-tests/optional/models < <(sleep 3600)`. It checks every digest.
-- [ ] **Step 8: Run and commit.** `uv run --locked --all-packages --extra research pytest tests/rag/test_mineru.py tests/rag/test_fetch.py tests/rag/test_store.py tests/architecture -q`: the child test ran and wasn't skipped. Commit: `feat(rag): pin MinerU2.5 and add groundly[research]`.
+- [x] **Step 4: Add the extra.** In `services/rag/pyproject.toml`: `[project.optional-dependencies]` with `research = ["mineru-vl-utils[transformers]==2.1.2"]`; `mlx-vlm` is already a dependency on a Mac. In the root `pyproject.toml`: `research = ["groundly-rag[research]==2.0.0.dev0"]`. Run `uv lock`. `git diff uv.lock` may only add the five packages of Step 1 and the extras' own lines (checked with uv 0.14.0 on `d55c41c2`). If a locked version changes, return `blocked`.
+- [x] **Step 5: Keep the checks honest.** In the root `pyproject.toml`, add `mineru_vl_utils.*` and `loguru` to pyrefly's `ignore-missing-imports`, and `mineru_vl_utils` to the modules that the import contract "Core loads no model" forbids.
+- [x] **Step 6: CI.** In the job `macos` of `ci.yml`, change `uv sync --locked` to `uv sync --locked --extra research`, and `uv run --locked pytest` to `uv run --locked --extra research pytest`. Its marks stay, and no job is added: `test_the_macos_jobs_share_out_every_slow_test` allows one pytest command there. In `tooling/ci_jobs.py`, add `tests/rag/test_mineru.py` beside `tests/rag/test_granite.py` in `macos` and `macos-models`.
+- [x] **Step 7: Fetch the model as a benchmark does.** `uv run --locked python -m groundly_rag.models.fetch --engine mlx mineru ~/.cache/groundly-tests/optional/models < <(sleep 3600)`. It checks every digest.
+- [x] **Step 8: Run and commit.** `uv run --locked --all-packages --extra research pytest tests/rag/test_mineru.py tests/rag/test_fetch.py tests/rag/test_store.py tests/architecture -q`: the child test ran and wasn't skipped. Commit: `feat(rag): pin MinerU2.5 and add groundly[research]`.
 
 ---
 

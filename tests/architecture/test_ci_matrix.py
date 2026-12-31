@@ -74,6 +74,14 @@ def test_the_macos_jobs_share_out_every_slow_test() -> None:
         assert commands == [f"-m {marks} -q --durations=20"], name
 
 
+def test_the_macos_job_installs_the_extra() -> None:
+    """Its tests need the research extra; every other job runs on the plain install."""
+    jobs = blocks()
+    assert "uv sync --locked --extra research\n" in jobs["macos"]
+    assert "uv run --locked --extra research pytest " in jobs["macos"]
+    assert [name for name, block in jobs.items() if "--extra" in block] == ["macos"]
+
+
 def test_a_pr_is_compared_with_its_whole_target() -> None:
     """The first parent of GitHub's merge commit, which `ref` would replace with another one."""
     choice = blocks()["changes"]
