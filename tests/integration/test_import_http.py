@@ -18,6 +18,7 @@ from groundly_server.modules.sharing.adapters import ZipBundles
 from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
+from tests.ids import number, own_topic
 from tests.integration.test_practice_http import ORIGIN, _course, _draw
 from tests.integration.test_topic_map import PDF
 from tests.server.bundles import SHA, _evidence, sound_bundle
@@ -99,13 +100,13 @@ async def test_a_round_trip_keeps_search_the_map_and_the_bank_and_starts_without
         assert opened.status_code == 200 and opened.content == PDF.read_bytes()
 
         async with Client(app.state.mcp) as mcp:
-            read = {
-                s: (await mcp.call_tool("topic", {"subject": s, "topic_id": topic_id}))
-                for s in ("demo", "copy")
-            }
-        assert read["copy"].structured_content == _renamed(
-            read["demo"].structured_content, "demo", "copy"
-        )
+            read = {}
+            for s in ("demo", "copy"):
+                own = await own_topic(mcp, s)
+                found = await mcp.call_tool("topic", {"subject": s, "topic_id": own})
+                # Each course tags its own IDs; the numbers are the same.
+                read[s] = found.structured_content | {"id": number(own)}
+        assert read["copy"] == _renamed(read["demo"], "demo", "copy")
 
         assert not (tmp_path / "home/subjects/copy/progress.db").exists()
         r = await client.get("/api/subjects/copy/test", params={"topic": topic_id})
@@ -204,6 +205,7 @@ async def test_new_ids_start_above_the_highest_ever_given(core, tmp_path):
         assert not removed.is_error
         await _imported(client, await _export(client, tmp_path), name="copy")
         async with Client(app.state.mcp) as fresh:
+            topic_id = await own_topic(fresh, "copy")
             read = (
                 await fresh.call_tool("topic", {"subject": "copy", "topic_id": topic_id})
             ).structured_content

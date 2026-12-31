@@ -11,6 +11,7 @@ from groundly_server.infra.workers import RagUnavailable
 from groundly_server.modules.practice.adapters import SqlAttemptStore
 from groundly_server.modules.subjects import UNREADABLE
 
+from tests.ids import number
 from tests.integration.test_questions import ANSWER, OPTIONS, _call, _mapping, _read, _three
 from tests.worker import FixedWorker
 
@@ -28,7 +29,12 @@ async def _course(core, tmp_path):
         )
         ids = [a["id"] for a in added["accepted"]]
         assert len(ids) == 3, added
-        yield mcp, client, topic_id, ids
+        yield mcp, client, number(topic_id), ids
+
+
+async def _shown(mcp) -> str:
+    """The course's one topic, as the tools take it."""
+    return (await _call(mcp, "outline"))["topics"][0]["id"]
 
 
 async def _draw(client, **params):
@@ -93,7 +99,7 @@ async def test_no_reply_gives_a_key_away(core, tmp_path):
             "draw": await _draw(client, topic=topic_id),
             "tree": (await client.get("/api/subjects/demo/tree")).json(),
             "progress": (await client.get("/api/subjects/demo/progress")).json(),
-            "topic": await _call(mcp, "topic", topic_id=topic_id),
+            "topic": await _call(mcp, "topic", topic_id=await _shown(mcp)),
             "outline": await _call(mcp, "outline"),
         }
     for name, reply in replies.items():
@@ -207,7 +213,7 @@ async def test_a_broken_progress_file_costs_only_the_practice_routes(core, tmp_p
             assert "progress.db" in r.json()["detail"] and "code" not in r.json()
         assert (await client.get("/api/subjects/demo/tree")).status_code == 200
         assert (await _call(mcp, "outline"))["topics"]
-        assert (await _call(mcp, "topic", topic_id=topic_id))["title"]
+        assert (await _call(mcp, "topic", topic_id=await _shown(mcp)))["title"]
 
 
 async def test_the_practice_routes_never_need_rag(core, tmp_path, monkeypatch):

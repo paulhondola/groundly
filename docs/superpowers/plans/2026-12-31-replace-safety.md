@@ -286,7 +286,7 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing unit tests.**
+- [x] **Step 1: Write the failing unit tests.**
   - `tests/contracts/test_ids.py`: a round trip; one fixed marker with its tag written out as a constant, so the rule can't change unnoticed; two markers give two tags. `parse` refuses `42`, `42-`, `-k7f3`, `042-k7f3`, `0-k7f3`, `42-K7F3`, `42-k7f1`, `42-k7f33`, ` 42-k7f3`, `42-k7f3\n`, `٤٢-k7f3`, 19 digits and the empty string. The message for a 300-character text holds at most 40 of its characters.
   - `tests/contracts/test_dtos.py`, `test_the_progress_twins_differ_only_in_their_ids`: the JSON schema (mode `serialization`) of `mcp.SubjectProgress` equals that of `api.SubjectProgress` once the type of `TopicProgress.id` and `StudyNext.id` is set to `integer`. Descriptions are compared too.
   - `tests/server/test_submit_tree.py`: an outdated ID on a big topic and on a subtopic raises `OutdatedId` with the exact message; RAG was asked nothing and the map is unchanged. An outdated ID wins over a structural fault in the same tree. A course replaced between the check and the commit raises `OutdatedId` for a tree with an ID, and keeps "the subject was replaced" for one without.
@@ -294,19 +294,19 @@ The rows of the spec's table. "Cut" means a stop between two renames, "failed" m
   - `test_submit_tree.py` and `test_submit_questions.py`: the course is replaced during the search, and during the lookup for questions, and the call then raises `IndexNotBuilt` or `RagFailed`. The result is `OutdatedId`, and nothing is stored. With the same course still there, the original error stays.
   - `tests/server/test_map_store.py` and `test_question_store.py`: call `replace` and `add` directly with another marker's ID whose number exists. `OutdatedId`, and every table has the rows it had.
   - `tests/server/test_run_handlers.py` and `test_runs_domain.py`: the write prompt contains `topic id 7-<tag>` with the present marker's tag; both templates for `write` do.
-- [ ] **Step 2: Write the failing tool tests.**
+- [x] **Step 2: Write the failing tool tests.**
   - `tests/integration/test_topic_map.py`, `test_every_topic_id_is_taken_by_every_tool`: IDs from `outline`, `topic` (parent, subtopics, own), `submit_tree` and `progress` (topics, subtopics, `study_next`) are equal texts for one topic, and `topic`, `submit_tree` and `submit_questions` take them.
   - `tests/integration/test_topic_map.py`, `test_an_id_from_a_replaced_course_is_refused`, for a course replaced by an import and for one removed and made again, each time with a topic of the same number present: `topic`, `submit_tree` and `submit_questions` fail with the exact message, and `subject.db` holds the rows it had.
   - The same file: `42`, `"42"` and `"42-K7F3"` as `topic_id` are refused, and nothing is stored.
   - `tests/security/test_trace_privacy.py` and `tests/integration/test_agent_calls.py`: a malformed ID holding a secret word leaves no trace of the word in `traces.db`.
-- [ ] **Step 3:** Run both groups. They fail for the expected reasons.
-- [ ] **Step 4:** Build it: contracts, subjects, grounding, practice, runs, hosts, container, relay, tooling.
-- [ ] **Step 5: Adapt the callers in tests** with `tests/ids.py`. Where a test takes an ID from a tool and uses it over HTTP, or the other way round, convert it with `number` or `tagged`.
+- [x] **Step 3:** Run both groups. They fail for the expected reasons.
+- [x] **Step 4:** Build it: contracts, subjects, grounding, practice, runs, hosts, container, relay, tooling.
+- [x] **Step 5: Adapt the callers in tests** with `tests/ids.py`. Where a test takes an ID from a tool and uses it over HTTP, or the other way round, convert it with `number` or `tagged`.
   - Server: `test_submit_tree.py`, `test_submit_questions.py`, `test_question_store.py`, `test_map_store.py`, `test_topic_gate.py`, `test_bank_reader.py`, `test_citation_store.py`, `test_bank_transfer.py` (these three call `QuestionStore.add` directly, and the last also sends stored IDs to `MapStore.replace`), `practice_bank.py`, `test_practice_tests.py`, `test_practice_results.py`, `test_run_handlers.py`, `test_runs_domain.py`, `test_run_tokens.py`.
   - Integration: `test_topic_map.py`, `test_questions.py`, `test_practice_http.py` (`_course`), `test_practice_tools.py`, `test_runs.py` (`_mapped`), `test_run_choice.py`, `test_run_scope.py`, `test_agent_calls.py`, `test_import_http.py`, `test_export_http.py`, `test_index_presets.py`, `test_index_switch.py`, `test_citations_by_text.py`, `test_current_files.py`, `test_activity_http.py`.
   - Others: `tests/security/test_bundle_import.py`, `tests/security/test_perimeter.py`, `tests/browser/course.py` (`ask`: its `topic_id` is an HTTP number; the marker is `bank` of `GET /api/subjects/{subject}/test`) and the browser tests that import `_mapped`, `tests/e2e/{test_acceptance,test_confined_run,test_linux_run}.py`, `tests/relay/test_relay.py`, `tests/bench/test_question_gate.py`, `tests/contracts/test_dtos.py`.
   - **Three tests use one course's ID in another:** `test_index_presets.py:400-435`, `test_index_switch.py:503-541`, `test_import_http.py:100-107` and `:198-227`. Read each course's own ID there; don't rewrite the tag.
-- [ ] **Step 6: Check HTTP.** `uv run --locked pytest tests/architecture/test_openapi_drift.py -q` passes, and `git diff --exit-code $(git merge-base origin/main HEAD) -- apps/ui` shows nothing. The TypeScript types are generated from that same `openapi.json`.
+- [x] **Step 6: Check HTTP.** `uv run --locked pytest tests/architecture/test_openapi_drift.py -q` passes, and `git diff --exit-code $(git merge-base origin/main HEAD) -- apps/ui` shows nothing. The TypeScript types are generated from that same `openapi.json`.
 - [ ] **Step 7:** Run the test files named in this task, except those marked `slow` or `models`, and `uv run --locked pytest tests/browser -q -n 4`, because `ask` in `course.py` serves most of those files. Run `tests/architecture` with `-m "not slow"`, and the checks. Commit: `feat(mcp): tie topic IDs to their course`.
 
 ### Task 5: Question and answer IDs carry it too

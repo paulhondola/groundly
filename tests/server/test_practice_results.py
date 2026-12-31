@@ -23,7 +23,7 @@ async def bank(tmp_path):
 
 
 async def _progress(bank):
-    return await bank.progress.handle(GetProgress("os"))
+    return (await bank.progress.handle(GetProgress("os"))).progress
 
 
 def _by_id(topics):

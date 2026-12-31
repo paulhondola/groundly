@@ -12,6 +12,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.client.transports import FastMCPTransport
 from fastmcp.exceptions import ToolError
+from groundly_contracts.ids import CourseId
 from groundly_mcp import build_relay
 from groundly_server.infra.rag import HttpRag
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
@@ -27,7 +28,7 @@ from groundly_server.modules.subjects import Manifest, Source
 from groundly_server.modules.subjects.adapters import FileRegistry
 from mediary import Mediator
 
-from tests.conftest import indexed
+from tests.conftest import indexed, wait_job
 from tests.worker import FixedWorker
 
 PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
@@ -357,3 +358,95 @@ async def test_the_mcp_outline_does_not_list_failures(core, tmp_path):
     assert [(f["source"], f["path"]) for f in http["failed"]] == [("corpus", "broken.pdf")]
     assert http["failed"][0]["error"]
     assert "failed" not in outline
+
+
+def _ids(topics):
+    """{title: id} of topics and subtopics, as a tool gave them."""
+    found = {}
+    for t in topics:
+        found[t["title"]] = t["id"]
+        found |= _ids(t.get("subtopics", []))
+    return found
+
+
+async def test_every_topic_id_is_taken_by_every_tool(core, tmp_path):
+    async with _mapping(core, tmp_path) as (mcp, _client, (big, small, _)):
+        first = await _call(mcp, "submit_tree", tree=[{**big, "subtopics": [small]}])
+        ids = _ids(first["topics"])
+        big_id, small_id = ids[big["title"]], ids[small["title"]]
+        assert CourseId.parse(big_id).tag == CourseId.parse(small_id).tag
+        assert _ids((await _call(mcp, "outline"))["topics"]) == ids
+        parent = await _call(mcp, "topic", topic_id=big_id)
+        child = await _call(mcp, "topic", topic_id=small_id)
+        assert parent["id"] == big_id == child["parent"]["id"]
+        assert [t["id"] for t in parent["subtopics"]] == [small_id] == [child["id"]]
+        progress = await _call(mcp, "progress")
+        assert _ids(progress["topics"]) == ids
+        passage = child["sources"][0]
+        question = {
+            "kind": "open",
+            "stem": " ".join(passage["text"].split()[:12]),
+            "reference_answer": "Because.",
+            "handles": [passage["handle"]],
+        }
+        written = await _call(mcp, "submit_questions", topic_id=small_id, questions=[question])
+        assert written["accepted"], written["rejected"]
+        assert (await _call(mcp, "progress"))["study_next"]["id"] == small_id
+        again = await _call(mcp, "submit_tree", tree=(await _call(mcp, "outline"))["topics"])
+        assert _ids(again["topics"]) == ids
+
+
+def _dump(tmp_path):
+    with sqlite3.connect(tmp_path / "home/subjects/demo/subject.db") as conn:
+        return list(conn.iterdump())
+
+
+@pytest.mark.parametrize("how", ["replaced by an import", "removed and made again"])
+async def test_an_id_from_a_replaced_course_is_refused(core, tmp_path, how):
+    async with _mapping(core, tmp_path) as (mcp, client, (topic, *_)):
+        (old,) = (await _call(mcp, "submit_tree", tree=[topic]))["topics"]
+        if how == "replaced by an import":
+            r = await client.get("/api/subjects/demo/export")
+            bundle = tmp_path / "demo.groundly"
+            bundle.write_bytes(r.content)
+            body = {"path": str(bundle), "replace": True}
+            r = await client.post("/api/import", json=body)
+            assert r.status_code == 202, r.text
+            assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+        else:
+            r = await client.post("/api/subjects/demo/remove", json={})
+            assert r.status_code == 200, r.text
+            await indexed(client, "demo", path=str(tmp_path / "corpus"))
+            assert (await _call(mcp, "submit_tree", tree=[topic]))["accepted"]
+        (new,) = (await _call(mcp, "outline"))["topics"]
+        assert CourseId.parse(new["id"]).number == CourseId.parse(old["id"]).number
+        assert new["id"] != old["id"]
+        before = _dump(tmp_path)
+        question = {"kind": "open", "stem": "Why?", "reference_answer": "So.", "handles": ["a"]}
+        for tool, arguments in (
+            ("topic", {"topic_id": old["id"]}),
+            ("submit_tree", {"tree": [old]}),
+            ("submit_questions", {"topic_id": old["id"], "questions": [question]}),
+        ):
+            with pytest.raises(ToolError) as refused:
+                await _call(mcp, tool, **arguments)
+            assert str(refused.value) == (
+                f"{old['id']} doesn't belong to the present demo — read the course again"
+            )
+        assert _dump(tmp_path) == before
+
+
+@pytest.mark.parametrize("raw", [42, "42", "42-K7F3"])
+async def test_a_malformed_topic_id_is_refused(core, tmp_path, raw):
+    async with _mapping(core, tmp_path) as (mcp, _client, (topic, *_)):
+        await _call(mcp, "submit_tree", tree=[topic])
+        before = _dump(tmp_path)
+        question = {"kind": "open", "stem": "Why?", "reference_answer": "So.", "handles": ["a"]}
+        for tool, arguments in (
+            ("topic", {"topic_id": raw}),
+            ("submit_tree", {"tree": [{**topic, "id": raw}]}),
+            ("submit_questions", {"topic_id": raw, "questions": [question]}),
+        ):
+            with pytest.raises(ToolError):
+                await _call(mcp, tool, **arguments)
+        assert _dump(tmp_path) == before

@@ -5,6 +5,7 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any, Literal, Protocol, TypeAlias, TypeVar
 
+from groundly_contracts.ids import CourseId
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagBatchSearchResponse,
@@ -130,7 +131,7 @@ class CitationStore(Protocol):
 
 class QuestionStore(Protocol):
     async def add(
-        self, subject: str, index: str, topic_id: int, checked: Sequence[Checked]
+        self, subject: str, index: str, topic: CourseId, checked: Sequence[Checked]
     ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
         """Store the questions that still pass, all in one transaction: (index, id) of each
         stored one, and (index, fault) of the others. Raises TopicChanged unless the topic is

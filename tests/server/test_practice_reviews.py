@@ -49,7 +49,7 @@ async def test_a_verdict_makes_the_score_final_and_counts_toward_mastery(bank):
     after = await bank.result(attempt.id)
     assert (after.score.correct, after.score.graded, after.score.awaiting) == (1, 1, 0)
     assert after.answers[0].state == "correct"
-    progress = await bank.progress.handle(GetProgress("os"))
+    progress = (await bank.progress.handle(GetProgress("os"))).progress
     leaf = progress.topics[0].subtopics[0]
     assert (leaf.graded, progress.awaiting_review) == (1, 0)
     assert (await bank.waiting()).answers == []
@@ -222,7 +222,7 @@ async def test_a_review_moves_the_score_and_mastery_at_its_place_in_time(bank):
         await bank.submit([bank.given(single)], token=f"t{i}")
 
     async def leaf():
-        return (await bank.progress.handle(GetProgress("os"))).topics[0].subtopics[0]
+        return (await bank.progress.handle(GetProgress("os"))).progress.topics[0].subtopics[0]
 
     before = await leaf()
     assert (before.graded, before.recent_correct, before.state) == (10, 10, "mastered")

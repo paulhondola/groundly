@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from groundly_contracts.api import BrokenSubject
+from groundly_contracts.ids import CourseId
 
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed
 
@@ -43,6 +44,21 @@ class SubjectNotFound(LookupError):
         super().__init__(
             f"no subject named {name} — index it first: groundly index {name} <folder>"
         )
+
+
+class OutdatedId(LookupError):
+    def __init__(self, id: CourseId, subject: str) -> None:
+        super().__init__(
+            f"{id} doesn't belong to the present {short_name(subject)} — read the course again"
+        )
+
+
+def refuse_other_course(subject: str, marker: str | None, ids: Iterable[CourseId]) -> None:
+    """Raise OutdatedId for the first ID that the course made at `marker` never showed. Without
+    a course, every ID is."""
+    for given in ids:
+        if marker is None or given != CourseId.of(given.number, marker):
+            raise OutdatedId(given, subject)
 
 
 class StoreTooNew(RuntimeError):

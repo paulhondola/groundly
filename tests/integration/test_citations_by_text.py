@@ -31,6 +31,7 @@ from tests.integration.test_current_files import (
     call,
     cite,
     pdf_words,
+    shown,
     stored,
 )
 from tests.integration.test_import_http import _export, _imported
@@ -399,7 +400,8 @@ async def test_an_edited_course_survives_two_round_trips(core, tmp_path, index):
             "reference_answer": "a",
             "handles": [handle],
         }
-        result = await call(mcp, "submit_questions", topic_id=topics[0], questions=[question])
+        own = await shown(client, topics[0])
+        result = await call(mcp, "submit_questions", topic_id=own, questions=[question])
     assert result["accepted"], result
 
 

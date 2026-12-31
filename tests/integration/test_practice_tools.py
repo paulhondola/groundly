@@ -10,6 +10,7 @@ from fastmcp.exceptions import ToolError
 from groundly_mcp import build_relay
 from groundly_server.infra.workers import RagUnavailable
 
+from tests.ids import number
 from tests.integration.test_practice_http import ORIGIN, _course, _draw
 from tests.integration.test_questions import _call
 from tests.worker import FixedWorker
@@ -66,7 +67,8 @@ async def test_the_tool_and_the_page_name_the_same_topic(core, tmp_path):
             if submit:
                 await _submit_written(client, topic_id, ids, "tab-1")
             page = (await client.get("/api/subjects/demo/progress")).json()["study_next"]
-            assert (await _call(mcp, "progress"))["study_next"] == page
+            told = (await _call(mcp, "progress"))["study_next"]
+            assert {**told, "id": number(told["id"])} == page
             named.append(page)
         assert named[0]["id"] == topic_id and named[0]["last_practised_at"] is None
         assert named[1]["last_practised_at"] is not None

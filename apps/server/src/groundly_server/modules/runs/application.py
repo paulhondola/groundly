@@ -40,6 +40,7 @@ from groundly_server.modules.runs.domain import (
     OutsideRunScope,
     RunScope,
     RunTokenRefused,
+    RunTopic,
     UnknownRunTopic,
     check_room,
     prompt,
@@ -320,8 +321,8 @@ async def _check_sandbox(sandbox: SandboxSupport) -> None:
 
 async def _check_course(
     facts: SubjectFacts, subject: str, flow: Flow, topic_id: int | None
-) -> bool:
-    """Raise unless the course has the chore to do; True for a topic with subtopics. `subject`
+) -> RunTopic | None:
+    """Raise unless the course has the chore to do; the topic, for a run on one. `subject`
     is a parsed name."""
     if not await asyncio.to_thread(facts.exists, subject):
         raise SubjectNotFound(subject)
@@ -329,13 +330,12 @@ async def _check_course(
         raise InvalidRunRequest("write needs a topic")
     if flow != "write" and topic_id is not None:
         raise InvalidRunRequest("only write takes a topic")
-    big = False
+    found = None
     if topic_id is not None:
         found = await facts.topic(subject, topic_id)
         if found is None:
             raise UnknownRunTopic(subject, topic_id)
         check_room(found)
-        big = found.big
     elif flow == "map":
         if not await facts.indexed(subject):
             raise NotEligible("index the course first")
@@ -343,7 +343,7 @@ async def _check_course(
             raise NotEligible("this subject already has a map")
     elif not await facts.awaiting_review(subject):
         raise NotEligible("no answers await review")
-    return big
+    return found
 
 
 async def _check_agent(agents: Agents, sandbox: SandboxSupport, agent: str) -> Provider:
@@ -541,7 +541,7 @@ class StartRunHandler:
         try:
             try:
                 subject = SubjectName.parse(cmd.subject)
-                big = await _check_course(self._facts, subject, cmd.flow, cmd.topic_id)
+                topic = await _check_course(self._facts, subject, cmd.flow, cmd.topic_id)
                 await _check_agent(self._agents, self._sandbox, cmd.agent)
             except (
                 SubjectNotFound,
@@ -562,7 +562,12 @@ class StartRunHandler:
                     scope,
                     cmd.agent,
                     SKILLS[cmd.flow],
-                    prompt(cmd.flow, subject, cmd.topic_id, big),
+                    prompt(
+                        cmd.flow,
+                        subject,
+                        None if topic is None else topic.id,
+                        topic is not None and topic.big,
+                    ),
                     TOOLS[cmd.flow],
                     token,
                     deny,

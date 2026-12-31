@@ -84,13 +84,13 @@ def _offline() -> FastMCP:
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool(annotations={"readOnlyHint": True})
-    async def topic(subject: str, topic_id: int) -> dict:
+    async def topic(subject: str, topic_id: str) -> dict:
         """Read a topic before writing questions. Groundly isn't running, so this names how to
         start it."""
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool
-    async def submit_questions(subject: str, topic_id: int, questions: list[QuestionInput]) -> dict:
+    async def submit_questions(subject: str, topic_id: str, questions: list[QuestionInput]) -> dict:
         """Check and store questions for a topic. Groundly isn't running, so this names how to
         start it."""
         raise ToolError(NOT_RUNNING)

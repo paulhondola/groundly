@@ -172,3 +172,14 @@ def test_a_job_is_an_index_an_import_or_a_run():
     assert JobDetail(kind="index", index="fixed", items=[], **job).index == "fixed"
     with pytest.raises(ValidationError):
         JobInfo(kind="search", **job)
+
+
+def test_the_progress_twins_differ_only_in_their_ids():
+    from groundly_contracts import api, mcp
+
+    public = api.SubjectProgress.model_json_schema(mode="serialization")
+    told = mcp.SubjectProgress.model_json_schema(mode="serialization")
+    for name in ("TopicProgress", "StudyNext"):
+        assert told["$defs"][name]["properties"]["id"]["type"] == "string"
+        told["$defs"][name]["properties"]["id"]["type"] = "integer"
+    assert told == public

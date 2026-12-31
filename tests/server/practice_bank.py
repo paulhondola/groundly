@@ -8,7 +8,7 @@ from pathlib import Path
 from groundly_server.infra.progress_db import ProgressDatabase
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import RemoveQuestions
-from groundly_server.modules.grounding.adapters import SqlBankStore, SqlMapStore, SqlQuestionStore
+from groundly_server.modules.grounding.adapters import SqlBankStore
 from groundly_server.modules.grounding.application import BankReader, RemoveQuestionsHandler
 from groundly_server.modules.grounding.domain import (
     Checked,
@@ -46,6 +46,7 @@ from groundly_server.modules.subjects.application import SubjectCatalog
 from sqlalchemy import text
 
 from tests.server.material_rows import change_material, insert_material
+from tests.server.present_stores import PresentMaps, PresentQuestions
 
 KINDS = ("single", "single", "multiple", "single", "open")
 OPTIONS = {
@@ -113,8 +114,8 @@ class Bank:
         self.admissions = admissions or Admissions()
         self.subject_db = SubjectDatabase(home)
         self.progress_db = ProgressDatabase(home)
-        self.maps = SqlMapStore(self.subject_db)
-        self.questions = SqlQuestionStore(self.subject_db)
+        self.maps = PresentMaps(self.subject_db)
+        self.questions = PresentQuestions(self.subject_db)
         self.attempts = SqlAttemptStore(self.progress_db)
         self.reader = BankReader(self.files, SqlBankStore(self.subject_db))
         self.draws = DrawTestHandler(self.files, self.reader, self.attempts, self.admissions)

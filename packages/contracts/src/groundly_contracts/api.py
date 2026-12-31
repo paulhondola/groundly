@@ -767,7 +767,7 @@ class SubjectTree(_Strict):
 
 
 class TopicSummary(_Strict):
-    id: int
+    id: str
     title: str
     summary: str
     source_count: int
@@ -785,7 +785,7 @@ class TopicPassage(TopicSource):
 
 
 class TopicRef(_Strict):
-    id: int
+    id: str
     title: str
 
 
@@ -805,7 +805,7 @@ class TopicQuestion(_Strict):
 
 class TopicDetail(_Strict):
     subject: str
-    id: int
+    id: str
     title: str
     summary: str
     source_changed: bool
@@ -892,7 +892,7 @@ class TopicInput(BaseModel):
 
     title: str
     summary: str
-    id: int | None = None
+    id: str | None = None
     subtopics: list["TopicInput"] = []
 
 

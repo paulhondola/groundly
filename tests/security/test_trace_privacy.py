@@ -7,6 +7,7 @@ from fastmcp.exceptions import ToolError
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.conftest import indexed, until_jobs_traced, wait_job
+from tests.ids import number
 
 
 async def test_a_failed_mcp_call_leaves_no_query_or_message_in_traces(core, tmp_path):
@@ -137,6 +138,13 @@ async def test_no_map_or_outline_path_reaches_a_trace(core, tmp_path):
             assert not (await call("submit_tree", tree=[absent]))["accepted"]
             with pytest.raises(ToolError):
                 await call("outline", path="SECRET_nowhere")
+            for name, arguments in (
+                ("topic", {"topic_id": "SECRET_id"}),
+                ("submit_tree", {"tree": [{**topic, "id": "SECRET_id"}]}),
+                ("submit_questions", {"topic_id": "SECRET_id", "questions": []}),
+            ):
+                with pytest.raises(ToolError, match="SECRET_id"):
+                    await call(name, **arguments)
     finally:
         shutdown_tracing()
 
@@ -252,7 +260,7 @@ async def test_no_answer_or_review_reaches_a_trace(core, tmp_path, caplog):
             added = await call("submit_questions", topic_id=topic_id, questions=questions)
             single, open_ = (a["id"] for a in added["accepted"])
 
-            drawn = (await client.get(f"{base}/test", params={"topic": topic_id})).json()
+            drawn = (await client.get(f"{base}/test", params={"topic": number(topic_id)})).json()
             checked = await client.post(
                 f"{base}/questions/{single}/check",
                 json={"bank": drawn["bank"], "selected": [0]},

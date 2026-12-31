@@ -4,12 +4,14 @@ stores write it through `adapters/evidence.py`."""
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
+from groundly_contracts.ids import CourseId
 from sqlalchemy import Connection, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
+    created_at,
     evidence_confirmations_table,
     evidence_table,
     index_lost,
@@ -37,7 +39,7 @@ from groundly_server.modules.grounding.domain import (
     same_text,
     settle,
 )
-from groundly_server.modules.subjects import IndexChanged
+from groundly_server.modules.subjects import IndexChanged, refuse_other_course
 
 _questions = questions_table.c
 _cited = question_evidence_table.c
@@ -52,7 +54,7 @@ class SqlQuestionStore:
         self._database = database
 
     async def add(
-        self, subject: str, index: str, topic_id: int, checked: Sequence[Checked]
+        self, subject: str, index: str, topic: CourseId, checked: Sequence[Checked]
     ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
         engine = self._database.engine(subject)
 
@@ -61,7 +63,8 @@ class SqlQuestionStore:
                 # The write lock comes before anything is read, so what is checked here still
                 # holds at the commit.
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
-                result = _add(conn, subject, index, topic_id, checked)
+                refuse_other_course(subject, created_at(conn), [topic])
+                result = _add(conn, subject, index, topic, checked)
                 check()
                 return result
 
@@ -118,15 +121,16 @@ def read_questions(conn: Connection) -> dict[int, tuple[Question, ...]]:
 
 
 def _add(
-    conn: Connection, subject: str, index: str, topic_id: int, checked: Sequence[Checked]
+    conn: Connection, subject: str, index: str, topic: CourseId, checked: Sequence[Checked]
 ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
+    topic_id = topic.number
     passages = {p.handle: p for c in checked for p in c.passages}
     if passages and index_lost(conn, index):
         raise IndexChanged(subject)
     if conn.scalar(select(_topics.id).where(_topics.id == topic_id)) is None or conn.scalar(
         select(_topics.id).where(_topics.parent_id == topic_id).limit(1)
     ):
-        raise TopicChanged(topic_id)
+        raise TopicChanged(topic)
     check_stored(conn, list(passages.values()))
     held = list(conn.scalars(select(_questions.stem).where(_questions.topic_id == topic_id)))
     files = read_files(conn, subject, index)

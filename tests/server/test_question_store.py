@@ -5,6 +5,7 @@ import sqlite3
 import threading
 
 import pytest
+from groundly_contracts.ids import CourseId
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
     index_outcomes_table,
@@ -26,12 +27,14 @@ from groundly_server.modules.grounding.domain import (
     UnknownQuestions,
     shape,
 )
-from groundly_server.modules.subjects import IndexChanged, Manifest
+from groundly_server.modules.subjects import IndexChanged, Manifest, OutdatedId
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 
+from tests.ids import present
 from tests.server.material_rows import change_material, confirm, insert_material
+from tests.server.present_stores import PresentMaps, PresentQuestions
 
 
 @pytest.fixture
@@ -46,12 +49,12 @@ def database(tmp_path):
 
 @pytest.fixture
 def maps(database):
-    return SqlMapStore(database)
+    return PresentMaps(database)
 
 
 @pytest.fixture
 def store(database):
-    return SqlQuestionStore(database)
+    return PresentQuestions(database)
 
 
 def _change(database, path, **values):
@@ -264,7 +267,10 @@ async def test_a_topic_that_changed_meanwhile_stores_nothing(database, maps, sto
         [_topic("Leaf", id=topic, subtopics=[_topic("Child")])],
         shape(await maps.read("os")),
     )
-    with pytest.raises(TopicChanged, match=f"topic {topic} was removed or given subtopics"):
+    with pytest.raises(
+        TopicChanged,
+        match=f"topic {present(maps.database._path('os').parents[2], topic)} was removed or given subtopics",
+    ):
         await store.add("os", "default", topic, [_checked(0, "Why?", _passage("h1"))])
     await maps.replace("os", "default", [_topic("Other")], shape(await maps.read("os")))
     with pytest.raises(TopicChanged):
@@ -514,6 +520,21 @@ async def test_malformed_handle_on_imported_course_without_index_keeps_unknown_p
     )
     fault = Fault("unknown_passage", "not in this course's index: not-a-handle")
     accepted, rejected = await q_store.add(
-        "imp", "default", topic.id, [Checked(0, draft, (), fault, False)]
+        "imp",
+        "default",
+        present(db._path("imp").parents[2], topic.id, "imp"),
+        [Checked(0, draft, (), fault, False)],
     )
     assert accepted == [] and [(i, f.reason) for i, f in rejected] == [(0, "unknown_passage")]
+
+
+async def test_a_question_for_another_courses_topic_is_refused_under_the_lock(
+    database, maps, store
+):
+    topic = await _leaf(maps)
+    await store.add("os", "default", topic, [_checked(0, "Kept?", _passage("h1"))])
+    before = _tables(database)
+    stale = CourseId.of(topic, "another course")
+    with pytest.raises(OutdatedId):
+        await store.add("os", "default", stale, [_checked(0, "Late?", _passage("h2"))])
+    assert _tables(database) == before

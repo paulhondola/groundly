@@ -10,6 +10,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.client.transports import FastMCPTransport
 from fastmcp.exceptions import ToolError
+from groundly_contracts.ids import CourseId
 from groundly_mcp import build_relay
 from groundly_server.infra.rag import HttpRag
 from groundly_server.infra.workers import IndexNotBuilt, RagUnavailable
@@ -183,14 +184,16 @@ async def test_the_refusals_of_a_call_are_tool_errors_with_their_own_message(
         topic_id, read = await _read(mcp, topic)
         questions = _three(read["sources"][0])
 
+        given = CourseId.parse(topic_id)
+        absent = str(CourseId(given.number + 100, given.tag))
         with pytest.raises(ToolError) as unknown:
-            await _call(mcp, "topic", topic_id=topic_id + 100)
+            await _call(mcp, "topic", topic_id=absent)
         assert str(unknown.value) == (
-            f"topic {topic_id + 100} is not in demo's map — call outline for topic ids"
+            f"topic {absent} is not in demo's map — call outline for topic ids"
         )
         with pytest.raises(ToolError) as nothing:
-            await _call(mcp, "remove_questions", question_ids=[topic_id + 100])
-        assert str(nothing.value) == str(UnknownQuestions("demo", [topic_id + 100]))
+            await _call(mcp, "remove_questions", question_ids=[10_000])
+        assert str(nothing.value) == str(UnknownQuestions("demo", [10_000]))
 
         async def refuse(error):
             async def raise_it(*args):

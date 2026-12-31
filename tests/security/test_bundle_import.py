@@ -13,6 +13,7 @@ from fastmcp import Client
 from groundly_server.modules.sharing import PARTS, Entry, Pin, read_manifest
 
 from tests.conftest import indexed
+from tests.ids import number
 from tests.integration.test_current_files import PDF, cite, pdf_words
 from tests.integration.test_import_http import _export, _imported, _post
 from tests.integration.test_practice_http import ORIGIN
@@ -338,7 +339,7 @@ async def test_a_bundle_that_takes_real_handles_blocks_nothing(core, tmp_path):
     states = {
         s["state"]
         for t in tree
-        if t["id"] in topics
+        if t["id"] in {number(topic) for topic in topics}
         for s in t["sources"]
         if s["relative_path"].endswith(".md")
     }

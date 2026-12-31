@@ -68,6 +68,7 @@ _MAP = (
 class RunTopic:
     """What a write run asks about a topic."""
 
+    id: str  # as the run's tools take it, for the prompt
     big: bool  # it has subtopics
     # The usable questions of each topic a run would write on: its subtopics, else itself.
     usable: tuple[int, ...]
@@ -89,7 +90,7 @@ class RunScope:
     flow: Flow
 
 
-def prompt(flow: Flow, subject: str, topic_id: int | None, big: bool) -> str:
+def prompt(flow: Flow, subject: str, topic_id: str | None, big: bool) -> str:
     """The flow's fixed prompt. `subject` is a validated subject name; `big` is a topic with
     subtopics."""
     if flow == "map":

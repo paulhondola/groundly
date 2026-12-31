@@ -10,6 +10,7 @@ from typing import cast
 from dishka import AnyOf, AsyncContainer, Provider, Scope, provide
 from groundly_contracts.acp import Flow, Option, ToolState
 from groundly_contracts.api import FileOutcome, JobEvent, RunEvent
+from groundly_contracts.ids import CourseId
 from groundly_telemetry import TraceReader
 from mediary import Mediator
 from mediary.ext.dishka import MediaryProvider
@@ -429,14 +430,17 @@ class CoreSubjectFacts:
         return bool(await self._maps.read(subject))
 
     async def topic(self, subject: str, topic_id: int) -> RunTopic | None:
-        for big in await self._maps.read(subject):
+        overview = await self._bank.overview(subject)
+        for big in overview.topics:
             for found in (big, *big.subtopics):
                 if found.id == topic_id:
+                    assert overview.marker is not None  # a stored topic is in a course
                     usable = tuple(
-                        leaf.question_count - leaf.changed_question_count
+                        sum(not q.source_changed for q in leaf.questions)
                         for leaf in found.subtopics or (found,)
                     )
-                    return RunTopic(bool(found.subtopics), usable)
+                    tagged = str(CourseId.of(topic_id, overview.marker))
+                    return RunTopic(tagged, bool(found.subtopics), usable)
         return None
 
     async def awaiting_review(self, subject: str) -> int:

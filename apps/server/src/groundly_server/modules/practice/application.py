@@ -296,9 +296,17 @@ def _summary(attempt: Attempt, topics: Sequence[Topic], present: set[int]) -> At
     )
 
 
+@dataclass(frozen=True)
+class CourseProgress:
+    """Progress and the marker of the bank it was read from, which tags its topic IDs."""
+
+    marker: str | None
+    progress: SubjectProgress
+
+
 @query
 @dataclass(frozen=True)
-class GetProgress(Query[SubjectProgress]):
+class GetProgress(Query[CourseProgress]):
     subject: str
 
 
@@ -311,20 +319,22 @@ class GetProgressHandler:
         self._admissions = admissions
         self._attempts = attempts
 
-    async def handle(self, q: GetProgress) -> SubjectProgress:
+    async def handle(self, q: GetProgress) -> CourseProgress:
         subject = SubjectName.parse(q.subject)
         async with self._admissions.admission(subject):
             _require_subject(self._subjects, subject)
-            topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+            overview = await self._bank.overview(subject)
+            topics = tuple(_topic(t) for t in overview.topics)
             stored = await self._attempts.read(subject)
             history = [a for attempt in stored for a in attempt.answers]
             known = mastery(topics, history)
-            return SubjectProgress(
+            progress = SubjectProgress(
                 subject=subject,
                 awaiting_review=len(_awaiting(history, _question_ids(topics))),
                 topics=[_progress(t, known) for t in topics],
                 study_next=_next(topics, stored, history, known),
             )
+            return CourseProgress(overview.marker, progress)
 
 
 def _next(

@@ -14,6 +14,7 @@ from groundly_rag.extraction.extract import SubprocessExtractor
 from groundly_rag.reranker import OverlapReranker
 
 from tests.conftest import indexed, wait_job
+from tests.ids import own_topic
 from tests.integration.test_import_http import _export, _held_build, _imported
 from tests.integration.test_index_presets import (
     LINES,
@@ -515,6 +516,7 @@ async def test_a_bundle_with_citations_of_another_index(presets_core, tmp_path):
         (node,) = (await client.get(f"/api/subjects/{name}/tree")).json()["topics"]
         assert [s["state"] for s in node["sources"]] == ["current"]
         async with Client(app.state.mcp) as mcp:
+            topic_id = await own_topic(mcp, name)
             q_hit = (
                 await mcp.call_tool("search", {"subject": name, "query": "zebrafish quorum"})
             ).structured_content["hits"][0]
