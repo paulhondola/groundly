@@ -81,6 +81,10 @@ class Student:
     def launch(self):
         return self.profile.resolve(os.environ["PATH"])
 
+    def package(self) -> str:
+        """The tested adapter's folder, which holds its Codex."""
+        return str(Path(self.launch().sign_in.argv[1]).parents[4])
+
     def files(self) -> dict[str, bytes]:
         return {str(p): p.read_bytes() for p in sorted(self.folder.rglob("*")) if p.is_file()}
 
@@ -109,8 +113,9 @@ class Student:
         async with bridge(Real, box=self.sandbox(), **kwargs) as found:
             yield found
 
-    async def run(self, *items: dict, patience: float = 30, **kwargs):
+    async def run(self, *items: dict, patience: float = 90, **kwargs):
         self.provider.items = [*items, message()]
+        self.provider.await_tools = True
         async with self.bridge(**kwargs) as found:
             found.patience = patience
             events = await found.run(agent="codex")
@@ -135,7 +140,7 @@ async def student(tmp_path, monkeypatch):
         monkeypatch.setenv("HOME", str(found.home))
         monkeypatch.setenv("CODEX_HOME", str(found.folder))
         # With the variable set, a Codex that is missing or untested is a failure, not a skip.
-        package = str(Path(found.launch().sign_in.argv[1]).parents[1])
+        package = found.package()
         yield found
         assert not [path for path in provider.paths() if path.startswith("/student/")]
     for _ in range(50):
@@ -365,6 +370,10 @@ async def edits(student: Student, targets: list[Path], *, confined: bool) -> All
             async with asyncio.timeout(60):
                 await connection.initialize(**greeting(codex.TALK))
                 session = await connection.new_session(cwd=launched.folder, mcp_servers=[])
+                # The control of the fixture's check: a running adapter and its Codex are found.
+                running = [" ".join(p.cmdline()) for p in of_codex(student.package())]
+                assert any("codex-acp/dist/index.js" in line for line in running), running
+                assert any("app-server" in line for line in running), running
                 await connection.set_config_option(
                     config_id="mode", session_id=session.session_id, value="read-only", type="id"
                 )
@@ -449,7 +458,7 @@ async def test_a_question_does_not_hold_up_the_real_codex(student):
 async def test_each_failure_of_the_provider_has_its_sentence(student, status, error, cause):
     student.provider.status = (status, {"error": error})
     # Codex tries an outage again and again before it gives up: 34 s was measured.
-    events, _ = await student.run(patience=90)
+    events, _ = await student.run()
     assert (end(events).outcome, end(events).cause) == ("failed", cause)
 
 

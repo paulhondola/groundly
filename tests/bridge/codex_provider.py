@@ -28,6 +28,14 @@ def ex(js: str) -> dict:
     return {"type": "custom_tool_call", "namespace": "functions", "name": "exec", "input": js}
 
 
+# Codex can ask the model before Groundly's tools have registered, and the runner sees those of the
+# moment its script started.
+_LOOK = ex(
+    "await new Promise(r => setTimeout(r, 200));"
+    "text('listed:' + ALL_TOOLS.some(t => t.name.startsWith('mcp__groundly__')))"
+)
+
+
 def _jwt(seconds: float) -> str:
     claims = {
         "exp": int(time.time() + seconds),
@@ -51,6 +59,7 @@ class Provider:
         self.items = [message()]
         self.status: tuple[int, dict] | None = None  # refuses every model request
         self.renewal = "ok"
+        self.await_tools = False  # hold `items` back until Codex lists Groundly's tools
         self.url = ""
         self.port = self.tls_port = 0
         self._ids = itertools.count(1)
@@ -144,6 +153,8 @@ class Provider:
             return
         if "title" in json.dumps(body.get("text")):
             item = message(json.dumps({"title": "A b c"}))
+        elif self.await_tools and "listed:true" not in json.dumps(body["input"]):
+            item = _LOOK
         else:
             with self._lock:
                 item = self.items[min(self._asked, len(self.items) - 1)]
