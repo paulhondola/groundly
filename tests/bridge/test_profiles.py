@@ -71,8 +71,6 @@ def written(home: Path, config: Path) -> set[str]:
     return {str(config / name) for name in SIGN_IN} | {str(home / "Library/Keychains")}
 
 
-# v1: tests/web/test_acp_driver.py
-#     ::test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs
 def test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs(
     home,
 ):
