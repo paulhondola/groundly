@@ -137,19 +137,19 @@ The approved spec's own commits on this branch already hold that edit, with thos
 - Consumes: `Supervisor.stop_now() -> bool`.
 - Produces: `class RagTimedOut(RagFailed)` in `infra/workers.py`; `HttpRag.stop_now() -> bool`; `HttpRag.silent() -> bool`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/contracts/test_http_rag.py`.
+- [x] **Step 1: Write the failing tests** in `tests/contracts/test_http_rag.py`.
   - `test_a_request_that_runs_out_of_time_has_its_own_type`: a `MockTransport` that raises `httpx.ReadTimeout`. `find_citations` and `indexed` raise `RagTimedOut` with "the RAG service did not answer within 60 s". A 500 answer raises a `RagFailed` that is not a `RagTimedOut`.
   - `test_only_a_running_rag_without_an_answer_is_silent`: a `FixedWorker` with `mute = True` and state `running` is silent; with `mute = False` it isn't; with `mute = True` and state `starting` or `stopped` it isn't. In none of them was the worker's `use` entered, which would start RAG.
   - `test_stop_now_reaches_the_worker`: `HttpRag(worker).stop_now()` returns what the worker returned, for True and for False, and the worker recorded one stop each.
-- [ ] **Step 2: See them fail.** Run `uv run --locked pytest tests/contracts/test_http_rag.py -q`.
-- [ ] **Step 3: Write it.**
+- [x] **Step 2: See them fail.** Run `uv run --locked pytest tests/contracts/test_http_rag.py -q`.
+- [x] **Step 3: Write it.**
   - `RagTimedOut` has the docstring "The RAG service gave no answer within the request's own limit." `HttpRag._request` raises it in place of `RagFailed`, with the same message and `__cause__`. `_post_search` keeps raising a plain `RagFailed` with its longer message.
   - `RagWorker` gets the `state` property and `async def stop_now(self) -> bool`; remove the now repeated `state` from `ManagedWorker`.
   - `HttpRag.stop_now` is `return await self._worker.stop_now()` and nothing else, so that it adds no point where another task can run.
   - `HttpRag.silent` returns `self._worker.state.state == "running" and await self._worker.health() is None`. Docstring: "Whether RAG is running and leaves its health route unanswered. Starts nothing, and doesn't keep RAG awake."
   - `FixedWorker` gets `self.stops = 0`, `self.stopped = True` and `async def stop_now`, which counts and returns `self.stopped`. `RecordingWorker` in `test_http_rag.py` gets the two members if pyrefly asks for them.
-- [ ] **Step 4: See them pass:** `uv run --locked pytest tests/contracts/test_http_rag.py tests/server/test_supervisor.py tests/server/test_citation_lookup.py -q`. Then the checks.
-- [ ] **Step 5: Commit** as `feat(server): tell a silent RAG and a timed-out request apart`.
+- [x] **Step 4: See them pass:** `uv run --locked pytest tests/contracts/test_http_rag.py tests/server/test_supervisor.py tests/server/test_citation_lookup.py -q`. Then the checks.
+- [x] **Step 5: Commit** as `feat(server): tell a silent RAG and a timed-out request apart`.
 
 ### Task 3: End a cancelled import after 30 s
 
