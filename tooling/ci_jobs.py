@@ -87,7 +87,8 @@ JOBS = {
             " tests/sandbox/linux.py tests/server/__init__.py tests/server/bundles.py"
             " tests/server/fakes.py tests/server/stub_service.py tests/server/test_handlers.py"
             " tests/server/test_scan.py tests/server/test_history_transfer.py tests/presets.py"
-            " tests/server/material_rows.py tests/server/practice_bank.py tests/server/present_stores.py"
+            " tests/server/material_rows.py tests/server/practice_bank.py"
+            " tests/server/present_stores.py"
         ),
     ),
     "browser": (
@@ -116,7 +117,8 @@ JOBS = {
             " tests/rag/test_granite.py tests/rag/test_mineru.py tests/rag/mineru_worker.py"
             " tests/server/__init__.py tests/server/bundles.py"
             f" tests/rag/real_engine.py tests/presets.py {RUNS} {STUBS}"
-            " tests/server/bundles.py tests/server/material_rows.py tests/server/practice_bank.py tests/server/present_stores.py"
+            " tests/server/material_rows.py tests/server/practice_bank.py"
+            " tests/server/present_stores.py"
         ),
     ),
     "macos-models": (
