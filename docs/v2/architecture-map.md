@@ -113,7 +113,7 @@ flowchart TB
 | Part | Phase |
 | --- | --- |
 | subjects, retrieval, indexing, jobs | 1–2 |
-| Narrow consumer-owned ports (`MaterialCatalog`, `SourceCatalog`, `SubjectGate`), one import-linter contract per module, worker error types moved to infra | 3, with `get_page` (increment 1), whose new catalog reads need them |
+| Narrow consumer-owned ports (`MaterialCatalog`, `SourceCatalog`, `SubjectGate`), import contracts that hold for every module, worker error types moved to infra | 3, with `get_page` (increment 1), whose new catalog reads need them |
 | `system` (status, model operations, idle stop) | 4 |
 | `grounding` (evidence, topic gate and map) | 6a |
 | `grounding` questions (question gate and bank) | 6b |

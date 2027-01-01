@@ -32,7 +32,8 @@ def test_paul_merges_unless_a_typed_green_flag_covers_a_clean_delivery() -> None
 
 
 def test_a_delivery_cannot_change_what_steers_its_agents() -> None:
-    # The hooks and settings run commands on Paul's computer, and the rest decides how work is reviewed.
+    # The hooks and settings run commands on Paul's computer, and the rest decides how work is
+    # reviewed.
     steering = {f".claude/{name}" for name in ("agents", "hooks", "settings.json", "skills")}
     assert steering <= set(SERVO["paths"]["forbidden_delivery"])
     kept = {path.name for path in (ROOT / ".claude").iterdir()}
@@ -66,7 +67,8 @@ def test_ci_runs_the_full_suite_and_agents_do_not() -> None:
 
 def test_a_live_check_never_reaches_pauls_groundly() -> None:
     check = rule("A live check")
-    # An export doesn't last between an agent's commands, and without it `groundly` uses ~/.groundly.
+    # An export doesn't last between an agent's commands, and without it `groundly` uses
+    # ~/.groundly.
     assert "`GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>` on every `groundly` command" in check
     assert "`groundly status`" in check and "`HOME`" in check
     assert "run no further `groundly` command" in check

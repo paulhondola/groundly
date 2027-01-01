@@ -39,7 +39,10 @@ STARTS = " ".join(
         ("services/bridge/src/groundly_bridge", "__main__ app codex profiles signin"),
         (
             "services/rag/src/groundly_rag",
-            "__main__ engines extraction/extract extraction/extract_worker models/fetch models/store",
+            (
+                "__main__ engines extraction/extract extraction/extract_worker "
+                "models/fetch models/store"
+            ),
         ),
         ("services/sandbox/src/groundly_sandbox", "__main__ app bubblewrap stub"),
     )
@@ -84,7 +87,8 @@ JOBS = {
             " tests/sandbox/linux.py tests/server/__init__.py tests/server/bundles.py"
             " tests/server/fakes.py tests/server/stub_service.py tests/server/test_handlers.py"
             " tests/server/test_scan.py tests/server/test_history_transfer.py tests/presets.py"
-            " tests/server/material_rows.py tests/server/practice_bank.py tests/server/present_stores.py"
+            " tests/server/material_rows.py tests/server/practice_bank.py"
+            " tests/server/present_stores.py"
         ),
     ),
     "browser": (
@@ -113,7 +117,8 @@ JOBS = {
             " tests/rag/test_granite.py tests/rag/test_mineru.py tests/rag/mineru_worker.py"
             " tests/server/__init__.py tests/server/bundles.py"
             f" tests/rag/real_engine.py tests/presets.py {RUNS} {STUBS}"
-            " tests/server/bundles.py tests/server/material_rows.py tests/server/practice_bank.py tests/server/present_stores.py"
+            " tests/server/material_rows.py tests/server/practice_bank.py"
+            " tests/server/present_stores.py"
         ),
     ),
     "macos-models": (
@@ -151,7 +156,7 @@ EVERYTHING = (
 # Read by the checks in `quick`.
 QUICK = (
     "docs/v2 docs/agents AGENTS.md CLAUDE.md .claude .servo tests/architecture tooling lefthook.yml"
-    " .github/workflows/web.yml .github/hooks .impeccable"
+    " .github/workflows/web.yml .impeccable"
 )
 # Read by no test.
 NOTHING = "docs README.md PRODUCT.md LICENSE"

@@ -124,125 +124,21 @@ forbidden_modules = ["groundly_client"]
 [[tool.importlinter.contracts]]
 name = "Core module layers"
 type = "layers"
-containers = [
-    "groundly_server.modules.subjects",
-    "groundly_server.modules.jobs",
-    "groundly_server.modules.indexing",
-    "groundly_server.modules.retrieval",
-    "groundly_server.modules.system",
-    "groundly_server.modules.grounding",
-    "groundly_server.modules.practice",
-    "groundly_server.modules.runs",
-    "groundly_server.modules.sharing",
-]
+containers = ["groundly_server.modules.*"]
 layers = ["(adapters)", "(application) : (backup) : (transfer)", "(ports)", "(domain)"]
 exhaustive = false
 
 [[tool.importlinter.contracts]]
-name = "subjects reaches other modules only through their package API"
+name = "Modules reach each other only through their package API"
 type = "forbidden"
-source_modules = ["groundly_server.modules.subjects"]
+source_modules = ["groundly_server.modules.*"]
 forbidden_modules = [
     "groundly_server.modules.*.application",
     "groundly_server.modules.*.ports",
     "groundly_server.modules.*.domain",
     "groundly_server.modules.*.adapters",
-]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "retrieval reaches other modules only through their package API"
-type = "forbidden"
-source_modules = ["groundly_server.modules.retrieval"]
-forbidden_modules = [
-    "groundly_server.modules.*.application",
-    "groundly_server.modules.*.ports",
-    "groundly_server.modules.*.domain",
-    "groundly_server.modules.*.adapters",
-]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "indexing reaches other modules only through their package API"
-type = "forbidden"
-source_modules = ["groundly_server.modules.indexing"]
-forbidden_modules = [
-    "groundly_server.modules.*.application",
-    "groundly_server.modules.*.ports",
-    "groundly_server.modules.*.domain",
-    "groundly_server.modules.*.adapters",
-]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "jobs reaches other modules only through their package API"
-type = "forbidden"
-source_modules = ["groundly_server.modules.jobs"]
-forbidden_modules = [
-    "groundly_server.modules.*.application",
-    "groundly_server.modules.*.ports",
-    "groundly_server.modules.*.domain",
-    "groundly_server.modules.*.adapters",
-]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "system reaches other modules only through their package API"
-type = "forbidden"
-source_modules = ["groundly_server.modules.system"]
-forbidden_modules = [
-    "groundly_server.modules.*.application",
-    "groundly_server.modules.*.ports",
-    "groundly_server.modules.*.domain",
-    "groundly_server.modules.*.adapters",
-]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "grounding reaches other modules only through their package API"
-type = "forbidden"
-source_modules = ["groundly_server.modules.grounding"]
-forbidden_modules = [
-    "groundly_server.modules.*.application",
-    "groundly_server.modules.*.ports",
-    "groundly_server.modules.*.domain",
-    "groundly_server.modules.*.adapters",
-]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "practice reaches other modules only through their package API"
-type = "forbidden"
-source_modules = ["groundly_server.modules.practice"]
-forbidden_modules = [
-    "groundly_server.modules.*.application",
-    "groundly_server.modules.*.ports",
-    "groundly_server.modules.*.domain",
-    "groundly_server.modules.*.adapters",
-]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "runs reaches other modules only through their package API"
-type = "forbidden"
-source_modules = ["groundly_server.modules.runs"]
-forbidden_modules = [
-    "groundly_server.modules.*.application",
-    "groundly_server.modules.*.ports",
-    "groundly_server.modules.*.domain",
-    "groundly_server.modules.*.adapters",
-]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "sharing reaches other modules only through their package API"
-type = "forbidden"
-source_modules = ["groundly_server.modules.sharing"]
-forbidden_modules = [
-    "groundly_server.modules.*.application",
-    "groundly_server.modules.*.ports",
-    "groundly_server.modules.*.domain",
-    "groundly_server.modules.*.adapters",
+    "groundly_server.modules.*.backup",
+    "groundly_server.modules.*.transfer",
 ]
 allow_indirect_imports = true
 
@@ -267,6 +163,7 @@ forbidden_modules = [
     "groundly_server.infra.sandbox",
     "groundly_server.infra.supervisor",
     "groundly_server.infra.memory",
+    "groundly_server.infra.mediation",
     "groundly_server.container",
     "groundly_server.app",
 ]
@@ -294,6 +191,32 @@ name = "Domain is framework-free"
 type = "forbidden"
 source_modules = ["groundly_server.modules.*.domain"]
 forbidden_modules = ["sqlalchemy", "fastapi", "fastmcp", "dishka", "mediary", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "Only a module's adapters reach a database"
+type = "forbidden"
+source_modules = [
+    "groundly_server.modules.*.domain",
+    "groundly_server.modules.*.application",
+    "groundly_server.modules.*.ports",
+    "groundly_server.modules.*.backup",
+    "groundly_server.modules.*.transfer",
+]
+forbidden_modules = [
+    "sqlalchemy",
+    "sqlite3",
+    "groundly_server.infra.db",
+    "groundly_server.infra.subject_db",
+    "groundly_server.infra.progress_db",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "No module imports Dishka or a web framework"
+type = "forbidden"
+source_modules = ["groundly_server.modules"]
+forbidden_modules = ["dishka", "fastapi", "fastmcp", "starlette", "httpx"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "Core imports no ACP SDK"
