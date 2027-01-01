@@ -255,11 +255,11 @@ def _join_short(tokens: list[int], cuts: list[float], minimum: int) -> list[int]
 
 Use a fresh temporary home and a free port, and put `GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>` on **every** `groundly` command itself. After `start`, and again before `stop`, `groundly status` must show that port. If it doesn't, run no further command and ask. Copy `~/.cache/groundly-tests/models` to `<home>/models` first, so that nothing is downloaded.
 
-- [ ] **Step 1:** Make a course outside the repository: copies of the files under `tests/fixtures/corpus`, and one generated Markdown file of more than 1,000,000 characters, with headings and sentences on a few topics.
-- [ ] **Step 2:** Start with `GROUNDLY_RAG_ALL_PRESETS=1` in front of `groundly start` too. Index the course, then index it with `--index semantic`. Both succeed, and the job of the second shows no cache miss in `GET /api/jobs/<id>`. Note how long the large file took on both, and the peak memory of RAG's process while it was read. A crash, a failed file or memory that keeps growing is a bug.
-- [ ] **Step 3:** `groundly indexes use demo semantic`, then search three times with `groundly search`, once for words that stand only near the end of the large file. Each hit has a citation. Open one hit's page with `GET /api/page?uri=…`: it holds the hit's text.
-- [ ] **Step 4:** Check `status`, stop, and start again **without** the variable. `groundly index demo --index semantic` is refused and names `default, fixed`. The course still answers a search on its `semantic` index. Check `status` and stop.
-- [ ] **Step 5:** Fix a bug where it lives, with a test that shows it, in the commit style of its task. Write the results into the task note, without paths.
+- [x] **Step 1:** Make a course outside the repository: copies of the files under `tests/fixtures/corpus`, and one generated Markdown file of more than 1,000,000 characters, with headings and sentences on a few topics.
+- [x] **Step 2:** Start with `GROUNDLY_RAG_ALL_PRESETS=1` in front of `groundly start` too. Index the course, then index it with `--index semantic`. Both succeed, and the job of the second shows no cache miss in `GET /api/jobs/<id>`. Note how long the large file took on both, and the peak memory of RAG's process while it was read. A crash, a failed file or memory that keeps growing is a bug.
+- [x] **Step 3:** `groundly indexes use demo semantic`, then search three times with `groundly search`, once for words that stand only near the end of the large file. Each hit has a citation. Open one hit's page with `GET /api/page?uri=…`: it holds the hit's text.
+- [x] **Step 4:** Check `status`, stop, and start again **without** the variable. `groundly index demo --index semantic` is refused and names `default, fixed`. The course still answers a search on its `semantic` index. Check `status` and stop.
+- [x] **Step 5:** Fix a bug where it lives, with a test that shows it, in the commit style of its task. Write the results into the task note, without paths.
 
 ---
 
