@@ -137,8 +137,8 @@ The list is a bundle's, with these differences:
 
 - A part `progress`, which rests on `questions`: the tests and answers as they are stored, with their ids, the token that keeps a test from being stored twice, reviews and comments, and the highest ids ever given. The list also holds the number of tests.
 - The course's files include waiting and failed ones, marked as not indexed. No passage travels for them.
-- Key and credentials files are left out, also while they wait to be read, and the summary names them. They are known by name alone: `.key`, `.pem`, `.env`, `id_rsa`, `id_dsa`, `id_ecdsa` and `id_ed25519`.
-- Files that indexing skipped for another reason are left out and named with it: a generated type, text over 10 MB, binary content. Until such a file has been read once, it is waiting, so it travels.
+- Key and credentials files are left out, also while they wait to be read, and the summary names them. They are known by name alone: those ending in `.key`, `.pem` or `.env`, and those named `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519`.
+- Files that indexing skipped for another reason are left out and named with it: a generated type, text over 10 MB, binary content. Until such a file has been read once, it is waiting, so it travels. A link in a source is never followed, and a backup doesn't name it.
 - A file whose bytes couldn't be copied is marked as missing, with the reason.
 - It holds the course's index as an export does: one, the active one.
 
@@ -160,7 +160,7 @@ A backup takes each course by itself:
 
 1. **What changed?** Holding the course, Core reads its rows: files, map, questions, tests. It never touches the backup folder or a source while it holds a course. The course is **unchanged**, and gets no job, if those rows give the list in the folder, apart from its time, every file it names is there with its size, and no missing file can be tried again. Core reads only the lists there, never the files, because reading one can make a drive's app download it.
 
-   The list says why a file is missing. One that was **unplugged** or **gone** is tried again when it is there. One that was **unreadable**, because opening or reading it failed, is read to its end by the next backup and copied if that works. One that had **changed** is tried again only when a scan has given it another revision, so an edit that nobody indexed costs nothing every hour.
+   The list says why a file is missing. One that was **unplugged** or **gone** is tried again when it is there. One that was **unreadable**, because opening or reading it failed, is read to its end by each later backup until that works, and then copied. One that had **changed** is tried again only when a scan has given it another revision, so an edit that nobody indexed costs nothing every hour.
 2. **A job** of kind `backup` does the rest. It first deletes the half-written files that a cut left in the course's folder, so that they can't fill the drive. It does so only if no list is there, or one that it [may overwrite](#what-a-backup-may-overwrite). If the index changed since the last backup, RAG first writes its passages into `transfers/`. Then Core reads the rows again while holding the course. If the course was removed, replaced or read again meanwhile, or its search index was switched, the job ends with that cause and the earlier backup stays.
 3. **New files** are written under a temporary name, checked against their sha256 while they are copied, flushed to the disk and renamed. A course file already there under its sha256 is not read again. One that is gone, unplugged, unreadable or no longer the scanned revision is marked as missing, with that reason, and the rest of the course is saved. Its earlier copy counts if it is still the right revision, because the name is the same. If the backup folder itself can't be reached, the job ends and says so.
 4. **The list** is written the same way and replaced last.
@@ -200,7 +200,7 @@ A course's folder in the backup is overwritten only if its list is one that this
 
 A restore job is an import job that reads the folder instead of a zip, so 9a holds: the same staging, checks and placing, and nothing is placed if a check fails. One check has another result:
 
-- **A current citation whose text isn't on the page it names in the backup's index** makes an import refuse the bundle. A restore brings the whole course back and marks only that citation as changed, also when its file is at the same revision. A question with no other current citation is then left out of tests until the text is found again. While the file is at the citation's own revision, that has to be on the citation's own page. A quotation that someone edited in the backup is treated the same way. As in an import, only citations of files that the backup's index holds are compared.
+- **A current citation whose text isn't on the page it names in the backup's index** makes an import refuse the bundle. A restore brings the whole course back and marks only that citation as changed, also when its file is at the same revision. A question with no other current citation is then left out of tests until the text is found again. While the file is at the citation's own revision, that has to be on the citation's own page. A quotation that someone edited in the backup is treated the same way. As in an import, only citations of files that the backup's index holds are compared. A backup doesn't carry the mark, because the next restore compares again. So a marked citation comes back unmarked if its file is no longer in the index by then.
 
 In addition:
 
@@ -242,7 +242,7 @@ Traces carry counts, sizes and outcomes, never a path.
 
 - The folder, typed or pasted, with Save. The refusals above show beside it.
 - The switch for every hour, off until the student turns it on.
-- The last backup: when, how many courses, which courses are in the folder but no longer in Groundly, and what was left out and why: files that couldn't be copied, key files, files that indexing skips, busy courses, courses whose name belongs to another copy, or the cause of a failure. While one runs, how far it is.
+- The last backup: when, how many courses, which courses are in the folder but no longer in Groundly, and what was left out and why: files that couldn't be copied, key files, files that indexing skips, sources that were never read, busy courses, courses whose name belongs to another copy, or the cause of a failure. While one runs, how far it is.
 - Back up now. It asks before it overwrites another course's copy.
 - Restore, which takes a folder and lists its courses with checkboxes. New ones are ticked, those already here aren't. Ticking one of those says what is deleted, and restoring asks once more.
 - "Holds your courses, their files and your test history. It isn't encrypted: anyone who can open the folder can read it, answers included."
@@ -251,7 +251,7 @@ Traces carry counts, sizes and outcomes, never a path.
 
 **What a restore marked.** A restore that marked citations as changed says how many, in the terminal and on the page, and that questions with no other current citation are left out of tests. The page says "from an earlier version of this file" only for a citation whose file has another revision.
 
-**Closed to agents.** An agent in a page run can't open the folders of backups, wherever they are: the chosen one, and one given with `--to`.
+**Closed to agents.** On macOS an agent in a page run can't open the folders of backups, wherever they are: the chosen one, and one given with `--to`.
 
 ## What holds between the cards
 
@@ -309,7 +309,7 @@ Traces carry counts, sizes and outcomes, never a path.
 
 31. `backup-restore`: A course already here is skipped without `--replace`, also with `-y`. With it each one is asked for. One that fails doesn't stop the others, and the summary names each course that was restored, skipped or failed. A course that is here only in another spelling is listed as failed with its cause.
 32. `backup-restore`: A backup with a file missing, cut short or changed is refused for that course with the message above, and nothing is placed. A course listed before the backup changed is refused.
-33. `backup-restore`: Every hostile bundle that 9a refuses is refused as a folder too, where a folder can express it: a wrong digest, a larger file, a path that escapes, a link, a name used twice. So is a hostile history: a wrong type, an unknown kind, an id or a token used twice, an id above the highest given, a test without answers or with more than were submitted. A real test that lost a question between the draw and Submit restores. An existing course stays byte for byte as it was, and the other courses restore. Only a citation whose text the backup's index lacks, an edited quotation included, doesn't refuse the course: it comes back marked as changed, and a question with no other current citation is left out of tests. An import still refuses it.
+33. `backup-restore`: Every hostile bundle that 9a refuses is refused as a folder too, where a folder can express it: a wrong digest, a larger file, a path that escapes, a link, a name used twice. So is a hostile history: a wrong type, an unknown kind, an id or a token used twice, an id above the highest given, a test without answers or with more than were submitted. A real test that lost a question between the draw and Submit restores. An existing course stays byte for byte as it was, and the other courses restore. Only a current citation whose file the backup's index holds and whose text it lacks, an edited quotation included, doesn't refuse the course: it comes back marked as changed, and a question with no other current citation is left out of tests. An import still refuses it.
 34. `backup-restore`: `groundly import` refuses a backup's folder and a zip with a `progress` part, and `groundly restore` refuses a zip. `export --parts progress` is refused, and 9a's tests that no export reads `progress.db` still pass.
 35. `backup-restore`: A test drawn and not submitted before a restore is refused at Check and Submit. After it, answers that waited for review can be reviewed, and a new test, topic or question gets an ID that was never given before. Submit refuses a test on a topic that the map never gave, and a course that holds one fails its backup with the cause.
 36. `backup-restore`: A stop at any moment of a restore leaves the old course or the restored one, whole. A retry of a restore that would replace a course is refused, naming the command that asks.
@@ -336,7 +336,7 @@ Traces carry counts, sizes and outcomes, never a path.
 
 **What `backup-restore` left open**
 
-61. `backup-hourly-page`: On macOS an agent in a page run can't read or change a backup outside the home folder, external drives, the shared folder and the temp folders, whether its folder was chosen in Settings or given with `--to`. The test tries it from inside the sandbox. `.claude/rules/architecture.md` names the folders of backups among those that can never be opened.
+61. `backup-hourly-page`: On macOS an agent in a page run can't read or change a backup outside the home folder, external drives, the shared folder and the temp folders, whether its folder was chosen in Settings or given with `--to`. The test tries it from inside the sandbox, and shows that the same read succeeds when the folder isn't closed. `.claude/rules/architecture.md` names the folders of backups among those that can never be opened.
 62. `backup-hourly-page`: A restore that marked citations as changed says how many, in the terminal and on the page, and that questions with no other current citation are left out of tests. One that marked none says nothing of it.
 63. `backup-hourly-page`: The page doesn't say "from an earlier version of this file" for a citation that is marked as changed while its file is at the same revision.
 
@@ -380,7 +380,7 @@ Agents run everything else, on temporary homes and never on the student's own da
 
 With this spec:
 
-- **Architecture spec:** §3, how the test history leaves; group 3, the lane for backups; group 4, the tagged IDs; group 5, the backup's form; §6 and §7, the order of the cards and the link to this spec. Each says "From `<key>`".
+- **Architecture spec:** §3, how the test history leaves; group 3, the lane for backups and the folders closed to agents; group 4, the tagged IDs; group 5, the backup's form; §6 and §7, the order of the cards and the link to this spec. Each says "From `<key>`".
 - **9a:** what `bundle-fixes` and `replace-safety` change in it.
 - **Feature cards:** `bundle-fixes` blocks `bundles-on-page` and `backup-restore`, and all wait for `safe-files`.
 - **Parity:** a restore takes a folder, not a drive's zips.

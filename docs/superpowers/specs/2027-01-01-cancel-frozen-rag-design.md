@@ -68,7 +68,7 @@ Some requests, such as the citation lookup, have a limit of 60 s of their own, w
 
 With the 5 s for the stop, RAG holds a cancelled import for about 35 s at most.
 
-**A cancelled or ended backup** (from `backup-restore`). RAG works for a backup only while it writes the passages. The rule of a cancelled import holds from the cancel, or from the moment that removing or replacing the course ends the backup: 30 s, whether RAG answers or not, then the stop, then the staging folder is deleted. The earlier backup stays. A cancelled backup ends as `cancelled`, an ended one as `failed` with the cause that ended it. Removing or replacing the course doesn't wait for the stop.
+**A cancelled or ended backup** (from `backup-restore`). RAG works for a backup only while it writes the passages. The rule of a cancelled import holds from the cancel, or from the moment that removing or replacing the course ends the backup: 30 s, whether RAG answers or not, then the stop, then the staging folder is deleted. The earlier backup stays. A cancelled backup ends as `cancelled`, an ended one as `failed` with the cause that ended it. Another course's index or import job that uses RAG at that moment fails with its cause. Ending the backup holds up removing or replacing the course for half a second at most. A removal then asks RAG to delete the index, so with a frozen RAG it fails once that RAG is stopped, and works when it is asked for again.
 
 **A cancelled index job.** From the cancel until the job's last request to RAG ends, the cleanup of removed files included, Core asks RAG's existing health route once a second. That route starts nothing and doesn't keep RAG awake.
 
