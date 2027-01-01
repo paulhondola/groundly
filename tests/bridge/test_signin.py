@@ -262,8 +262,8 @@ async def test_the_email_address_goes_nowhere(tmp_path, caplog, capfd):
     assert not [text for text in seen if EMAIL in text]
 
 
-async def test_two_runs_share_one_check(tmp_path):
-    claude = StandIn(tmp_path / "claude", sleep=2)
+async def test_two_runs_check_one_after_the_other(tmp_path):
+    claude = StandIn(tmp_path / "claude", sleep=0.5)
     async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
         await b.start(1)
         await b.start(2)
@@ -272,7 +272,8 @@ async def test_two_runs_share_one_check(tmp_path):
     assert (outcomes, launched) == (["completed", "completed"], 2)
     starts = [e["time"] for e in claude.entries("start")]
     ends = [e["time"] for e in claude.entries("end")]
-    assert len(starts) == len(ends) == 1
+    assert len(starts) == len(ends) == 2
+    assert ends[0] <= starts[1]
 
 
 async def test_a_run_shares_the_check_of_a_reading(tmp_path):
@@ -288,41 +289,17 @@ async def test_a_run_shares_the_check_of_a_reading(tmp_path):
     assert len(claude.entries("start")) == 1
 
 
-async def test_a_refusal_reaches_every_waiter_and_a_later_caller_asks_again(tmp_path):
-    claude = StandIn(tmp_path / "claude", answer=json.dumps({"loggedIn": False}), sleep=1)
-    checks = Checks()
-    both = [checks.check(claude.sign_in) for _ in range(2)]
-    found = await asyncio.gather(*both, return_exceptions=True)
-    assert [str(e) for e in found] == [SIGNED_OUT] * 2
-    assert len(claude.entries("start")) == 1
-    with pytest.raises(NotSignedIn):
-        await checks.check(claude.sign_in)
+async def test_a_run_checks_again_when_a_readings_check_fails(tmp_path):
+    folder = tmp_path / "claude"
+    claude = StandIn(folder, answer=json.dumps({"loggedIn": False}), sleep=2)
+    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
+        reading = asyncio.create_task(b.usage())
+        await claude.until("start")
+        StandIn(folder)  # the same sign-in, which passes from the next check on
+        ended = end(await b.run())
+        assert (await reading).status_code == 503
+    assert ended.outcome == "completed", ended.cause
     assert len(claude.entries("start")) == 2
-
-
-async def test_another_sign_in_waits_its_turn_and_equal_ones_then_share(tmp_path):
-    first = StandIn(tmp_path / "first", sleep=1)
-    second = StandIn(tmp_path / "second", sleep=1)
-    checks = Checks()
-    running = asyncio.create_task(checks.check(first.sign_in))
-    await first.until("start")
-    waiting = [asyncio.create_task(checks.check(second.sign_in)) for _ in range(3)]
-    await asyncio.sleep(0.1)
-    waiting[0].cancel()  # the one that would start it
-    await asyncio.gather(running, *waiting[1:])
-    assert len(second.entries("start")) == 1
-    (ended,), (started,) = first.entries("end"), second.entries("start")
-    assert ended["time"] <= started["time"]
-
-
-async def test_a_cancelled_waiter_leaves_the_check_to_the_others(tmp_path):
-    claude = StandIn(tmp_path / "claude", sleep=1)
-    checks = Checks()
-    one, other = (asyncio.create_task(checks.check(claude.sign_in)) for _ in range(2))
-    await claude.until("start")
-    one.cancel()
-    await other
-    assert len(claude.entries("start")) == len(claude.entries("end")) == 1
 
 
 async def test_a_stop_during_the_check(tmp_path):
@@ -341,14 +318,10 @@ async def test_a_stop_during_the_check(tmp_path):
 
 async def test_a_waiting_check_of_a_stopped_run_never_starts(tmp_path):
     claude = StandIn(tmp_path / "claude", sleep=1)
-    # Another sign-in, so that its check waits for a turn instead of sharing this one.
-    another = StandIn(tmp_path / "another")
-    first = checked(Fake(tmp_path / "fake", steps=[]), claude)
-    second = checked(Fake(tmp_path / "second", id="second", steps=[]), another)
-    async with bridge(first, second) as b:
+    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
         await b.start(1)
         await claude.until("start")
-        await b.start(2, agent="second")
+        await b.start(2)
         await asyncio.sleep(0.1)  # so that it waits for its turn
         await b.client.post("/runs/2/stop")
         assert end(await b.ended(2)).outcome == "stopped"
@@ -356,7 +329,6 @@ async def test_a_waiting_check_of_a_stopped_run_never_starts(tmp_path):
         await asyncio.sleep(0.3)
         assert len(b.launched) == 1
     assert len(claude.entries("start")) == 1
-    assert not another.record.exists()
 
 
 _SERVICE = """

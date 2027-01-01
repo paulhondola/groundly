@@ -137,7 +137,7 @@ class Reading:
         self._check_wanted()
         if self.launch.sign_in:
             # A check that has started goes on, as for a run.
-            await self._while_wanted(self.checks.check(self.launch.sign_in))
+            await self._while_wanted(self.checks.check(self.launch.sign_in, reading=True))
         self._check_wanted()
         # Not cut short: a launch that is under way has to be deleted.
         launched = await launch_agent(self.sandbox, self.launch, self.request.deny)
