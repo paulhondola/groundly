@@ -203,6 +203,7 @@ async def _cancelled_without_a_request(tmp_path, monkeypatch, exit_, silent):
         (tmp_path / "corpus" / "c.md").write_text("c")
         rag.held = dict(w.rag.held)
     w.rag = rag
+    rag.store = w.store
     return await _run(w, cancel), rag
 
 
@@ -215,6 +216,11 @@ async def test_a_cancel_without_a_request_ends_a_frozen_rag(tmp_path, monkeypatc
     assert (run.stopped_on_cancel, rag.stops, rag.stop_over) == (True, 1, True)
     assert rag.requests == []
     assert rag.prepared == (exit_ == "after the fetch")
+    # Each case leaves by its own exit: nothing is recorded, or the added file is left waiting.
+    if exit_ == "scan":
+        assert not rag.store.rows.get("os")
+    if exit_ == "before the fetch":
+        assert rag.store.rows["os"][("corpus", "c.md")].waiting
 
 
 @pytest.mark.parametrize("exit_", EXITS)
