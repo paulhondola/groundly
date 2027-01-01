@@ -132,11 +132,16 @@ class Passages(Protocol):
 
 class CitationCheck(Protocol):
     async def check_import(
-        self, staged_home: Path, subject: str, index: str, check: Callable[[], None]
+        self,
+        staged_home: Path,
+        subject: str,
+        index: str,
+        check: Callable[[], None],
+        mark_missing: bool = False,
     ) -> None:
         """Raises CitationNotFound when a current citation's text isn't on the page it names in
-        the staged index, and stores the handles of those found. `check` is called before each
-        request."""
+        the staged index, and stores the handles of those found. With `mark_missing`, such a
+        citation is marked changed instead. `check` is called before each request."""
         ...
 
 

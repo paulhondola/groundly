@@ -17,7 +17,13 @@ from groundly_server.infra.subject_db import (
     materials_table,
 )
 from groundly_server.modules.grounding.adapters.evidence import COUNTING, SAME_FILE
-from groundly_server.modules.grounding.domain import Found, LookupFile, Wanted, standing
+from groundly_server.modules.grounding.domain import (
+    NOT_FOUND,
+    Found,
+    LookupFile,
+    Wanted,
+    standing,
+)
 
 _evidence = evidence_table.c
 _confirmed = evidence_confirmations_table.c
@@ -167,19 +173,23 @@ def _store(conn: Connection, index: str, file: LookupFile, answer: Found) -> Non
     ).first()
     if row is None:
         return
-    if answer.found:
+    if answer.mark:
+        _confirm(conn, row.id, NOT_FOUND, None)
+    elif answer.found:
         state, page = standing(
             row.sha256, row.page, row.confirmed_sha256, row.confirmed_page, file.sha256
         )
         if state == "current" and page != answer.page:
             return  # it became current meanwhile, and keeps its page
-        if state != "current":
-            confirmation = {"sha256": file.sha256, "page": answer.page}
+        if row.confirmed_sha256 == NOT_FOUND and file.sha256 == row.sha256:
+            if answer.page != row.page:
+                return  # the text isn't on its own page, so the mark stays
+            # A passage's own revision needs no confirmation, and `load` refuses one.
             conn.execute(
-                insert(evidence_confirmations_table)
-                .values(evidence_id=row.id, **confirmation)
-                .on_conflict_do_update(index_elements=["evidence_id"], set_=confirmation)
+                delete(evidence_confirmations_table).where(_confirmed.evidence_id == row.id)
             )
+        elif state != "current":
+            _confirm(conn, row.id, file.sha256, answer.page)
     if answer.handle is None:
         conn.execute(
             delete(evidence_handles_table).where(
@@ -192,4 +202,13 @@ def _store(conn: Connection, index: str, file: LookupFile, answer: Found) -> Non
         insert(evidence_handles_table)
         .values(evidence_id=row.id, representation=index, **handle)
         .on_conflict_do_update(index_elements=["evidence_id", "representation"], set_=handle)
+    )
+
+
+def _confirm(conn: Connection, evidence_id: int, sha256: str, page: int | None) -> None:
+    confirmation = {"sha256": sha256, "page": page}
+    conn.execute(
+        insert(evidence_confirmations_table)
+        .values(evidence_id=evidence_id, **confirmation)
+        .on_conflict_do_update(index_elements=["evidence_id"], set_=confirmation)
     )

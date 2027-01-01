@@ -8,9 +8,16 @@ import shutil
 from types import SimpleNamespace
 
 import pytest
-from groundly_contracts.rag import RagBuiltFile, RagIndexedResponse, RagTransferBuild
+from groundly_contracts.rag import (
+    RagBuiltFile,
+    RagCitationPlace,
+    RagIndexedResponse,
+    RagTransferBuild,
+)
 from groundly_server.container import DispatchingImporter
-from groundly_server.infra.workers import RagFailed
+from groundly_server.infra.workers import RagFailed, RagUnavailable
+from groundly_server.modules.grounding.adapters import SqlBankStore, SqlCitationStore
+from groundly_server.modules.grounding.application import CitationLookup
 from groundly_server.modules.jobs import RestoreRetryRefused
 from groundly_server.modules.jobs.application import RetryJob, RetryJobHandler
 from groundly_server.modules.practice import Review
@@ -79,7 +86,7 @@ class Citations:
     def __init__(self) -> None:
         self.checked: list = []
 
-    async def check_import(self, home, subject, index, check) -> None:
+    async def check_import(self, home, subject, index, check, mark_missing=False) -> None:
         self.checked.append((subject, index))
 
 
@@ -193,6 +200,42 @@ async def pair(machines):
     """The old computer, which has backed up nothing yet, and the new one."""
     old = await machines("old")
     return old, await machines("new", old.drive)
+
+
+TOPIC_TEXT = f"text of {'a' * 16}"
+QUESTION_TEXT = f"text of {'b' * 16}"
+MARKS = "SELECT sha256, page FROM evidence_confirmations"
+
+
+class Search:
+    """The lookup's RAG: finds each text on its own page, except those it lacks."""
+
+    def __init__(self, lacks) -> None:
+        self.lacks, self.page, self.error = set(lacks), None, None
+
+    async def find_citations(self, request):
+        if self.error is not None:
+            raise self.error
+        return [
+            None
+            if c.text in self.lacks
+            else RagCitationPlace(page=self.page or c.page, passage=None)
+            for c in request.citations
+        ]
+
+
+def _looking(machine: Machine, *lacks: str) -> Search:
+    """The real citation lookup over the machine's own store."""
+    search = Search(lacks)
+    machine.citations = CitationLookup(SqlCitationStore(machine.database), search)
+    return search
+
+
+async def _changed(machine: Machine) -> tuple[bool, bool]:
+    """Whether the topic's source and the question's read as changed."""
+    _, topics = await SqlBankStore(machine.database).overview("apd")
+    (question,) = topics[0].questions
+    return topics[0].source_changed, question.source_changed
 
 
 async def _full(old: Machine, name: str = "apd") -> None:
@@ -672,3 +715,94 @@ async def test_a_restore_cut_anywhere_leaves_a_whole_course(
     found = (await new.rows(), await new.dumped())
     assert found == restored or found == mine
     assert not list((new.home / "transfers").glob("import-*"))
+
+
+# A citation whose text the backup's index doesn't hold
+
+
+async def test_a_citation_the_index_lacks_comes_back_changed(pair):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    _looking(new, TOPIC_TEXT)
+
+    await new.restore()
+
+    assert await _changed(new) == (True, False)
+    assert new.fetch(MARKS) == [("", None)]
+
+
+async def test_a_real_confirmation_the_index_lacks_comes_back_changed(pair):
+    old, new = pair
+    await _full(old)
+    old.sql(f"UPDATE evidence SET sha256 = '{'0' * 64}' WHERE text = '{TOPIC_TEXT}'")
+    old.sql(
+        "INSERT INTO evidence_confirmations (evidence_id, sha256, page) "
+        f"SELECT id, '{sha(b'%PDF a')}', 1 FROM evidence WHERE text = '{TOPIC_TEXT}'"
+    )
+    await old.succeeds()
+    _looking(new, TOPIC_TEXT)
+
+    await new.restore()
+
+    assert await _changed(new) == (True, False)
+    assert new.fetch(MARKS) == [("", None)]
+
+
+async def test_a_restored_course_with_a_changed_citation_is_backed_up_and_restored(machines):
+    old = await machines("old")
+    new = await machines("new", old.drive)
+    third = await machines("third", old.drive)
+    await _full(old)
+    await old.succeeds()
+    _looking(new, TOPIC_TEXT)
+    await new.restore()
+
+    await new.succeeds()
+    _looking(third, TOPIC_TEXT)
+    await third.restore()
+
+    assert await _changed(third) == (True, False)
+    assert third.fetch(MARKS) == [("", None)]
+
+
+@pytest.mark.parametrize("revision", ["same", "another"])
+async def test_a_later_run_that_finds_the_text_makes_it_current(pair, revision):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    search = _looking(new, TOPIC_TEXT)
+    await new.restore()
+    if revision == "another":
+        for table in ("materials", "index_outcomes"):
+            new.sql(f"UPDATE {table} SET sha256 = '{'1' * 64}'")
+
+    search.lacks.clear()
+    await new.citations.revalidate("apd", "default")
+
+    assert (await _changed(new))[0] is False
+    assert new.fetch(MARKS) == ([] if revision == "same" else [("1" * 64, 1), ("1" * 64, 1)])
+
+
+async def test_a_text_found_on_another_page_of_the_same_revision_stays_changed(pair):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    search = _looking(new, TOPIC_TEXT)
+    await new.restore()
+
+    search.lacks, search.page = set(), 2
+    await new.citations.revalidate("apd", "default")
+
+    assert (await _changed(new))[0] is True
+    assert new.fetch(MARKS) == [("", None)]
+
+
+async def test_a_restore_without_rag_fails_and_marks_nothing(pair):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    _looking(new).error = RagUnavailable("the RAG service can't be reached")
+
+    assert "can't be reached" in await new.failure()
+    assert new.registry.manifest("apd") is None

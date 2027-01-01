@@ -766,7 +766,13 @@ class RunImportJobHandler:
     async def _check_citations(self, cmd: RunImportJob, home: Path, index: str) -> None:
         """Every current citation's text is on the page it names in the built index."""
         try:
-            await self._citations.check_import(home, cmd.subject, index, lambda: _check(cmd.cancel))
+            await self._citations.check_import(
+                home,
+                cmd.subject,
+                index,
+                lambda: _check(cmd.cancel),
+                mark_missing=cmd.digest is not None,  # a restore's
+            )
         except CitationNotFound as e:
             path = quoted(f"{e.source}/{e.relative_path}")
             raise InvalidBundle(

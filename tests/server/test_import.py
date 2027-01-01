@@ -152,9 +152,9 @@ class _Rig:
         return self.held
 
     # CitationCheck: the real lookup over a store that wants one current citation of each file
-    async def check_import(self, staged_home, subject, index, check):
+    async def check_import(self, staged_home, subject, index, check, mark_missing=False):
         lookup = CitationLookup(_Citations(self), self)
-        await lookup.check_import(staged_home, subject, index, check)
+        await lookup.check_import(staged_home, subject, index, check, mark_missing)
 
     async def find_citations(self, request):
         self._step("citations")
