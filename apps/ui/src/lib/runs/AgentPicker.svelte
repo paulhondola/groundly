@@ -190,6 +190,9 @@
             </select>
           </label>
         {/if}
+        {#if agent.id === "codex"}
+          <p class="text-muted-foreground">Codex's limit can't be read</p>
+        {/if}
         {#if cause}
           <p class="text-muted-foreground">{cause}</p>
           <p class="text-muted-foreground">Agent's default still works.</p>

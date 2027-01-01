@@ -201,6 +201,32 @@ async def test_the_resource_is_scoped_like_get_page(served, tmp_path):
             await mcp.read_resource(URI)
 
 
+@pytest.mark.parametrize("flow", sorted(TOOLS))
+async def test_resources_show_nothing_outside_the_run(served, tmp_path, flow):
+    app, client = served
+    await _index(client, tmp_path)
+    folder = tmp_path / "zebra-notes"
+    folder.mkdir()
+    shutil.copy(PDF, folder / "zebra.pdf")
+    await indexed(client, "zebra", path=str(folder))
+    other = "groundly://zebra/zebra-notes/zebra.pdf#page=1"
+    async with _mcp(client) as mcp:  # the control: without a token the page is there to read
+        assert await mcp.read_resource(other)
+    tokens, token = await _issue(app, flow)
+    async with _mcp(client, token) as mcp:
+        assert await mcp.read_resource(URI)
+        listed = await mcp.list_resources()
+        templates = await mcp.list_resource_templates()
+        assert templates
+        shown = " ".join(x.model_dump_json() for x in [*listed, *templates])
+        for name in ("demo", "zebra", "corpus", PDF.name):
+            assert name not in shown
+        assert not tokens.violated(token).is_set()
+        with pytest.raises(McpError, match=REFUSED):
+            await mcp.read_resource(other)
+    _violated(tokens, token)
+
+
 @pytest.mark.parametrize("dead", ["revoked", "unknown", "empty"])
 async def test_a_revoked_or_unknown_token_is_refused(served, dead):
     app, client = served

@@ -277,23 +277,44 @@ def test_these_nodes_are_accepted(home, monkeypatch, versions):
     debian = native(home / "usr/bin/node", "v22.12.0\n")
     monkeypatch.setattr(profiles, "_USR", str(home / "fedora/usr"))
     fedora = native(home / "fedora/usr/bin/node-22")
+    (fedora.parent / "node").symlink_to(fedora)
     for name, node, linked in (
         ("nvm", nvm, None),
         ("fnm", fnm, "multishell"),
         ("debian", debian, None),
-        ("fedora", fedora, "fedora-path"),
+        ("fedora", fedora, None),
     ):
         scene = home / name / "scene"
         launch = linux(with_node(scene, node, linked and f"../{linked}"))
         assert str(node) in launch.read, name
         assert launch.env["PATH"].split(os.pathsep)[0] == str(node.parent), name
+        assert launch.links == {}, name
+
+
+@pytest.mark.parametrize(
+    "real",
+    [
+        "opt/node/bin/node-22",
+        "opt/node/bin/node-22.11.0",
+        "usr/local/lib/nodejs/node-22",  # in /usr, and found through a link outside it
+    ],
+)
+def test_a_versioned_node_outside_usr_gets_a_link_named_node(home, monkeypatch, versions, real):
+    monkeypatch.setattr(profiles, "_USR", str(home / "usr"))
+    node = native(home / real)
+    launch = linux(with_node(home, node, "links"))
+    assert launch.links == {"bin/node": str(node)}
+    assert launch.env["PATH"].split(os.pathsep)[0] == "{folder}/bin"
+    assert str(node.parent) not in launch.env["PATH"].split(os.pathsep)
+    assert str(node) in launch.read
 
 
 @pytest.mark.parametrize(
     "name, text",
     [
         ("volta-shim", ""),
-        ("node-22", ""),  # outside /usr, where the link named `node` is not opened
+        ("node-22.1.2.3", ""),
+        ("nodejs", ""),
         ("node", "v20.19.0\n"),
         ("node", "nonsense"),
     ],

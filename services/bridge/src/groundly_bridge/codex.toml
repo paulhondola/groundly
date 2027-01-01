@@ -1,0 +1,42 @@
+# A name Codex doesn't know is ignored without a word, so a new version needs the real-Codex tests.
+web_search = "disabled"
+cli_auth_credentials_store = "file"
+check_for_update_on_startup = false
+
+[agents]
+enabled = false
+
+[analytics]
+enabled = false
+
+[history]
+persistence = "none"
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[features]
+shell_tool = false
+shell_snapshot = false
+apps = false
+browser_use = false
+browser_use_external = false
+browser_use_full_cdp_access = false
+in_app_browser = false
+computer_use = false
+image_generation = false
+view_image = false
+multi_agent = false
+plugins = false
+remote_plugin = false
+plugin_sharing = false
+hooks = false
+memories = false
+goals = false
+tool_suggest = false
+sleep_tool = false
+statsig_gates = false
+skill_mcp_dependency_install = false

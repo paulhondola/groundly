@@ -3,7 +3,7 @@ turn what it does into neutral events.
 
 What the agent writes is data. It reaches an event only as a tool name from the run's list, a
 stop reason the protocol names, the capped summary or, in a cause, the model or effort the run
-asked for, and no trace at all. A log takes it only as the name of a Claude Code tool, at a
+asked for, and no trace at all. A log takes it only as the name of a tool its profile lists, at a
 violation."""
 
 import asyncio
@@ -23,8 +23,8 @@ from groundly_contracts.skills import skill_text
 from groundly_telemetry import inject_headers, traced
 
 from groundly_bridge.forward import SocketFailed, forwarding
-from groundly_bridge.profiles import CLAUDE_TOOLS, Launch, Profile, SignIn
-from groundly_bridge.signin import SIGNED_OUT, Checks, NotSignedIn
+from groundly_bridge.profiles import AnySignIn, Failure, Launch, Profile, Talk
+from groundly_bridge.signin import Checks, NotSignedIn
 
 _log = logging.getLogger(__name__)
 # The SDK logs a failed handler with its input, which is the agent's text.
@@ -39,6 +39,7 @@ _NOT_ACP = "the agent sent something that is not ACP"
 _NO_SANDBOX = "the sandbox did not answer"
 _NO_MODE = "the agent did not accept the permission mode"
 _LEFT_MODE = "the agent left the permission mode"
+_NO_TOOLS = "Groundly's tools did not start in the agent — try again"
 # The cause for each of the protocol's own stop reasons. The field is free text, so any other is
 # the agent's writing.
 _REASONS = {
@@ -48,23 +49,6 @@ _REASONS = {
     "refusal": "the agent refused the task",
 }
 _FINAL = {"completed": "finished", "failed": "failed", "cancelled": "failed"}
-# A failed turn or a refused request is named from its error's code and `data.errorKind` alone:
-# the message is the agent's text.
-_AUTH_REQUIRED = -32000
-# For a login that had just passed the sign-in check.
-_REFUSED_SIGN_IN = (
-    "Claude's sign-in was refused — start the run again; if that fails too, run `claude` in a "
-    "terminal and sign in with /login"
-)
-_BILLING = "Claude's account has a billing problem — check your plan"
-_UNAVAILABLE = "Claude's service is unavailable — try again in a few minutes"
-_ERROR_KINDS = {
-    "rate_limit": "Claude's rate or usage limit is reached — try again later",
-    "billing_error": _BILLING,
-    "account_on_hold": _BILLING,
-    "overloaded": _UNAVAILABLE,
-    "server_error": _UNAVAILABLE,
-}
 _PROVIDER_FAILED = "the agent's request to its provider failed"
 
 
@@ -78,13 +62,19 @@ def _whole(text: str) -> str:
     return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
-def _known(code: object, data: object, checked: bool) -> str | None:
-    """The sentence for an error the bridge knows, else None. `checked`: a sign-in check came
-    before the launch."""
-    if code == _AUTH_REQUIRED:
-        return _REFUSED_SIGN_IN if checked else SIGNED_OUT
-    kind = data.get("errorKind") if isinstance(data, dict) else None
-    return _ERROR_KINDS.get(kind) if isinstance(kind, str) else None
+def _failure(exc: RequestError) -> Failure:
+    return Failure(exc.code, exc.data, str(exc))
+
+
+def greeting(talk: Talk) -> dict[str, Any]:
+    """What `initialize` is sent for that agent."""
+    said: dict[str, Any] = {
+        "protocol_version": 2,
+        "info": schema.Implementation(name="groundly-bridge", version="2.0.0"),
+    }
+    if talk.capabilities:
+        said["capabilities"] = talk.capabilities
+    return said
 
 
 def _mode(options):
@@ -112,6 +102,11 @@ def _cancelled() -> schema.RequestPermissionResponse:
     return schema.RequestPermissionResponse(
         outcome=schema.CancelledPermissionOutcome(outcome="cancelled")
     )
+
+
+def _unasked() -> schema.CancelElicitationResponse:
+    """The answer to a question for the student: nobody is there to read it."""
+    return schema.CancelElicitationResponse(action="cancel")
 
 
 class AgentTransport:
@@ -201,22 +196,26 @@ def cause_of(
     exc: Exception,
     checked: bool,
     refuse: Callable[[str], None],
+    talk: Talk,
 ) -> str:
     """The sentence for what ended a talk with the agent. An agent of another protocol version
     is refused from then on."""
     if transport.version not in (None, 2):
-        cause = f"the agent speaks ACP v{transport.version} — update claude-agent-acp"
+        cause = f"the agent speaks ACP v{transport.version} — update {talk.adapter}"
         refuse(cause)
         return cause
     if transport.fault:
         return transport.fault
     # Never the error's message: the agent wrote it.
     if isinstance(exc, RequestError):
-        return _known(exc.code, exc.data, checked) or "the agent refused a request"
+        return talk.cause(_failure(exc), checked) or "the agent refused a request"
     return _STOPPED
 
 
 async def launch_agent(sandbox: httpx.AsyncClient, launch: Launch, deny: list[str]) -> Launched:
+    # A sign-in check takes long enough for an update to finish: nothing untested may start.
+    if launch.recheck and (cause := launch.recheck()):
+        raise _Fault(cause)
     body = LaunchRequest(
         argv=list(launch.argv),
         env=launch.env,
@@ -224,6 +223,7 @@ async def launch_agent(sandbox: httpx.AsyncClient, launch: Launch, deny: list[st
         write=list(launch.write),
         deny=deny,
         hosts=list(launch.hosts),
+        links=launch.links,
     )
     try:
         r = await sandbox.post("/sandboxes", json=body.model_dump(), headers=inject_headers({}))
@@ -325,7 +325,7 @@ class Run:
                 )
                 self.ended = True
 
-    async def _check(self, sign_in: SignIn) -> None:
+    async def _check(self, sign_in: AnySignIn) -> None:
         """Wait for the sign-in check, or for the run to be stopped, which leaves a check that
         has started to finish."""
         check = asyncio.create_task(self.checks.check(sign_in))
@@ -385,10 +385,10 @@ class Run:
 
     async def _talk(self, connection, transport: AgentTransport, launched: Launched) -> None:
         try:
-            await connection.initialize(
-                protocol_version=2,
-                info=schema.Implementation(name="groundly-bridge", version="2.0.0"),
-            )
+            await connection.initialize(**greeting(self.profile.talk))
+            prompt = skill_text(self.request.skill)
+            if advice := self.profile.talk.advice:
+                prompt = f"{prompt}\n\n{advice}"
             session = await connection.new_session(
                 cwd=launched.folder,
                 mcp_servers=[
@@ -402,9 +402,7 @@ class Run:
                 ],
                 system_prompt=schema.SystemPrompt(
                     mode="append",
-                    content=[
-                        schema.TextContentBlock(type="text", text=skill_text(self.request.skill))
-                    ],
+                    content=[schema.TextContentBlock(type="text", text=prompt)],
                 ),
                 **self.profile.session_meta,
             )
@@ -422,7 +420,7 @@ class Run:
         except _Fault as exc:
             self._decide("failed", str(exc))
         except Exception as exc:  # noqa: BLE001 - the SDK's errors have no common base
-            cause = cause_of(transport, exc, self.checked, self.refuse)
+            cause = cause_of(transport, exc, self.checked, self.refuse, self.profile.talk)
             self._decide("failed", cause)
 
     async def _settle(self, connection, session: str, options) -> None:
@@ -449,8 +447,8 @@ class Run:
                 raise _Fault(no_model)
         if effort:
             options = await choose("thought_level", effort, no_effort)
-        options = await self._set(connection, session, "mode", "default", _NO_MODE)
-        if getattr(_mode(options), "current_value", None) != "default":
+        options = await self._set(connection, session, "mode", self.profile.talk.mode, _NO_MODE)
+        if getattr(_mode(options), "current_value", None) != self.profile.talk.mode:
             raise _Fault(_NO_MODE)
         if model and not _holds(options, "model", model.id):
             raise _Fault(no_model)
@@ -463,7 +461,8 @@ class Run:
                 config_id=config_id, session_id=session, value=value, type="id"
             )
         except RequestError as exc:
-            raise _Fault(_known(exc.code, exc.data, self.checked) or refused) from exc
+            cause = self.profile.talk.cause(_failure(exc), self.checked)
+            raise _Fault(cause or refused) from exc
         return answer.config_options
 
     # The ACP client.
@@ -474,12 +473,22 @@ class Run:
             self._name(update)
             status = update.status if "status" in update.model_fields_set else None
             call = update.tool_call_id
+            startup = self.profile.talk.startup
+            if (
+                startup
+                and update.title == startup
+                and status == "failed"
+                and call not in self._names
+            ):
+                # A report, not a call: it is neither judged nor counted as unnamed.
+                self._decide("failed", _NO_TOOLS)
+                return
             self._statuses[call] = status or self._statuses.get(call)
             self._judge(call)
         elif kind == "config_option_update" and self._prompted:
             # Before the prompt the agent may still report the mode it started in.
             mode = _mode(update.config_options)
-            if mode is not None and getattr(mode, "current_value", None) != "default":
+            if mode is not None and getattr(mode, "current_value", None) != self.profile.talk.mode:
                 self._decide("failed", _LEFT_MODE)
         elif kind in ("agent_message_chunk", "agent_message"):
             self._said(kind, update)
@@ -494,9 +503,9 @@ class Run:
             elif reason in _REASONS:
                 self._decide("failed", _REASONS[reason])
             elif reason == "error" and (error := getattr(update, "error", None)) is not None:
-                self._decide(
-                    "failed", _known(error.code, error.data, self.checked) or _PROVIDER_FAILED
-                )
+                failure = Failure(error.code, error.data, error.message, update.field_meta)
+                cause = self.profile.talk.cause(failure, self.checked)
+                self._decide("failed", cause or _PROVIDER_FAILED)
             else:
                 self._decide("failed", "the agent ended its turn without a known reason")
 
@@ -522,9 +531,12 @@ class Run:
             )
         )
 
+    async def create_elicitation(self, message: str, mode: str, **kwargs):
+        return _unasked()
+
     def _name(self, call) -> None:
-        if "name" in call.model_fields_set and call.name is not None:
-            self._names[call.tool_call_id] = call.name
+        if (name := self.profile.talk.call_name(call)) is not None:
+            self._names[call.tool_call_id] = name
 
     def _allowed(self, name: str | None) -> bool:
         return (
@@ -553,7 +565,7 @@ class Run:
     def _violate(self, path: str, name: str | None = None) -> None:
         if not self._violated and not self.ended:
             self._violated = True
-            known = name if name in CLAUDE_TOOLS else "other"
+            known = name if name in self.profile.talk.tools else "other"
             _log.warning("run %s violated: %s, tool %s", self.request.run_id, path, known)
             self._emit("violation", code="foreign_tool")
         self._decide("violated", "the agent reached for a tool this run does not allow")

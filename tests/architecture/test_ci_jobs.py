@@ -30,6 +30,7 @@ SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "
             {"quick", "workspace", "browser", "macos", "macos-models", "linux-sandbox", "windows"}
             | {"py (bridge)", "py (cli)"},
         ),
+        (["tests/bridge/test_real_codex.py"], {"quick", "py (bridge)", "macos", "linux-sandbox"}),
         (["docs/a.md", "packages/telemetry/ă b.py"], TELEMETRY),
         # Links that no import shows: processes started by name, and the committed page build.
         (["apps/cli/src/x.py"], CLI),

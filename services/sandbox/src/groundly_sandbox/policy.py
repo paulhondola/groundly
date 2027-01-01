@@ -56,6 +56,8 @@ class Refused(ValueError):
 Note = Callable[[str], None]
 _Path = TypeVar("_Path", str, Path)
 
+BEHIND = "a link may not lie behind another link"
+
 
 def _unnoted(path: str) -> None:
     pass
@@ -104,12 +106,13 @@ def check(
     for name in request.env:
         if name.startswith("GROUNDLY_"):
             raise Refused(f"{name}: a run gets no Groundly variable")
-    for path in (*request.read, *request.write, *request.deny):
+    for path in (*request.read, *request.write, *request.deny, *request.links.values()):
         if not os.path.isabs(path):
             raise Refused(f"{path}: a path must be absolute")
     user_home = _real(_noted(home, note))
     kept = [_real(_noted(folder, note)) for folder in closed]
     judged = [(path, _real(_noted(path, note))) for path in request.read]
+    readable = [real for _, real in judged]
     for path in request.write:
         # A written link is judged by its own name, as the profile writes it: a run can plant
         # one. Anything else by its spelling on disk, so that another case cannot pass.
@@ -120,6 +123,22 @@ def check(
             raise Refused(f"{path}: an allowance may not open the home folder or one holding it")
         if any(_within(real, folder) or _within(folder, real) for folder in kept):
             raise Refused(f"{path}: an allowance may not open Groundly's own folder")
+    for name, target in request.links.items():
+        if (
+            "\0" in name
+            or os.path.isabs(name)
+            or name != os.path.normpath(name)
+            or name == "."
+            or ".." in name.split("/")
+        ):
+            raise Refused(f"{name}: a link's name must lie in the run's folder")
+        if name.split("/")[0].casefold() == "mcp.sock":
+            raise Refused(f"{name}: this name belongs to the run")
+        if any(other != name and _within(name, other) for other in request.links):
+            raise Refused(f"{name}: {BEHIND}")
+        real = _real(_noted(target, note))
+        if not any(_within(real, opened) for opened in readable):
+            raise Refused(f"{target}: a link may only lead to what the launch opens")
 
 
 def linux(

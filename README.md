@@ -23,7 +23,7 @@ Version 2 is a rebuild in progress. It isn't released, but it runs from this che
 
 ## Agent runs
 
-Agent runs from the page work on macOS and on Linux: Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL. On Linux they also need a claude.ai sign-in and Node.js 22 or later. They are not available on Windows or WSL.
+Agent runs from the page work with Claude Code on macOS and on Linux: Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL. On Linux they also need a claude.ai sign-in and Node.js 22 or later. They work with Codex on macOS, with a ChatGPT sign-in kept in a file and the adapter version the page names. They are not available on Windows or WSL.
 
 ## Keeping files out of a course
 
