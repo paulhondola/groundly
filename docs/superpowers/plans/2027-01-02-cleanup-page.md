@@ -52,7 +52,7 @@ Compared with `8401bd6e`, which holds #117 and #122, the two cards this one wait
 | UI-6 | changed, Task 3: the course page's tab counts stay, because the number and its words stand in separate elements. Other places that write such a count inline aren't in the finding and were there at the audit, so they stay too |
 | UI-2 | done, Task 4, with `exact: true` for all five. The labels of the buttons stay, see above |
 | UI-4 | done, Task 5 |
-| UI-5 | done, Task 6. Two of the four places have no test of their own: both get one first |
+| UI-5 | dropped, Task 6, under Step 2's condition: the helper and its four calls came out at about 38 lines against 32 for the four copies (about 31 against 29 without imports and comments), so the four copies stay. The two places that had no test of their own have one now |
 | UI-7 | done, Task 6 |
 | UI-22 | changed, Task 7: one more copy in `test_course_tabs.py` (`how == "reloaded"`) and five in `test_agent_limit.py` (#117) join |
 | UI-23 | changed, Task 7: the same helpers written inline in other files, and in `test_agent_limit.py` (#117), join |
@@ -271,7 +271,7 @@ Item 25. **UI:** yes, markup moves but doesn't change.
   | `RunStrip` | `run.id`, `run.state` | `root` contains the active element | `root.closest("[data-run-host]")` |
 
   Each place keeps its own comment. If the helper and its four calls are longer than the four copies they replace, drop UI-5: keep the copies and the tests of Step 1, and say so in the PR.
-- [ ] **Step 3: Prove each place.** Run the page checks and the five tests below; then remove the call in one place at a time, and its test must fail:
+- [x] **Step 3: Prove each place.** Run the page checks and the five tests below; then remove the call in one place at a time, and its test must fail: **Dropped** under Step 2's condition: the helper and its four calls came out at about 38 lines against 32 for the four copies (about 31 against 29 without imports and comments), so the four copies stay and there is no call to prove.
 
   | Place | Test |
   | --- | --- |
