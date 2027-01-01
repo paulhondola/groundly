@@ -288,6 +288,6 @@ All shares come from the same 100 pages, and nothing was changed because of them
 
 The search latencies and model load come from a second run of each preset on its saved home, with no other work seen, and with the same retrieval scores; `mineru`'s second run read only the 3 failed files again.
 
-The first readings are loaded times: other sessions' test suites were seen in 11 of the 15 half-minute samples of the `default` run and in 29 of the 313 of the `mineru` run. A first attempt at the `mineru` reading was discarded: macOS's nightly cleanup deleted a model file from the benchmark's temporary home. The run reported here, and the accuracy run, kept that home outside the system's temporary folder.
+The first readings are loaded times: other sessions' test suites were seen in 11 of the 15 half-minute samples of the `default` run and in 29 of the 313 of the `mineru` run. A first attempt at the `mineru` reading was discarded: a model file disappeared from the benchmark's temporary home, most likely through macOS's nightly cleanup. The run reported here, and the accuracy run, kept that home outside the system's temporary folder.
 
 The gates on `mineru` belong to `engine-choice` and were not run.
