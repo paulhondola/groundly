@@ -25,7 +25,7 @@ from tests.browser.test_agent_picker import (
     start,
     whole,
 )
-from tests.browser.test_runs import RAN, create
+from tests.browser.test_runs import RAN, create, strip
 
 USAGE = "**/api/runs/agents/*/usage"
 NOW = datetime.now(UTC).replace(second=0, microsecond=0)
@@ -120,7 +120,8 @@ async def test_a_click_at_the_limit_says_when_it_resets(run_site, page):
     page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/usage") else None)
     await picker(page).click()
     await select(page, "Model").select_option("opus")
-    await expect(lines(page)).to_have_count(1, timeout=RAN)
+    # The reading's own line: the wait for it is one paragraph too.
+    await expect(lines(page)).to_contain_text(["5-hour limit: 100% used"], timeout=RAN)
     assert len(asked) == 1
 
     await create(page).click()
@@ -388,6 +389,81 @@ async def test_a_refused_click_does_not_wait_for_the_limit(run_site, page):
 
     await expect(page.get_by_role("alert")).to_have_text("refused")
     release.set()
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["starts", "refused"])
+async def test_a_slow_click_says_it_checks_the_limit(run_site, page, refused):
+    rc = run_site
+    await page.set_viewport_size({"width": 320, "height": 640})
+    rc.script(models=MODELS, quota={"pools": [pool(meter(40))]})
+    await rc.course()
+    await page.clock.install()
+    await page.goto(f"{rc.url}/s/demo")
+    await expect(create(page)).to_be_visible()
+    release = asyncio.Event()
+
+    async def held(route):
+        await release.wait()
+        if refused:
+            await route.fulfill(status=409, json={"detail": "refused", "code": "x"})
+        else:
+            await route.continue_()
+
+    await page.route(RUNS, held)
+    await page.clock.pause_at(datetime.now() + timedelta(minutes=1))
+    await create(page).click()
+    # In the live region that is there before the click, so a screen reader says it.
+    said_by_it = strip(page).get_by_text("Checking Fake Claude's limit…")
+    await page.clock.run_for(900)
+    await expect(said_by_it).to_have_count(0)
+    await page.clock.run_for(100)
+    await whole(page, said_by_it)
+
+    release.set()
+    await page.clock.resume()
+    await expect(said_by_it).to_have_count(0, timeout=RAN)
+    if refused:
+        await expect(page.get_by_role("alert")).to_have_text("refused")
+    else:
+        (job,) = await runs(rc)
+        await rc.finished(job["id"])
+
+
+@pytest.mark.parametrize("change", ["model", "effort", "agent"])
+async def test_a_refusal_goes_with_the_choice_it_answered(codex_site, page, change):  # noqa: F811
+    rc = codex_site
+    rc.script(models=MODELS)
+    await rc.course()
+    await page.goto(f"{rc.url}/s/demo")
+    await picker(page).click()
+    await select(page, "Model").select_option("opus")
+    release = asyncio.Event()
+    release.set()
+
+    async def refuse(route):
+        await release.wait()
+        await route.fulfill(status=409, json={"detail": "refused", "code": "x"})
+
+    await page.route(RUNS, refuse)
+    alert = page.get_by_role("alert")
+    await create(page).click()
+    await expect(alert).to_have_text("refused")
+
+    if change == "agent":
+        await agent_radio(page, "Fake Codex").check()
+    else:
+        name, value = ("Model", "sonnet") if change == "model" else ("Effort", "low")
+        await select(page, name).select_option(value)
+    await expect(alert).to_have_count(0)
+
+    # A choice made while the click waits doesn't hide the answer to it.
+    release.clear()
+    async with page.expect_request(RUNS):
+        await create(page).click()
+    await agent_radio(page, "Fake Claude").check()
+    await select(page, "Model").select_option("haiku")
+    release.set()
+    await expect(alert).to_have_text("refused")
 
 
 async def test_a_label_with_markup_is_text(run_site, page):

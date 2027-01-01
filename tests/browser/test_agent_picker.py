@@ -629,7 +629,9 @@ async def test_codexs_limit_shows(codex_site, page):
 
     await agent_radio(page, "Fake Codex").check()
 
-    await whole(page, panel(page).get_by_text("Weekly limit: 7% used", exact=True))
+    line = panel(page).get_by_text("Weekly limit: 7% used", exact=True)
+    await expect(line).to_be_visible(timeout=RAN)
+    await whole(page, line)
     await expect(panel(page)).not_to_contain_text("40% used")
     body, job = await start(page)
     assert body["agent"] == "codex"
