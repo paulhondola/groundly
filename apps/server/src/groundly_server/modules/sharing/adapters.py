@@ -1,37 +1,66 @@
-"""The zip a bundle is. One being read comes from a stranger: nothing is written before the
-whole directory matches the manifest, and every file is made where the manifest's checked names
-say, never where the zip says."""
+"""The zip a bundle is, and the folder a backup is.
+
+A zip being read comes from a stranger: nothing is written before the whole directory matches the
+manifest, and every file is made where the manifest's checked names say, never where the zip says.
+
+A backup's folder is shared with a drive's app: no link below it is followed, only regular files
+are read, and each file is whole or absent."""
 
 import contextlib
 import errno
 import hashlib
+import json
 import os
 import shutil
 import stat
 import struct
+import threading
+import uuid
 import zipfile
 import zlib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from pathlib import Path, PurePath
 from typing import BinaryIO
 
 from groundly_server.modules.sharing.domain import (
+    BACKUP_FORMAT,
     BACKUP_MESSAGE,
+    FILE_PART,
+    LIST_PART,
     MARKER,
+    MARKER_PART,
     MAX_DIRECTORY_BYTES,
     MAX_ENTRIES,
     MAX_MANIFEST_BYTES,
     SPARE_BYTES,
+    STORED_NAME,
+    BackupFolderFailed,
+    BackupFolderRefused,
+    BackupStopped,
     BundleFile,
     BundleManifest,
     BundleNotFound,
+    Found,
+    Held,
     InvalidBundle,
+    NotABackup,
+    OtherList,
+    SourceGone,
+    SourceUnreadable,
+    Stored,
     expected_entries,
     manifest_bytes,
     material_entry,
     quoted,
+    read_list,
     read_manifest,
 )
+from groundly_server.modules.subjects import within
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 _CHUNK = 2**20
 _END = struct.Struct("<4s4H2LH")
@@ -327,3 +356,572 @@ class ZipBundles:
                 if cause := _copy(bundle, file, roots.get(file.source)):
                     failed.append((f"{file.source}/{file.relative_path}", cause))
         return failed
+
+
+# With these a folder is held open and everything is done from its descriptor. Without them
+# (Windows), each part of a path is checked for a link before it is used.
+_ANCHORED = (
+    os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
+)
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+# A pipe never makes an open wait.
+_READ = os.O_RDONLY | _NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+_NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | getattr(os, "O_BINARY", 0)
+_AWAY = "the backup folder can't be reached"
+_MAX_MARKER = 4096
+_JUNCTION = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+_PREPARING = threading.Lock()
+
+
+def _sync(fd: int) -> None:
+    """Put a file on the disk itself. On macOS fsync alone leaves it in the drive's cache."""
+    full = getattr(fcntl, "F_FULLFSYNC", None)
+    if fcntl is not None and full is not None:
+        try:
+            fcntl.fcntl(fd, full)
+            return
+        except OSError:  # the file system refuses it
+            pass
+    os.fsync(fd)
+
+
+def _is_link(st: os.stat_result) -> bool:
+    reparse = getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return stat.S_ISLNK(st.st_mode) or (
+        bool(reparse) and getattr(st, "st_reparse_tag", 0) == _JUNCTION
+    )
+
+
+class _NotRegular(OSError):
+    pass
+
+
+class _Link(OSError):
+    pass
+
+
+class _Folder:
+    """One open folder. Every name given to it is a single segment, and no link is followed."""
+
+    def __init__(self, path: Path, fd: int | None) -> None:
+        self.path, self.fd = path, fd
+
+    @classmethod
+    @contextlib.contextmanager
+    def open(cls, path: Path) -> "Iterator[_Folder]":
+        """`path` is resolved: a link put in its place since is not followed."""
+        if _ANCHORED:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                yield cls(path, fd)
+            finally:
+                os.close(fd)
+        else:
+            st = os.lstat(path)
+            if _is_link(st):
+                raise _Link(errno.ELOOP, "a link")
+            if not stat.S_ISDIR(st.st_mode):
+                raise NotADirectoryError(errno.ENOTDIR, "not a folder")
+            yield cls(path, None)
+
+    def _name(self, name: str) -> str | Path:
+        return name if self.fd is not None else self.path / name
+
+    def stat(self, name: str) -> os.stat_result:
+        return os.stat(self._name(name), dir_fd=self.fd, follow_symlinks=False)
+
+    def lookup(self, name: str) -> os.stat_result | None:
+        """None only when nothing is there."""
+        try:
+            return self.stat(name)
+        except FileNotFoundError:
+            return None
+
+    def names(self) -> list[str]:
+        return os.listdir(self.fd if self.fd is not None else self.path)
+
+    @contextlib.contextmanager
+    def child(self, name: str) -> "Iterator[_Folder]":
+        if self.fd is None:
+            with _Folder.open(self.path / name) as folder:
+                yield folder
+            return
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.fd)
+        except OSError:
+            # A link is reported differently from one system to the next.
+            found = self.lookup(name)
+            if found is not None and _is_link(found):
+                raise _Link(errno.ELOOP, "a link") from None
+            raise
+        try:
+            yield _Folder(self.path / name, fd)
+        finally:
+            os.close(fd)
+
+    def reader(self, name: str) -> BinaryIO:
+        """A regular file, open for reading."""
+        try:
+            if self.fd is None and _is_link(self.stat(name)):
+                raise _Link(errno.ELOOP, "a link")
+            fd = os.open(self._name(name), _READ, dir_fd=self.fd)
+        except _Link:
+            raise
+        except OSError:
+            found = self.lookup(name)
+            if found is not None and _is_link(found):
+                raise _Link(errno.ELOOP, "a link") from None
+            if found is not None and not stat.S_ISREG(found.st_mode):
+                raise _NotRegular(errno.EINVAL, "not a regular file") from None
+            raise
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise _NotRegular(errno.EINVAL, "not a regular file")
+            return os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def writer(self, name: str) -> BinaryIO:
+        """A new private file."""
+        fd = os.open(self._name(name), _NEW, 0o600, dir_fd=self.fd)
+        return os.fdopen(fd, "wb")
+
+    def make(self, name: str) -> None:
+        try:
+            os.mkdir(self._name(name), dir_fd=self.fd)
+        except FileExistsError:
+            return
+        self.sync()
+
+    def replace(self, old: str, new: str) -> None:
+        os.replace(self._name(old), self._name(new), src_dir_fd=self.fd, dst_dir_fd=self.fd)
+
+    def unlink(self, name: str) -> None:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(self._name(name), dir_fd=self.fd)
+
+    def sync(self) -> None:
+        """Keep the folder's entries. Not every platform or file system can, which stops
+        nothing."""
+        with contextlib.suppress(OSError):
+            if self.fd is not None:
+                _sync(self.fd)
+
+
+def _flush(out: BinaryIO) -> None:
+    out.flush()
+    _sync(out.fileno())
+
+
+def _part(name: str) -> str:
+    return f".{name}.{uuid.uuid4().hex}.part"
+
+
+def _cause(error: OSError) -> str:
+    """An error is named by its kind alone: its own text holds paths."""
+    if error.errno in (errno.ENOSPC, errno.EDQUOT):
+        return "the disk is full"
+    if error.errno in (errno.ENOENT, errno.ENXIO, errno.ENODEV, errno.ESTALE):
+        return _AWAY
+    return f"the backup folder failed: {errno.errorcode.get(error.errno or 0, 'an I/O error')}"
+
+
+def _marker(root: _Folder) -> str | None:
+    """Why the marker of the folder can't be taken, None once it can; raises
+    FileNotFoundError without one."""
+    try:
+        with root.reader(MARKER) as handle:
+            raw = handle.read(_MAX_MARKER + 1)
+        number = json.loads(raw)["format"] if len(raw) <= _MAX_MARKER else None
+    except FileNotFoundError:
+        raise
+    except _Link:
+        return f"its {MARKER} is a link"
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return f"its {MARKER} can't be read"
+    if type(number) is not int:
+        return f"its {MARKER} can't be read"
+    return None if number == BACKUP_FORMAT else "it was made by a later Groundly"
+
+
+def _require_marker(root: _Folder) -> None:
+    try:
+        refused = _marker(root)
+    except FileNotFoundError:
+        raise BackupFolderFailed(_AWAY) from None
+    if refused is not None:
+        raise BackupFolderFailed(_AWAY)
+
+
+@contextlib.contextmanager
+def _marked(folder: Path) -> Iterator[_Folder]:
+    """The backup's folder, its marker read through the handle the work is then done with."""
+    try:
+        with _Folder.open(folder) as root:
+            _require_marker(root)
+            yield root
+    except (_Link, NotADirectoryError):
+        raise BackupFolderFailed(_AWAY) from None
+    except (SourceGone, SourceUnreadable):  # a file of the backup, not its folder
+        raise
+    except OSError as error:
+        raise BackupFolderFailed(_cause(error)) from None
+
+
+def _not_followed(subject: str, error: OSError) -> BackupFolderFailed:
+    if isinstance(error, _Link):
+        return BackupFolderFailed(
+            f"{subject} in the backup folder is a link — Groundly doesn't follow it"
+        )
+    return BackupFolderFailed(f"the list of {subject} in the backup folder is not a regular file")
+
+
+@contextlib.contextmanager
+def _inside(parent: _Folder, name: str, subject: str, make: bool) -> Iterator[_Folder | None]:
+    """The folder `name` of a course; None if it isn't there and `make` is not asked."""
+    if make:
+        parent.make(name)
+    elif parent.lookup(name) is None:
+        yield None
+        return
+    with contextlib.ExitStack() as opened:
+        try:
+            folder = opened.enter_context(parent.child(name))
+        except _Link as error:
+            raise _not_followed(subject, error) from None
+        except NotADirectoryError:
+            raise BackupFolderFailed(
+                f"{subject} in the backup folder holds a file where a folder belongs"
+            ) from None
+        yield folder
+
+
+@contextlib.contextmanager
+def _course_of(
+    folder: Path, subject: str, make: bool = False
+) -> Iterator[tuple[_Folder, _Folder | None]]:
+    """The backup's folder and the course's in it."""
+    if not subject or subject.startswith(".") or Path(subject).name != subject or "\0" in subject:
+        raise ValueError("not a course's name")
+    with _marked(folder) as root, _inside(root, subject, subject, make) as course:
+        yield root, course
+
+
+def _list_of(course: _Folder, subject: str) -> tuple[bytes | None, str | None]:
+    """The list's bytes and digest: both None without a list, the bytes also None when it is too
+    large to load."""
+    digest, chunks, size = hashlib.sha256(), [], 0
+    try:
+        with course.reader("bundle.json") as handle:
+            # Asked first, so a list over the limit is never collected.
+            large = os.fstat(handle.fileno()).st_size > MAX_MANIFEST_BYTES
+            while chunk := handle.read(_CHUNK):
+                digest.update(chunk)
+                size += len(chunk)
+                if not large and size <= MAX_MANIFEST_BYTES:
+                    chunks.append(chunk)
+                else:
+                    chunks.clear()
+    except FileNotFoundError:
+        return None, None
+    except (_Link, _NotRegular) as error:
+        raise _not_followed(subject, error) from None
+    small = not large and size <= MAX_MANIFEST_BYTES
+    return (b"".join(chunks) if small else None), digest.hexdigest()
+
+
+def _regular(folder: _Folder) -> Iterator[tuple[str, int]]:
+    for name in folder.names():
+        found = folder.lookup(name)  # never opened: that can make a drive's app download it
+        if found is not None and stat.S_ISREG(found.st_mode) and not _is_link(found):
+            yield name, found.st_size
+
+
+def _open_to_read(folder: _Folder, name: str) -> BinaryIO:
+    try:
+        return folder.reader(name)
+    except (FileNotFoundError, NotADirectoryError, _Link, _NotRegular):
+        raise SourceGone("no file is there") from None
+    except OSError as error:
+        raise SourceUnreadable(errno.errorcode.get(error.errno or 0, "an I/O error")) from None
+
+
+class FolderBackups:
+    """A backup's folder. Every call blocks."""
+
+    def check(self, folder: Path, closed: Sequence[Path]) -> Path:
+        if not folder.is_absolute():
+            raise BackupFolderRefused("give the backup folder's absolute path")
+        try:
+            resolved = folder.resolve()
+            try:
+                found = resolved.stat()
+            except FileNotFoundError:
+                found = None
+            if found is not None and not stat.S_ISDIR(found.st_mode):
+                raise BackupFolderRefused(f"{folder} is a file, not a folder")
+            if found is None and not resolved.parent.is_dir():
+                raise BackupFolderRefused(f"the folder that would hold {folder} doesn't exist")
+            for other in closed:
+                target = other.resolve()
+                # The paths too: a folder that is gone, or not made yet, has no identity.
+                if (
+                    within(resolved if found else resolved.parent, other)
+                    or (found and within(other, resolved))
+                    or target.is_relative_to(resolved)
+                    or resolved.is_relative_to(target)
+                ):
+                    raise BackupFolderRefused(
+                        f"{folder} is inside {other}, or holds it — choose a folder outside it"
+                    )
+            if found is None:
+                return resolved
+            with _Folder.open(resolved) as root:
+                shown = any(not name.startswith(".") for name in root.names())
+                try:
+                    refused = _marker(root)
+                except FileNotFoundError:
+                    if shown:
+                        raise BackupFolderRefused(
+                            f"{folder} is not empty and is not a Groundly backup"
+                        ) from None
+                    refused = None
+        except BackupFolderRefused:
+            raise
+        except ValueError:
+            raise BackupFolderRefused("that is not the path of a folder") from None
+        except OSError as error:
+            kind = errno.errorcode.get(error.errno or 0, "an I/O error")
+            raise BackupFolderRefused(f"{folder} can't be read: {kind}") from None
+        if refused is not None:
+            raise BackupFolderRefused(f"{folder} can't be used: {refused}")
+        return resolved
+
+    def prepare(self, folder: Path) -> None:
+        with _PREPARING:
+            try:
+                folder.mkdir()
+                with contextlib.suppress(OSError), _Folder.open(folder.parent) as parent:
+                    parent.sync()
+            except FileExistsError:
+                pass
+            except OSError as error:
+                raise BackupFolderFailed(_cause(error)) from None
+            try:
+                with _Folder.open(folder) as root:
+                    try:
+                        if refused := _marker(root):
+                            raise BackupFolderFailed(f"the folder can't be used: {refused}")
+                    except FileNotFoundError:
+                        self._replace(root, MARKER, json.dumps({"format": BACKUP_FORMAT}).encode())
+                    for name, _ in list(_regular(root)):
+                        if MARKER_PART.fullmatch(name):
+                            root.unlink(name)
+            except (_Link, NotADirectoryError):
+                raise BackupFolderFailed(_AWAY) from None
+            except OSError as error:
+                raise BackupFolderFailed(_cause(error)) from None
+
+    def _replace(
+        self, folder: _Folder, name: str, raw: bytes, ready: Callable[[], None] = lambda: None
+    ) -> None:
+        """Write `raw` under a temporary name, then take the place of `name`, unless `ready`,
+        asked once the bytes are on the disk, raises."""
+        part = _part(name)
+        try:
+            with folder.writer(part) as out:
+                out.write(raw)
+                _flush(out)
+            ready()
+            folder.replace(part, name)
+            folder.sync()
+        finally:
+            with contextlib.suppress(OSError):
+                folder.unlink(part)
+
+    def courses(self, folder: Path) -> list[Found]:
+        try:
+            with _Folder.open(folder) as root:
+                try:
+                    refused = _marker(root)
+                except FileNotFoundError:
+                    raise NotABackup(f"{folder} is not a Groundly backup") from None
+                if refused is not None:
+                    raise NotABackup(f"{folder} can't be read as a backup: {refused}")
+                found = []
+                for name in sorted(root.names()):
+                    if name.startswith(".") or (entry := root.lookup(name)) is None:
+                        continue
+                    if _is_link(entry):
+                        found.append(Found(name, link=True, listed=False))
+                    elif stat.S_ISDIR(entry.st_mode):
+                        try:
+                            with root.child(name) as course:
+                                listed = course.lookup("bundle.json") is not None
+                        except OSError:  # it may hold one: its cause is `held`'s to name
+                            listed = True
+                        found.append(Found(name, link=False, listed=listed))
+                return found
+        except (_Link, NotADirectoryError):
+            raise NotABackup(f"{folder} is not a Groundly backup") from None
+        except OSError as error:
+            raise BackupFolderFailed(_cause(error)) from None
+
+    def held(self, folder: Path, subject: str) -> Held:
+        raw = digest = listed = cause = None
+        names: dict[str, int] = {}
+        temporary: list[str] = []
+        with _course_of(folder, subject) as (_, course):
+            if course is not None:
+                raw, digest = _list_of(course, subject)
+                temporary += (n for n, _ in _regular(course) if LIST_PART.fullmatch(n))
+                with _inside(course, "files", subject, make=False) as files:
+                    for name, size in _regular(files) if files else ():
+                        if STORED_NAME.fullmatch(name):
+                            names[name] = size
+                        elif FILE_PART.fullmatch(name):
+                            temporary.append(name)
+        if raw is not None:
+            try:
+                listed = read_list(raw)
+            except InvalidBundle as error:
+                cause = str(error)
+        elif digest is not None:
+            cause = f"bundle.json is over {MAX_MANIFEST_BYTES // 2**20} MiB"
+        return Held(raw, digest, listed, cause, names, tuple(temporary))
+
+    def store(
+        self,
+        folder: Path,
+        subject: str,
+        sha256: str,
+        size: int,
+        source: Callable[[], BinaryIO],
+        stop: Callable[[], bool],
+        wrote: Callable[[int], None],
+    ) -> Stored:
+        if not STORED_NAME.fullmatch(sha256):
+            raise ValueError("not a file's sha256")
+        with _course_of(folder, subject, make=True) as (_, course):
+            assert course is not None
+            with _inside(course, "files", subject, make=True) as files:
+                assert files is not None
+                try:
+                    opened = source()
+                except SourceGone:
+                    return "gone"
+                except OSError:
+                    return "unreadable"
+                part = _part(sha256)
+                try:
+                    digest, read = hashlib.sha256(), 0
+                    with opened, files.writer(part) as out:
+                        while True:
+                            if stop():
+                                raise BackupStopped
+                            try:
+                                # One byte past the size is enough to know a file grew.
+                                chunk = opened.read(min(_CHUNK, size + 1 - read))
+                            except OSError:
+                                return "unreadable"
+                            if not chunk:
+                                break
+                            digest.update(chunk)
+                            read += len(chunk)
+                            if read > size:
+                                break
+                            out.write(chunk)
+                            wrote(read)
+                        if (read, digest.hexdigest()) != (size, sha256):
+                            return "changed"
+                        _flush(out)
+                    files.replace(part, sha256)
+                    files.sync()
+                    return "stored"
+                finally:
+                    with contextlib.suppress(OSError):
+                        files.unlink(part)
+
+    def open_source(self, root: Path, relative_path: str) -> BinaryIO:
+        *folders, name = parts = relative_path.split("/")
+        if any(p in ("", ".", "..") or "\0" in p for p in parts):
+            raise SourceGone("no file is there")
+        try:
+            # The source's own path may go through a link; nothing below it may.
+            with contextlib.ExitStack() as opened:
+                folder = opened.enter_context(_Folder.open(root.resolve()))
+                for part in folders:
+                    folder = opened.enter_context(folder.child(part))
+                return _open_to_read(folder, name)
+        except (SourceGone, SourceUnreadable):
+            raise
+        except (FileNotFoundError, NotADirectoryError, _Link):
+            raise SourceGone("no file is there") from None
+        except OSError as error:
+            kind = errno.errorcode.get(error.errno or 0, "an I/O error")
+            raise SourceUnreadable(kind) from None
+
+    def replace_list(
+        self,
+        folder: Path,
+        subject: str,
+        raw: bytes,
+        allowed: Collection[str],
+        stop: Callable[[], bool],
+    ) -> None:
+        with _course_of(folder, subject, make=True) as (root, course):
+            assert course is not None
+
+            def ready() -> None:
+                # Nothing else may come between the comparison and the rename.
+                if stop():
+                    raise BackupStopped
+                _require_marker(root)
+                _, digest = _list_of(course, subject)
+                if digest is not None and digest not in allowed:
+                    raise OtherList(f"{subject} in the backup folder has another list")
+
+            self._replace(course, "bundle.json", raw, ready)
+
+    def delete(
+        self,
+        folder: Path,
+        subject: str,
+        names: Collection[str],
+        listed: str,
+        stop: Callable[[], bool],
+    ) -> None:
+        for name in names:
+            if not any(p.fullmatch(name) for p in (STORED_NAME, FILE_PART, LIST_PART)):
+                raise ValueError(f"no backup makes the name {quoted(name)}")
+
+        def remove(where: _Folder, name: str) -> None:
+            if stop():
+                raise BackupStopped
+            found = where.lookup(name)
+            if found is not None and stat.S_ISREG(found.st_mode) and not _is_link(found):
+                where.unlink(name)
+
+        with _course_of(folder, subject) as (_, course):
+            if course is None or _list_of(course, subject)[1] != listed:
+                raise OtherList(f"{subject} in the backup folder has another list")
+            with _inside(course, "files", subject, make=False) as files:
+                for name in names:
+                    if LIST_PART.fullmatch(name):
+                        remove(course, name)
+                    elif files is not None:
+                        remove(files, name)
+                if files is not None:
+                    files.sync()
+            course.sync()
+
+    def open_file(self, folder: Path, subject: str, sha256: str) -> BinaryIO:
+        if not STORED_NAME.fullmatch(sha256):
+            raise ValueError("not a file's sha256")
+        with _course_of(folder, subject) as (_, course):
+            if course is not None:
+                with _inside(course, "files", subject, make=False) as files:
+                    if files is not None:
+                        return _open_to_read(files, sha256)
+        raise SourceGone("no file is there")

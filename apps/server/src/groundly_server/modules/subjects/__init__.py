@@ -57,6 +57,7 @@ from groundly_server.modules.subjects.domain import (
     refuse_taken,
     short_name,
     unread_cause,
+    within,
 )
 from groundly_server.modules.subjects.ports import MaterialUnreadable
 
@@ -118,4 +119,5 @@ __all__ = [
     "refuse_taken",
     "short_name",
     "unread_cause",
+    "within",
 ]

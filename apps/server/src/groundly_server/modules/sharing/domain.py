@@ -38,6 +38,7 @@ Missing = Literal["unplugged", "gone", "changed", "unreadable"]
 IGNORED_SEGMENTS = frozenset({"node_modules", "venv", "dist", "build", "__pycache__", "target"})
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_PART = r"\.[0-9a-f]{32}\.part"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _MAX_SEGMENT_BYTES = 255
 # Comparing paths for clashes costs the square of their depth.
@@ -47,6 +48,51 @@ _MAX_PAGES = 1_000_000
 _MAX_TITLE, _MAX_SHORT = 200, 100
 _MAX_INDEX = 64
 _MAX_QUOTED = 200
+# The temporary names a backup makes, each beside the file it becomes: of the marker, of a
+# course's list and of a file under `files/`. Match them whole.
+MARKER_PART = re.compile(re.escape(f".{MARKER}") + _PART)
+LIST_PART = re.compile(r"\.bundle\.json" + _PART)
+FILE_PART = re.compile(r"\.[0-9a-f]{64}" + _PART)
+STORED_NAME = _SHA256
+
+Stored = Literal["stored", "changed", "gone", "unreadable"]
+
+
+class BackupFolderRefused(ValueError):
+    """The folder a student chose can't hold a backup. Nothing was written."""
+
+
+class BackupFolderFailed(RuntimeError):
+    """A backup's folder failed, or holds something a backup doesn't follow or read."""
+
+
+class NotABackup(RuntimeError):
+    pass
+
+
+class OtherList(RuntimeError):
+    """The course's list in the folder is not the one the caller allowed."""
+
+
+class BackupStopped(Exception):
+    """The caller's `stop` said so."""
+
+
+class SourceGone(OSError):
+    """No regular file is at the path."""
+
+
+class SourceUnreadable(OSError):
+    """The file is there, but opening it fails."""
+
+
+@dataclass(frozen=True)
+class Found:
+    """A folder in a backup."""
+
+    name: str
+    link: bool
+    listed: bool  # an entry `bundle.json` is in it, readable or not
 
 
 class InvalidParts(ValueError):
@@ -624,3 +670,16 @@ class ImportSummary:
     groundly_version: str
     exists: bool
     existing_questions: int
+
+
+@dataclass(frozen=True)
+class Held:
+    """What a backup holds of one course. Without a list, the first four are None; a list over
+    the size limit has a digest and a cause, but is not read."""
+
+    raw: bytes | None
+    digest: str | None
+    listed: BackupList | None
+    cause: str | None  # why the list can't be parsed
+    names: Mapping[str, int]  # each file under `files/` with a backup's name, and its size
+    temporary: tuple[str, ...]  # left in the course's folder or in `files/`

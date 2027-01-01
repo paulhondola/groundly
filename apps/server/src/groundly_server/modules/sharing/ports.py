@@ -1,10 +1,10 @@
 """What `sharing` needs from other modules and from the zip. Each owner reads and writes its own
 rows."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import Protocol
+from typing import BinaryIO, Protocol
 
 from groundly_contracts.rag import (
     RagTransferBuild,
@@ -15,7 +15,7 @@ from groundly_contracts.rag import (
 
 from groundly_server.modules.grounding import MapCounts
 from groundly_server.modules.jobs import Job
-from groundly_server.modules.sharing.domain import BundleManifest
+from groundly_server.modules.sharing.domain import BundleManifest, Found, Held, Stored
 from groundly_server.modules.subjects import CourseFiles, Manifest, Material, Source
 
 
@@ -145,4 +145,68 @@ class Bundles(Protocol):
         """Write the bundle: the manifest, its data entries from `staging`, then its materials
         from their sources' folders. Returns the materials that could not be copied as listed;
         with any, the bundle is unusable. Blocking."""
+        ...
+
+
+class BackupFolders(Protocol):
+    """The folder a backup is written to. All calls block. No link below the folder is followed,
+    and `held`, `store`, `replace_list`, `delete` and `open_file` read its marker first. A failure
+    of the folder raises BackupFolderFailed; a `stop` that says so raises BackupStopped."""
+
+    def check(self, folder: Path, closed: Sequence[Path]) -> Path:
+        """The resolved folder, which every other call takes, or BackupFolderRefused. Writes
+        nothing."""
+        ...
+
+    def prepare(self, folder: Path) -> None: ...
+
+    def courses(self, folder: Path) -> list[Found]:
+        """Raises NotABackup without a marker."""
+        ...
+
+    def held(self, folder: Path, subject: str) -> Held: ...
+
+    def store(
+        self,
+        folder: Path,
+        subject: str,
+        sha256: str,
+        size: int,
+        source: Callable[[], BinaryIO],
+        stop: Callable[[], bool],
+        wrote: Callable[[int], None],
+    ) -> Stored:
+        """Copy `source` to `files/<sha256>`, whole or not at all. `wrote` takes the bytes of
+        this file written so far."""
+        ...
+
+    def open_source(self, root: Path, relative_path: str) -> BinaryIO:
+        """A course file below its source's folder. Raises SourceGone or SourceUnreadable."""
+        ...
+
+    def replace_list(
+        self,
+        folder: Path,
+        subject: str,
+        raw: bytes,
+        allowed: Collection[str],
+        stop: Callable[[], bool],
+    ) -> None:
+        """Raises OtherList if there is a list and its digest is not in `allowed`."""
+        ...
+
+    def delete(
+        self,
+        folder: Path,
+        subject: str,
+        names: Collection[str],
+        listed: str,
+        stop: Callable[[], bool],
+    ) -> None:
+        """`listed` is the digest the course's list must have, or OtherList is raised and nothing
+        is deleted. A name no backup makes raises ValueError."""
+        ...
+
+    def open_file(self, folder: Path, subject: str, sha256: str) -> BinaryIO:
+        """Raises SourceGone or SourceUnreadable."""
         ...
