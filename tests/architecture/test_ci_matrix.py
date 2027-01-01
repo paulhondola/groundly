@@ -18,6 +18,19 @@ def blocks() -> dict[str, str]:
     return dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n)+)", jobs, re.MULTILINE))
 
 
+def reported() -> set[str]:
+    """Every job as GitHub names it: one with a matrix is one job for each entry."""
+    jobs = blocks()
+    assert "    name: py (${{ matrix.name }})\n" in jobs.pop("py")
+    names = {f"py ({name})" for name in PY}
+    for job, block in jobs.items():
+        assert not re.search(r"^    name:", block, re.MULTILINE), job
+        entries = re.search(r"^      matrix:\n +\w+: \[(.+)\]\n", block, re.MULTILINE)
+        assert bool(entries) == ("    strategy:\n" in block), job
+        names |= {f"{job} ({entry})" for entry in entries[1].split(", ")} if entries else {job}
+    return names
+
+
 def test_every_test_file_is_run_by_exactly_one_ci_job() -> None:
     # The `py` matrix comes from the script's table, not from ci.yml.
     ci = "\n".join([CI, *(tests for _, tests in PY.values())])
@@ -41,11 +54,11 @@ def test_every_test_file_is_run_by_exactly_one_ci_job() -> None:
 def test_the_jobs_a_review_does_not_wait_for_exist() -> None:
     """Servo starts the review before these end. A renamed job would hold it back for good."""
     slow = tomllib.loads((ROOT / ".servo/config.toml").read_text())["ci"]["slow_jobs"]
-    assert slow == ["workspace", "browser", "macos", "macos-models", "windows"]
-    jobs = blocks()
-    for name in slow:
-        # With a matrix or a name of its own, GitHub reports the job as something else.
-        assert not re.search(r"^    (strategy|name):", jobs[name], re.MULTILINE), name
+    jobs = reported()
+    sandboxes = {name for name in jobs if name.startswith("linux-sandbox (")}
+    alone = {"workspace", "browser", "macos", "macos-models", "windows", "py (bridge)"}
+    assert set(slow) == alone | sandboxes
+    assert set(slow) <= jobs
 
 
 def test_every_job_waits_for_the_choice() -> None:
