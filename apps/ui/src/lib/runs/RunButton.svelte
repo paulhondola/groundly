@@ -77,6 +77,10 @@
   });
   const cause = $derived(unread ?? agent?.cause ?? (retrying ? "" : "No agent is available"));
   const reread = async () => (await agents.refetch()).data?.agents;
+  // Whether the place for a new run, with its picker, shows.
+  const choosing = $derived(
+    offering && ((!!agents.data && !without) || unread !== null || retrying),
+  );
 
   // A failed start belongs to the state it was asked in, and goes when the run moves on.
   const stamp = $derived(`${run?.id}:${live}`);
@@ -149,7 +153,7 @@
       {#if checking}<p class="text-muted-foreground not-first:mt-2">Checking {checking}'s limit…</p>{/if}
     </div>
     <div class="flex flex-col items-start gap-2">
-      {#if offering && ((agents.data && !without) || unread !== null || retrying)}
+      {#if choosing}
         {#if available}
           <Button
             variant="outline"
@@ -183,15 +187,18 @@
             {/if}
           </p>
         {/if}
-        <AgentPicker agents={agents.data?.agents} {agent} {reread} />
-        {#if lostChoice() !== null}
-          <p class="text-destructive" role="alert">
-            {lostChoice()} is no longer offered. The agent's default is chosen.
-          </p>
-        {/if}
+      {/if}
+      {#if choosing && lostChoice() !== null}
+        <p class="text-destructive" role="alert">
+          {lostChoice()} is no longer offered. The agent's default is chosen.
+        </p>
       {/if}
       {#if refusal !== null}
         <p class="text-destructive" role="alert">{refusal}</p>
+      {/if}
+      <!-- Last, so that what a click answers is not pushed below the open panel. -->
+      {#if choosing}
+        <AgentPicker agents={agents.data?.agents} {agent} {reread} />
       {/if}
     </div>
   </div>

@@ -466,6 +466,28 @@ async def test_a_refusal_goes_with_the_choice_it_answered(codex_site, page, chan
     await expect(alert).to_have_text("refused")
 
 
+@pytest.mark.parametrize(
+    ("code", "said_so"),
+    [("x", "refused"), ("choice_not_offered", "is no longer offered")],
+    ids=["refusal", "lost choice"],
+)
+async def test_a_refused_click_shows_in_a_low_window(run_site, page, code, said_so):
+    await page.set_viewport_size({"width": 1280, "height": 640})
+    meters = (meter(100), meter(40, "P7D"), meter(5, "P30D"))
+    await opened(run_site, page, pool(*meters))
+    await expect(limit(page)).to_contain_text("100% used", timeout=RAN)
+    await select(page, "Model").select_option("opus")
+    await expect(limit(page)).to_contain_text("100% used", timeout=RAN)
+    await page.route(
+        RUNS, lambda route: route.fulfill(status=409, json={"detail": "refused", "code": code})
+    )
+    await create(page).click()
+
+    alert = page.get_by_role("alert")
+    await expect(alert).to_contain_text(said_so)
+    await expect(alert).to_be_in_viewport(ratio=1)
+
+
 async def test_a_label_with_markup_is_text(run_site, page):
     dialogs: list[object] = []
     page.on("dialog", dialogs.append)
