@@ -164,11 +164,11 @@ One finding is new, in code that #117 added:
 - Delete: `tests/relay/test_fake_agent.py`
 - Modify: `tests/bridge/test_session.py`, `tests/bridge/test_profiles.py`, `tests/relay/test_relay.py`, `tooling/ci_jobs.py`
 
-- [ ] **Step 1: AG-3, first the assertion.** At the end of `test_a_run_calls_an_allowed_tool_through_the_socket_with_the_token` in `test_session.py` add `assert fake.seen()["permissions"] == ["selected"]`. *Break:* in `tests/fake_agent.py`, let `_call` set `allowed = True` for the form that isn't Codex; this test must fail. Commit.
-- [ ] **Step 2: AG-3, then the file.** Delete `tests/relay/test_fake_agent.py`. In `tooling/ci_jobs.py` take `tests/fake_agent.py` out of the row `py (mcp)`. Leave the long line 42 of that file to `cleanup-tooling`. The spec asks for no proof here, because the file tests only the fake. The commit message names what is no longer tested, as the header's second bullet does, with the faults it names as hidden. Commit.
-- [ ] **Step 3: AG-12.** Delete `test_a_profile_lacking_isolation_enforcement_is_rejected` and the comment above it, and the imports it leaves unused. *Break:* in `provider`, replace `if not profile.enforces_isolation:` with `if False:`; `tests/bridge/test_app.py::test_providers_lists_each_agent_with_its_cause` must fail. `docs/v2/parity.md` names only the v1 test, so it doesn't change. Commit.
-- [ ] **Step 4: AG-13.** Delete `test_offline_search_has_the_servers_parameters`. *Break:* in `_offline`, rename the parameter `k` of `search` to `n`; `test_the_relay_lists_the_servers_tools` must fail. Commit.
-- [ ] **Step 5: Run** at the same time, then the checks:
+- [x] **Step 1: AG-3, first the assertion.** At the end of `test_a_run_calls_an_allowed_tool_through_the_socket_with_the_token` in `test_session.py` add `assert fake.seen()["permissions"] == ["selected"]`. *Break:* in `tests/fake_agent.py`, let `_call` set `allowed = True` for the form that isn't Codex; this test must fail. Commit.
+- [x] **Step 2: AG-3, then the file.** Delete `tests/relay/test_fake_agent.py`. In `tooling/ci_jobs.py` take `tests/fake_agent.py` out of the row `py (mcp)`. Leave the long line 42 of that file to `cleanup-tooling`. The spec asks for no proof here, because the file tests only the fake. The commit message names what is no longer tested, as the header's second bullet does, with the faults it names as hidden. Commit.
+- [x] **Step 3: AG-12.** Delete `test_a_profile_lacking_isolation_enforcement_is_rejected` and the comment above it, and the imports it leaves unused. *Break:* in `provider`, replace `if not profile.enforces_isolation:` with `if False:`; `tests/bridge/test_app.py::test_providers_lists_each_agent_with_its_cause` must fail. `docs/v2/parity.md` names only the v1 test, so it doesn't change. Commit.
+- [x] **Step 4: AG-13.** Delete `test_offline_search_has_the_servers_parameters`. *Break:* in `_offline`, rename the parameter `k` of `search` to `n`; `test_the_relay_lists_the_servers_tools` must fail. Commit.
+- [x] **Step 5: Run** at the same time, then the checks:
   ```sh
   uv run --locked pytest tests/bridge/test_session.py tests/bridge/test_profiles.py tests/bridge/test_app.py tests/relay -q
   uv run --locked pytest tests/architecture/test_ci_jobs.py tests/architecture/test_ci_table.py tests/architecture/test_parity_matrix.py -q

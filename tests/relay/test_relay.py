@@ -93,14 +93,6 @@ async def test_a_server_that_is_slow_to_answer_is_not_called_stopped():
     assert "isn't running" not in str(failure.value)
 
 
-async def test_offline_search_has_the_servers_parameters(core):
-    app, _ = core
-    async with Client(app.state.mcp) as online, Client(build_relay(lambda: None)) as offline:
-        on = {t.name: t.inputSchema for t in await online.list_tools()}
-        off = {t.name: t.inputSchema for t in await offline.list_tools()}
-    assert on["search"]["properties"].keys() == off["search"]["properties"].keys()
-
-
 async def test_the_relay_lists_the_servers_tools(core):
     app, _ = core
     async with (
