@@ -492,6 +492,20 @@ class Exported:
 
 
 @dataclass(frozen=True)
+class Prepared:
+    """A bundle waiting to be downloaded, under an ID that can't be guessed."""
+
+    id: str
+    file_name: str
+    size: int
+
+
+class ExportGone(LookupError):
+    def __init__(self) -> None:
+        super().__init__("this download is no longer there — share the course again")
+
+
+@dataclass(frozen=True)
 class ImportSummary:
     """What a bundle holds, read from its manifest, and what importing it as `target` meets."""
 

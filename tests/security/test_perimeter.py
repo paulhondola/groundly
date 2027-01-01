@@ -233,3 +233,41 @@ async def test_the_index_routes_refuse_foreign_requests(core, tmp_path):
     assert used.status_code == 200 and used.json()["active"] is True
     deleted = await client.post("/api/subjects/demo/indexes/default/delete", json={})
     assert deleted.status_code == 200 and [i["name"] for i in deleted.json()["items"]] == ["fixed"]
+
+
+async def test_preparing_an_export_needs_the_pages_origin(core, tmp_path):
+    from tests.integration.test_practice_http import ORIGIN, _course
+
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        path = "/api/subjects/demo/export"
+        for headers, detail in (
+            ({}, "this route is for the page"),
+            ({"Origin": "http://evil.example"}, "foreign origin"),
+            ({"Origin": "null"}, "foreign origin"),
+        ):
+            r = await client.post(path, json={}, headers=headers)
+            assert (r.status_code, r.json()["detail"]) == (403, detail)
+            assert not list((tmp_path / "home/transfers").glob("*"))
+        form = {"Content-Type": "application/x-www-form-urlencoded", **ORIGIN}
+        r = await client.post(path, content="parts=index", headers=form)
+        assert r.status_code == 415
+        assert not list((tmp_path / "home/transfers").glob("*"))
+        r = await client.post(path, json={}, headers=ORIGIN)
+        assert r.status_code == 200, r.text
+
+
+async def test_another_site_cannot_take_a_prepared_export(core, tmp_path):
+    from tests.integration.test_practice_http import ORIGIN, _course
+
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        r = await client.post("/api/subjects/demo/export", json={}, headers=ORIGIN)
+        assert r.status_code == 200, r.text
+        path = f"/api/exports/{r.json()['id']}"
+        for headers, status in (
+            ({"Sec-Fetch-Site": "cross-site"}, 403),
+            ({"Origin": "http://evil.example"}, 403),
+            ({"Host": "evil.example:8765"}, 400),
+        ):
+            assert (await client.get(path, headers=headers)).status_code == status
+        got = await client.get(path, headers={"Sec-Fetch-Site": "same-origin"})
+        assert got.status_code == 200 and len(got.content) == r.json()["size"]

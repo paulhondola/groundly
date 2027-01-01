@@ -25,6 +25,7 @@ from groundly_contracts.api import (
     CheckResult,
     DrawnTest,
     Empty,
+    ExportBody,
     ExportInfo,
     FileCounts,
     ImportBody,
@@ -39,6 +40,7 @@ from groundly_contracts.api import (
     JobList,
     ModelList,
     PageResult,
+    PreparedExport,
     Removed,
     RunEvent,
     RunRequest,
@@ -132,13 +134,16 @@ from groundly_server.modules.sharing import (
     EnqueueImport,
     ExportBundle,
     Exported,
+    ExportGone,
     GetExportInfo,
     GetImportInfo,
     InvalidBundle,
     InvalidParts,
     MaterialsUnavailable,
     NotExportable,
+    PrepareExport,
     SubjectStale,
+    TakeExport,
 )
 from groundly_server.modules.subjects import (
     CopyFromElsewhere,
@@ -548,6 +553,24 @@ async def export(
     return _BundleResponse(await mediator.send(ExportBundle(subject, parts)))
 
 
+@router.post("/subjects/{subject}/export", dependencies=[Depends(_needs_origin)])
+async def prepare_export(
+    subject: str, body: ExportBody, mediator: FromDishka[Mediator]
+) -> PreparedExport:
+    """Prepare a bundle for the page to download, once, within 10 minutes."""
+    prepared = await mediator.send(PrepareExport(subject, body.parts))
+    return PreparedExport.model_validate(asdict(prepared))
+
+
+@router.get(
+    "/exports/{export_id}",
+    response_class=FileResponse,
+    responses={200: {"content": {"application/zip": {}}}},
+)
+async def take_export(export_id: str, mediator: FromDishka[Mediator]) -> FileResponse:
+    return _BundleResponse(await mediator.send(TakeExport(export_id)))
+
+
 @router.post("/import/info")
 async def import_info(body: ImportInfoBody, mediator: FromDishka[Mediator]) -> ImportInfo:
     """What a bundle on this computer holds and what importing it would replace."""
@@ -640,6 +663,7 @@ _STATUS: dict[type[Exception], int] = {
     MaterialsUnavailable: 409,
     NotExportable: 409,
     BundleNotFound: 404,
+    ExportGone: 404,
     InvalidBundle: 422,
     UnknownCall: 404,
     TracesUnreadable: 409,

@@ -293,7 +293,15 @@ class Machine:
     def called(self, job_id: int) -> None:
         """Wait for the run's first tool call to have gone through."""
         done = {"tool": "outline", "state": "finished"}
-        _wait(lambda: done in (self.job(job_id)["run"] or {}).get("steps", []))
+        deadline = time.monotonic() + 90
+        while True:
+            job = self.job(job_id)
+            if done in (job["run"] or {}).get("steps", []):
+                return  # looked for first: a run may end right after its call
+            seen = f"job {job['state']}, error: {job['error']}"
+            assert job["state"] in ("queued", "running", "cancelling"), f"no call: {seen}"
+            assert time.monotonic() < deadline, f"timed out: {seen}"
+            time.sleep(0.05)
 
     def run_folders(self) -> list[Path]:
         return list(self.temp.glob("groundly-run-*"))
@@ -392,6 +400,14 @@ def test_a_runs_token_is_in_no_file_that_core_or_a_service_writes(machine):
     for path in written:
         content = path.read_bytes()
         assert not any(token.encode() in content for token in tokens), path
+
+
+def test_a_run_that_ended_before_its_call_fails_the_wait_with_its_error(machine):
+    machine.start()
+    machine.index("demo")
+    machine.scripted.write_text(json.dumps({"protocol_version": 1, "steps": []}))
+    with pytest.raises(AssertionError, match="failed.*the agent speaks ACP v1"):
+        machine.called(machine.run())
 
 
 def test_a_bridge_that_is_killed_leaves_no_agent_running(machine):
