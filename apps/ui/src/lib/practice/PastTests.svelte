@@ -3,7 +3,7 @@
 
   export type Summary = components["schemas"]["AttemptSummary"];
 
-  export function scope(attempt: Summary): string {
+  export function scope(attempt: Pick<Summary, "scope_title" | "scope_topic_id">): string {
     if (attempt.scope_title !== null) return attempt.scope_title;
     return attempt.scope_topic_id === null ? "Whole course" : "Removed topic";
   }

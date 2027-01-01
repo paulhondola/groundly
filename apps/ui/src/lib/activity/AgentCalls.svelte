@@ -1,11 +1,12 @@
 <script lang="ts">
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import { createQuery } from "@tanstack/svelte-query";
+  import { lastFailure } from "#lib/activity/failure.svelte.js";
   import { activityQuery } from "#lib/activity/queries.js";
   import TimeTree from "#lib/activity/TimeTree.svelte";
   import { ago, type AgentCall, callWords, duration, when } from "#lib/activity/words.js";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { down, type Failed, said, statusSeen } from "#lib/status/queries.js";
+  import { down, said, statusSeen } from "#lib/status/queries.js";
 
   const NEWEST = 10;
 
@@ -21,14 +22,8 @@
     return kept && !shown.some((call) => call.id === kept.id) ? [...shown, kept] : shown;
   });
 
-  // A query that never read anything drops its error while it reads again; the failure stays.
-  let failure = $state.raw<Failed | null>(null);
-  $effect(() => {
-    const { isError, isSuccess, error, errorUpdatedAt } = activity;
-    if (isError) failure = { error, errorUpdatedAt };
-    else if (isSuccess) failure = null;
-  });
-  const message = $derived(failure && said(failure, status.data));
+  const failure = lastFailure(() => activity);
+  const message = $derived(failure.current && said(failure.current, status.data));
 
   const named = (agent: string | null) => agent ?? "An agent without a name";
 </script>

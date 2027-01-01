@@ -1,8 +1,9 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
+  import { lastFailure } from "#lib/activity/failure.svelte.js";
   import { callTimesQuery, jobTimesQuery, LATE, type TimeStep } from "#lib/activity/queries.js";
   import { duration } from "#lib/activity/words.js";
-  import { type Failed, said, statusSeen } from "#lib/status/queries.js";
+  import { said, statusSeen } from "#lib/status/queries.js";
 
   /** `ended` is when the call or job ended, in milliseconds since 1970. */
   let { of, ended }: { of: { call: string } | { job: number }; ended: number | null } = $props();
@@ -24,17 +25,12 @@
     return !data || (!data.gone && ended !== null && dataUpdatedAt < ended + LATE);
   });
 
-  // A query that never read anything drops its error while it reads again; the failure stays.
-  let failure = $state.raw<Failed | null>(null);
-  $effect(() => {
-    const { isError, isSuccess, error, errorUpdatedAt } = times;
-    if (isError) failure = { error, errorUpdatedAt };
-    else if (isSuccess) failure = null;
-  });
+  const failure = lastFailure(() => times);
   const status = createQuery(() => statusSeen());
   // Opening was a press: until a tree or "no times" was read, the message stays also without Core.
   const message = $derived(
-    failure && (root || !waiting ? said(failure, status.data) : failure.error?.message),
+    failure.current &&
+      (root || !waiting ? said(failure.current, status.data) : failure.current.error?.message),
   );
 </script>
 
