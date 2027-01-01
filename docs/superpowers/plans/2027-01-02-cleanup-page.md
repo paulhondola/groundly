@@ -2,9 +2,9 @@
 
 > **For agentic workers:** run this plan with `/servo-deliver`. Steps use checkbox (`- [ ]`) syntax for tracking. Do one task at a time. Read **Global Constraints** before any of them.
 
-**Goal:** The page holds no unused or repeated part, its feature folders depend on each other in one direction only, and CI's lint fails when that breaks. Its browser tests lose what another test already covers. Behavior stays the same, except that stopping and retrying a job use the same words everywhere.
+**Goal:** The page holds no unused or repeated part, its feature folders depend on each other in one direction only, and CI's lint fails when that breaks. Its browser tests lose what another test already covers. Behavior stays the same, except that a refused stop or retry uses the same words everywhere on the page. The labels of the buttons stay as they are.
 
-**Architecture:** Three pieces move to an earlier folder. `vp lint` then holds an ordered list of folders: each may import only itself and the ones before it, so no circle is possible. The page changes come first and run against today's tests, the fullest set. Only then are tests merged and deleted.
+**Architecture:** Three pieces move to an earlier folder. `vp lint` then holds an ordered list of folders: each may import only itself and the ones before it, so no circle is possible. The `ui` job of `ci.yml` already runs that command, so CI needs no change. The page changes come first and run against today's tests, the fullest set. Only then are tests merged and deleted.
 
 **Tech Stack:** SvelteKit, Svelte 5, TanStack Query, bits-ui, Vite+ (`vp lint`), pnpm, Playwright for Python. No dependency is added.
 
@@ -12,14 +12,14 @@
 
 **Card:** cleanup-page, #255
 
-**Rule files changed:** none. The `ui` job of `ci.yml` already runs `pnpm exec vp lint`.
+**Rule files changed:** none.
 
 **Shared code:**
 - `feat/cleanup-agents` (#249, PR 266): one line added in `tests/browser/test_course_tabs.py`, in `test_failed_files_say_so_when_the_job_cannot_be_read`. This plan leaves that test alone. Keep the line.
 - `feat/engine-choice` (#112, only a plan so far): `lib/course/ShareDialog.svelte`, `tests/browser/test_sharing.py`, `apps/ui/openapi.json`, `schema.d.ts` and the committed build. Tasks 3 and 6 change the dialog's counts and frame, Task 7 the test helpers. Whichever lands second rebuilds the page instead of merging built files.
 - #130 `material-reader` and then #118 `run-progress` build on this card and have no page code yet. #130 finds `Passages` in `lib/subjects` and can use `DialogFrame`.
 
-**Lands after:** none. #117 and #122 are on `main`.
+**Lands after:** none.
 
 **Approved runs:** none. No task starts a real agent.
 
@@ -29,8 +29,9 @@
 - Guard: a link made with `Button` that is `disabled` loses its address and gets `aria-disabled`, Task 1. Today: the code exists and no link is ever disabled. After this change: `disabled` on a link button does nothing. Spec: orders it, in finding UI-1.
 - Guard: `PastTests.svelte` shows nothing for an empty list, Task 1. Today: both it and `PracticeTab.svelte` check. After this change: only `PracticeTab` does. Spec: orders it, in the findings' short list.
 - Limit: refusals without a cause from Core, Task 4. Today: Activity says "could not cancel job 3" and the other places "could not stop job 3". After this change: all say "could not stop job 3". Spec: orders it, under "What changes for a student".
-- Limit: what is read again after a stop or a retry, Task 4. Today: the sidebar and an import's page read only the job list again; the other three also read the job details on screen. After this change: all five read both, so a stop in the sidebar costs one more request for each job detail on screen. Spec: accepts it, in finding UI-2.
-- Limit: when Activity shows a refusal, Task 4. Today: before the job list is read again. After this change: after it, as in the other four places, so a slow read delays the message by that read. The other order would tie a strip's refusal to the state before the read and hide it. Spec: doesn't say.
+- Limit: what is read again after a stop or a retry, Task 4. Today: the sidebar and an import's page read only the job list again. Activity, a strip and Material (there also after "Read the folder again" and a change of index) read the list, every job detail on screen and an open "Where time went". After this change: all five read only the list. Core announces each change of a job, and the event stream then reads that job's detail again. Without a stream, a detail on screen stays as it was until the stream is back, which reads everything. An open "Where time went" isn't read again by a press. Spec: accepts it, in finding UI-2.
+- Limit: when a refusal shows, Task 4. Today: Activity shows it before anything is read again; the sidebar and an import's page after the job list was read; a strip and Material after the list, every job detail on screen and an open "Where time went" were read. After this change: all five show it after the job list was read, and wait for nothing else. So it comes later in Activity, by that one read, at the same time in the sidebar and on an import's page, and no later on a strip and on Material. Showing it before the read would tie a strip's refusal to the run's old state and hide it. Spec: doesn't say.
+- Limit: the labels of the buttons, Task 4. Today: for a running reading or import, Activity says "Cancel" and the other places say "Stop"; a waiting run has "Remove" in Activity and on its strip, and "Cancel" in the sidebar. After this change: the same. Task 4 makes only the words of a refusal the same. Spec: doesn't say whether "the same words everywhere on the page" covers the labels too.
 - Limit: the header of "Add a course", Task 6. Today: title and Close are centered on each other. After this change: they are aligned at the top, as in Share, which moves Close by about 2 px. Spec: doesn't say; finding UI-7 orders one frame.
 - Limit: the folder rule reads static imports and `export … from`, Task 2. Today: no folder rule exists. After this change: a dynamic `import()` across folders isn't noticed; the page has none. Spec: doesn't say.
 - Limit: "all three browsers", Task 10. Today: CI runs all of `tests/browser` in Chromium and only the tests marked `critical` in Firefox and WebKit, as `.claude/rules/conventions.md` says. After this change: the same, and Task 10 also runs the focus tests once in Firefox and WebKit. Spec: doesn't say whether item 26 means every test.
@@ -40,7 +41,7 @@
 
 ## Findings checked again
 
-Compared with `8401bd6e`. All still hold.
+Compared with `8401bd6e`, which holds #117 and #122, the two cards this one waited for. All still hold.
 
 | Finding | Result |
 | --- | --- |
@@ -49,7 +50,7 @@ Compared with `8401bd6e`. All still hold.
 | UI-40 | done, Task 2. `vp lint` does read imports inside `.svelte` files, so no test of the import table is needed |
 | UI-3, UI-9, UI-10 | done, Task 3 |
 | UI-6 | changed, Task 3: the course page's tab counts stay, because the number and its words stand in separate elements. Other places that write such a count inline aren't in the finding and were there at the audit, so they stay too |
-| UI-2 | done, Task 4 |
+| UI-2 | done, Task 4, with `exact: true` for all five. The labels of the buttons stay, see above |
 | UI-4 | done, Task 5 |
 | UI-5 | done, Task 6. Two of the four places have no test of their own: both get one first |
 | UI-7 | done, Task 6 |
@@ -205,9 +206,9 @@ Item 25. **UI:** yes, markup moves but doesn't change.
 
 - [ ] **Step 1: Write the failing test.** `test_a_refused_stop_without_a_cause_says_stop(site, page)` in `test_jobs_panel.py`: with `serve_jobs`, one running job 3; the route `**/api/jobs/3/cancel` answers status 500 with the body `boom`. Open `/settings` and press its button `Cancel`. The job's `alert` has the text `could not stop job 3`. Run it. Expected: it fails with "could not cancel job 3".
 - [ ] **Step 2: Move the helper.** From `MaterialTab.svelte` to `lib/jobs/queries.ts`, with its comment:
-  - `act(client: QueryClient, request: () => Promise<{ error?: unknown }>, fallback: string): Promise<string | null>`. It gives Core's refusal, `UNREACHABLE` if the request never arrived, or null. It waits for `invalidateQueries({ queryKey: ["jobs"] })`, not `exact`, before it returns.
+  - `act(client: QueryClient, request: () => Promise<{ error?: unknown }>, fallback: string): Promise<string | null>`. It gives Core's refusal, `UNREACHABLE` if the request never arrived, or null. Before it returns it waits for `invalidateQueries({ queryKey: ["jobs"], exact: true })`. Without `exact` the key also matches each job's detail and its "Where time went", and the refusal would wait for those too. The event stream reads a changed job's detail by itself.
   - `stopJob(client, id)` with the fallback `could not stop job ${id}`, and `retryJob(client, id)` with `could not retry job ${id}`. Both give what `act` gives.
-- [ ] **Step 3: Use it in the five places.** Each clears its old refusal before the call and stores the text after it, where it stores it today:
+- [ ] **Step 3: Use it in the five places.** Each clears its old refusal before the call and stores the text after it, where it stores it today. The labels of the buttons don't change:
   - `Sidebar.stop`: `refusals[id]`.
   - `RunStrip.stop`: `failed`, with the `stamp` of the moment after the call. Before it, a refusal of a run that just ended would be hidden.
   - `JobsPanel`: `refused[id]` with its `action`, which still decides when the message goes.
@@ -399,7 +400,7 @@ Items 24 and 26. **Surfaces:** browser
   - sidebar with its marks; Map, Practice and Material of both courses; a topic's panel with its passages; the test page; the result; Settings with Activity; both dialogs. *Look for:* nothing differs except "Add a course", whose Close stands about 2 px higher.
   - By keyboard only, stop the reading of `real-map` from its row in the sidebar: the focus goes to the row's link. Start it again, and stop it on Material and then in Activity.
   - Open and close both dialogs by keyboard: Escape closes, and the focus returns to the button that opened them.
-  - From Material of one course go to the other by the sidebar while Share is open: no dialog, refusal or search of the first is left.
+  - Open Material of one course, then Material of the other by the sidebar. Search there, open Share, and press the browser's Back: the first course shows, with no dialog, refusal or search of the second. Press Forward: the second shows, with no dialog and no old search. Share's overlay covers the sidebar, so don't try to change course there while it is open.
   - In the accessibility tree of both versions, the roles and names of `status` and `alert` are the same.
 - [ ] **Step 6: Clean up.** `status` must show your port again, then `stop`, for both servers. Delete the folder and the worktree. `git status --short` is empty.
 - [ ] **Step 7: What didn't change (item B).** `git diff --stat "$(git merge-base HEAD origin/main)" -- apps/ui/openapi.json apps/ui/src/lib/api/schema.d.ts apps/ui/package.json apps/ui/pnpm-lock.yaml uv.lock apps/cli apps/mcp packages services docs/superpowers/specs docs/v2 AGENTS.md CLAUDE.md .claude .github .servo` is empty. Under `apps/server` only `static/` changed.
