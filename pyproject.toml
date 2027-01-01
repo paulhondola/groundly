@@ -14,6 +14,9 @@ dependencies = [
     "groundly-telemetry==2.0.0rc1",
 ]
 
+[project.optional-dependencies]
+research = ["groundly-rag[research]==2.0.0rc1"]
+
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
 build-backend = "uv_build"
@@ -71,7 +74,7 @@ project-includes = ["src", "apps/*/src", "packages/*/src", "services/*/src"]
 python-version = "3.11"
 # mlx installs on macOS 14+ arm64 only; elsewhere its imports cannot resolve. Where it is
 # installed it is still type-checked against the real package.
-ignore-missing-imports = ["mlx.*", "mlx_vlm.*"]
+ignore-missing-imports = ["mlx.*", "mlx_vlm.*", "mineru_vl_utils.*", "loguru"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -302,4 +305,4 @@ forbidden_modules = ["acp"]
 name = "Core loads no model"
 type = "forbidden"
 source_modules = ["groundly_server"]
-forbidden_modules = ["groundly_rag", "torch", "docling", "FlagEmbedding", "transformers", "mlx", "mlx_vlm"]
+forbidden_modules = ["groundly_rag", "torch", "docling", "FlagEmbedding", "transformers", "mlx", "mlx_vlm", "mineru_vl_utils"]

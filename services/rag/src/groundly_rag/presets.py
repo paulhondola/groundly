@@ -52,6 +52,13 @@ PRESETS: tuple[Preset, ...] = (
         lambda tokenizer, _embedder: StructuralChunker(tokenizer, size=512, overlap=64),
         offered=False,
     ),
+    Preset(
+        "mineru",
+        "MinerU",
+        BuiltWith("structural", 1, {"size": 512, "overlap": 64}, engine="mineru"),
+        lambda tokenizer, _embedder: StructuralChunker(tokenizer, size=512, overlap=64),
+        offered=False,
+    ),
 )
 
 # What an index that records nothing was built with.

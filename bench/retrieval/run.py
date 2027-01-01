@@ -439,6 +439,8 @@ def engine_model(engine: Engine) -> Path | None:
     kept apart from MODEL_CACHE, so that the tests that list the models there see three."""
     if engine.model is None:
         return None
+    if cause := engine.cannot_run():  # before a model of gigabytes is fetched
+        raise SystemExit(cause)
     store = default_store(MODEL_CACHE.parent / "optional")
     store.ensure([engine.model])
     return store.path(engine.model)

@@ -37,14 +37,15 @@ RECORD = "prepared.json"
 # A cause and the kind it is counted as, the first that matches. A cause of the computer is one
 # that another run of the same files may not meet.
 KINDS = (
-    ("Granite's model isn't installed", "computer"),
-    ("Granite's model couldn't be loaded", "computer"),
+    ("'s model isn't installed", "computer"),
+    ("'s model couldn't be loaded", "computer"),
     ("the GPU failed while", "computer"),
-    ("Granite stopped while reading", "computer"),
+    (" stopped while reading page", "computer"),
     ("reached its output limit", "output limit"),
     ("gave no answer", "no answer"),
     ("answer couldn't be read", "unreadable answer"),
-    ("Granite failed:", "error"),
+    ("parser failed:", "other"),
+    (" failed:", "error"),
     ("extraction timed out", "timeout"),
     ("no readable text", "no text"),
 )

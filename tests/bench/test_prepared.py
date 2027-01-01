@@ -143,6 +143,13 @@ def test_an_engines_model_is_fetched_once_into_a_cache_of_its_own(cached, monkey
     assert [p.name for p in required.iterdir()] == ["docling"]
 
 
+def test_the_model_of_an_engine_that_cant_run_isnt_fetched(monkeypatch):
+    engine = replace(THROWAWAY, model="granite", cannot_run=lambda: "not part of this install")
+    monkeypatch.setattr(retrieval, "default_store", lambda _: pytest.fail("a fetch was started"))
+    with pytest.raises(SystemExit, match="^not part of this install$"):
+        retrieval.engine_model(engine)
+
+
 @pytest.mark.parametrize("module", MODULES)
 def test_another_engine_needs_a_home(module, groundly, monkeypatch):
     monkeypatch.setattr(prepared, "preset_engine", lambda _: THROWAWAY)
@@ -234,15 +241,17 @@ def test_a_refused_index_is_not_read_as_the_job_before(groundly, monkeypatch, tm
         _open(saved)
 
 
-def test_kinds_of_causes_hold_no_name():
+@pytest.mark.parametrize("title", ["Granite", "MinerU"])
+def test_kinds_of_causes_hold_no_name(title):
     causes = [
-        "page 12: Granite reached its output limit, probably by repeating itself",
-        "page 3: Granite gave no answer",
-        "page 4: Granite failed: x",
-        "page 5: Granite's answer couldn't be read",
+        f"page 12: {title} reached its output limit, probably by repeating itself",
+        f"page 3: {title} gave no answer",
+        f"page 4: {title} failed: x",
+        f"page 5: {title}'s answer couldn't be read",
         "extraction timed out — no page finished within 300s",
         "no readable text — OCR found nothing to extract",
         "secret-name.pdf broke",
+        "parser failed: x",
     ]
     assert prepared.failure_kinds(causes) == {
         "output limit": 1,
@@ -251,14 +260,14 @@ def test_kinds_of_causes_hold_no_name():
         "unreadable answer": 1,
         "timeout": 1,
         "no text": 1,
-        "other": 1,
+        "other": 2,
     }
     computer = [
-        "Granite's model isn't installed",
-        "Granite's model couldn't be loaded: x",
-        "the GPU failed while Granite read page 12",
+        f"{title}'s model isn't installed",
+        f"{title}'s model couldn't be loaded: x",
+        f"the GPU failed while {title} read page 12",
         (
-            "Granite stopped while reading page 2, probably because the GPU failed or ran out of "
+            f"{title} stopped while reading page 2, probably because the GPU failed or ran out of "
             "memory"
         ),
     ]
