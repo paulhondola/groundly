@@ -220,12 +220,12 @@ def _join_short(tokens: list[int], cuts: list[float], minimum: int) -> list[int]
 
 **Files:** create `tests/integration/test_semantic_index.py`. No product code. If a test here needs some, stop: see Global Constraints.
 
-- [ ] **Step 1: Write the tests** (Must 6, 7):
+- [x] **Step 1: Write the tests** (Must 6, 7):
   - `test_semantic_is_refused_without_the_benchmark_variable`, with the fixture `core`. `POST /api/subjects/demo/index` with `"index": "semantic"` answers 422 with "there is no index `semantic` — use one of: default, fixed", and afterwards there is no job and no `subjects` folder. An import of `sound_bundle(tmp_path, representation="semantic")` ends `failed` with "the preset `semantic` isn't offered — use one of: default, fixed", and places no course.
   - `test_semantic_is_built_through_core_and_searched`. Build Core as `presets_core` in `test_index_presets.py` does, with `all_presets=True`, no extra preset and its `Recorder` as the embedder. The course is one Markdown file with two headings and six sentences. Index `default`, then `semantic`. The second job succeeds with `job["cache"]["misses"] == 0` and `hits == 1`. The `Recorder` holds a call whose texts are the file's units, and a later one with its passages, so both use the one embedder. `manifest.json` records `{"chunker": "semantic", "version": 1, "settings": {"size": 512, "overlap": 0, "minimum": 64, "cutoff_percent": 43}, "engine": "docling"}`. Switch to it with `POST …/indexes/semantic/use`; a search returns a hit whose `uri` opens with `GET /api/page`, and the page's text holds the hit's text.
   - `test_a_second_build_of_semantic_extracts_nothing`: index the same course with `semantic`, change `size` in its `manifest.json` to 256 and index it again. The file is indexed again with no miss.
-- [ ] **Step 2:** Run the file and `tests/integration/test_index_presets.py`. They pass without a product change. To see that the tests can fail, set `offered=True` on the preset, watch the first one fail, and set it back.
-- [ ] **Step 3:** Run the checks and commit `test: the preset semantic through Core`.
+- [x] **Step 2:** Run the file and `tests/integration/test_index_presets.py`. They pass without a product change. To see that the tests can fail, set `offered=True` on the preset, watch the first one fail, and set it back.
+- [x] **Step 3:** Run the checks and commit `test: the preset semantic through Core`.
 
 ---
 
