@@ -123,7 +123,8 @@ def pages(port: int) -> None:
         assets = set(re.findall(r"""/_app/[^"'\s)]+""", body))
         check(assets, f"{path} names nothing under /_app/")
         for asset in sorted(assets):
-            get(asset)
+            # Core answers a missing file with the page, and 200.
+            check(get(asset)[0] != "text/html", f"{asset} is missing: the page answers for it")
 
 
 def main() -> None:

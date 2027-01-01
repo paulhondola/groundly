@@ -3,11 +3,13 @@
 import os
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
-from tooling.clean_install import left_over
+from tooling.clean_install import left_over, pages
 
 ROOT = Path(__file__).parents[2]
 PACKAGES = ["cli", "mcp", "server", "client", "contracts", "telemetry", "bridge", "rag", "sandbox"]
@@ -103,6 +105,28 @@ def test_it_keeps_out_of_the_students_folders(tmp_path: Path) -> None:
     assert code == 0, output
     kept = (".groundly", ".local/share/uv/tools", ".local/bin/groundly", ".claude", ".agents")
     assert [name for name in kept if (home / name).exists()] == []
+
+
+def test_a_missing_page_file_fails() -> None:
+    """Core answers an address it has no file for with the page itself, and 200."""
+
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b'<script src="/_app/gone.js"></script>')
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Page) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with pytest.raises(RuntimeError, match="/_app/gone.js"):
+                pages(server.server_port)
+        finally:
+            server.shutdown()
 
 
 def test_a_process_left_over_is_found(tmp_path: Path) -> None:
