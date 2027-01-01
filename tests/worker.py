@@ -16,13 +16,15 @@ from groundly_telemetry import inject_headers
 from pydantic import ValidationError
 
 
-class FixedWorker:
-    """In-process stand-in for Supervisor when tests wire RAG over ASGI or MockTransport."""
+class _Fixed:
+    """What the two stand-ins share: a supervisor whose service is the client it was given."""
 
-    def __init__(self, client: httpx.AsyncClient) -> None:
+    def __init__(
+        self, client: httpx.AsyncClient, unavailable: type[RuntimeError], state: str
+    ) -> None:
         self._client = client
-        self.now = WorkerState("running", None, None)  # a test may set what the status reads
-        self.mute = False  # set it, and the health probe gets no answer
+        self._unavailable = unavailable
+        self.now = WorkerState(state, None, None)  # a test may set what the status reads
         self.on_idle: Callable[[], Awaitable[None]] | None = None
 
     @property
@@ -36,7 +38,18 @@ class FixedWorker:
         except httpx.TimeoutException:
             raise
         except httpx.TransportError as exc:
-            raise RagUnavailable() from exc
+            raise self._unavailable() from exc
+
+    async def stop_if_idle(self) -> bool:
+        return False
+
+
+class FixedWorker(_Fixed):
+    """In-process stand-in for Supervisor when tests wire RAG over ASGI or MockTransport."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        super().__init__(client, RagUnavailable, "running")
+        self.mute = False  # set it, and the health probe gets no answer
 
     async def health(self) -> WorkerHealth | None:
         if self.mute:
@@ -52,9 +65,6 @@ class FixedWorker:
         except ValidationError:
             return None
 
-    async def stop_if_idle(self) -> bool:
-        return False
-
     async def unload(self) -> bool:
         return False
 
@@ -62,24 +72,17 @@ class FixedWorker:
         pass
 
 
-class FixedService:
+class FixedService(_Fixed):
     """In-process stand-in for the bridge's or the sandbox's supervisor."""
 
     def __init__(
         self, client: httpx.AsyncClient, unavailable: type[RuntimeError], state: str = "stopped"
     ) -> None:
-        self._client = client
-        self._unavailable = unavailable
-        self.now = WorkerState(state, None, None)  # a test may set what the status reads
+        super().__init__(client, unavailable, state)
         self.answers = False  # whether the health probe gets an answer
         self.used: list[str] = []  # the work of every use, which would start the real service
         self.broken: RuntimeError | None = None  # set it, and every use fails with it
-        self.on_idle: Callable[[], Awaitable[None]] | None = None
         self.hold: asyncio.Event | None = None  # set it, and every use waits for it
-
-    @property
-    def state(self) -> WorkerState:
-        return self.now
 
     @asynccontextmanager
     async def use(self, work: str) -> AsyncIterator[httpx.AsyncClient]:
@@ -88,18 +91,11 @@ class FixedService:
             await self.hold.wait()
         if self.broken is not None:
             raise self.broken
-        try:
-            yield self._client
-        except httpx.TimeoutException:
-            raise
-        except httpx.TransportError as exc:
-            raise self._unavailable() from exc
+        async with super().use(work) as client:
+            yield client
 
     async def health(self) -> object | None:
         return "answered" if self.answers else None
-
-    async def stop_if_idle(self) -> bool:
-        return False
 
 
 def no_agents() -> tuple[FixedService, FixedService]:

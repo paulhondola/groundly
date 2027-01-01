@@ -234,7 +234,7 @@ One finding is new, in code that #117 added:
   - `serving(app, *, sock: socket.socket | None = None, force_exit: bool = False, **config) -> AsyncIterator[uvicorn.Server]`, an `@asynccontextmanager`.
   - `port_of(server: uvicorn.Server) -> int`.
 
-- [ ] **Step 1: AG-7.** `serving` builds `Server(Config(app, log_level="warning", **config))`, serves in a task, with `sockets=[sock]` if one is given, and waits until the server has started. It asserts meanwhile that the task hasn't ended (`the server did not start`). It yields the server, and in a `finally` sets `should_exit` and `force_exit` and awaits the task. It doesn't close `sock`. Use it in:
+- [x] **Step 1: AG-7.** `serving` builds `Server(Config(app, log_level="warning", **config))`, serves in a task, with `sockets=[sock]` if one is given, and waits until the server has started. It asserts meanwhile that the task hasn't ended (`the server did not start`). It yields the server, and in a `finally` sets `should_exit` and `force_exit` and awaits the task. It doesn't close `sock`. Use it in:
 
   | File | Call |
   | --- | --- |
@@ -245,9 +245,9 @@ One finding is new, in code that #117 added:
   | `tests/runs.py`, `run_core` | `sock=sock, timeout_graceful_shutdown=1, timeout_keep_alive=60` |
 
   The last two still bind their own socket first, because Core needs its port, and close it at the end. Keep the name `_serving`, which `test_activity_http.py` imports. Keep the comments about the idle connection. In `run_core` Core still stops before the bridge, and the bridge before the sandbox. `tests/browser/conftest.py` keeps its own server.
-- [ ] **Step 2:** In `tooling/ci_jobs.py` add `tests/serving.py` to `RUNS` and to the rows `py (mcp)` and `py (bridge)`. Run `uv run --locked pytest tests/architecture/test_ci_jobs.py tests/architecture/test_ci_table.py -q`, and add it to any other row the table test names. Commit.
-- [ ] **Step 3: AG-11.** In `tests/worker.py` a base class `_Fixed(client, unavailable, state)` holds `now`, `on_idle`, the property `state`, `stop_if_idle` and a `use` that yields the client and maps its errors: a timeout is passed on, any other `httpx.TransportError` becomes `unavailable()`. `FixedWorker(client)` passes `RagUnavailable` and `"running"`, and keeps `mute`, `health`, `unload` and `shutdown`. `FixedService` keeps `answers`, `used`, `broken`, `hold` and `health`; its `use` records the work, waits for `hold`, raises `broken`, and then uses the base's. Both constructors, all public names and the comments beside them stay. If `fix/cancel-frozen-rag` has landed, its `stop_now` stays in `FixedWorker`. Commit.
-- [ ] **Step 4: Run** at the same time, then the checks:
+- [x] **Step 2:** In `tooling/ci_jobs.py` add `tests/serving.py` to `RUNS` and to the rows `py (mcp)` and `py (bridge)`. Run `uv run --locked pytest tests/architecture/test_ci_jobs.py tests/architecture/test_ci_table.py -q`, and add it to any other row the table test names. Commit.
+- [x] **Step 3: AG-11.** In `tests/worker.py` a base class `_Fixed(client, unavailable, state)` holds `now`, `on_idle`, the property `state`, `stop_if_idle` and a `use` that yields the client and maps its errors: a timeout is passed on, any other `httpx.TransportError` becomes `unavailable()`. `FixedWorker(client)` passes `RagUnavailable` and `"running"`, and keeps `mute`, `health`, `unload` and `shutdown`. `FixedService` keeps `answers`, `used`, `broken`, `hold` and `health`; its `use` records the work, waits for `hold`, raises `broken`, and then uses the base's. Both constructors, all public names and the comments beside them stay. If `fix/cancel-frozen-rag` has landed, its `stop_now` stays in `FixedWorker`. Commit.
+- [x] **Step 4: Run** at the same time, then the checks:
   ```sh
   uv run --locked pytest tests/bridge/test_options.py tests/bridge/test_session.py tests/relay -q
   uv run --locked pytest tests/integration/test_run_scope.py tests/integration/test_runs.py tests/integration/test_activity_http.py -q
