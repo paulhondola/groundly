@@ -308,7 +308,7 @@ Before Core and the page are built on it. No prompt is sent to a real account, a
 - While the first answer is awaited it says `Reading <agent label>'s limit…` as plain text, for at most 10 seconds from when that text appears, the wait for the models included. Then it says that the limit can't be read, without a command. The request goes on, and its answer replaces the sentence. A timer in the component does this, and it is cleared when the answer comes or the panel closes. The text isn't a second `role="status"`: existing tests and screen readers follow the one that is there.
 - A refused click shows Core's sentence where failures show today. `startRun`'s `onError` also invalidates `agent-usage`. The run button stays enabled at the limit: the click decides.
 
-- [ ] **Step 1: Write the failing tests** in `tests/browser/test_agent_limit.py`, with the helpers of `test_agent_picker.py`:
+- [x] **Step 1: Write the failing tests** in `tests/browser/test_agent_limit.py`, with the helpers of `test_agent_picker.py`:
   - `test_each_unpaid_meter_shows`: windows of 5 hours, 7 days and 30 days and a pool for Opus, from the fake agent. Each line has its label, share and reset time in the browser's time zone, today as a time and another day with its date. Extra usage and its amounts are nowhere on the page.
   - `test_a_click_at_the_limit_says_when_it_resets`: the alert holds the sentence, no job is queued, and the choice stays.
   - `test_a_models_limit_leaves_the_others`: Opus is refused, and after choosing Sonnet the run starts.
@@ -321,10 +321,10 @@ Before Core and the page are built on it. No prompt is sent to a real account, a
   - `test_the_limit_is_read_only_with_the_panel_open`: no request before the picker opens; one after; another after closing and opening.
   - `test_a_label_with_markup_is_text`: the label of an offered model with markup, which a pool matches, shows as text in the line.
   - `test_the_limit_fits_a_small_phone`: at 320 px no sideways scrolling, with the longest label and the command.
-- [ ] **Step 2: Change the tests that pin today's sentence.** `test_codexs_limit_can_not_be_read` becomes `test_codexs_limit_shows`: Claude and Codex each show their own meters when chosen. `test_an_unavailable_codex_has_no_limit_sentence` stays. In others, "the limit can't be read" now also shows for a fake Claude without `quota`; change an assertion only where it says the opposite.
-- [ ] **Step 3: Build the component,** then run `(cd apps/ui && pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check && pnpm run build)` and commit the build with the source.
-- [ ] **Step 4:** Run side by side: `uv run --locked pytest tests/browser/test_agent_limit.py tests/browser/test_agent_picker.py -q` and `uv run --locked pytest tests/browser/test_runs.py tests/browser/test_course_tabs.py tests/architecture/test_openapi_drift.py -q`. Run the checks.
-- [ ] **Step 5:** Take pictures of the open picker at 1280 px and 320 px, dark and light, with three meters, with one full, and with the update command. Look at them and fix what is cut, crowded or hard to read. Commit: `feat(ui): show the agent's limit in the picker`.
+- [x] **Step 2: Change the tests that pin today's sentence.** `test_codexs_limit_can_not_be_read` becomes `test_codexs_limit_shows`: Claude and Codex each show their own meters when chosen. `test_an_unavailable_codex_has_no_limit_sentence` stays. In others, "the limit can't be read" now also shows for a fake Claude without `quota`; change an assertion only where it says the opposite.
+- [x] **Step 3: Build the component,** then run `(cd apps/ui && pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check && pnpm run build)` and commit the build with the source.
+- [x] **Step 4:** Run side by side: `uv run --locked pytest tests/browser/test_agent_limit.py tests/browser/test_agent_picker.py -q` and `uv run --locked pytest tests/browser/test_runs.py tests/browser/test_course_tabs.py tests/architecture/test_openapi_drift.py -q`. Run the checks.
+- [x] **Step 5:** Take pictures of the open picker at 1280 px and 320 px, dark and light, with three meters, with one full, and with the update command. Look at them and fix what is cut, crowded or hard to read. Commit: `feat(ui): show the agent's limit in the picker`.
 
 ### Task 7: Check it for real, and the documents
 
