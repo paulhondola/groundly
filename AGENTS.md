@@ -33,7 +33,7 @@ Read these before changing code. Claude Code loads them automatically; other age
 | `packages/client` | Handwritten Python HTTP client |
 | `tests` | Cross-package architecture, contract, integration and security tests |
 | `bench` | Benchmark inputs |
-| `tooling` | Development tooling (fixture generator) |
+| `tooling` | Development and release tooling (fixtures, the wheel, the clean install) |
 
 Checks, from the repository root:
 
@@ -44,6 +44,7 @@ uv run --locked --all-packages lint-imports --no-cache
 uv run --locked --all-packages pyrefly check
 uv run --locked --all-packages ruff check src apps packages services tests
 uv run --locked ruff format --check .
+uv run --locked pytest tests/packaging  # the wheel, its pins and the publish; CI also installs it on a clean Mac
 ```
 
 ## Working rules

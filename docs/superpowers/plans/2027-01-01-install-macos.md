@@ -352,8 +352,8 @@ Items 14 and 15.
 - Modify: `README.md`, `AGENTS.md`, `.claude/rules/architecture.md` ("Packaging"), `.claude/rules/conventions.md` ("Observability, enforcement, tests")
 - Create: `docs/development.md`
 
-- [ ] **Step 1: Move the development notes.** `docs/development.md` takes these sections of the README: Workspace, Python development, NVIDIA GPU on Linux, and Planning and migration, with links that work from `docs/`. Add how to start Groundly from a checkout, and a section "The wheel": `uv run --locked python tooling/build_wheel.py dist` builds what students get, `tooling/clean_install.py` tries it, and the wheel of a plain `uv build` at the root must not be published, because it needs packages that aren't on PyPI.
-- [ ] **Step 2: Write the README as an install page**, in this order:
+- [x] **Step 1: Move the development notes.** `docs/development.md` takes these sections of the README: Workspace, Python development, NVIDIA GPU on Linux, and Planning and migration, with links that work from `docs/`. Add how to start Groundly from a checkout, and a section "The wheel": `uv run --locked python tooling/build_wheel.py dist` builds what students get, `tooling/clean_install.py` tries it, and the wheel of a plain `uv build` at the root must not be published, because it needs packages that aren't on PyPI.
+- [x] **Step 2: Write the README as an install page**, in this order:
   1. What Groundly is, in one sentence.
   2. **Install.** It needs a Mac with Apple Silicon, macOS 14 or later, and [uv](https://docs.astral.sh/uv/getting-started/installation/). The one command is `uv tool install --python 3.14 groundly==2.0.0rc1`. Say that this is a release candidate, and that without the version uv installs 1.9, the older Groundly.
   3. **First course:** `groundly start`, `groundly index <course> <folder>`, and the address that `start` prints. The first index or search downloads the models, which take 2.6 GB, and `groundly models install` does that ahead of time. `groundly stop` ends it.
@@ -371,13 +371,13 @@ Items 14 and 15.
      Below it, the browsers: the page is tested in Chromium, Firefox and WebKit. If Task 5 left one out, name what it lacks and link the card.
   6. **Agent runs**, **Keeping files out of a course** and **Trying a second index**, as they are, with `groundly` instead of `uv run groundly`.
   7. **Development:** links to `docs/development.md`, the architecture spec and the board.
-- [ ] **Step 3: Check the facts.** Run each `groundly` command of the README, or its `--help`, from the installed wheel with your own `GROUNDLY_HOME`, `GROUNDLY_PORT` and `HOME`. Every relative link in `README.md` and `docs/development.md` must name a file that exists. Check with `grep` that no heading of the old README is lost.
-- [ ] **Step 4: Change the rules.**
+- [x] **Step 3: Check the facts.** Run each `groundly` command of the README, or its `--help`, from the installed wheel with your own `GROUNDLY_HOME`, `GROUNDLY_PORT` and `HOME`. Every relative link in `README.md` and `docs/development.md` must name a file that exists. Check with `grep` that no heading of the old README is lost.
+- [x] **Step 4: Change the rules.**
   - `architecture.md`, Packaging: "uv workspace, one lockfile. Students install one wheel, `groundly`, that holds every package, the page and the skills. Its requirements are pinned to the lockfile's versions and name no `groundly-*` package. `tooling/build_wheel.py` builds it, and only a version tag on `main` publishes it, after the clean install passed on that file." Then the sentence about `groundly[research]`, as an extra of that wheel once MinerU lands. If PR 215 is merged, drop "once MinerU lands".
   - `conventions.md`, the bullet on page behavior: Chromium runs all of `tests/browser` whenever a change can affect the page. The tests marked `critical` also run in the browsers that passed, on a PR that changes `apps/ui` or `tests/browser`, on `main` and before a publish.
   - `AGENTS.md`: in the checks block, `uv run --locked pytest tests/packaging  # the wheel, its pins and the publish; CI also installs it on a clean Mac`. In the workspace table, `tooling` becomes "Development and release tooling (fixtures, the wheel, the clean install)".
-- [ ] **Step 5: Run** `uv run --locked pytest tests/architecture -m "not slow" -q`. Expected: pass.
-- [ ] **Step 6: Commit:** `docs: make the README an install page and state the one wheel`
+- [x] **Step 5: Run** `uv run --locked pytest tests/architecture -m "not slow" -q`. Expected: pass.
+- [x] **Step 6: Commit:** `docs: make the README an install page and state the one wheel`
 
 ---
 
