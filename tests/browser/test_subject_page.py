@@ -19,6 +19,7 @@ from tests.browser.course import (
     draft,
     index,
     map_course,
+    no_sideways_scrolling,
     open_tab,
     open_topic,
     reindex,
@@ -182,19 +183,14 @@ async def test_a_topic_opens_a_dialog_on_a_phone(site, page):
     await page.goto(f"{site.url}/s/demo")
     topic = page.get_by_role("button", name=" ".join(LEDGER.split()[:3]))
 
-    async def fits():
-        return await page.evaluate(
-            "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
-        )
-
-    assert await fits()
+    await no_sideways_scrolling(page)
     await topic.click()
     await expect(page.get_by_role("dialog")).to_be_visible()
-    assert await fits()
+    await no_sideways_scrolling(page)
     await page.keyboard.press("Escape")
     await expect(page.get_by_role("dialog")).to_be_hidden()
     await expect(topic).to_be_focused()
-    assert await fits()
+    await no_sideways_scrolling(page)
 
 
 async def test_a_topic_without_questions_shows_no_count(site, page):

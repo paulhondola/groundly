@@ -18,6 +18,7 @@ from tests.browser.course import (
     held,
     index,
     map_course,
+    no_sideways_scrolling,
     remove_questions,
     title,
     tree,
@@ -78,7 +79,7 @@ async def test_a_whole_test_by_keyboard(site, page, width):
 
     for kind in ("single", "multiple"):
         await _show(page, kind)
-        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        await no_sideways_scrolling(page)
         await expect(check).to_be_disabled()
         await page.keyboard.press("1")
         if kind == "multiple":
@@ -97,7 +98,7 @@ async def test_a_whole_test_by_keyboard(site, page, width):
         await expect(page.get_by_role("status")).to_contain_text(re.compile("Right|Wrong"))
         await expect(page.get_by_text("Correct answer").first).to_be_visible()
         await expect(page.get_by_role("list", name="Passages")).to_be_visible()
-        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        await no_sideways_scrolling(page)
         await expect(page.locator("input").first).to_be_disabled()
         await page.keyboard.press("3" if kind == "multiple" else "2")  # locked: nothing changes
         await expect(page.locator("input:checked")).to_have_count(2 if kind == "multiple" else 1)
@@ -115,12 +116,12 @@ async def test_a_whole_test_by_keyboard(site, page, width):
     await expect(page.get_by_text(re.compile("Question \\d of 3"))).to_be_visible()
     assert await _kind(page) == "open"
     await box.fill("my written answer")
-    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    await no_sideways_scrolling(page)
     await _show(page, "open")
     await page.get_by_role("button", name="Submit").click()
     await expect(page).to_have_url(re.compile(r"/s/demo/attempts/\d+$"))
     await expect(page.get_by_role("heading", name="Your answers")).to_be_visible()
-    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    await no_sideways_scrolling(page)
     attempt = (await site.client.get("/api/subjects/demo/attempts")).json()["attempts"][0]["id"]
     result = (await site.client.get(f"/api/subjects/demo/attempts/{attempt}")).json()
     assert await _stored(page, tid) is None
@@ -428,7 +429,7 @@ async def test_a_test_fits_a_phone(site, page):
     await page.set_viewport_size({"width": 375, "height": 800})
     await page.goto(_url(site, tid))
     await expect(page.get_by_text("Question 1 of 1")).to_be_visible()
-    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    await no_sideways_scrolling(page)
     assert await page.evaluate(
         "(() => { const c = document.querySelector('[data-code]'); return c.scrollWidth > c.clientWidth })()"
     )

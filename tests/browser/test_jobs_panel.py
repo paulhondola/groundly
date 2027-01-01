@@ -7,7 +7,6 @@ import threading
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-import pytest
 from groundly_contracts.api import JobEvent, RunEvent
 from groundly_rag.embedder import HashEmbedder
 from groundly_server.infra.events import EventHub
@@ -16,7 +15,13 @@ from groundly_server.modules.jobs.ports import JobStore
 from groundly_telemetry import setup_tracing, shutdown_tracing
 from playwright.async_api import Page, expect
 
-from tests.browser.course import LEDGER, MARKUP, index
+from tests.browser.course import (
+    LEDGER,
+    MARKUP,
+    asked,
+    index,
+    no_sideways_scrolling,
+)
 from tests.browser.test_settings import add_job
 from tests.conftest import wait_job
 from tests.runs import run_core
@@ -27,21 +32,6 @@ STREAM = "**/api/events"
 INDEXED = 60_000
 # A run starts an agent and its relay, each a process of its own.
 RAN = 60_000
-
-
-@pytest.fixture
-def gate(monkeypatch):
-    """Indexing waits at the embedder while this is clear."""
-    opened = threading.Event()
-    encode = HashEmbedder.encode
-
-    def wait(self, texts):
-        assert opened.wait(60), "the test never opened the gate"
-        return encode(self, texts)
-
-    monkeypatch.setattr(HashEmbedder, "encode", wait)
-    yield opened
-    opened.set()
 
 
 def panel(page: Page):
@@ -420,8 +410,7 @@ async def test_a_finished_job_shows_where_its_time_went(site, page, tmp_path):
     setup_tracing("groundly-server", tmp_path / "home" / "traces.db")
     try:
         await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-        asked: list[str] = []
-        page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/trace") else None)
+        traces = asked(page, "/trace")
         await page.goto(f"{site.url}/settings")
         ended = row(page, "demo", "succeeded")
         await ended.get_by_role("button", name="demo").press("Enter")
@@ -429,7 +418,7 @@ async def test_a_finished_job_shows_where_its_time_went(site, page, tmp_path):
         await expect(button).to_have_attribute("aria-expanded", "false")
         await expect(row(page, "a.md").first).to_be_visible()
         await page.wait_for_load_state("networkidle")
-        assert asked == []
+        assert traces == []
         await button.focus()
         await page.keyboard.press("Enter")
         await expect(button).to_have_attribute("aria-expanded", "true")
@@ -437,7 +426,7 @@ async def test_a_finished_job_shows_where_its_time_went(site, page, tmp_path):
         await expect(steps.first).to_contain_text("job")
         await expect(steps.first).to_contain_text("Core")
         await expect(steps.nth(1)).to_be_visible()
-        assert len(asked) >= 1
+        assert len(traces) >= 1
         await page.keyboard.press("Enter")
         await expect(tree_of(ended)).to_have_count(0)
     finally:
@@ -626,8 +615,7 @@ async def test_long_names_in_a_job_dont_widen_a_phone(site, page):
     await found.get_by_role("button", name="Where time went").click()
     await expect(tree_of(found)).to_be_visible()
     await expect(row(page, nested).first).to_be_visible()
-    fits = "document.documentElement.scrollWidth <= window.innerWidth"
-    assert await page.evaluate(fits)
+    await no_sideways_scrolling(page)
 
     # A refusal and a failed read of the list, both quoting the course.
     said = f"{course} is busy"
@@ -645,7 +633,7 @@ async def test_long_names_in_a_job_dont_widen_a_phone(site, page):
     assert box and box["x"] + box["width"] <= 375
     await button.click()
     await expect(panel(page).get_by_role("alert").filter(has_text=said)).to_have_count(2)
-    assert await page.evaluate(fits)
+    await no_sideways_scrolling(page)
 
 
 def run_of(model: str | None, label: str | None, effort: str | None, agent: str = "claude") -> dict:
@@ -681,7 +669,7 @@ async def test_a_runs_row_names_its_choice(site, page):
         await expect(head).to_have_text(re.compile(rf"· Topic map · {re.escape(words)}\s*$"))
     await expect(panel(page).locator("img")).to_have_count(0)
     assert await page.evaluate("window.hacked") is None
-    assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    await no_sideways_scrolling(page)
 
 
 async def test_a_run_keeps_its_choice_after_a_restart(tmp_path, cached_models, page):

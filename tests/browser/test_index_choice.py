@@ -9,17 +9,27 @@ from groundly_server.modules.jobs import Job
 from groundly_server.modules.jobs.ports import JobStore
 from playwright.async_api import Page, expect
 
-from tests.browser.course import BEACON, LEDGER, index, open_tab
-from tests.browser.test_course_tabs import files, focus, index_job, read_again, search, searches
-from tests.browser.test_jobs_panel import gate
+from tests.browser.course import (
+    BEACON,
+    LEDGER,
+    asked,
+    focus,
+    index,
+    no_sideways_scrolling,
+    open_tab,
+)
+from tests.browser.test_course_tabs import (
+    files,
+    index_job,
+    read_again,
+    search,
+)
 from tests.browser.test_jobs_panel import row as job_row
 from tests.browser.test_runs import now
 from tests.browser.test_sidebar import line as sidebar_line
 from tests.conftest import indexed, wait_job
 from tests.server.bundles import sound_bundle
 from tests.worker import FixedWorker
-
-__all__ = ["gate"]
 
 # Two sections in one short note: `default` splits at the heading boundary, `fixed` keeps both in
 # one 512-token window, so a search hit tells which index answered.
@@ -61,7 +71,7 @@ async def test_switching_updates_statuses_counts_sidebar_and_asks_open_search_on
     (folder / "b.md").write_text("# B\n\nupdated text\n")
     assert (await indexed(site.client, "demo"))["state"] == "succeeded"  # updates active default
 
-    asked = searches(page)
+    searched = asked(page, "/search")
     await page.goto(f"{site.url}/s/demo?tab=material")
     control = index_select(page)
     await expect(control).to_have_value("default")
@@ -69,18 +79,18 @@ async def test_switching_updates_statuses_counts_sidebar_and_asks_open_search_on
     assert options == ["Standard", "Fixed-size (1 waiting)"]
     await expect(sidebar_line(page)).not_to_contain_text("not read yet")
     await page.wait_for_load_state("networkidle")
-    assert asked == []  # reading the list for the first time asks no search
+    assert searched == []  # reading the list for the first time asks no search
 
     await search(page, LEDGER)
     hit = page.locator("main ol li").first
     await expect(hit).to_contain_text(LEDGER)
     await expect(hit).not_to_contain_text(BEACON)
-    assert len(asked) == 1
+    assert len(searched) == 1
 
     # Focus without a switch asks no search.
     await focus(page)
     await page.wait_for_timeout(300)
-    assert len(asked) == 1
+    assert len(searched) == 1
 
     # Switch to fixed on Material: statuses, waiting counts, sidebar line and open search update.
     await control.select_option("fixed")
@@ -91,7 +101,7 @@ async def test_switching_updates_statuses_counts_sidebar_and_asks_open_search_on
     await expect(sidebar_line(page)).to_have_text("1 file not read yet")
     await expect(hit).to_contain_text(BEACON)  # fixed window holds both paragraphs
     await page.wait_for_timeout(300)
-    assert len(asked) == 2
+    assert len(searched) == 2
 
 
 async def test_terminal_switch_and_focus_updates_page_and_open_search_once(site, page):
@@ -99,13 +109,13 @@ async def test_terminal_switch_and_focus_updates_page_and_open_search_once(site,
     (folder / "b.md").write_text("# B\n\nupdated text\n")
     assert (await indexed(site.client, "demo"))["state"] == "succeeded"
 
-    asked = searches(page)
+    searched = asked(page, "/search")
     await page.goto(f"{site.url}/s/demo?tab=material")
     await search(page, LEDGER)
     hit = page.locator("main ol li").first
     await expect(hit).to_contain_text(LEDGER)
     await expect(hit).not_to_contain_text(BEACON)
-    assert len(asked) == 1
+    assert len(searched) == 1
 
     # Switch in the terminal (over HTTP) and give the window focus.
     used = await site.client.post("/api/subjects/demo/indexes/fixed/use", json={})
@@ -116,7 +126,7 @@ async def test_terminal_switch_and_focus_updates_page_and_open_search_once(site,
     await expect(sidebar_line(page)).to_have_text("1 file not read yet")
     await expect(hit).to_contain_text(BEACON)
     await page.wait_for_timeout(300)
-    assert len(asked) == 2
+    assert len(searched) == 2
 
     # Switch back while another tab (Map) is open, then focus.
     await open_tab(page, "Map")
@@ -281,9 +291,7 @@ async def test_keyboard_and_narrow_viewport_with_long_title(site, page):
     await page.set_viewport_size({"width": 375, "height": 812})
     await page.reload()
     await expect(index_select(page)).to_be_visible()
-    assert await page.evaluate(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
-    )
+    await no_sideways_scrolling(page)
 
 
 async def test_read_again_after_switch_while_other_index_queued_shows_refusal(
@@ -404,13 +412,7 @@ async def test_navigating_to_another_course_triggers_no_spurious_outline_reread(
     await expect(index_select(page)).to_have_value("fixed")
     await page.wait_for_load_state("networkidle")
 
-    b_outlines: list[str] = []
-    page.on(
-        "request",
-        lambda r: (
-            b_outlines.append(r.url) if urlsplit(r.url).path == "/api/subjects/b/outline" else None
-        ),
-    )
+    b_outlines = asked(page, "/api/subjects/b/outline")
     await page.evaluate("window.__spa = true")
     await page.get_by_role("navigation", name="Courses").get_by_role("link", name="b").click()
     await expect(page.get_by_role("heading", name="b", exact=True)).to_be_visible()

@@ -16,7 +16,9 @@ from tests.browser.course import (
     LEDGER,
     UNREACHABLE,
     ask,
+    asked,
     draft,
+    focus,
     held,
     index,
     map_course,
@@ -25,7 +27,11 @@ from tests.browser.course import (
     tree,
 )
 from tests.browser.test_appearance import REFUSED
-from tests.browser.test_jobs_panel import drop_listeners, gate, hub, listeners
+from tests.browser.test_jobs_panel import (
+    drop_listeners,
+    hub,
+    listeners,
+)
 from tests.conftest import indexed
 from tests.integration.test_runs import (
     _answered,
@@ -37,8 +43,6 @@ from tests.integration.test_runs import (
     _topic,
 )
 from tests.runs import run_core
-
-__all__ = ["gate"]
 
 # A run starts two services and an agent, and the first index of a process loads the chunker.
 RAN = 60_000
@@ -58,12 +62,6 @@ def button(page: Page, label: str, subject: str = "demo"):
 
 def create(page: Page, subject: str = "demo"):
     return button(page, "Create topic map", subject)
-
-
-def asked(page: Page, path: str = "/api/runs/agents") -> list[str]:
-    urls: list[str] = []
-    page.on("request", lambda r: urls.append(r.url) if r.url.endswith(path) else None)
-    return urls
 
 
 def unavailable(cause: str, command: str | None = None) -> dict:
@@ -493,7 +491,7 @@ async def test_a_stopped_run_keeps_its_strip_on_this_visit(run_site, page):
     await button(page, "Stop run").click()
     await expect(strip(page)).to_contain_text("Stopped", timeout=RAN)
     await marked(page, (await rc.client.get("/api/jobs")).json()["jobs"][0]["finished_at"])
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await page.wait_for_timeout(500)
     await expect(strip(page)).to_contain_text("Stopped")
 
@@ -792,7 +790,7 @@ async def test_no_place_asks_for_agents_while_it_offers_nothing(run_site, page):
     for subject in ("demo", "other"):
         await rc.course(subject)
         await _tool(rc, "submit_tree", subject=subject, tree=[await _topic(rc, subject)])
-    agents = asked(page)
+    agents = asked(page, "/api/runs/agents")
     await page.goto(rc.url)
     await expect(courses(page).get_by_role("listitem")).to_have_count(2)
     await expect(courses(page)).to_contain_text("mastered")
@@ -851,7 +849,7 @@ async def test_an_ended_strip_survives_closing_and_reopening_the_topic_panel(run
 async def test_a_mapped_subject_never_flashes_the_map_button(run_site, page):
     rc = run_site
     await _mapped(rc)
-    agents = asked(page)
+    agents = asked(page, "/api/runs/agents")
     release = await held(page, "**/api/subjects/demo/tree")
     await page.goto(f"{rc.url}/s/demo")
     await expect(page.get_by_text("deadlock.md")).to_have_count(0)
@@ -871,7 +869,7 @@ async def test_a_map_made_outside_the_page_hides_the_button_on_focus(run_site, p
     await page.goto(f"{rc.url}/s/demo")
     await expect(create(page)).to_be_visible()
     await _tool(rc, "submit_tree", subject="demo", tree=[topic])
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await expect(page.get_by_role("button", name=topic["title"]).first).to_be_visible()
     await expect(create(page)).to_have_count(0)
 
@@ -969,7 +967,7 @@ async def test_a_subject_with_nothing_indexed_keeps_its_no_map_box(site, page):
     (site.folder / "broken.pdf").write_bytes(b"not a pdf")
     r = await site.client.post("/api/subjects/demo/index", json={"path": str(site.folder)})
     assert r.status_code == 202, r.text
-    agents = asked(page)
+    agents = asked(page, "/api/runs/agents")
     await page.goto(f"{site.url}/s/demo")
     await expect(page.get_by_text("The files have to be read first.")).to_be_visible()
     await expect(page.get_by_text("map my demo course")).to_have_count(0)
@@ -1008,7 +1006,7 @@ async def test_a_failed_subject_list_takes_the_map_button_back(run_site, page):
     await page.goto(f"{rc.url}/s/demo")
     await expect(create(page)).to_be_visible()
     await page.route("**/api/subjects", lambda route: route.fulfill(status=500, body="boom"))
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await expect(create(page)).to_have_count(0)
     await expect(page.get_by_role("alert")).to_have_text("could not list subjects")
 

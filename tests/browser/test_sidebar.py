@@ -16,29 +16,37 @@ from tests.browser.course import (
     LEDGER,
     MARKUP,
     ask,
+    asked,
     draft,
+    focus,
     held,
     index,
     map_course,
+    no_sideways_scrolling,
     open_tab,
     tree,
 )
 from tests.browser.test_appearance import REFUSED
 from tests.browser.test_course_tabs import index_job, start
-from tests.browser.test_jobs_panel import gate, hub, listeners
-from tests.browser.test_runs import RAN, SLEEP, asked, job, now
+from tests.browser.test_jobs_panel import (
+    hub,
+    listeners,
+)
+from tests.browser.test_runs import (
+    RAN,
+    SLEEP,
+    job,
+    now,
+)
 from tests.browser.test_settings import add_job
 from tests.browser.test_sharing import (
     button,
     course_form,
     last_job_succeeds,
-    no_wider_than_the_window,
 )
 from tests.integration.test_import_http import _held_build
 from tests.integration.test_runs import _mapped, _submit_questions
 from tests.server.bundles import sound_bundle
-
-__all__ = ["gate"]
 
 PAST = "2000-01-01T00:00:00+00:00"
 MADE = now(-3600)
@@ -148,10 +156,6 @@ def opener(page: Page):
 
 def folder(page: Page):
     return courses(page).get_by_role("button", name="Fold the sidebar")
-
-
-async def focus(page: Page) -> None:
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
 
 
 # The table of the spec, highest first: the line, and what makes it hold.
@@ -727,10 +731,10 @@ async def test_a_failed_import_on_a_phone(site, page):
     await page.goto(site.url)
     await expect(line(page, "incoming")).to_have_text("Import failed")
     await expect(course_form(page)).to_have_count(0)
-    await no_wider_than_the_window(page)
+    await no_sideways_scrolling(page)
     await row(page, "incoming").click()
     await expect(main(page).get_by_role("button", name="Retry")).to_be_visible()
-    await no_wider_than_the_window(page)
+    await no_sideways_scrolling(page)
 
 
 @pytest.mark.parametrize("late_reply", [False, True])
@@ -1138,9 +1142,8 @@ async def test_no_load_or_focus_starts_a_service(site, page, gate):
     gate.set()
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
     await map_course(site, "demo", draft(LEDGER))
-    agents, models = asked(page), asked(page, "/api/models")
-    searches: list[str] = []
-    page.on("request", lambda r: searches.append(r.url) if "/search?" in r.url else None)
+    agents, models = asked(page, "/api/runs/agents"), asked(page, "/api/models")
+    searches = asked(page, "/search")
     await page.goto(f"{site.url}/s/demo?tab=material")
     await expect(row(page)).to_be_visible()
     box = page.get_by_role("textbox", name="Search in this course")

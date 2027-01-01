@@ -67,6 +67,21 @@ async def index_runs_end():
 
 
 @pytest.fixture
+def gate(monkeypatch):
+    """Indexing waits at the embedder while this is clear."""
+    opened = threading.Event()
+    encode = HashEmbedder.encode
+
+    def wait(self, texts):
+        assert opened.wait(60), "the test never opened the gate"
+        return encode(self, texts)
+
+    monkeypatch.setattr(HashEmbedder, "encode", wait)
+    yield opened
+    opened.set()
+
+
+@pytest.fixture
 async def site(tmp_path, cached_models):
     rag_app = create_rag(
         models=cached_models,

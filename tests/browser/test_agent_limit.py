@@ -11,6 +11,7 @@ from playwright.async_api import Page, expect
 
 from tests.browser.course import (
     MARKUP,
+    asked,
     held,
 )
 from tests.browser.test_agent_picker import (
@@ -119,13 +120,12 @@ async def test_a_click_at_the_limit_says_when_it_resets(run_site, page):
     rc = run_site
     full = pool(meter(100), state="exhausted")
     await offering(rc, page, {"pools": [full]})
-    asked: list[str] = []
-    page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/usage") else None)
+    usage = asked(page, "/usage")
     await picker(page).click()
     await select(page, "Model").select_option("opus")
     # The reading's own line: the wait for it is one paragraph too.
     await expect(lines(page)).to_contain_text(["5-hour limit: 100% used"], timeout=RAN)
-    assert len(asked) == 1
+    assert len(usage) == 1
 
     await create(page).click()
 
@@ -140,7 +140,7 @@ async def test_a_click_at_the_limit_says_when_it_resets(run_site, page):
     assert await runs(rc) == []
     # The refusal shows the page is behind: the limit is read again.
     async with asyncio.timeout(10):
-        while len(asked) < 2:
+        while len(usage) < 2:
             await asyncio.sleep(0.02)
 
 
@@ -249,8 +249,7 @@ async def test_the_wait_for_the_models_counts(run_site, page):
     await page.clock.install()
     await page.goto(f"{rc.url}/s/demo")
     await expect(create(page)).to_be_visible()
-    asked: list[str] = []
-    page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/usage") else None)
+    usage = asked(page, "/usage")
     release = await held(page, OPTIONS)
     await page.clock.pause_at(datetime.now() + timedelta(minutes=1))
     await picker(page).click()
@@ -259,7 +258,7 @@ async def test_the_wait_for_the_models_counts(run_site, page):
     await expect(lines(page)).to_have_text([READING])
     await page.clock.run_for(1000)
     await expect(lines(page)).to_have_text([CANT])
-    assert asked == []
+    assert usage == []
 
     release.set()
     await page.clock.resume()
@@ -319,15 +318,14 @@ async def test_ninety_nine_point_nine_is_not_full(run_site, page):
 
 async def test_the_limit_is_read_only_with_the_panel_open(run_site, page):
     rc = run_site
-    asked: list[str] = []
-    page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/usage") else None)
+    usage = asked(page, "/usage")
     await offering(rc, page, {"pools": [pool(meter(40))]})
     await page.wait_for_timeout(1000)
-    assert asked == []
+    assert usage == []
 
     await picker(page).click()
     await expect(lines(page)).to_contain_text(["40% used"], timeout=RAN)
-    assert len(asked) == 1
+    assert len(usage) == 1
 
     # Opened again, the models come first again; what was read stays on screen meanwhile.
     await picker(page).click()
@@ -335,21 +333,21 @@ async def test_the_limit_is_read_only_with_the_panel_open(run_site, page):
     await picker(page).click()
     await expect(lines(page)).to_contain_text(["40% used"])
     await page.wait_for_timeout(1000)
-    assert len(asked) == 1
+    assert len(usage) == 1
     release.set()
     async with asyncio.timeout(30):
-        while len(asked) < 2:
+        while len(usage) < 2:
             await asyncio.sleep(0.02)
     await page.unroute(OPTIONS)
     await page.wait_for_timeout(1000)
-    assert len(asked) == 2
+    assert len(usage) == 2
 
     # Refresh reads it again, and doesn't wait for it.
     unanswered = await held(page, USAGE)
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
     async with asyncio.timeout(30):
-        while len(asked) < 3:
+        while len(usage) < 3:
             await asyncio.sleep(0.02)
     await expect(refresh).to_have_attribute("aria-disabled", "false", timeout=RAN)
     await expect(panel(page).get_by_role("status")).to_have_count(0)
@@ -503,8 +501,7 @@ async def test_codex_and_claude_keep_their_own(codex_site, page):  # noqa: F811
     rc.script(agent="codex", quota={"pools": [pool(meter(7, "P7D"), id="codex")]})
     await rc.course()
     await page.goto(f"{rc.url}/s/demo")
-    asked: list[str] = []
-    page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/codex/usage") else None)
+    usage = asked(page, "/codex/usage")
     release = await held(page, "**/api/runs/agents/codex/options*")
     await picker(page).click()
     await expect(lines(page)).to_contain_text(["5-hour limit: 40% used"], timeout=RAN)
@@ -513,8 +510,8 @@ async def test_codex_and_claude_keep_their_own(codex_site, page):  # noqa: F811
     await agent_radio(page, "Fake Codex").check()
 
     await page.wait_for_timeout(1000)
-    assert asked == []
+    assert usage == []
     release.set()
     await expect(lines(page)).to_contain_text(["Weekly limit: 7% used"], timeout=RAN)
-    assert len(asked) == 1
+    assert len(usage) == 1
     await expect(lines(page)).to_have_count(1)

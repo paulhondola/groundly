@@ -15,6 +15,7 @@ from tests.browser.course import (
     MARKUP,
     VELVET,
     ask,
+    asked,
     draft,
     held,
     index,
@@ -111,17 +112,16 @@ async def test_a_choice_starts_the_run(run_site, page):
 
 
 async def test_opening_a_course_reads_no_options(run_site, page):
-    read: list[str] = []
-    page.on("request", lambda r: read.append(r.url) if "/options" in r.url else None)
+    options = asked(page, "/options")
     await ready(run_site, page)
     await said(page, "Fake Claude · Default")
     await page.wait_for_timeout(1000)
-    assert read == []
+    assert options == []
 
     await picker(page).click()
 
     await expect(select(page, "Model").locator("option")).to_have_count(4, timeout=RAN)
-    assert len(read) == 1
+    assert len(options) == 1
 
 
 async def test_the_choice_is_kept_and_shared(run_site, page):

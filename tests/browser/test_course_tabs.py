@@ -2,7 +2,6 @@
 
 import asyncio
 import re
-from urllib.parse import urlsplit
 
 import pytest
 from fastmcp import Client
@@ -16,10 +15,13 @@ from tests.browser.course import (
     UNREACHABLE,
     all_kinds,
     ask,
+    asked,
     draft,
+    focus,
     held,
     index,
     map_course,
+    no_sideways_scrolling,
     open_tab,
     open_topic,
     panel_of,
@@ -28,11 +30,14 @@ from tests.browser.course import (
     title,
     tree,
 )
-from tests.browser.test_jobs_panel import STREAM, drop_listeners, gate, listeners
+from tests.browser.test_jobs_panel import (
+    STREAM,
+    drop_listeners,
+    listeners,
+)
 from tests.browser.test_runs import (
     NOTHING,
     RAN,
-    asked,
     bad_run,
     button,
     go,
@@ -45,8 +50,6 @@ from tests.conftest import wait_job
 from tests.integration.test_import_http import _export, _held_build, _post
 from tests.integration.test_runs import _mapped
 from tests.worker import FixedWorker
-
-__all__ = ["gate"]
 
 NOTE = {"a.md": f"# A\n\n{LEDGER}\n"}
 
@@ -85,23 +88,10 @@ def read_again(page: Page):
     return page.get_by_role("button", name="Read the folder again")
 
 
-def searches(page: Page) -> list[str]:
-    urls: list[str] = []
-    page.on(
-        "request",
-        lambda r: urls.append(r.url) if urlsplit(r.url).path.endswith("/search") else None,
-    )
-    return urls
-
-
 async def search(page: Page, words: str) -> None:
     box = page.get_by_role("textbox", name="Search in this course")
     await box.fill(words)
     await box.press("Enter")
-
-
-async def focus(page: Page) -> None:
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
 
 
 async def shown(page: Page) -> None:
@@ -170,7 +160,7 @@ async def test_the_selected_topic_survives_a_change_of_tab(site, page):
 async def test_only_the_open_tab_asks_for_agents(run_site, page):
     rc = run_site
     await rc.course()
-    agents = asked(page)
+    agents = asked(page, "/api/runs/agents")
     await page.goto(f"{rc.url}/s/demo?tab=material")
     await expect(files(page)).to_contain_text("deadlock.md")
     await open_tab(page, "Practice")
@@ -185,7 +175,7 @@ async def test_only_the_open_tab_asks_for_agents(run_site, page):
 async def test_search_stays_in_the_course(site, page):
     await index(site, "other", **{"z.md": f"# Z\n\n{BEACON}\n"})
     await index(site, **{"slides.pdf": PDFS / "01-processes.pdf"})
-    requests = searches(page)
+    requests = asked(page, "/search")
     await page.goto(f"{site.url}/s/demo?tab=material")
     await expect(page.get_by_role("textbox", name="Subject")).to_have_count(0)
     await search(page, "circular wait")
@@ -216,9 +206,7 @@ async def test_reading_again_shows_progress_and_cancel(site, page, gate, width):
     await page.goto(f"{site.url}/s/demo?tab=material")
     await read_again(page).click()
     await expect(page.locator("main").get_by_text(re.compile("^Reading files"))).to_be_visible()
-    assert await page.evaluate(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
-    )
+    await no_sideways_scrolling(page)
     await page.get_by_role("button", name="Stop", exact=True).click()
     await expect(page.locator("main").get_by_text("Stopping", exact=True)).to_be_visible()
     await expect(page.get_by_role("button", name="Stop", exact=True)).to_have_count(0)
@@ -265,9 +253,7 @@ async def test_a_waiting_reading_can_be_cancelled_from_material_on_a_phone(site,
     await page.locator("main").get_by_role("button", name="Cancel", exact=True).click()
     await expect(page.get_by_text("it just started")).to_be_visible()
     assert cancelled == ["POST"]
-    assert await page.evaluate(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
-    )
+    await no_sideways_scrolling(page)
 
 
 async def test_a_refused_read_again_says_why_and_a_refused_stop_goes(site, page):
@@ -481,7 +467,7 @@ async def test_a_search_on_screen_is_not_asked_again(run_site, page, gate):
     rc = run_site
     gate.set()
     folder = await rc.course()
-    requests = searches(page)
+    requests = asked(page, "/search")
     await page.goto(f"{rc.url}/s/demo?tab=material")
     await expect(files(page)).to_contain_text("deadlock.md")
     await search(page, "circular wait")
@@ -514,7 +500,7 @@ async def test_a_search_on_screen_is_not_asked_again(run_site, page, gate):
 @pytest.mark.parametrize("reading", [False, True])
 async def test_a_search_is_asked_once_more_after_a_reading_nobody_announced(site, page, reading):
     await mapped(site)
-    requests = searches(page)
+    requests = asked(page, "/search")
     await page.goto(f"{site.url}/s/demo?tab=material")
     await search(page, "ledger")
     await expect(page.get_by_role("listitem").filter(has_text="groundly://")).to_have_count(1)
@@ -548,7 +534,7 @@ async def test_a_search_that_missed_core_is_asked_when_the_stream_returns(site, 
 
 async def test_every_submitted_search_is_asked(site, page):
     await mapped(site)
-    requests = searches(page)
+    requests = asked(page, "/search")
     await page.goto(f"{site.url}/s/demo?tab=material")
     for count, words in enumerate(("ledger", "lantern", "ledger", "ledger"), 1):
         await search(page, words)
@@ -587,7 +573,7 @@ async def test_a_tab_marks_an_interrupted_run(site, page):
 async def test_a_course_without_files_says_what_comes_first(site, page):
     (site.folder / "broken.pdf").write_bytes(b"not a pdf")
     await read(site, path=str(site.folder))
-    agents = asked(page)
+    agents = asked(page, "/api/runs/agents")
     await page.goto(f"{site.url}/s/demo")
     await expect(page.get_by_text("The files have to be read first.")).to_be_visible()
     await expect(page.get_by_text("map my demo course")).to_have_count(0)

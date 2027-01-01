@@ -5,6 +5,7 @@ import asyncio
 import shutil
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastmcp import Client
 from groundly_server.modules.grounding import SubmitTree, TopicDraft
@@ -37,6 +38,27 @@ async def held(page: Page, path: str) -> asyncio.Event:
 
     await page.route(path, hold)
     return release
+
+
+async def focus(page: Page) -> None:
+    """The window is focused again, which reads again what may be stale."""
+    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+
+
+def asked(page: Page, path: str) -> list[str]:
+    """The addresses of all requests from now on whose path, without the query, ends with `path`."""
+    urls: list[str] = []
+    page.on(
+        "request",
+        lambda r: urls.append(r.url) if urlsplit(r.url).path.endswith(path) else None,
+    )
+    return urls
+
+
+async def no_sideways_scrolling(page: Page) -> None:
+    assert await page.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    )
 
 
 def draft(words: str, *subtopics: TopicDraft) -> TopicDraft:

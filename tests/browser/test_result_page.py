@@ -15,8 +15,10 @@ from tests.browser.course import (
     all_kinds,
     ask,
     draft,
+    focus,
     index,
     map_course,
+    no_sideways_scrolling,
     remove_questions,
     take,
     title,
@@ -155,7 +157,7 @@ async def test_a_review_arrives_when_the_window_gets_focus(site, page):
     await page.goto(_url(site, await take(site, tid, 5)))
     await expect(_card(page, "open")).to_contain_text("Awaiting review")
     await _review(site, True, "well argued")
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await expect(_card(page, "open")).to_contain_text("Correct")
     await expect(_card(page, "open")).to_contain_text("well argued")
     await expect(page.get_by_text("3 of 3 correct")).to_be_visible()
@@ -224,9 +226,7 @@ async def test_the_result_fits_a_phone(site, page):
     await page.set_viewport_size({"width": 375, "height": 800})
     await page.goto(_url(site, attempt))
     await expect(page.get_by_text("Your answers")).to_be_visible()
-    assert await page.evaluate(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
-    )
+    await no_sideways_scrolling(page)
 
 
 async def test_only_touched_topics_show_after_a_remap(site, page):
@@ -255,7 +255,7 @@ async def test_a_failed_result_refresh_is_visible_and_retryable(site, page):
         await route.fulfill(status=status, json={"detail": "No result today"})
 
     await page.route(pattern, fail)
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await expect(page.get_by_role("alert")).to_contain_text("No result today")
     await expect(score).to_be_visible()
     retry = page.get_by_role("button", name="Try again")
@@ -268,7 +268,7 @@ async def test_a_failed_result_refresh_is_visible_and_retryable(site, page):
 
     status = 404
     await page.route(pattern, fail)
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await expect(page.get_by_role("alert")).to_contain_text("No result today")
     await expect(page.get_by_text("3 of 3 correct")).to_have_count(0)
     await expect(page.get_by_role("heading", name="Your answers")).to_have_count(0)
