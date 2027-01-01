@@ -143,7 +143,7 @@ Neither check holds the course. Groundly never switches agent or model by itself
 
 **What carries the guarantee,** in this order: the tools the settings remove, the sandbox, the token's scope at Core, and last the bridge ending the run. Codex doesn't report its JavaScript runner, so the bridge can't see everything. The tools the runner calls are reported, and they meet the first three.
 
-**Sign-in.** Before each run and reading, on both systems, the bridge starts Codex's own server outside the sandbox, without a prompt, in an empty private folder that links to the sign-in file. Codex renews the sign-in there if it has expired, under its own lock. Then the run opens the file read-only, with its renewal address set to a dead one. A run writes to none of the student's files. A sign-in that ends during a run fails it with a sentence that asks to start again. Groundly never reads the file.
+**Sign-in.** Before each run and reading, on both systems, the bridge starts Codex's own server outside the sandbox, without a prompt, in an empty private folder that links to the sign-in file. Codex renews the sign-in there if it has expired, under its own lock. One run may use the check that a reading has under way for the same sign-in, if it passes. Then the run opens the file read-only, with its renewal address set to a dead one. A run writes to none of the student's files. A sign-in that ends during a run fails it with a sentence that asks to start again. Groundly never reads the file.
 
 **Linux.** The run reaches only the hosts that the first real run shows it needs. The sign-in host isn't among them. A Node.js named `node-<version>` is accepted wherever it lies ([#89](https://github.com/paulhondola/groundly/issues/89)). The other items of #89 aren't built.
 
