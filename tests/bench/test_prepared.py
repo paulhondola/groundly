@@ -143,6 +143,13 @@ def test_an_engines_model_is_fetched_once_into_a_cache_of_its_own(cached, monkey
     assert [p.name for p in required.iterdir()] == ["docling"]
 
 
+def test_the_model_of_an_engine_that_cant_run_isnt_fetched(monkeypatch):
+    engine = replace(THROWAWAY, model="granite", cannot_run=lambda: "not part of this install")
+    monkeypatch.setattr(retrieval, "default_store", lambda _: pytest.fail("a fetch was started"))
+    with pytest.raises(SystemExit, match="^not part of this install$"):
+        retrieval.engine_model(engine)
+
+
 @pytest.mark.parametrize("module", MODULES)
 def test_another_engine_needs_a_home(module, groundly, monkeypatch):
     monkeypatch.setattr(prepared, "preset_engine", lambda _: THROWAWAY)

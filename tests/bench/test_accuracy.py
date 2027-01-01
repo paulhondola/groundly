@@ -195,6 +195,14 @@ def test_an_unknown_engine_is_refused_before_anything_is_read(tmp_path):
         accuracy.main(["--sources", str(tmp_path), "--engine", "other"])
 
 
+def test_an_engine_that_cant_run_is_refused_before_anything_is_fetched(tmp_path, monkeypatch):
+    engine = replace(THROWAWAY, model="granite", cannot_run=lambda: "not part of this install")
+    monkeypatch.setitem(accuracy.ENGINES, "throwaway", engine)
+    monkeypatch.setattr(accuracy, "_extractor", lambda *_: pytest.fail("a model was fetched"))
+    with pytest.raises(SystemExit, match="^not part of this install$"):
+        accuracy.main(["--sources", str(tmp_path), "--engine", "docling", "--engine", "throwaway"])
+
+
 def test_another_engine_reads_under_its_own_key(tmp_path, monkeypatch):
     engine = replace(THROWAWAY, model="granite")
     monkeypatch.setitem(accuracy.ENGINES, "throwaway", engine)

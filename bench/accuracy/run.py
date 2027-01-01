@@ -173,6 +173,10 @@ def run(
         raise SystemExit(f"no such engine: {', '.join(unknown)}")
     if "docling" not in engines:
         raise SystemExit("every engine is compared with `docling`: name it too")
+    # Before a model is fetched or a page read. A caller with its own `argv` needs no engine.
+    for engine in (ENGINES[name] for name in engines if argv is None and name in ENGINES):
+        if cause := engine.cannot_run():
+            raise SystemExit(cause)
     # A page is known by its place in the manifest, counted from 1.
     rows = {
         number: row
