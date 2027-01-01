@@ -87,6 +87,7 @@ from groundly_server.modules.subjects import (
     SubjectBusy,
     SubjectName,
     SubjectNotFound,
+    own_spelling,
 )
 
 _T = TypeVar("_T")
@@ -438,7 +439,7 @@ class RestorableCourse:
     cause: str | None = None
     digest: str | None = None
     written_at: str | None = None
-    size: int = 0  # the course files' bytes
+    size: int = 0  # the bytes of the course files that are in the backup
     files: int = 0
     questions: int = 0
     tests: int = 0
@@ -523,7 +524,8 @@ class GetRestoreInfoHandler:
             return None  # nothing of a backup but what a cut left
         listed = await run_to_end(readable_list, held, subject)
         manifest = self._subjects.manifest(subject)
-        here = manifest is not None and manifest.name == subject
+        # As `refuse_taken` reads it: a damaged recorded name is still this course, and replaced.
+        here = manifest is not None and own_spelling(subject, manifest.name) == subject
         questions = tests = 0
         if here:
             questions = (await self._map.counts(subject)).questions
@@ -532,7 +534,7 @@ class GetRestoreInfoHandler:
             subject,
             digest=held.digest,
             written_at=listed.written_at,
-            size=sum(f.size for f in listed.files),
+            size=sum(f.size for f in listed.files if f.missing is None),
             files=len(listed.files),
             questions=listed.questions,
             tests=listed.tests,

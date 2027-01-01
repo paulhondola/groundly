@@ -5,6 +5,7 @@ import asyncio
 import inspect
 import json
 import shutil
+from types import SimpleNamespace
 
 import pytest
 from groundly_contracts.rag import RagBuiltFile, RagIndexedResponse, RagTransferBuild
@@ -18,13 +19,17 @@ from groundly_server.modules.sharing import (
     GetRestoreInfo,
     NotABackup,
     Restore,
+    adapters,
+    application,
     list_digest,
     read_note,
 )
 from groundly_server.modules.sharing.adapters import FolderBundles, ZipBundles
-from groundly_server.modules.sharing.application import RunImportJobHandler
+from groundly_server.modules.sharing.application import RunImportJob, RunImportJobHandler
 from groundly_server.modules.sharing.backup import GetRestoreInfoHandler, RestoreHandler
-from groundly_server.modules.sharing.domain import Chosen
+from groundly_server.modules.sharing.domain import SPARE_BYTES, Chosen
+from groundly_server.modules.subjects import Manifest
+from groundly_server.modules.subjects.adapters import files
 from sqlalchemy import text
 
 from tests.ids import present
@@ -32,6 +37,7 @@ from tests.server.test_backup import World, _Scope, sha
 from tests.server.test_run_lane import done
 
 FILES = {"a.pdf": b"%PDF a", "sub/b.pdf": b"%PDF b"}
+RENAMES = 3  # the most a placing makes
 
 
 class BuildingRag:
@@ -469,19 +475,12 @@ async def test_no_cause_of_a_restore_names_as(pair, here):
         "beside it"
     )
 
-    # Made between the request and the job, then before the request.
-    shown = await new.chosen()
-    async with new.runner.admission("apd"):
-        asked = asyncio.create_task(new.request(shown))
-        await asyncio.sleep(0.2)
-    job = (await asked)["apd"].job
-    new.folders.held_during.clear()  # held by this test, not by the request
-    await new.course(here, files={"mine.pdf": b"%PDF mine"})
-    assert job is not None
-    await done(new.jobs, job.id)
-    ended = await new.jobs.get(job.id)
-    if ended.state == "failed":
-        assert ended.error == said and "--as" not in ended.error
+    # Made once the job has begun, then before the request.
+    new.folders.hooks["open_file"] = lambda *_: new.registry.write_manifest(
+        Manifest(here, "Mine", "2027-01-01T00:00:00+00:00")
+    )
+    assert (await new.failure()) == said
+    del new.folders.hooks["open_file"]
 
     assert (await new.failure()) == said
 
@@ -496,23 +495,32 @@ async def test_no_cause_of_a_restore_names_as(pair, here):
     )
 
 
-async def test_the_job_refuses_a_name_taken_meanwhile(pair):
+@pytest.mark.parametrize("damaged", ['"other"', "7"])
+async def test_a_damaged_local_name_still_shows_what_replacing_deletes(pair, damaged):
     old, new = pair
     await old.course(files=FILES)
     await old.succeeds()
+    await new.course(files={"mine.pdf": b"%PDF mine"})
+    await new.add_test("m1")
+    manifest = new.home / "subjects" / "apd" / "manifest.json"
+    manifest.write_text(manifest.read_text().replace('"apd"', damaged))
 
-    def take(*_args) -> None:
-        new.registry.write_manifest(new.registry.manifest("apd") or _manifest())
+    info = (await new.info())["apd"]
 
-    def _manifest():
-        from groundly_server.modules.subjects import Manifest
+    assert (info.exists, info.existing_tests) == (True, 1)
 
-        return Manifest("apd", "Mine", "2027-01-01T00:00:00+00:00")
 
-    new.folders.hooks["open_file"] = take
+async def test_free_space_counts_every_path_of_a_file(pair, monkeypatch):
+    old, new = pair
+    content = b"%PDF " + b"x" * 1000
+    await old.course(files={f"{n}.pdf": content for n in range(3)})
+    await old.succeeds()
+    data = sum(e.size for e in old.listed().entries)
+    # Room for the stored files once each, not for the three that are written.
+    free = SPARE_BYTES + data + 2 * len(content)
+    monkeypatch.setattr(adapters.shutil, "disk_usage", lambda _: SimpleNamespace(free=free))
 
-    assert (await new.failure()).startswith("apd is already here")
-    assert new.registry.manifest("apd").title == "Mine"
+    assert await new.failure() == "there is not enough free space for what the backup holds"
 
 
 async def test_a_restored_course_notes_its_list(pair):
@@ -564,10 +572,8 @@ class _Cut(BaseException):
     """The process ends here: nothing after it runs."""
 
 
-def _steps(new: Machine, monkeypatch):
+def _steps(new: Machine):
     """Every step of the job, up to and after the renames, as a name and how to wrap it."""
-    from groundly_server.modules.subjects.adapters import files
-
     return {
         "extract": (FolderBundles, "extract"),
         "stage": (type(new.catalog), "stage"),
@@ -582,19 +588,36 @@ def _steps(new: Machine, monkeypatch):
 
 
 @pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
+@pytest.mark.parametrize("replacing", [False, True], ids=["new", "replacing"])
 @pytest.mark.parametrize(
     "step",
-    ["extract", "stage", "map", "history", "build", "rows", "citations", "place", "rename"],
+    ["extract", "stage", "map", "history", "build", "rows", "citations", "place"]
+    + [f"rename{n}" for n in range(1, RENAMES + 1)],
 )
-async def test_a_restore_cut_anywhere_leaves_a_whole_course(pair, monkeypatch, step, after):
-    from groundly_server.modules.sharing import application
-
-    old, new = pair
+async def test_a_restore_cut_anywhere_leaves_a_whole_course(
+    machines, monkeypatch, step, after, replacing
+):
+    old = await machines("old")
+    new = await machines("new", old.drive)
     await _full(old)
     await old.succeeds()
-    owner, name = _steps(new, monkeypatch)[step]
+    restored = (await old.rows(), await old.dumped())
+    mine = None
+    if replacing:
+        await new.course(files={"mine.pdf": b"%PDF mine"})
+        await new.add_test("m1")
+        mine = (await new.rows(), await new.dumped())
+    nth = int(step.removeprefix("rename")) if step.startswith("rename") else 1
+    if step.startswith("rename") and not replacing and nth > 1:
+        pytest.skip("a new course is placed by one rename")
+    owner, name = _steps(new)["rename" if step.startswith("rename") else step]
     real = getattr(owner, name)
+    calls: list[int] = []
     cut: list[str] = []
+
+    def reached() -> bool:
+        calls.append(1)
+        return len(calls) == nth
 
     def end():
         cut.append(step)
@@ -603,38 +626,49 @@ async def test_a_restore_cut_anywhere_leaves_a_whole_course(pair, monkeypatch, s
     if inspect.iscoroutinefunction(real):
 
         async def wrapped(*args, **kwargs):
-            if not after:
+            here = reached()
+            if here and not after:
                 end()
-            await real(*args, **kwargs)
-            end()
+            result = await real(*args, **kwargs)
+            if here:
+                end()
+            return result
 
     else:
 
         def wrapped(*args, **kwargs):
-            if not after:
+            here = reached()
+            if here and not after:
                 end()
-            real(*args, **kwargs)
-            end()
-
-    from groundly_server.modules.sharing.application import RunImportJob
+            result = real(*args, **kwargs)
+            if here:
+                end()
+            return result
 
     digest = (await new.info())["apd"].digest
     with monkeypatch.context() as patch:
         patch.setattr(owner, name, wrapped)
         patch.setattr(application, "_remove", lambda folder: None)  # a cut runs no cleanup
         command = RunImportJob(
-            "apd", str(new.drive / "apd"), False, None, asyncio.Event(), lambda *a: None, digest
+            "apd",
+            str(new.drive / "apd"),
+            replacing,
+            None,
+            asyncio.Event(),
+            lambda *a: None,
+            digest,
         )
         with pytest.raises(_Cut):
             await new.import_job().handle(command)
     assert cut == [step]
 
+    # The next start, as a process of its own.
+    new = await machines("new", old.drive)
     new.registry.recover()
 
-    if new.registry.manifest("apd") is not None:
-        assert await new.rows() == await old.rows()
-        assert await new.dumped() == await old.dumped()
-        assert {p: (new.copy() / p).read_bytes() for p in FILES} == FILES
-    else:
+    if new.registry.manifest("apd") is None:
+        assert not replacing, "the course that was here is gone"
         await new.restore()
+    found = (await new.rows(), await new.dumped())
+    assert found == restored or found == mine
     assert not list((new.home / "transfers").glob("import-*"))

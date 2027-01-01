@@ -133,12 +133,19 @@ def _as_bundle_fault(fault: str, drive: Path, tmp: Path) -> None:
         _write(drive, changed, data)
 
 
-def _hostile_history(case: str, drive: Path) -> None:
+def _hostile_history(case: str | None, drive: Path) -> None:
+    """The hand-written history of `test_history_transfer`, spoiled by `case`, over a bank
+    raised to the ids it names. Without a case it is sound."""
     listed, data = _read(drive)
     lines = copy.deepcopy(_good())
-    HOSTILE[case][0](lines)
+    if case is not None:
+        HOSTILE[case][0](lines)
     data[HISTORY] = "".join(json.dumps(line) + "\n" for line in lines).encode()
-    _write(drive, listed, data)
+    for name in ("map/topics.jsonl", "questions/questions.jsonl"):
+        header, _, rows = data[name].partition(b"\n")
+        raised = json.loads(header) | {"highest_id": 100}
+        data[name] = json.dumps(raised).encode() + b"\n" + rows
+    _write(drive, replace(listed, tests=2), data)
 
 
 def _pipe_as_list(drive: Path) -> None:
@@ -172,6 +179,14 @@ async def test_a_hostile_backup_changes_nothing(core, tmp_path):
     (sound / "other" / "bundle.json").write_bytes(manifest_bytes(replace(listed, subject="other")))
     before = _files(course)
 
+    # The history the cases spoil restores as it is, so each refusal is its case's own.
+    shutil.copytree(sound, tmp_path / "control")
+    _hostile_history(None, tmp_path / "control")
+    async with asyncio.timeout(60):
+        ends = await _restored(app, tmp_path / "control", "apd", replacing=True)
+    assert ends["apd"] == ("succeeded", None), ends
+    before = _files(course)
+
     cases = [f for f in FAULTS if f not in BUNDLE_ONLY]
     cases += list(HOSTILE) + PIPES + [_link_as_course]
     for case in cases:
@@ -189,6 +204,8 @@ async def test_a_hostile_backup_changes_nothing(core, tmp_path):
         state, cause = ends["apd"]
         assert state in ("failed", "refused"), (case, cause)
         assert cause and SECRET not in cause and len(cause) < 600, (case, cause)
+        if case in HOSTILE:
+            assert cause.startswith(f"{HISTORY}, line {HOSTILE[case][1]}: "), (case, cause)
         if case in FAULTS:
             assert EXPECTED.get(case, FAULTS[case][1]) in cause, (case, cause)
         assert ends["other"] == ("succeeded", None), (case, ends["other"])
