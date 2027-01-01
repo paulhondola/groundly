@@ -188,6 +188,19 @@ jobs:
             models-${{ runner.os }}-
       - run: uv run --locked pytest -m models -q --durations=20
 
+  install:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'install')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run --locked pytest tests/packaging -q
+      - run: uv run --locked python tooling/build_wheel.py dist
+
   windows:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'windows')

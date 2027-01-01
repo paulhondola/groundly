@@ -21,6 +21,8 @@ build-backend = "uv_build"
 [tool.uv]
 # docling pulls opencv-python; RapidOCR runs on onnxruntime, so the wheel is never needed.
 override-dependencies = ["opencv-python ; sys_platform == 'never'"]
+# 5.1.0.95 has no wheel for macOS 14.
+constraint-dependencies = ["opencv-python-headless==5.0.0.93"]
 
 [tool.uv.workspace]
 members = [

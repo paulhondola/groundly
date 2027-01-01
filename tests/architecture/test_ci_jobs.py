@@ -36,7 +36,11 @@ SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "
         (["apps/cli/src/x.py"], CLI),
         (["apps/mcp/src/x.py"], CLI | {"py (mcp)", "py (bridge)", "linux-sandbox"}),
         (["apps/server/src/x.py"], SERVER),
-        (["packages/contracts/src/x.py"], every),
+        (["packages/contracts/src/x.py"], every - {"install"}),
+        # What the clean install depends on.
+        ([".github/workflows/publish.yml"], {"quick", "install"}),
+        (["services/rag/pyproject.toml"], SERVER - {"ui"} | {"install"}),
+        (["apps/cli/src/groundly_cli/app.py"], CLI | {"install"}),
         (["tooling/ci_jobs.py"], every),
         (["uv.lock"], every),
         (["services/ragtime/x.py"], every),

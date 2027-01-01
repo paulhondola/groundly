@@ -26,6 +26,26 @@ STUBS = (
     " tests/rag/stub_fetcher.py tests/rag/stub_worker.py"
 )
 
+# Every source file that starts a process or is started as one.
+STARTS = " ".join(
+    f"{folder}/{name}.py"
+    for folder, names in (
+        ("apps/cli/src/groundly_cli", "app"),
+        ("apps/mcp/src/groundly_mcp", "__main__"),
+        (
+            "apps/server/src/groundly_server",
+            "__main__ infra/bridge infra/rag infra/sandbox infra/supervisor",
+        ),
+        ("services/bridge/src/groundly_bridge", "__main__ app codex profiles signin"),
+        (
+            "services/rag/src/groundly_rag",
+            "__main__ engines extraction/extract extraction/extract_worker models/fetch models/store",
+        ),
+        ("services/sandbox/src/groundly_sandbox", "__main__ app bubblewrap stub"),
+    )
+    for name in names.split()
+)
+
 # A job to the packages and the other paths it depends on.
 JOBS = {
     "py (cli)": (
@@ -71,6 +91,15 @@ JOBS = {
         (
             "apps/ui tests/browser tests/integration tests/fixtures .github/moved-site"
             f" tests/server/bundles.py tests/server/stub_service.py {RUNS}"
+        ),
+    ),
+    "install": (
+        "",
+        (
+            "tests/packaging tests/fixtures tooling/build_wheel.py tooling/clean_install.py"
+            " tooling/check_release.py .github/workflows/publish.yml LICENSE"
+            f" {' '.join(f'{folder}/pyproject.toml' for folder in PACKAGES.values())}"
+            f" packages/contracts/src/groundly_contracts/runtime.py {STARTS}"
         ),
     ),
     "ui": ("server contracts", "apps/ui"),
