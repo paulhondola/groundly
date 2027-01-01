@@ -18,7 +18,7 @@
 
 **Lands after:** `backup-restore` (#122)
 
-**Approved runs:** none. No task starts a real agent or a paid service. Local model runs: both engines read `apd` and `passc` once (about 3.5 hours of GPU time), and the gates run twice.
+**Approved runs:** none. No task starts a real agent or a paid service. Local model runs: both engines read `apd` and `passc` once (about 3.5 hours of GPU time), and the gates run twice. Readings and gates can run again when Task 10, Step 1 or the section after Task 13 orders it. One more reading of both courses takes about 50 minutes with Granite, 2 hours 40 minutes with MinerU and 7 minutes with `default`.
 
 **Removed guards and accepted limits:**
 
@@ -27,6 +27,7 @@
 - **Backups carry marks.** Today: a backup writes no mark, and restoring a course with such citations is refused. After this change: it restores, with those citations "changed". The backup doesn't say how many it marked. Spec: doesn't say.
 - **A backup can need RAG although it reuses its index.** Today: such a backup doesn't ask RAG. After this change: it does if the course has current citations without a handle, and it fails with the cause if RAG fails. The earlier backup stays. Spec: doesn't say.
 - **One more backup for each course.** A backup from before this card never looked its citations up. Today: an unchanged course makes no job. After this change: each course that has an index makes one job, once. Spec: doesn't say.
+- **A backup note whose index part is damaged.** Today: the whole note counts as unread, so the student is asked before the course's own list in the folder is overwritten. After this change: the note's lists still count, no question is asked, and the next backup writes the index again. Spec: doesn't say.
 - **An older Groundly refuses a bundle or backup that holds a mark,** because it refuses unknown fields. Today: it refuses such a bundle because of the citation itself. After this change: it refuses it because of the field. A bundle without marks is still readable. Spec: doesn't say.
 - **An export takes longer.** Today: an export asks RAG once. After this change: it also asks once for each file in the bundle that has current citations without a handle, 500 citations at a time, while the course is held. Spec: orders it, in Saved citations.
 - **Files an engine failed on.** Today: a bundle leaves failed files out, their citations read "removed" after an import, and nothing says so for citations. After this change: the same, and the export and the page say how many. An engine fails on more files (in the baseline 13 of 200 for Granite, 3 for MinerU). Spec: orders it, in Saved citations.
@@ -101,7 +102,7 @@ The engines may fail a gate. This finds out before anything is built. The same r
 
 ### Task 2: `subject.db` version 8 stores marks, and a citation's state reads them
 
-**Files:** modify `S/infra/subject_db.py`, `S/modules/grounding/domain/evidence.py`, `S/modules/grounding/adapters/evidence.py`, `adapters/questions.py`, `adapters/citations.py`, `S/modules/grounding/application/citations.py`. Test in `tests/server/test_subject_db.py`, `test_citation_store.py`, `test_citation_lookup.py`.
+**Files:** modify `S/infra/subject_db.py`, `S/modules/grounding/domain/evidence.py`, `S/modules/grounding/adapters/evidence.py`, `adapters/questions.py`, `adapters/citations.py`, `S/modules/grounding/application/citations.py`. Test in `tests/server/test_subject_db.py`, `test_citation_store.py`, `test_citation_lookup.py`, `test_topic_gate.py`, `test_import.py`.
 
 **What a mark is:** the revision (sha256) at which a citation's text wasn't found in an index. Only an import stores one (Task 3). This task stores, reads and clears it.
 
@@ -122,27 +123,29 @@ A table of its own, because evidence rows are written once and never updated. `S
 4. `present == sha256`: `current`
 5. otherwise: `changed`
 
-`standing(...)` takes `marked` as its last argument and passes it on. Make both arguments required, so that no caller forgets them. The callers are `evidence_by_owner`, `read_questions`, and `wanted` and `_store` in `adapters/citations.py`. Each joins `evidence_marks` with an outer join. Look for further callers with `grep -rn "evidence_state\|standing(" apps/server/src`. In `_wanted`, the SQL expression `current` must say the same as the rule: confirmed at the file's revision, or taken at it and not marked at it.
+`standing(...)` takes `marked` as its last argument and passes it on. Make both arguments required, so that no caller forgets them. The callers are `evidence_by_owner`, `read_questions`, and `wanted` and `_store` in `adapters/citations.py`. Each joins `evidence_marks` with an outer join. Look for further callers with `grep -rnE "evidence_state\(|standing\(|Wanted\(" apps tests`. In `tests`, `test_topic_gate.py::test_evidence_state` calls `evidence_state` with three arguments and gets `None` as the fourth, its expected values unchanged. `_wanted` in `test_citation_lookup.py` and `_Citations.wanted` in `test_import.py` build a `Wanted` and get its new fields. In `_wanted`, the SQL expression `current` must say the same as the rule: confirmed at the file's revision, or taken at it and not marked at it.
 
-**Lookup.** A marked citation counts as wanted, so a completed run looks it up.
+**Lookup.** A marked citation counts as wanted, so a completed run looks it up. An import check doesn't: only a completed run removes a mark.
 
 - `Wanted` gets a field `own_page: bool`: true if the citation is current, or if it was taken from the file's present revision. `Wanted.current` keeps its meaning, the state.
+- `Wanted` also gets `marked: bool`: true if rule 3 decided its state. A mark at another revision has no effect, so it doesn't count here.
 - The request to RAG sends `current=w.own_page`. RAG then looks only on the citation's own page. A passage's own revision can't be confirmed (the bundle format refuses that), so a text found on another page of it must not count.
-- `check_import` refuses only if `citation.current` and nothing was found. A marked citation that isn't found passes.
+- `check_import` leaves every citation with `marked` out of its request and out of `store`. Otherwise it could find the same text on another page and make the citation current there. A batch that holds only such citations sends no request and stores nothing, and the next batch still starts after its last id. For the others nothing changes: it refuses if `citation.current` and nothing was found.
 - `_store`, when the answer is found: delete the citation's mark, whatever its revision. Write a confirmation only if the citation isn't current and `row.sha256 != file.sha256`. Then store the handle as today.
 - `_store`, when nothing is found: no mark is written. A run or a switch never marks.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `test_subject_db.py`: add `SCHEMA_7` and rows for it (the present schema, with a handle under an index other than the one `_file_handles` would choose) to `SCHEMAS`, so every test over `EARLIER` covers 7. Adapt `_index_of`, the expected title and `SHOWN` for it. `test_each_earlier_version_upgrades_and_reads_back_equal` must also assert that `evidence_marks` is empty and that version 7's handles are the same rows as before. `test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable` covers 7 without a change.
+  - `test_subject_db.py`: add `SCHEMA_7` and rows for it (the present schema, with a handle under an index other than the one `_file_handles` would choose) to `SCHEMAS`, so every test over `EARLIER` covers 7. Adapt `_index_of`, the expected title and `SHOWN` for it. `test_each_earlier_version_upgrades_and_reads_back_equal` must also assert that `evidence_marks` is empty and that version 7's handles are the same rows as before. `test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable` needs a third `halfway`: for version 7 it is `CREATE TABLE evidence_marks`, because that upgrade inserts nothing. SQLAlchemy starts a `CREATE TABLE` with a line break, so compare `statement.lstrip()`.
   - `test_citation_store.py::test_the_state_of_a_citation`, parametrized over the five rules, plus: a mark at an older revision than the file's has no effect.
-  - `test_citation_store.py::test_a_marked_citation_is_wanted_and_reads_changed`: `evidence_by_owner` and `read_questions` both show `changed`, no handle, and the snapshot's page; `wanted` returns it with `current=False, own_page=True`.
+  - `test_citation_store.py::test_a_marked_citation_is_wanted_and_reads_changed`: `evidence_by_owner` and `read_questions` both show `changed`, no handle, and the snapshot's page; `wanted` returns it with `current=False, own_page=True, marked=True`. With the mark at another revision, `marked` is false.
   - `test_citation_store.py::test_finding_a_marked_text_clears_the_mark`: taken at the file's revision: the mark is gone, a handle is there, no confirmation. Taken at an earlier one: a confirmation too.
   - `test_citation_lookup.py::test_a_marked_citation_is_looked_for_on_its_own_page`: the fake RAG records a request with `current=True`.
-  - `test_citation_lookup.py::test_an_import_refuses_an_unmarked_citation_and_passes_a_marked_one`: both not found.
+  - `test_citation_lookup.py::test_an_import_asks_nothing_about_a_marked_citation`: beside an unmarked one, the request and `store` hold only the unmarked one. Alone, neither is called. More than 500 marked ones followed by a current one that isn't found: the import is still refused.
+  - `test_citation_store.py::test_an_import_check_leaves_a_marked_citation_changed`: the real store and the real `CitationLookup`, with a fake RAG that would find the text on another page. The citation was taken at an older revision and is marked at the file's. After `check_import` it reads `changed`, its mark is there, there is no confirmation, and RAG got no request. After `revalidate` it is current on the other page.
   - `test_citation_lookup.py::test_a_run_that_does_not_find_a_text_marks_nothing`.
 - [ ] **Step 2:** Run them and see them fail.
 - [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the three files, `tests/server/test_bank_transfer.py`, `tests/integration/test_citations_by_text.py` and the checks.
+- [ ] **Step 4:** Run the five files, `tests/server/test_bank_transfer.py`, `tests/integration/test_citations_by_text.py` and the checks.
 - [ ] **Step 5: Commit** `feat(grounding): store where a citation's text was not found`.
 
 ---
@@ -308,11 +311,14 @@ The lookup runs as a task beside `cmd.cancel`. On a cancel it is cancelled at on
   - `test_models.py::test_no_request_fetches_an_optional_model` stays, with the optional model now listed and the CLI still saying "all models are installed".
   - `test_index_presets.py`: the two pinned causes end with the command (`test_a_job_is_refused_before_anything_changes`, and `test_a_model_removed_after_the_check_names_no_command`, which becomes `…_names_the_command`). With an engine that isn't offered and `all_presets=True`, the cause names no command. Add `test_a_job_works_after_the_named_install`: the job fails with the cause and changes nothing, the model is installed by name, and the same request then succeeds (item 23).
   - `test_prepared.py` near line 266: the cause with the command is still sorted as `computer`. The pinned cause in `test_mineru.py` near line 480 stays, because MinerU isn't offered yet.
+  - Existing assertions that change with the uninstall text: in `tests/integration/test_models.py`, `test_install_then_list_then_uninstall` (line 105) expects "the next index or search downloads the required models again". In `tests/cli/test_cli.py`, `test_uninstall_asks_and_minus_y_does_not` (lines 850 and 859) expects the last line "deleted 2.8 GB — the next index or search downloads the required models again. Install an optional model again with `groundly models install <name>`".
+  - Existing fakes of `install_models` in `test_cli.py` (five) and of `install` in `test_system.py` take `name=None`. The pinned request bodies in `test_client.py` (`{}`) and `tests/contracts/test_http_rag.py` (`{"purpose":"index"}`, `{"purpose":"all"}`) don't change: the client and `S/infra/rag.py` leave an absent name out.
+  - In the new tests on RAG's answers and lists, pass the presets `granite` and `mineru` with `offered=False` in `extra_presets`, which replaces a built-in preset of the same name. Then Task 11 doesn't change what they expect.
   - `test_cli.py`: one test for each line of the CLI list above, and `test_an_installed_required_model_is_still_refused_by_name`: `bge-m3` and `docling` are listed as installed, the command asks Core, prints its refusal and exits 1.
   - `test_system.py`, `test_client.py`, `test_dtos.py`: the name is passed on, an unknown one is 422, a refused one 409, and the validator holds.
 - [ ] **Step 2:** Run them and see them fail.
 - [ ] **Step 3:** Implement. Regenerate with `uv run --locked python tooling/export_openapi.py` and, in `apps/ui`, `bun run gen:api`. Then `bun run build` there, and check that `git status` shows nothing under `S/static/`. Only generated types change here, and they don't reach the build.
-- [ ] **Step 4:** Run the named files, `tests/architecture/test_openapi_drift.py` and the checks. Run `tests/rag/test_mineru.py` with `--extra research`.
+- [ ] **Step 4:** Run the named files, `tests/contracts/test_http_rag.py`, `tests/architecture/test_openapi_drift.py` and the checks. Run `tests/rag/test_mineru.py` with `--extra research`.
 - [ ] **Step 5: Commit** `feat(models): install an engine's model by name`.
 
 ---
@@ -327,7 +333,7 @@ Items 24 to 28, without the page, on the real RAG application with stub models. 
 
 - [ ] **Step 1: Write the tests.**
   - `test_switching_to_an_engine_and_back_changes_nothing`: build `throwaway`, switch, switch back. Map, questions, attempts and citations read the same at the start and the end. While `throwaway` is active, each PDF citation is current without a handle, its link (`/s/<subject>/materials/…`) answers 200, and a question that rests on it is drawn.
-  - `test_a_course_on_an_engine_round_trips`: with `throwaway` active, export and import under another name. `marked` equals the number of citations of the first PDF, and `unread` the number of those of `error-2.pdf`, which RAG is never asked about. In the import the former read `changed` and the latter `removed`, all with the same text, and every citation of the note as before. Export again without the part `index`: `marked` is 0 and `unread` is the same. Both gates accept a passage that the new index holds. The exported course's `subject.db` rows are unchanged.
+  - `test_a_course_on_an_engine_round_trips`: with `throwaway` active, export and import under another name. `marked` equals the number of citations of the first PDF, and `unread` the number of those of `error-2.pdf`, which RAG is never asked about. In the import the former read `changed` and the latter `removed`, all with the same text, and every citation of the note as before. Both gates accept a passage that the new index holds. The exported course's `subject.db` rows are unchanged.
   - `test_a_run_that_holds_a_marked_text_makes_it_current`: on the imported course, build `default` from its copied files. The marked citations it holds become current, and their questions are drawn again.
   - `test_a_second_round_trip_keeps_the_marks`.
   - `test_a_bundle_of_an_engine_that_cannot_run_here`: import into a second RAG whose engine's `cannot_run` gives a cause. The import, a search and both gates work. An index job fails with the cause, and the index's files, outcomes and material rows are unchanged.
@@ -385,7 +391,9 @@ Item 30. It has no limit.
 
 **Files:** none in the repository.
 
-- [ ] **Step 1:** Run `uv sync --locked --all-packages --extra research` again, because a plain sync in an earlier task removes MinerU. The tree is clean and holds Tasks 2 to 9. Take `origin/main` in if it moved. If `bench.prepared._check` then refuses a home because the reading code changed, read that engine again as in Task 1.
+- [ ] **Step 1:** Run `uv sync --locked --all-packages --extra research` again, because a plain sync in an earlier task removes MinerU. The tree is clean and holds Tasks 2 to 9. Take `origin/main` in if it moved. If `bench.prepared._check` then refuses a home because the reading code changed, read that preset again as in Task 1. After that, or after a change to how passages are split, two results are old:
+  - **Item 30's counts.** Run Task 9, Step 3 again on current indexes. A new reading saves a home with a current index. After a change to splitting alone, a saved home isn't enough: its `index.db` keeps the old splitting, because a benchmark builds the new index only in its own copy. So for each of the three presets, copy the saved home to a folder under `bench/results/`, delete `subjects/*/representations` in the copy, and index both courses again with that preset, as `open_home` in `bench/prepared.py` does. That uses the saved extractions, and only files that failed are read again. Stop Groundly, run the step on the three copies, which keep their `prepared.json`, and delete them.
+  - **The times,** only after a new reading. The help (Task 11) and the baseline (Task 12) take them from the new one.
 - [ ] **Step 2:** For **both** engines, also one that failed in Task 1, run `bench.topic_gate` and `bench.question_gate` with `--preset <engine> --home /Users/paulhondola/Developer/groundly/bench/results/homes/<engine>-engine-choice`. Run both on `default` too, with its home. Note the counts, the longest wait and the commit. An engine that fails isn't offered, and Steps 3 to 5 and Task 11 skip it. If none is left, **stop** and tell Paul through the coordinator.
 - [ ] **Step 3:** Prepare the pages. For each engine left, write a script outside the repository that:
   - works on copies of the two `index.db` files in a temporary folder;
@@ -410,17 +418,32 @@ Only for an engine that passed both gates in Task 10 **and** got Paul's yes. If 
 
   The help says, with Groundly's words for a student:
   1. what it is: "`granite` reads PDFs and images with the Granite model";
-  2. how much longer the first reading took than the standard one, as a range over `apd` and `passc`, from Task 1's first readings of `<engine>` and `default`. Earlier measurements gave 6 to 11 times for Granite and 22 to 28 times for MinerU;
+  2. how much longer the first reading took than the standard one, as a range over `apd` and `passc`, from the latest readings of `<engine>` and `default` (`first` in each home's `prepared.json`): Task 1's, or a later one. Earlier measurements gave 6 to 11 times for Granite and 22 to 28 times for MinerU;
   3. the accuracy on pictures of pages, each next to Docling's, from the baseline: Granite 0.89 in English and 0.85 in Romanian, MinerU 0.93 and 0.96, Docling 0.97 and 0.94. It says with them that they come from clean pages and don't hold for bad scans, photos or handwriting, and that the makers of neither model list Romanian among its languages;
   4. that the standard index copies the text of a digital PDF, where this engine reads a picture of it and can get a word wrong;
   5. the command for its model: `groundly models install granite`. For MinerU also that it needs `groundly[research]`.
 
   Tests:
   - `test_cli.py::test_the_help_of_index_states_each_offered_engines_cost`: for every offered preset whose engine isn't Docling, the help names it, its two accuracy figures, its time and its command. It says that the figures don't hold for bad scans, photos or handwriting, and that Romanian isn't a language the model's makers list. It names no engine that isn't offered.
-  - `test_presets.py`: the pinned presets and the message "use one of: …" list the engine.
   - `test_models.py` in `tests/integration`: `groundly models install granite` is now a known name. It isn't downloaded in a test.
-  - `test_granite.py`: `test_granites_preset_is_not_offered` and `test_a_job_on_granite_is_refused_as_not_offered` become tests that it is offered and that a job without the model fails with the command. The same in `test_mineru.py` for MinerU. An engine that isn't offered keeps its tests.
-  - `test_index_presets.py` near line 557, and `test_semantic_index.py` near lines 89 and 95: the list of offered presets.
+
+  Existing assertions that change. `<list>` is `default, fixed` and then the engines offered so far, in the order of `PRESETS`: `default, fixed, granite`, then `default, fixed, granite, mineru`, or `default, fixed, mineru` if only MinerU is offered. Line numbers are those before `backup-restore`. Search again with `grep -rn "default, fixed" tests`.
+
+  | Test | New value |
+  | --- | --- |
+  | `tests/integration/test_models.py::test_install_then_list_then_uninstall` | Both line counts are 3 plus the number of offered engines. The three required models are `missing`, then `installed`, then `missing` again. Each offered engine's line says `optional` all three times. |
+  | `test_models.py::test_ctrl_c_leaves_the_download_running` | It waits until `bge-m3`, `bge-reranker-v2-m3` and `docling` are installed, not every listed model. |
+  | `tests/integration/test_index_presets.py`, line 213 | "… use one of: `<list>`, by-line" |
+  | `test_index_presets.py`, line 557 | "the preset `by-line` isn't offered — use one of: `<list>`" |
+  | `tests/integration/test_semantic_index.py`, lines 89 and 95 | both end "use one of: `<list>`" |
+  | `tests/rag/test_presets.py::test_the_presets_are_pinned` | `offered` is `True` for the engine |
+  | `test_presets.py::test_the_list_holds_only_offered_presets` | The first list also holds the engine's name and title. The second, with every preset, stays the same: name its entries once, not `*offered` and the engine again. |
+  | `test_presets.py::test_an_unoffered_preset_is_refused`, line 279 | "use one of: `<list>`", for both names |
+  | `tests/rag/test_granite.py::test_granites_preset_is_not_offered` and `test_a_job_on_granite_is_refused_as_not_offered`, line 410 | If Granite is offered: `offered` is `True`, and the job without the model is refused with "Granite's model isn't installed — run `groundly models install granite`" (with `cannot_run` giving no cause, as CI has no GPU). If only MinerU is offered: still refused as not offered, with "use one of: default, fixed, mineru". |
+  | `tests/rag/test_mineru.py::test_minerus_preset_is_not_offered`, line 493 | The same for MinerU and its command. If only Granite is offered: still refused as not offered, with "use one of: default, fixed, granite". |
+  | `test_mineru.py::test_a_job_is_refused_with_the_first_cause`, line 480 | If MinerU is offered: "MinerU's model isn't installed — run `groundly models install mineru`" |
+
+  So `test_granite.py` and `test_mineru.py` both change in each engine's commit, also for an engine that stays unoffered.
 - [ ] **Step 3:** Run the seven files (MinerU's with `--extra research`), `tests/architecture/test_openapi_drift.py`, the test that pins the MCP tools, and the checks. Check that `S/static/` is unchanged.
   The commits are `feat(rag): offer granite` and `feat(rag): offer mineru`.
 - [ ] **Step 4:** This is the last code task. In `tests/integration`, run the files this card touches: `test_engine_choice.py`, `test_models.py`, `test_index_presets.py`, `test_semantic_index.py`, `test_index_switch.py`, `test_citations_by_text.py`, `test_export_http.py`, `test_import_http.py`, `test_backup_core.py` and `test_backup_http.py`. CI runs the rest. Fix what fails in a commit of its own.
@@ -432,7 +455,7 @@ Only for an engine that passed both gates in Task 10 **and** got Paul's yes. If 
 **Files:** modify `.claude/rules/grounding-and-privacy.md`, `.claude/rules/architecture.md`, `docs/v2/baseline.md`, `docs/v2/engine-costs.md`, `docs/v2/architecture-map.md`, `docs/development.md`, `docs/v2/parity.md`, `README.md`. No spec.
 
 - [ ] **Step 1: The rules** (item 34). Under Evidence in `grounding-and-privacy.md`, add: a citation stays valid at the revision it was taken from, also when another engine reads the file differently; an export and a backup mark a current citation whose file is in the included index but whose text that index doesn't hold, and after an import it isn't current until a completed run finds the text. In `architecture.md`, "never by `groundly models install` or an index job" becomes "never by `groundly models install` without a name or by an index job". Only if MinerU is offered, "adds research-only adapters (MinerU)" becomes "adds MinerU". Change nothing else in either file.
-- [ ] **Step 2: The baseline.** A section `engine-choice`: machine, commit, both gates for each engine and for `default` beside their limits, the first readings' times, item 30's counts, and for an engine that isn't offered, why. Correct "The gates on `mineru` belong to `engine-choice` and were not run."
+- [ ] **Step 2: The baseline.** A section `engine-choice`: machine, commit, both gates for each engine and for `default` beside their limits, the times of each preset's latest reading, item 30's counts from the latest run, and for an engine that isn't offered, why. Correct "The gates on `mineru` belong to `engine-choice` and were not run."
 - [ ] **Step 3: `engine-costs.md`.** Fill the three rows from `git show --numstat`: citations (Tasks 2 to 5, and the page in Task 8), installing by name (Task 6), and offering, for each engine (Task 11). Add their tests to the last row, and remove the sentence that says rows are open.
 - [ ] **Step 4: The rest.** `architecture-map.md`: the row and the card that describe offering engines. `parity.md`: the rows of `groundly models` and `models install`. `docs/development.md` line 75: which engines are offered. `README.md`: for each offered engine, how to install its model and build an index, next to the line about `--index fixed`.
 - [ ] **Step 5:** Run `uv run --locked pytest tests/architecture -m "not slow" -q` and commit `docs: record what choosing an engine costs`.
@@ -463,7 +486,7 @@ Use a temporary home and a free port, `GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>
 - [ ] **Step 6:** `groundly models uninstall -y` shows the new message. Stop the server, check that it is gone, and delete the temporary homes, the bundle and the backup.
 - [ ] **Step 7:** Fix what failed, with a test, in a commit of its own. Report counts only, no course text and no file names.
 
-**Run both gates again** for both engines (Task 10, Step 2) and correct the baseline after any later change to code that reads, splits, embeds, stores or searches passages, or to the gates. That covers a fix, a review's included, and a merge from `main`. If the change touched how an engine or Docling reads (`bench.prepared._check` refuses the home), read again as in Task 1, prepare the ten pages again and ask Paul again. An engine that then fails, or gets a no, isn't offered any more.
+**Run both gates again** for both engines (Task 10, Step 2) and correct the baseline after any later change to code that reads, splits, embeds, stores or searches passages, or to the gates. That covers a fix, a review's included, and a merge from `main`. If the change touched how an engine or Docling reads (`bench.prepared._check` refuses the home), read again as in Task 1, prepare the ten pages again and ask Paul again. After a new reading or a change to splitting, also run Task 9, Step 3 again on current indexes, as Task 10, Step 1 says, and correct the counts in the baseline. After a new reading, correct the times in the baseline, in the help of `--index` and in its test. An engine that then fails, or gets a no, isn't offered any more.
 
 **After the last merge from `main` and the last review fix, right before the merge:** the coordinator has an agent delete the prepared homes and `bench/results/engine-choice/`. Not earlier, because a merge from `main` can need them again. That covers the homes this plan made and the older ones in `bench/results/homes/` (`default`, `default-mineru-engine`, `granite`, `mineru`). Look at the folder first and delete only these. Files with results stay.
 
