@@ -3,7 +3,7 @@
   import { Dialog } from "bits-ui";
   import { Button } from "#lib/components/ui/button/index.js";
   import type { TopicNode } from "#lib/map/filter.js";
-  import { questionCount } from "#lib/map/questions.js";
+  import { counted } from "#lib/utils.js";
   import { lengths, masteryLabel, type TopicProgress } from "#lib/practice/mastery.js";
   import RunButton from "#lib/runs/RunButton.svelte";
   import Passages from "#lib/subjects/Passages.svelte";
@@ -60,7 +60,7 @@
     {#if shown.question_count === 0}
       No questions yet
     {:else}
-      {questionCount(shown.question_count)}{shown.changed_question_count > 0
+      {counted(shown.question_count, "question")}{shown.changed_question_count > 0
         ? `, ${shown.changed_question_count} from changed sources, left out of tests`
         : ""}
     {/if}

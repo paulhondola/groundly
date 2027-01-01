@@ -7,7 +7,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { leftOut } from "#lib/course/waiting.js";
   import { exportInfoQuery } from "#lib/subjects/queries.js";
-  import { fileSize } from "#lib/utils.js";
+  import { counted, fileSize } from "#lib/utils.js";
 
   let { subject, title }: { subject: string; title: string | null | undefined } = $props();
 
@@ -31,8 +31,6 @@
     failure = downloading = null;
   }
   onDestroy(leave);
-
-  const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
   const lines = $derived(
     (info.data?.parts ?? []).map(({ name, count, size }) => {

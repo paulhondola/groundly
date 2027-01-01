@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/svelte-query";
 import { api } from "#lib/api/client.js";
 import { unwrap } from "#lib/api/errors.js";
 import type { components } from "#lib/api/schema.js";
+import { counted } from "#lib/utils.js";
 
 export type RunInfo = components["schemas"]["RunInfo"];
 export type JobInfo = components["schemas"]["JobInfo"];
@@ -65,9 +66,8 @@ export function countWords(run: RunInfo, state?: string): string | null {
   const stored = { map: writes.maps, write: writes.questions, grade: writes.reviews }[run.flow];
   if (!stored && (state === "running" || state === "cancelling")) return null;
   if (run.flow === "map") return writes.maps ? "Stored the map" : "Stored no map";
-  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
-  if (run.flow === "grade") return `Reviewed ${count(writes.reviews, "answer")}`;
-  return `Stored ${count(writes.questions, "question")}, ${writes.rejected} rejected`;
+  if (run.flow === "grade") return `Reviewed ${counted(writes.reviews, "answer")}`;
+  return `Stored ${counted(writes.questions, "question")}, ${writes.rejected} rejected`;
 }
 
 /** A run that succeeded and stored no map, no question or no review for its chore. */

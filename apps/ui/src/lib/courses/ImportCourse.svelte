@@ -7,6 +7,7 @@
   import type { components } from "#lib/api/schema.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
+  import { counted } from "#lib/utils.js";
 
   let { onqueued }: { onqueued?: (name: string) => void } = $props();
 
@@ -164,8 +165,6 @@
     }
     void reveal();
   }
-
-  const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 </script>
 
 <div class="flex flex-col gap-3 [overflow-wrap:anywhere]">

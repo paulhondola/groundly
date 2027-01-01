@@ -2,6 +2,7 @@ import type { Tone } from "#lib/components/Mark.svelte";
 import { endedBadly, FINISHED, type JobInfo, lastFirst, storedNothing } from "#lib/jobs/queries.js";
 import type { components } from "#lib/api/schema.js";
 import type { Unfinished } from "#lib/practice/session.svelte.js";
+import { counted } from "#lib/utils.js";
 
 type SubjectList = components["schemas"]["SubjectList"];
 type SubjectInfo = components["schemas"]["SubjectInfo"];
@@ -40,13 +41,13 @@ export function jobWords(job: JobInfo): string {
     const { done, total } = job.progress ?? {};
     return total ? `Importing, ${Math.floor((done! * 100) / total)}%` : "Importing";
   }
-  const counted = (words: string, n: number | undefined, unit: string) =>
+  const progress = (words: string, n: number | undefined, unit: string) =>
     n ? `${words}, ${n} ${unit}` : words;
   if (flow === "map") return "Making the map";
   if (flow === "write")
-    return counted("Writing questions", job.run?.gate_writes?.questions, "stored");
-  if (flow === "grade") return counted("Grading answers", job.run?.gate_writes?.reviews, "graded");
-  return counted("Reading files", job.files?.read, "read");
+    return progress("Writing questions", job.run?.gate_writes?.questions, "stored");
+  if (flow === "grade") return progress("Grading answers", job.run?.gate_writes?.reviews, "graded");
+  return progress("Reading files", job.files?.read, "read");
 }
 
 /** A job has ended when it finished in any way but cancelled: a job the student stopped never
@@ -102,8 +103,6 @@ const BROKE = {
   write: "Writing questions failed",
   grade: "Grading answers failed",
 };
-
-const some = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The job that is working, stopping or waiting, in the order the lines beat each other. */
 function unfinishedJob(jobs: JobInfo[]): JobInfo | undefined {
@@ -173,7 +172,7 @@ function failureOf({ course, jobs, seen }: Facts): string | null {
   if (reading && news(reading)) {
     const failed = reading.files?.failed;
     if (reading.kind === "index" && reading.state === "succeeded" && failed)
-      return `${some(failed, "file", "files")} couldn't be read`;
+      return `${counted(failed, "file")} couldn't be read`;
     const early = endedReading(course, jobs);
     if (early) return early.text;
   }
@@ -208,19 +207,19 @@ export function lineOf(facts: Facts): Line | null {
     return { text: `Unfinished test, ${unfinished.answered} of ${unfinished.asked}`, tone: "calm" };
   if (standing?.awaiting_review)
     return {
-      text: `${some(standing.awaiting_review, "answer", "answers")} not graded yet`,
+      text: `${counted(standing.awaiting_review, "answer")} not graded yet`,
       tone: "news",
     };
   if (!open && seen !== null) {
     const stored = jobs
       .filter((j) => j.run?.flow === "write" && (j.finished_at ?? "") > seen)
       .reduce((sum, j) => sum + (j.run!.gate_writes?.questions ?? 0), 0);
-    if (stored) return { text: some(stored, "new question", "new questions"), tone: "news" };
+    if (stored) return { text: counted(stored, "new question"), tone: "news" };
   }
   if (course?.sources.some((s) => s.mode === "linked" && !s.available))
     return { text: "Folder not connected", tone: "calm" };
   if (course?.waiting)
-    return { text: `${some(course.waiting, "file", "files")} not read yet`, tone: "trouble" };
+    return { text: `${counted(course.waiting, "file")} not read yet`, tone: "trouble" };
   if (course && !course.mapped) return { text: "No topic map yet", tone: "calm" };
   if (facts.brokenStanding) return { text: "Progress can't be read", tone: "trouble" };
   if (facts.ready && standing?.topics)
