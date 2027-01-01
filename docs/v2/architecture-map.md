@@ -257,7 +257,8 @@ flowchart TB
 | Retrieval profiles, fusion methods `rrf` and `score-sum`, scores from each channel | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) |
 | Engine table for PDFs and images, Granite-Docling adapter, optional models and job refusals | [`granite-engine`](../superpowers/specs/2026-12-27-v2-extraction-design.md) |
 | MinerU2.5 adapter behind `groundly[research]`, for benchmarks only | [`mineru-engine`](../superpowers/specs/2026-12-27-v2-extraction-design.md) |
-| Offering engines to students, experimental semantic chunker | 5d–5e |
+| Semantic chunker, for benchmarks only | [`semantic-chunking`](../superpowers/specs/2027-01-01-semantic-chunking-design.md) |
+| Offering engines to students | 5d |
 
 A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker, fusion, chunker, extractor) and registries by name in Phase 5; fusion methods are registered by name, engines in the engine table, and chunkers and engines as presets.
 
@@ -291,14 +292,14 @@ sequenceDiagram
 | ACP bridge, speaking ACP v2 (Claude profile, binary checks, permission seam, the run's socket, neutral events) | 8a |
 | Each agent's models and efforts, set before the prompt | 8b |
 | Codex's profile (macOS), its sign-in renewal and the links in the run's folder | 8b |
-| The limit | `usage-limit` |
+| The limit | 8b |
 | Sandbox service on macOS (Seatbelt; home and temp folders closed) | 8a |
 | Sandbox service on Linux (bubblewrap, egress proxy): Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) |
 | Code runs through the sandbox (code questions stay refused until then) | future |
 | Runs on Windows | unavailable until a Windows sandbox exists |
 | Runs on WSL | refused with its cause |
 
-Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, `POST /providers/{id}/options`, and from `usage-limit` `POST /providers/{id}/usage`. Runs with Codex are on macOS, and need a sign-in with ChatGPT kept in a file. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
+Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, `POST /providers/{id}/options` and `POST /providers/{id}/usage`. Runs with Codex are on macOS, and need a sign-in with ChatGPT kept in a file. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
 
 ## 8. Jobs
 
@@ -343,7 +344,7 @@ flowchart LR
 | Kinds `index` and `import` share the index lane; parameters (the bundle's path and `replace`, or the folders to mirror) in `jobs.db`. An import never merges, and an index request for a subject with an import queued or running is refused. | 9a |
 | Model installation is a request, not a job. No shared memory permit. | 4 |
 | Run lane: kind `run`, 5 running, 10 waiting, a blocked head is skipped, 20-minute limit (v1 ran one at a time) | 8a |
-| The agent's limit checked at the click and before each start | `usage-limit` |
+| The agent's limit checked at the click and before each start | 8b |
 | One running job per subject across index and run lanes; a queued index job goes first | 8a |
 | Backup lane: kind `backup`, one at a time, oldest first, beside a course's other job; removing or replacing a course first ends its backup. A restore is an `import` job, with the digest of the list that was shown | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 
@@ -574,14 +575,14 @@ The [board](https://github.com/users/paulhondola/projects/6) has the delivery st
 | [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes, switch the active one (`POST /api/subjects/{subject}/indexes/{index}/use`) after looking up its citations, and delete an inactive one (`POST /api/subjects/{subject}/indexes/{index}/delete`). |
 | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) | Select and explain an alternative to RRF on a compatible index. |
 | 5d | `engine-choice`: install engine models by name, and let students choose an offered engine. |
-| 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
+| [`semantic-chunking`](../superpowers/specs/2027-01-01-semantic-chunking-design.md) | Add a chunker that cuts where neighbouring sentences are least alike, for benchmarks only, and compare it with structural and fixed-size chunks. |
 | 5f | The research lab, a page that compares experiments in one table. |
 | [6a](../superpowers/specs/2026-12-17-v2-phase-6a-topic-map-design.md) | `grounding` module, evidence snapshots and revalidation, topic gate with batched search, one owner for `subject.db`, map on the page. |
 | 6b | Question gate on passage handles, question bank. |
 | [7](../superpowers/specs/2026-12-18-v2-phase-7-tests-and-mastery-design.md) | `practice` module and `progress.db`: tests on the page, attempts, mastery, `progress`, `answers_to_review` and `review_answers`, the `groundly-grade` skill. |
 | [8a](../superpowers/specs/2026-12-21-v2-phase-8a-agent-runs-design.md) | ACP bridge (ACP v2, Claude) and Sandbox service (macOS), with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Linux until 8c and on Windows, recorded as a deliberate parity change. |
 | [8d](../superpowers/specs/2026-12-22-v2-phase-8d-new-page-design.md) | Delivered: a sidebar of courses with a live line each, three tabs for a course, the topic to study next, Groundly's state on the page, Settings, dark and light; `GET /api/progress` for every course's mastery. |
-| [8b](../superpowers/specs/2026-12-27-v2-agents-design.md) | Delivered: the pick of agent, model and effort before a run, and Codex on macOS. Still to build: Codex on Linux, usage and the quota check; Antigravity when it speaks ACP v2. |
+| [8b](../superpowers/specs/2026-12-27-v2-agents-design.md) | Delivered: the pick of agent, model and effort before a run, Codex on macOS, and the agent's limit, shown in the picker and checked before a run. Still to build: Codex on Linux; Antigravity when it speaks ACP v2. |
 | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) | The Linux sandbox. |
 | [9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md) | Delivered: `sharing` module, bundles of data files in parts, export and import, import as a job, copied sources with `index --copy`. No page change. |
 | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) | Delivered: `groundly backup` writes every course, its test history included, into a folder, and `groundly restore` brings the courses back; backups have a lane of their own. |

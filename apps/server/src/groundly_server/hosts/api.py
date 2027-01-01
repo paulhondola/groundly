@@ -8,7 +8,7 @@ from typing import Annotated
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
-from groundly_contracts.acp import AgentOptions
+from groundly_contracts.acp import AgentOptions, AgentUsage
 from groundly_contracts.api import (
     Activity,
     AgentInfo,
@@ -133,8 +133,10 @@ from groundly_server.modules.retrieval import (
 from groundly_server.modules.runs import (
     ChoiceNotOffered,
     GetAgentOptions,
+    GetAgentUsage,
     GetRunLog,
     InvalidRunRequest,
+    LimitReached,
     ListAgents,
     NoAgent,
     NotEligible,
@@ -356,6 +358,12 @@ async def agent_options(
 ) -> AgentOptions:
     """An agent's models and efforts, read if Core holds none; `refresh` reads them again."""
     return await mediator.send(GetAgentOptions(agent, refresh))
+
+
+@router.get("/runs/agents/{agent}/usage")
+async def agent_usage(agent: str, mediator: FromDishka[Mediator]) -> AgentUsage:
+    """How much of the agent's limit is used; no pools if it can't be read."""
+    return await mediator.send(GetAgentUsage(agent))
 
 
 @router.get("/events", response_class=_EventStream, responses={200: {"model": JobEvent | RunEvent}})
@@ -709,6 +717,7 @@ _STATUS: dict[type[Exception], int] = {
     UnknownRunTopic: 404,
     NoAgent: 503,
     ChoiceNotOffered: 409,
+    LimitReached: 409,
     OptionsUnread: 503,
     BridgeUnavailable: 503,
     SandboxUnavailable: 503,
@@ -756,7 +765,7 @@ def add_error_handlers(app: FastAPI) -> None:
     async def handler(_request: Request, exc: Exception) -> JSONResponse:
         status = next(code for t, code in _STATUS.items() if isinstance(exc, t))
         body = {"detail": str(exc)}
-        if isinstance(exc, BankReplaced | NothingLeft | ChoiceNotOffered):
+        if isinstance(exc, BankReplaced | NothingLeft | ChoiceNotOffered | LimitReached):
             body["code"] = exc.code
         if isinstance(exc, NoAgent) and exc.install_command:
             body["install_command"] = exc.install_command

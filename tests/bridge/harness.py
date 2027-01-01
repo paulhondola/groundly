@@ -27,6 +27,7 @@ from groundly_sandbox.app import create_app as create_sandbox
 FAKE_AGENT = Path(__file__).parents[1] / "fake_agent.py"
 SEARCH = {"call": "search", "arguments": {"subject": "apd", "query": "q"}}
 TOKEN = "run-token-SECRET"
+UPDATE = "npm install -g fake-adapter"
 SANDBOX_TOKEN = "sandbox-token-SECRET"
 
 
@@ -107,7 +108,9 @@ class Fake:
             (),
             (),
         )
-        self.profile = Profile(id, "Fake", enforces, {}, lambda path: launch, talk)
+        self.profile = Profile(
+            id, "Fake", enforces, {}, lambda path: launch, talk, update_command=UPDATE
+        )
 
     def seen(self) -> dict:
         return json.loads(self.seen_file.read_text())
@@ -165,6 +168,11 @@ class Bridge:
         sandbox = Address(url="http://sandbox", token=SANDBOX_TOKEN)
         request = OptionsRequest(sandbox=sandbox, deny=deny or [])
         return await self.client.post(f"/providers/{agent}/options", json=request.model_dump())
+
+    async def usage(self, agent: str = "fake", deny: list[str] | None = None) -> httpx.Response:
+        sandbox = Address(url="http://sandbox", token=SANDBOX_TOKEN)
+        request = OptionsRequest(sandbox=sandbox, deny=deny or [])
+        return await self.client.post(f"/providers/{agent}/usage", json=request.model_dump())
 
     async def events(self, run_id: int = 1, after: int = 0) -> list[BridgeEvent]:
         r = await self.client.get(f"/runs/{run_id}/events", params={"after": after})

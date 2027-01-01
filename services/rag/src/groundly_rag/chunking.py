@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import heapq
 import math
+import re
 import unicodedata
-from bisect import bisect_right
-from collections.abc import Iterator
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+import numpy as np
+
 from groundly_rag.document import Block, Locator, Page, SplitBoundary
-from groundly_rag.pins import CHUNK_MAX_TOKENS
+from groundly_rag.embedder import Embedder
+from groundly_rag.embedding.embeddings import ModelOutputError, validate_dense_row
+from groundly_rag.pins import CHUNK_MAX_TOKENS, EMBEDDING_DIM
 
 __all__ = [
     "Chunker",
@@ -19,6 +26,7 @@ __all__ = [
     "FixedChunker",
     "Passage",
     "RustTokenizer",
+    "SemanticChunker",
     "SourceSpan",
     "StructuralChunker",
     "Tokenizer",
@@ -27,6 +35,9 @@ __all__ = [
 
 _HEADING_KINDS = frozenset({"title", "heading"})
 _PROSE_KINDS = frozenset({"paragraph", "list_item", "text"})
+# Extraction's own rule, for the blocks it gives without sentence boundaries.
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+EMBED_UNITS = 32  # units in one call of the embedder
 
 
 class ChunkingError(Exception):
@@ -247,6 +258,102 @@ def _fit_token_slice(
     if best_cut is None or best_cut <= start:
         raise ChunkingError(f"cannot make forward progress within token budget {size}")
     return best_cut, best_ranking, best_tokens
+
+
+@dataclass(frozen=True, slots=True)
+class _Joined:
+    """A page as one text, a line break between two blocks, with one tokenization of it."""
+
+    page: int | None
+    text: str
+    blocks: tuple[tuple[Block, int, int], ...]  # a block, its start and end in `text`
+    offsets: tuple[tuple[int, int], ...]
+
+
+def _joined(tokenizer: Tokenizer, page: Page) -> _Joined | None:
+    """Return `page` joined, or None when no block has text."""
+    ranges: list[tuple[Block, int, int]] = []
+    pos = 0
+    for block in page.blocks:
+        if not block.text:
+            continue
+        if ranges:
+            pos += 1
+        ranges.append((block, pos, pos + len(block.text)))
+        pos += len(block.text)
+    if not ranges:
+        return None
+    text = "\n".join(block.text for block, _, _ in ranges)
+    return _Joined(page.physical_page, text, tuple(ranges), tokenizer.token_offsets(text))
+
+
+def _windows(
+    tokenizer: Tokenizer,
+    joined: _Joined,
+    start: int,
+    end: int,
+    *,
+    size: int,
+    overlap: int,
+    heading: Callable[[int, int], tuple[str, ...]],
+) -> Iterator[Passage]:
+    """Cut `[start, end)` of a joined page into windows of at most `size` tokens.
+
+    `heading` names a window by its start and end; each window is fitted with the context of
+    the heading it ends up with.
+    """
+    text, blocks, offsets = joined.text, joined.blocks, joined.offsets
+    max_context_tokens = math.floor(0.20 * size)
+    cursor = start
+    while cursor < end:
+        tok_idx = bisect_left(offsets, cursor, key=lambda offset: offset[0])
+        limit = end
+        if tok_idx + size < len(offsets):
+            limit = min(offsets[tok_idx + size][0], end)
+        path = heading(cursor, limit)
+        while True:
+            prefix = _build_context_prefix(tokenizer, path, max_context_tokens)
+            end_pos, ranking_text, token_count = _fit_token_slice(
+                tokenizer, size, text, cursor, limit, prefix
+            )
+            found = heading(cursor, end_pos)
+            if found == path:
+                break
+            path, limit = found, end_pos  # the window only shrinks, so this ends
+
+        spans: list[SourceSpan] = []
+        for idx in range(bisect_right(blocks, cursor, key=lambda item: item[2]), len(blocks)):
+            block, b_start, b_end = blocks[idx]
+            if b_start >= end_pos:
+                break
+            low, high = max(cursor, b_start), min(end_pos, b_end)
+            if low < high:
+                spans.append(SourceSpan(block.order, low - b_start, high - b_start, block.locator))
+        yield Passage(
+            text=text[cursor:end_pos],
+            ranking_text=ranking_text,
+            page=joined.page,
+            heading_path=path,
+            source_spans=tuple(spans),
+            token_count=token_count,
+        )
+
+        if end_pos >= end:
+            break
+
+        if overlap == 0:
+            cursor = end_pos
+            continue
+
+        end_tok_idx = tok_idx
+        while end_tok_idx < len(offsets) and offsets[end_tok_idx][1] <= end_pos:
+            end_tok_idx += 1
+        if end_tok_idx - tok_idx > overlap:
+            cand = offsets[end_tok_idx - overlap][0]
+            cand = _extend_past_combining(text, cand, end_pos)
+            cursor = cand if cursor < cand < end_pos else end_pos
+        else:
+            cursor = end_pos
 
 
 class StructuralChunker:
@@ -646,96 +753,183 @@ class FixedChunker:
         self._tokenizer = tokenizer
         self._size = size
         self._overlap = overlap
-        self._max_context_tokens = max_context_tokens
 
     def chunks(self, page: Page) -> Iterator[Passage]:
-        blocks = [b for b in page.blocks if b.text]
-        if not blocks:
+        joined = _joined(self._tokenizer, page)
+        if joined is None:
             return
+        named = [
+            (end, block.heading_path)
+            for block, _, end in joined.blocks
+            if block.kind not in _HEADING_KINDS
+        ]
+        last = joined.blocks[-1][0].heading_path
 
-        parts: list[str] = []
-        block_ranges: list[tuple[Block, int, int]] = []
-        pos = 0
-        for idx, block in enumerate(blocks):
-            if idx > 0:
-                parts.append("\n")
-                pos += 1
-            start = pos
-            parts.append(block.text)
-            pos += len(block.text)
-            block_ranges.append((block, start, pos))
+        def heading(start: int, _end: int) -> tuple[str, ...]:
+            # The window's first text names it, even past the window's end: a heading's own
+            # path doesn't include the heading.
+            idx = bisect_right(named, start, key=lambda item: item[0])
+            return named[idx][1] if idx < len(named) else last
 
-        page_text = "".join(parts)
-        n = len(page_text)
-        all_offsets = self._tokenizer.token_offsets(page_text)
+        yield from _windows(
+            self._tokenizer,
+            joined,
+            0,
+            len(joined.text),
+            size=self._size,
+            overlap=self._overlap,
+            heading=heading,
+        )
 
-        cursor = 0
-        block_idx = 0
-        tok_idx = 0
-        while cursor < n:
-            while block_idx + 1 < len(block_ranges) and block_ranges[block_idx][2] <= cursor:
-                block_idx += 1
-            # The window's first text names it: a heading's own path doesn't include the heading.
-            heading_path = next(
-                (
-                    block.heading_path
-                    for block, _, _ in block_ranges[block_idx:]
-                    if block.kind not in _HEADING_KINDS
-                ),
-                block_ranges[-1][0].heading_path,
+
+def _sentence_boundaries(text: str) -> tuple[SplitBoundary, ...]:
+    """The sentences of `text`, as extraction finds them."""
+    breaks = [(m.start(), m.end()) for m in _SENTENCE_BREAK.finditer(text)]
+    starts = [0, *(end for _, end in breaks)]
+    ends = [*(start for start, _ in breaks), len(text)]
+    return tuple(
+        SplitBoundary("sentence", start, end)
+        for start, end in zip(starts, ends, strict=True)
+        if end > start
+    )
+
+
+def _semantic_units(joined: _Joined) -> list[tuple[int, int]]:
+    """The spans of a joined page that are compared with each other: a sentence of prose or a
+    whole other block, each with the headings before it. Headings that end the page form one."""
+    units: list[tuple[int, int]] = []
+    waiting: int | None = None  # where the first heading without its text starts
+    end = 0
+    for block, start, end in joined.blocks:
+        if block.kind in _HEADING_KINDS:
+            waiting = start if waiting is None else waiting
+            continue
+        if block.kind in _PROSE_KINDS:
+            found = _contiguous_units(
+                block.split_boundaries
+                if any(b.kind == "sentence" for b in block.split_boundaries)
+                else _sentence_boundaries(block.text),
+                kinds=frozenset({"sentence"}),
+                start=0,
+                end=len(block.text),
             )
-            context_prefix = _build_context_prefix(
-                self._tokenizer, heading_path, self._max_context_tokens
-            )
+        else:
+            found = [(0, len(block.text))]
+        spans = [(start + low, start + high) for low, high in found]
+        if waiting is not None:
+            spans[0] = (waiting, spans[0][1])
+            waiting = None
+        units += spans
+    if waiting is not None:
+        units.append((waiting, end))
+    return units
 
-            while tok_idx < len(all_offsets) and all_offsets[tok_idx][0] < cursor:
-                tok_idx += 1
-            if tok_idx + self._size < len(all_offsets):
-                slice_end = all_offsets[tok_idx + self._size][0]
-            else:
-                slice_end = n
 
-            end_pos, ranking_text, token_count = _fit_token_slice(
+def _join_short(tokens: list[int], cuts: list[float], minimum: int) -> list[int]:
+    """The pieces that begin a joined piece. `cuts[i]` is the similarity at the cut before piece
+    i; `cuts[0]` isn't read. The smallest piece joins first, the first one of equals."""
+    count = len(tokens)
+    tokens = list(tokens)
+    before, after = list(range(-1, count - 1)), list(range(1, count + 1))
+    gone = [False] * count
+    short = [(size, i) for i, size in enumerate(tokens) if size < minimum]
+    heapq.heapify(short)
+    while short:
+        size, i = heapq.heappop(short)
+        if gone[i] or size != tokens[i]:
+            continue  # it joined another piece, or grew, after this entry was made
+        left, right = before[i], after[i]
+        if left < 0 and right == count:
+            break
+        if right == count or (left >= 0 and cuts[i] >= cuts[right]):
+            keep, lost = left, i
+        else:
+            keep, lost = i, right
+        tokens[keep] += tokens[lost]
+        gone[lost] = True
+        after[keep] = after[lost]
+        if after[lost] < count:
+            before[after[lost]] = keep
+        if tokens[keep] < minimum:
+            heapq.heappush(short, (tokens[keep], keep))
+    return [i for i in range(count) if not gone[i]]
+
+
+class SemanticChunker:
+    """Page-local chunker that cuts where neighbouring sentences are least alike. Its passages
+    don't overlap."""
+
+    def __init__(
+        self,
+        tokenizer: Tokenizer,
+        embedder: Embedder,
+        *,
+        size: int = CHUNK_MAX_TOKENS,
+        minimum: int = 64,
+        cutoff_percent: int = 43,
+    ) -> None:
+        self._tokenizer = tokenizer
+        self._embedder = embedder
+        self._size = size
+        self._minimum = minimum
+        self._cutoff_percent = cutoff_percent
+
+    def chunks(self, page: Page) -> Iterator[Passage]:
+        joined = _joined(self._tokenizer, page)
+        if joined is None:
+            return
+        units = _semantic_units(joined)
+        firsts, cuts = [0], [0.0]  # each piece's first unit, and the similarity before it
+        for unit, similarity in enumerate(self._similarities(joined.text, units), 1):
+            if similarity < self._cutoff_percent / 100:
+                firsts.append(unit)
+                cuts.append(similarity)
+        pieces = [(units[a][0], units[b - 1][1]) for a, b in pairwise([*firsts, len(units)])]
+
+        def ended(position: int) -> int:
+            # A token can begin at the space before its word, so it counts where it ends.
+            return bisect_right(joined.offsets, position, key=lambda offset: offset[1])
+
+        tokens = [ended(end) - ended(start) for start, end in pieces]
+        kept = _join_short(tokens, cuts, self._minimum)
+
+        def heading(start: int, end: int) -> tuple[str, ...]:
+            blocks = joined.blocks
+            idx = bisect_right(blocks, start, key=lambda item: item[2])
+            path = blocks[min(idx, len(blocks) - 1)][0].heading_path
+            for i in range(idx, len(blocks)):
+                block, b_start, b_end = blocks[i]
+                if b_start >= end:
+                    break
+                path = block.heading_path
+                inside = block.text[max(start, b_start) - b_start : min(end, b_end) - b_start]
+                if block.kind not in _HEADING_KINDS and inside.strip():
+                    break
+            return path
+
+        for first, following in pairwise([*kept, len(pieces)]):
+            yield from _windows(
                 self._tokenizer,
-                self._size,
-                page_text,
-                cursor,
-                slice_end,
-                context_prefix,
+                joined,
+                pieces[first][0],
+                pieces[following - 1][1],
+                size=self._size,
+                overlap=0,
+                heading=heading,
             )
 
-            spans = tuple(
-                SourceSpan(
-                    block_order=block.order,
-                    start=max(cursor, b_start) - b_start,
-                    end=min(end_pos, b_end) - b_start,
-                    locator=block.locator,
-                )
-                for block, b_start, b_end in block_ranges
-                if max(cursor, b_start) < min(end_pos, b_end)
-            )
-            yield Passage(
-                text=page_text[cursor:end_pos],
-                ranking_text=ranking_text,
-                page=page.physical_page,
-                heading_path=heading_path,
-                source_spans=spans,
-                token_count=token_count,
-            )
-
-            if end_pos >= n:
-                break
-
-            if self._overlap == 0:
-                cursor = end_pos
-                continue
-
-            end_tok_idx = tok_idx
-            while end_tok_idx < len(all_offsets) and all_offsets[end_tok_idx][1] <= end_pos:
-                end_tok_idx += 1
-            if end_tok_idx - tok_idx > self._overlap:
-                cand = all_offsets[end_tok_idx - self._overlap][0]
-                cand = _extend_past_combining(page_text, cand, end_pos)
-                cursor = cand if cursor < cand < end_pos else end_pos
-            else:
-                cursor = end_pos
+    def _similarities(self, text: str, units: list[tuple[int, int]]) -> Iterator[float]:
+        """The product of each unit's dense vector with the next one's."""
+        if len(units) < 2:
+            return
+        previous = None
+        for at in range(0, len(units), EMBED_UNITS):
+            texts = [text[start:end] for start, end in units[at : at + EMBED_UNITS]]
+            rows = self._embedder.encode(texts)
+            if len(rows) != len(texts):
+                raise ModelOutputError(f"embedder returned {len(rows)} rows for {len(texts)} units")
+            for dense, _ in rows:
+                row = validate_dense_row(dense, expected_dim=EMBEDDING_DIM, as_numpy=True)
+                if previous is not None:
+                    yield float(np.dot(previous, row))
+                previous = row

@@ -614,19 +614,25 @@ async def test_an_untested_codex_shows_its_command(run_site, page):
     await whole(page, panel(page).get_by_text(INSTALL))
 
 
-async def test_codexs_limit_can_not_be_read(codex_site, page):
+async def test_codexs_limit_shows(codex_site, page):
     rc = codex_site
     await page.set_viewport_size({"width": 320, "height": 640})
+    for agent, pool_id, used in (("claude", "plan", 40), ("codex", "codex", 7)):
+        meter = {"meterId": "m", "usedPercent": used, "window": "P7D"}
+        quota = {"pools": [{"poolId": pool_id, "state": "available", "meters": [meter]}]}
+        rc.script(agent=agent, quota=quota)
     await rc.course()
     await page.goto(f"{rc.url}/s/demo")
     await picker(page).click()
     await expect(agent_radio(page, "Fake Claude")).to_be_checked()
-    await expect(select(page, "Model")).to_be_visible()
-    await expect(panel(page)).not_to_contain_text(LIMIT)
+    await expect(panel(page)).to_contain_text("Weekly limit: 40% used", timeout=RAN)
 
     await agent_radio(page, "Fake Codex").check()
 
-    await whole(page, panel(page).get_by_text(LIMIT, exact=True))
+    line = panel(page).get_by_text("Weekly limit: 7% used", exact=True)
+    await expect(line).to_be_visible(timeout=RAN)
+    await whole(page, line)
+    await expect(panel(page)).not_to_contain_text("40% used")
     body, job = await start(page)
     assert body["agent"] == "codex"
     await rc.finished(job["id"])

@@ -146,7 +146,8 @@ async def run_core(
             raise missing
         return launch
 
-    profiles = [Profile("claude", "Fake Claude", True, {}, resolve)]
+    update = "npm install -g the-adapter"
+    profiles = [Profile("claude", "Fake Claude", True, {}, resolve, update_command=update)]
     if codex is not None:
         script_file = str(agent / _SCRIPTS["codex"])
         second = replace(launch, env=env | {"FAKE_AGENT_SCRIPT": script_file})

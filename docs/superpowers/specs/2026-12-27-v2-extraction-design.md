@@ -2,6 +2,8 @@
 
 **Approved by Paul · 27 December 2026** · [Component](https://github.com/paulhondola/groundly/issues/99) · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) · [Phase 5a](2026-12-14-v2-phase-5a-pipeline-design.md) · [Indexes](2026-12-22-v2-phase-5b2-several-indexes-design.md)
 
+**Not approved yet:** three changes of 1 January 2027, to [Models](#models), [Choosing an engine](#choosing-an-engine) and [Saved citations](#saved-citations), wait for Paul's approval with their PR.
+
 **Rule files changed:** `.claude/rules/architecture.md`, `.claude/rules/grounding-and-privacy.md`, `.github/workflows/ci.yml`
 
 ## Intent and scope
@@ -16,7 +18,7 @@ Groundly reads PDFs and images with Docling, which copies the text a PDF holds a
 
 A part of the design that only some cards build names them, and [What holds between the cards](#what-holds-between-the-cards) says what happens until the others land. They are built in this order. `granite-engine` lands after `index-presets`. `engine-choice` also waits for `index-switch`, and so for `citations-by-text`.
 
-Not in this component: a new default (Docling with RapidOCR stays), an engine per page or per file, settings a student can edit, a page change, other file types, and [#138](https://github.com/paulhondola/groundly/issues/138), where Docling's OCR moves from the GPU to the CPU without saying so.
+Not in this component: a new default (Docling with RapidOCR stays), an engine per page or per file, settings a student can edit, a page change other than [what Share says about citations](#saved-citations), other file types, and [#138](https://github.com/paulhondola/groundly/issues/138), where Docling's OCR moves from the GPU to the CPU without saying so.
 
 ## What was checked first
 
@@ -111,7 +113,7 @@ An index job asks RAG what the index holds before it records a scan. RAG already
 
 1. The platform: "Granite needs a Mac with Apple Silicon and macOS 14, or an NVIDIA GPU".
 2. The extra: "MinerU isn't part of this install — install `groundly[research]`".
-3. The model: "Granite's model isn't installed". From `engine-choice` it ends with the command that installs it.
+3. The model: "Granite's model isn't installed". From `engine-choice` it ends with the command that installs it, if the preset is offered.
 
 The job then fails with that cause. No scan is recorded, no model is downloaded, and the course's index and files stay as they were. The request already names the index, so this needs no change in Core. It is also what the indexes spec left to `granite-engine`, a model check that knows the index.
 
@@ -128,13 +130,13 @@ Only an index job is refused. Search, page reads, both gates, export and import 
 
 *`engine-choice`:*
 
-- `groundly models install granite` downloads that one model. The names are those of the engines. An unknown name is refused, listing the known ones. So is a model whose engine can't run here for a reason other than the missing model, before anything is downloaded.
-- `groundly models` also lists the optional models that aren't installed, as "optional". Without a name, `groundly models install` still installs only the required ones.
+- `groundly models install granite` downloads that one model. The names are those of the engines whose preset is offered. Any other name is refused as unknown, listing the offered ones, also when it is an engine for benchmarks only. Benchmarks still fetch any engine's model themselves. A model is also refused if its engine can't run here for a reason other than the missing model, before anything is downloaded.
+- `groundly models` also lists the optional models that aren't installed, as "optional". It never lists the model of an engine whose preset isn't offered, even if it is installed. Without a name, `groundly models install` still installs only the required ones.
 - After `groundly models uninstall`, the message says that optional models have to be installed again by name.
 
 ## Choosing an engine
 
-*`engine-choice`.* `groundly index apd --index granite` builds the index and `groundly indexes use apd granite` switches to it. Everything else is what `index-switch` built. The page needs no change, because Material lists every index that was built.
+*`engine-choice`.* `groundly index apd --index granite` builds the index and `groundly indexes use apd granite` switches to it. Everything else is what `index-switch` built. For this the page needs no change, because Material lists every index that was built. It changes only in [what Share says about citations](#saved-citations).
 
 Each preset is offered only after both gate benchmarks pass on it with their existing limits, and after Paul has looked at what the engine read (item 42). An engine that fails one stays for benchmarks only. The other can still be offered.
 
@@ -148,7 +150,8 @@ A citation is a verbatim snapshot of what one engine read. Another engine can re
 
 **In a bundle.** An import checks that the text of every current citation stands in the bundled index, and that check stays as strict as it is. So:
 
-- When an export includes the index, Core asks RAG about each current citation without a handle, with the lookup of `citations-by-text`. A citation whose text isn't on its page there is written with a mark: not found at this revision.
+- When an export includes the index, Core asks RAG about each current citation without a handle whose file is in the bundle, with the lookup of `citations-by-text`. A citation whose text isn't on its page there is written with a mark: not found at this revision.
+- A citation from a file that the active index failed to read isn't looked up or marked. The file isn't in the bundle, so the citation reads "removed" in the imported course, as today.
 - If the lookup fails, the export fails with that cause.
 - An import stores the mark. The citation then reads "changed" in the imported course, keeps its text, and doesn't count when questions are drawn. The import check skips it, because it isn't current.
 - A later completed run that finds the text removes the mark. A new export writes the mark again if it still holds.
@@ -156,7 +159,9 @@ A citation is a verbatim snapshot of what one engine read. Another engine can re
 
 A bundle without the index part gets no new marks, because nothing is checked against an index. Marks that are already stored travel in every bundle.
 
-The export says how many citations it marked. The same rule covers a Groundly update that changes how Docling reads a file, which the indexes spec left open.
+The export says how many citations it marked and, apart from those, how many current citations in the bundle come from files that the active index failed to read. The second count doesn't need the index part. `groundly export` says both after it wrote the bundle. On the page, Share says both when the bundle is ready and the browser starts the download, beside the name of the file. A count of 0 isn't mentioned.
+
+The same rule for marks covers a Groundly update that changes how Docling reads a file, which the indexes spec left open.
 
 **After an edit** a citation is looked up in the text the indexing engine read. One saved under Docling can therefore read "changed" after a run of `granite`, although its page wasn't touched. Updating the Docling index finds it again and makes it current for every index.
 
@@ -164,7 +169,7 @@ The export says how many citations it marked. The same rule covers a Groundly up
 
 | Where | Change |
 | --- | --- |
-| Export | Looks up current citations without a handle, and writes the mark. |
+| Export | Looks up current citations without a handle whose file is in the bundle, and writes the mark. Gives both counts to `groundly export` and to the page. |
 | Bundle format | One optional field on a citation. The format number stays, and a bundle without the field imports as before. |
 | `subject.db` | The version after `main`'s, upgraded in place: the revision at which a citation's text wasn't found, empty for every existing one. |
 | State of a citation | "Changed" while its file is at that revision and no confirmation at it exists. |
@@ -231,7 +236,7 @@ Then `granite-engine` lands in this order, each step in commits of its own:
 
 **What this claim covers** is an engine that works and can be measured. Offering it to students costs one switch in RAG and a sentence of help in the CLI for each engine. That has its own row.
 
-**What the claim must not hide:** letting a student *use* engines that read one file differently does cost Core something, once. `engine-choice` changes the export, the import, the stored state of a citation and `subject.db`, because of [saved citations](#saved-citations). That change names no engine and isn't repeated for the next one. It isn't free either, so the table gives it a row of its own.
+**What the claim must not hide:** letting a student *use* engines that read one file differently does cost Core something, once. `engine-choice` changes the export, the import, the stored state of a citation and `subject.db`, because of [saved citations](#saved-citations), and what the page says after an export. That change names no engine and isn't repeated for the next one. It isn't free either, so the table gives it a row of its own.
 
 The table is in [What one more engine costs](../../v2/engine-costs.md). Each card fills in its own rows there.
 
@@ -277,22 +282,22 @@ The table is in [What one more engine costs](../../v2/engine-costs.md). Each car
 **Choosing an engine**
 
 21. `engine-choice`: Both gate benchmarks run on `granite` and on `mineru`, on the final code, before the commit that offers a preset. If one fails, no limit is changed, that preset isn't offered, and the baseline says why. If neither passes, the delivery stops and tells Paul.
-22. `engine-choice`: `groundly models install granite` installs only that model. An unknown name, a wrong platform and a missing extra are refused before any download. `groundly models` shows optional models that aren't installed, and without a name nothing optional is installed.
+22. `engine-choice`: `groundly models install granite` installs only that model. An unknown name, the name of an engine whose preset isn't offered, a wrong platform and a missing extra are refused before any download, and the first two get the same answer, which lists the offered ones. `groundly models` shows optional models that aren't installed, but never the model of an engine whose preset isn't offered, and without a name nothing optional is installed.
 23. `engine-choice`: A job whose model isn't installed fails, naming the model and the command. After that command, a retry works.
 24. `engine-choice`: On `apd` with a map, questions and a test: build an engine's index, switch to it and back. No question, topic, test or citation changes. Each citation without a handle in the new index is still current, its link opens, and its question can be drawn.
-25. `engine-choice`: A course whose active index came from another engine, with citations that index doesn't hold, survives an export and an import. The export says how many it marked. In the imported course those read "changed" and keep their text, every other citation is as it was, and both gates work. The exported course is unchanged.
+25. `engine-choice`: A course whose active index came from another engine, with citations that index doesn't hold and citations from a file it failed to read, survives an export and an import. `groundly export` and the page each say how many were marked and, apart from those, how many come from such files. In the imported course the marked ones read "changed" and those from such files "removed". All keep their text, every other citation from a file in the bundle is as it was, and both gates work. The exported course is unchanged.
 26. `engine-choice`: After such an import, a completed run whose index holds a marked text makes that citation current again. A second export and import keeps the marks that still hold.
 27. `engine-choice`: The import check isn't weaker. A bundle with an unmarked current citation whose text isn't on its page in the bundled index is refused, with nothing placed. A bundle from before the card imports. If the lookup fails, the export fails and leaves no file.
 28. `engine-choice`: A bundle with a `granite` index imports on a computer that can't run Granite, and search and both gates work there. An index job on it fails with the cause and changes nothing.
 29. `engine-choice`: A `subject.db` of each earlier version upgrades in place, with map, questions, citations and handles reading back equal and nothing marked. A failed upgrade leaves the old file usable.
 30. `engine-choice`: The baseline says how many of `default`'s passages on PDFs and images each engine's index holds, and how many have a handle there. It has no limit.
 31. `engine-choice`: The help of `--index` states the [cost of each offered engine](#choosing-an-engine), with the measured numbers.
-32. `engine-choice`: The OpenAPI document, the types and the client match. The page's committed build doesn't change. The MCP tools and their inputs are unchanged.
+32. `engine-choice`: The OpenAPI document, the types and the client match. The page changes only in what Share says about the two counts of item 25, and its committed build is rebuilt for that. The MCP tools and their inputs are unchanged.
 
 **Rules**
 
 33. `granite-engine`: `.claude/rules/architecture.md` says that a preset names an engine, that engines read only PDFs and images, that a page an engine doesn't finish fails its file, and that an optional model is fetched only when asked for by name.
-34. `engine-choice`: `.claude/rules/grounding-and-privacy.md` says that a citation stays valid at the revision it was taken from when another engine reads the file differently, and that an export marks a citation whose text the bundled index doesn't hold, which then isn't current after an import.
+34. `engine-choice`: `.claude/rules/grounding-and-privacy.md` says that a citation stays valid at the revision it was taken from when another engine reads the file differently, and that an export marks a citation from a file in the bundle whose text the bundled index doesn't hold, which then isn't current after an import.
 
 ## Acceptance: Later
 
@@ -317,7 +322,7 @@ Agents run everything else, one benchmark at a time with nothing else using the 
 
 - **A current citation's text may be missing from the active index.** Until now that could happen only after an update that changed how files are read. The snapshot is still exactly what an engine read from that revision.
 - **"Verbatim" depends on the engine.** With Docling, the text of a digital page is copied from the PDF. With the two new engines a model writes it, and it can be wrong. The citation still opens the right page.
-- **An imported course can hold fewer usable questions** than the exported one. The export says so.
+- **An imported course can hold fewer usable questions** than the exported one. The export says how many citations it marked and how many come from files that couldn't be read.
 
 Unchanged: both gates and their limits, the import check, one page per passage, no network outside the fetch process, and no key.
 

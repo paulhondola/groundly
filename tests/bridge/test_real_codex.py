@@ -21,6 +21,7 @@ import sys
 import tomllib
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
 import psutil
@@ -619,6 +620,31 @@ async def test_the_real_models_are_read(student):
         response = await found.options("codex")
     assert response.status_code == 200, response.text
     assert any(model["efforts"] for model in response.json()["models"])
+    assert not student.provider.model_requests()
+
+
+async def test_the_limit_is_read(student):
+    async with student.bridge() as found:
+        response = await found.usage("codex")
+    assert response.status_code == 200, response.text
+    pools = {pool["label"]: pool for pool in response.json()["pools"]}
+    assert set(pools) == {"Plan", "Paid usage"}
+    (meter,) = pools["Plan"]["meters"]
+    assert (meter["label"], meter["used"], meter["window"]) == ("30-day limit", 42, "P30D")
+    assert datetime.fromisoformat(meter["resets_at"]).timestamp() == student.provider.resets_at
+    assert pools["Paid usage"]["paid"] and not pools["Plan"]["paid"]
+    # Neither the account nor its money leaves the bridge.
+    for private in ("student@example.com", "free", "12.5"):
+        assert private not in response.text
+    assert not student.provider.model_requests()
+
+
+async def test_a_run_at_the_limit_sends_nothing_to_the_model(student):
+    student.provider.used = 100
+    events, _ = await student.run()
+    assert end(events).outcome == "failed"
+    cause = end(events).cause
+    assert cause.startswith("Codex's 30-day limit is reached. It resets on "), cause
     assert not student.provider.model_requests()
 
 
