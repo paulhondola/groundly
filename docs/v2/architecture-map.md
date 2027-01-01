@@ -249,7 +249,8 @@ flowchart TB
 | Retrieval profiles, fusion methods `rrf` and `score-sum`, scores from each channel | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) |
 | Engine table for PDFs and images, Granite-Docling adapter, optional models and job refusals | [`granite-engine`](../superpowers/specs/2026-12-27-v2-extraction-design.md) |
 | MinerU2.5 adapter behind `groundly[research]`, for benchmarks only | [`mineru-engine`](../superpowers/specs/2026-12-27-v2-extraction-design.md) |
-| Offering engines to students, experimental semantic chunker | 5d–5e |
+| Semantic chunker, for benchmarks only | [`semantic-chunking`](../superpowers/specs/2027-01-01-semantic-chunking-design.md) |
+| Offering engines to students | 5d |
 
 A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker, fusion, chunker, extractor) and registries by name in Phase 5; fusion methods are registered by name, engines in the engine table, and chunkers and engines as presets.
 
@@ -556,7 +557,7 @@ The [board](https://github.com/users/paulhondola/projects/6) has the delivery st
 | [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes, switch the active one (`POST /api/subjects/{subject}/indexes/{index}/use`) after looking up its citations, and delete an inactive one (`POST /api/subjects/{subject}/indexes/{index}/delete`). |
 | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) | Select and explain an alternative to RRF on a compatible index. |
 | 5d | `engine-choice`: install engine models by name, and let students choose an offered engine. |
-| 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
+| [`semantic-chunking`](../superpowers/specs/2027-01-01-semantic-chunking-design.md) | Add a chunker that cuts where neighbouring sentences are least alike, for benchmarks only, and compare it with structural and fixed-size chunks. |
 | 5f | The research lab, a page that compares experiments in one table. |
 | [6a](../superpowers/specs/2026-12-17-v2-phase-6a-topic-map-design.md) | `grounding` module, evidence snapshots and revalidation, topic gate with batched search, one owner for `subject.db`, map on the page. |
 | 6b | Question gate on passage handles, question bank. |
