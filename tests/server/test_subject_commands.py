@@ -251,7 +251,10 @@ async def test_remove_ends_a_backup_before_it_drops_the_index(tmp_path):
     subject(registry, tmp_path)
     handler = RemoveSubjectHandler(registry, FakeRag(events=events), FakeJobs(events=events))
     await handler.handle(RemoveSubject("demo"))
-    assert events == ["demo was removed during its backup", "drop"]
+    assert events == [
+        "the backup of demo was stopped so that demo could be removed",
+        "drop",
+    ]
 
 
 @pytest.mark.parametrize("fail", [SubjectBeingIndexed("demo"), RagUnavailable()])

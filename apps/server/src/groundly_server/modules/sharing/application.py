@@ -464,7 +464,8 @@ class RunImportJobHandler:
             async with self._admissions.admission(cmd.subject):
                 _check(cmd.cancel)
                 if cmd.replace:
-                    cause = f"{cmd.subject} was replaced during its backup"
+                    name = cmd.subject
+                    cause = f"the backup of {name} was stopped so that {name} could be replaced"
                     await self._admissions.end_backups(cmd.subject, cause)
                     _check(cmd.cancel)  # a cancel may have come during that wait
                 placing = True

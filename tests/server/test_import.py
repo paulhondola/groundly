@@ -333,7 +333,7 @@ async def test_a_replacing_import_ends_a_backup_before_it_places(tmp_path):
     rig = _Rig(tmp_path)
     rig.make_subject()
     assert await _run(rig, sound_bundle(tmp_path), replace=True) is False
-    assert rig.ended == [("apd", "apd was replaced during its backup")]
+    assert rig.ended == [("apd", "the backup of apd was stopped so that apd could be replaced")]
     held = rig.log[len(rig.log) - rig.log[::-1].index("lock") :]  # under the second admission
     assert held.index("end_backups") < held.index("place")
 
