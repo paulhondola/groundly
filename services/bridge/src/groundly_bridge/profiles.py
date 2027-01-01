@@ -32,8 +32,9 @@ _SIGN_IN = (
     ".storage-write",
     ".credentials.json",
 )
-# The tools of the Claude Code in claude-agent-acp 0.115.1, their other names included. A
-# tool's name is the agent's writing: a log takes it only if it is one of these.
+# The tools of the Claude Code in claude-agent-acp 0.120.1, their other names included, and
+# those of older adapters a student may still have. A tool's name is the agent's writing: a log
+# takes it only if it is one of these.
 CLAUDE_TOOLS = frozenset(
     """
     Agent Artifact AskUserQuestion Bash ClaudeDesign CronCreate CronDelete CronList Edit
@@ -45,7 +46,7 @@ CLAUDE_TOOLS = frozenset(
     SubagentHandback TaskCreate TaskGet TaskList TaskStop TaskUpdate TodoWrite ToolSearch
     WaitForMcpServers WebFetch WebSearch Workflow Write
     Task KillShell KillBash ListPeers Brief ListMcpResources ReadMcpResource ReadMcpResourceDir
-    ProposeGoal DeferredToolPlaceholder
+    ProposeGoal DeferredToolPlaceholder RefreshMcpTools
     """.split()  # noqa: SIM905
 )
 # Claude's optional traffic, switched off where a run or a check may reach only its provider.

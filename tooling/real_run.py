@@ -1,10 +1,10 @@
-"""Run the flows with the student's real Claude, on Linux, or with their real Codex. It uses
-their account: run it by hand, never from a test.
+"""Run the flows with the student's real Claude, on Linux or macOS, or with their real Codex, on
+macOS. It uses their account: run it by hand, never from a test.
 
-    python tooling/real_run.py map write grade stop [--agent codex] [--expired]
+    python tooling/real_run.py map write grade stop limit [--agent codex] [--expired]
 
-It starts a Core of its own in a temporary home on a free port, with no model to download, and
-stops it at the end. `--expired`, for Claude only, first makes the stored login look expired, to
+`limit` prints what the page is told about the agent's limit, and sends no prompt. It starts a Core of its own in a temporary home on a free port, with no model to download, and
+stops it at the end. `--expired`, for Claude on Linux only, first makes the stored login look expired, to
 see that the sign-in check renews it before the run starts. With Codex it says before and after
 the flows whether Codex is signed in. No value of a sign-in file is printed."""
 
@@ -29,7 +29,7 @@ from groundly_bridge.profiles import Unavailable
 from groundly_bridge.signin import Checks, NotSignedIn
 from groundly_contracts.ids import CourseId
 
-FLOWS = ("map", "write", "grade", "stop")
+FLOWS = ("map", "write", "grade", "stop", "limit")
 STUB_WORKER = Path(__file__).resolve().parents[1] / "tests" / "rag" / "stub_worker.py"
 NOTES = """# Deadlock
 
@@ -225,6 +225,10 @@ def _codex_processes(core: Core) -> list[psutil.Process]:
 
 
 def run(core: Core, flow: str, expired: bool, agent: str = "claude") -> None:
+    if flow == "limit":
+        usage = _ok(core.client.get(f"/api/runs/agents/{agent}/usage"))
+        print(f"limit:\n{json.dumps(usage, indent=2)}")
+        return
     subject, request = core.prepare(flow)
     request["agent"] = agent
     print(f"{flow}:")
@@ -285,13 +289,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("flows", nargs="+", choices=FLOWS)
     parser.add_argument("--agent", choices=("claude", "codex"), default="claude")
-    parser.add_argument("--expired", action="store_true", help="expire Claude's stored login first")
+    parser.add_argument(
+        "--expired", action="store_true", help="expire Claude's stored login first, on Linux"
+    )
     args = parser.parse_args()
     codex = args.agent == "codex"
-    if args.expired and codex:
-        sys.exit("--expired is for Claude only")
-    if sys.platform != "linux" and not (codex and sys.platform == "darwin"):
-        sys.exit("real_run.py runs on Linux only, and with --agent codex on macOS")
+    if args.expired and (codex or sys.platform != "linux"):
+        sys.exit("--expired is for Claude on Linux only")
+    if args.expired and args.flows[0] == "limit":
+        sys.exit("--expired needs a run first: put `limit` after another flow")
+    if sys.platform not in ("linux", "darwin"):
+        sys.exit("real_run.py runs on Linux and macOS only")
     if not codex and not shutil.which("claude"):
         sys.exit("real_run.py needs Claude Code: there is no `claude` on the PATH")
 
