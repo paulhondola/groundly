@@ -196,9 +196,9 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
 
 **Files:** none
 
-- [ ] **Step 1: The linter as CI runs it.** Run `uv run --locked lint-imports` on the finished branch: every contract is kept. In the output, "Core module layers", "Modules reach each other only through their package API" and the two new contracts each stand once.
-- [ ] **Step 2: What didn't change (item B).** `git diff --name-only "$(git merge-base HEAD origin/main)" HEAD` lists nothing in `apps/`, `packages/`, `services/` or `bench/`, no `uv.lock`, and under `.github` only the two files of this plan. Run Task 2's Step 2 again. For item D, read the comments and docstrings of `pyproject.toml`, `.gitignore`, `.github/workflows/ci.yml`, `tooling/`, `tests/architecture/`, `tests/packaging/`, `tests/conftest.py` and `src/` once more, and write down for the PR which ones Task 4 reworded, or that none told history. If one still does, report it: it is fixed in Task 4, not here.
-- [ ] **Step 3: Write down for the PR** the table under "Findings checked again" with what really happened, each break with what failed (item A), and that no test that `docs/v2/parity.md` names went (item C).
+- [x] **Step 1: The linter as CI runs it.** Run `uv run --locked lint-imports` on the finished branch: every contract is kept. In the output, "Core module layers", "Modules reach each other only through their package API" and the two new contracts each stand once.
+- [x] **Step 2: What didn't change (item B).** `git diff --name-only "$(git merge-base HEAD origin/main)" HEAD` lists nothing in `apps/`, `packages/`, `services/` or `bench/`, no `uv.lock`, and under `.github` only the two files of this plan. Run Task 2's Step 2 again. For item D, read the comments and docstrings of `pyproject.toml`, `.gitignore`, `.github/workflows/ci.yml`, `tooling/`, `tests/architecture/`, `tests/packaging/`, `tests/conftest.py` and `src/` once more, and write down for the PR which ones Task 4 reworded, or that none told history. If one still does, report it: it is fixed in Task 4, not here.
+- [x] **Step 3: Write down for the PR** the table under "Findings checked again" with what really happened, each break with what failed (item A), and that no test that `docs/v2/parity.md` names went (item C).
 
 ## After the last task (item 3)
 
