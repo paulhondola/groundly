@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import psutil
 import pytest
-from groundly_bridge.profiles import SWITCHES, SignIn
+from groundly_bridge.profiles import SignIn
 from groundly_bridge.signin import Checks, NotSignedIn
 from groundly_contracts.acp import Address, BridgeRunRequest
 from groundly_telemetry import setup_tracing, shutdown_tracing
@@ -122,6 +122,14 @@ async def test_what_the_check_gives_the_program(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-canary")
     monkeypatch.setenv("HTTPS_PROXY", "http://canary:1")
     monkeypatch.setenv("GROUNDLY_CANARY", "canary")
+    monkeypatch.setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+    switches = {
+        "DISABLE_TELEMETRY": "1",
+        "DISABLE_ERROR_REPORTING": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+        "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+    }
     claude = StandIn(tmp_path / "claude")
     async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
         assert end(await b.run()).outcome == "completed"
@@ -133,9 +141,10 @@ async def test_what_the_check_gives_the_program(tmp_path, monkeypatch):
     assert os.path.realpath(given["cwd"]) == os.path.realpath(folder)
     assert given["listing"] == []
     assert env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] == claude.sign_in.folder
-    assert SWITCHES.items() <= env.items()
+    assert switches.items() <= env.items()
+    assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in env
     allowed = {"HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "PATH", "TMPDIR"}
-    allowed |= {"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", *SWITCHES}
+    allowed |= {"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", *switches}
     assert set(env) - allowed <= {"__CF_USER_TEXT_ENCODING"}  # macOS adds it itself
 
 

@@ -202,8 +202,8 @@ The spec expected a release candidate. The final 1.2.0 came out on 27 December a
 - It records in the seen file the number of questions as `"quota_asked"`, and at `new_session` the environment variables whose name contains `DISABLE_` or `ENABLE_`, with their values, as `"switches"`.
 - It writes no seen file before `new_session`, as today: three integration tests read "no file" as "no agent was given a prompt".
 
-- [ ] **Step 1: Extend the fake agent and the harness.** `Bridge` in `harness.py` gets `usage(agent="fake", deny=None)` beside `options`, and `Fake`'s profile an update command, which only the older adapter's answer may hold.
-- [ ] **Step 2: Write the failing tests** in `tests/bridge/test_usage.py`:
+- [x] **Step 1: Extend the fake agent and the harness.** `Bridge` in `harness.py` gets `usage(agent="fake", deny=None)` beside `options`, and `Fake`'s profile an update command, which only the older adapter's answer may hold.
+- [x] **Step 2: Write the failing tests** in `tests/bridge/test_usage.py`:
   - `test_claudes_answer_becomes_pools`: general pool with `PT5H` and `P7D`, "Opus weekly" and `extra_usage` with amounts, from an agent that offers `opus`/"Opus 5" and Sonnet. The Opus pool is labelled "Opus 5" and has the models `["opus"]`. The reply holds exactly the expected labels, shares, windows, times and `paid`, and no amount.
   - `test_codexs_answer_becomes_pools`, with `codex.TALK`: a `codex` pool without a label and with one `P30D` meter labelled "30d limit" gives "30-day limit"; `credits` is paid; a pool `limit:gpt-x` without a label covers the offered model `gpt-x` and has its label.
   - `test_a_pool_covers_the_offered_models_it_names`, on `pools_of`: "Opus weekly" covers "Opus 5" and "Opus 4.6" and has both labels; "GPT-5.3-Codex-Spark" covers that model and not `gpt-5.3-codex`; a pool that matches nothing, and any pool without offered models, is "Another model" with an empty list and keeps its meters.
@@ -219,10 +219,10 @@ The spec expected a release candidate. The final 1.2.0 came out on 27 December a
   - `test_a_quota_error_keeps_todays_sentence`: a prompt refused with code -32003 and `data.errorKind` `rate_limit` gives `_ERROR_KINDS["rate_limit"]` for Claude, and -32003 gives `codex.LIMIT` for Codex.
   - `test_the_linux_switches_reach_the_agent`: take the environment of `claude_profile(platform="linux")` on the stand-in install of `test_profiles.py`, without its `PATH` and folder values, as the fake's launch. For a run, a models' reading and a usage reading, `switches` holds the three names by their literal spelling with `"1"`, and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is absent, also when the test's own process has it set.
   - `test_nothing_private_leaves_the_bridge`: a canary name, email, plan name and link in `description`, `url`, `_meta` and `meterId`, in the labels of a meter and of the general and the paid pool, in the ID and the label of an unknown Claude pool, of a `seven_day_` pool and, with `codex.TALK`, of an unknown Codex pool, and in an error's message and data. The last two pools are exhausted and arrive as "Another model" with their meters. None is in the usage reply, a run's events, the log or the spans.
-- [ ] **Step 3: Change the tests that pin the old switch.** In `test_profiles.py` the `SWITCHES` table names the new set. In `test_signin.py::test_what_the_check_gives_the_program` name the three switches literally and assert that the old one isn't in what the program received, with the old one set in the test's environment. It must not import its expectation from `profiles.py`.
-- [ ] **Step 4:** Run `uv run --locked pytest tests/bridge/test_usage.py tests/bridge/test_signin.py tests/bridge/test_profiles.py -q`. Expected: the new ones fail for the missing route, field or switch.
-- [ ] **Step 5: Build it**, as decided above.
-- [ ] **Step 6:** Run `uv run --locked pytest tests/bridge tests/relay -q` and the checks. Commit: `feat(bridge): read an agent's limit, and start no run at it`.
+- [x] **Step 3: Change the tests that pin the old switch.** In `test_profiles.py` the `SWITCHES` table names the new set. In `test_signin.py::test_what_the_check_gives_the_program` name the three switches literally and assert that the old one isn't in what the program received, with the old one set in the test's environment. It must not import its expectation from `profiles.py`.
+- [x] **Step 4:** Run `uv run --locked pytest tests/bridge/test_usage.py tests/bridge/test_signin.py tests/bridge/test_profiles.py -q`. Expected: the new ones fail for the missing route, field or switch.
+- [x] **Step 5: Build it**, as decided above.
+- [x] **Step 6:** Run `uv run --locked pytest tests/bridge tests/relay -q` and the checks. Commit: `feat(bridge): read an agent's limit, and start no run at it`.
 
 ### Task 4: Check the reading with the real adapters
 

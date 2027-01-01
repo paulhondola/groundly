@@ -27,6 +27,12 @@ that model is set, `asks` asks for a permission while it is set, and an id that 
 changes nothing. "efforts_error" refuses every effort. "grouped"
 puts the models in one group. Without "models" only the mode is offered.
 
+"quota" makes it announce `capabilities.quota` and answer `quota/status`; without it the agent is
+an older adapter. It is `{"pools": [...]}` in ACP's wire form, `{"error": {"code", "data"}}`,
+which refuses the request, or `{"silent": true}`, which never answers. FAKE_AGENT_SEEN counts the
+questions as "quota_asked" and holds, from `new_session` on, the environment variables whose name
+contains `DISABLE_` or `ENABLE_` as "switches". No file is written before a session.
+
 In a `call` step, a top-level argument `{"from_prompt": "<regex>"}` is replaced by the first
 group the expression finds in the last prompt. A prompt without a match ends the agent.
 
@@ -196,7 +202,9 @@ class FakeAgent:
             self.seen["capabilities"] = said
         air = said.get("_meta", {}).get("jetbrains", {}).get("air", {})
         self.announced = "sessionFailure" in air.get("capabilities", [])
+        quota = schema.QuotaCapabilities() if "quota" in self.script else None
         return schema.InitializeResponse(
+            capabilities=schema.AgentCapabilities(quota=quota) if quota else None,
             protocol_version=self.script["protocol_version"],
             info=schema.Implementation(name="fake-agent", version="0"),
         )
@@ -219,6 +227,7 @@ class FakeAgent:
             "mcp_servers": [s.name for s in servers],
             "pid": os.getpid(),
             "meta": meta,
+            "switches": {k: v for k, v in os.environ.items() if "DISABLE_" in k or "ENABLE_" in k},
         }
         self._record()
         if stdio := next((s for s in servers if isinstance(s, schema.StdioMcpServer)), None):
@@ -233,6 +242,15 @@ class FakeAgent:
     def _refuse(self, error: dict | None) -> None:
         if error:
             raise RequestError(error["code"], "SECRET-AGENT-TEXT", error.get("data"))
+
+    async def quota_status(self, **kwargs):
+        self.seen["quota_asked"] = self.seen.get("quota_asked", 0) + 1
+        self._record()
+        quota = self.script["quota"]
+        self._refuse(quota.get("error"))
+        if quota.get("silent"):
+            await asyncio.Event().wait()
+        return schema.QuotaStatusResponse.model_validate({"pools": quota["pools"]})
 
     async def set_config_option(self, config_id, session_id, value, **kwargs):
         self.seen["config"].append([config_id, value])

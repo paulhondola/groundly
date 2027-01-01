@@ -249,6 +249,7 @@ async def test_it_ends_the_turn_with_its_stop_reason(core):
     assert client.summary() == "Stored 2 questions."
     seen = json.loads((folder / "seen.json").read_text())
     assert seen.pop("pid") > 0
+    seen.pop("switches")  # this process's own environment
     assert seen == {
         "system_prompt": "the skill",
         "cwd": str(folder),
