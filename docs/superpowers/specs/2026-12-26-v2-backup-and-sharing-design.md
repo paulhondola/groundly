@@ -152,6 +152,7 @@ Never in it: a database, a key or credentials file, `remote.db`, `jobs.db`, `tra
 
 - It is empty, or already a Groundly backup. Hidden files don't count. If it doesn't exist, its parent must, and it is created.
 - It isn't inside Groundly's own folder or a linked course folder, and contains neither. Linking or copying a folder that overlaps the student's chosen backup folder is refused too (*from `backup-hourly-page`*, which stores that choice).
+- An agent in a page run couldn't open it (*from `backup-hourly-page`*, which [says which folders those are](#every-hour-and-settings)).
 - Nothing is read or written through a link inside it.
 
 ### Writing
@@ -249,15 +250,19 @@ Traces carry counts, sizes and outcomes, never a path.
 
 "Restore from a backup" also stands in "Add a course" and on the empty first page. The Settings link in the sidebar carries the trouble mark while the last hourly backup failed or left a course out for its name. A course's row shows a restore as "Restoring". It never shows a backup. The list of jobs in Settings shows both.
 
-**What a restore marked.** A restore that marked citations as changed says how many, in the terminal and on the page, and that questions with no other current citation are left out of tests. The page says "from an earlier version of this file" only for a citation whose file has another revision.
+**What a restore marked.** A restore that marked citations as changed says how many, in the terminal and on the page, and that questions with no other current citation are left out of tests. For a citation whose file is at the same revision, the page no longer says that the source changed: not at the citation, not on the map and not in the topic panel.
 
-**Closed to agents.** On macOS an agent in a page run can't open the folders of backups, wherever they are: the chosen one, and one given with `--to`.
+**Folders that agents could open.** Groundly refuses to back up into a folder that lies in what the sandbox opens whatever the launch asks, in Settings and with `--to`. On macOS that is every folder outside the home folder, external drives, the shared folder and the temp folders. On Linux it is the system's own folders, such as `/usr`, and the install of the Python that starts the agent.
+
+- The places come from the sandbox's own policy, so the two can't drift apart.
+- The refusal names the cause and says which places work. Nothing is written.
+- Restoring from such a folder still works. A backup made there earlier stays readable to agents until the student deletes it, and the refusal says so if the folder holds one.
 
 ## What holds between the cards
 
 - **Until `replace-safety`,** set-aside courses and agents' IDs work as today. `backup-restore` waits for it.
 - **Until `bundles-on-page`,** sharing and importing work in the terminal only.
-- **Until `backup-hourly-page`,** `groundly backup` needs `--to`, a restore reads as "Importing" on the page, and backups show only in the terminal. On macOS a backup outside the home folder, external drives, the shared folder and the temp folders isn't closed to an agent in a page run.
+- **Until `backup-hourly-page`,** `groundly backup` needs `--to`, a restore reads as "Importing" on the page, and backups show only in the terminal. An agent in a page run can read a backup in a [folder that the sandbox opens to every run](#every-hour-and-settings), on macOS and on Linux.
 - **[`citations-by-text`](https://github.com/paulhondola/groundly/issues/107)** changes the same check of citations. Whichever lands second keeps both: its lookup by text, and the strict models here. It alone settles #77's point about a bundle that blocks a passage.
 - **`remote-pairing`** answers 404 on its socket for every route here that names a folder or a file on the computer, for the prepared downloads, and for the settings.
 
@@ -298,8 +303,8 @@ Traces carry counts, sizes and outcomes, never a path.
 22. `backup-restore`: A second backup without a change makes no job, writes no file and starts no RAG service. After one answered test, only the list and the history file are new. After a title, a map, a question, a review or a file changes, the next backup has it.
 23. `backup-restore`: Killed at 200 random moments, on APFS and on exFAT, while it writes and deletes, every course in the folder restores as its earlier or its new state. A full run afterwards leaves no file that neither of the last two lists names. Half-written files are deleted before anything is copied, if the list there is absent, the course's own or confirmed.
 24. `backup-restore`: A file that is unplugged, deleted, unreadable or changed since the last scan is marked as missing and named, and the course is backed up. If the folder still has the right revision from an earlier backup, the file isn't missing. When the source is back, or the file can be read again, the next backup copies the file. A backup folder that can't be reached ends the job with that cause. A file that was edited and not indexed again makes one job, and the next backup finds the course unchanged without reading the file.
-25. `backup-restore`: Waiting and failed files travel, and are waiting after the restore. `groundly index` then indexes them. A key or credentials file never reaches the folder, also while it waits, and neither does a file that indexing skipped. Both are named.
-26. `backup-restore`: A course that is being read or imported is skipped by name, and its earlier backup is unchanged. One with a working agent run is backed up, and a question stored meanwhile is whole in the backup or not in it. A course that is replaced, removed or read again during its backup, or whose search index is switched, leaves the earlier backup as it was, and the cause names what happened. `groundly remove` and a replacing import during a backup succeed and wait for it a second at most.
+25. `backup-restore`: Waiting and failed files travel, and are waiting after the restore. `groundly index` then indexes them. A key or credentials file never reaches the folder, also while it waits, and neither does a file that indexing skipped. Both are named, links aside.
+26. `backup-restore`: A course that is being read or imported is skipped by name, and its earlier backup is unchanged. One with a working agent run is backed up, and a question stored meanwhile is whole in the backup or not in it. A course that is replaced, removed or read again during its backup, or whose search index is switched, leaves the earlier backup as it was, and the cause names what happened. `groundly remove` and a replacing import during a backup succeed and wait for it a second at most. While RAG is frozen a removal can fail, and works when it is asked for again ([#234](https://github.com/paulhondola/groundly/issues/234)).
 27. `backup-restore`: During a backup to a folder that writes slowly, another course is indexed, an agent run starts, and Check and Submit in the course itself answer within 1 s.
 28. `backup-restore`: A course that is removed stays in the backup and is named as still there, and one that can't be read stays too. A new course under that name doesn't overwrite it without a yes. Each row of the [table of what is overwritten](#what-a-backup-may-overwrite) has a test. When another list appears in the folder after the yes, or while a job waits or copies, it isn't overwritten. A cut between noting a digest and writing its list leads to no question at the next backup.
 29. `backup-restore`: Refused, with nothing written: a folder with other files, a file, a folder in or around Groundly's own or a linked one, also through a link or another spelling, and one whose parent doesn't exist. A link inside the backup folder is never followed or deleted through.
@@ -336,9 +341,9 @@ Traces carry counts, sizes and outcomes, never a path.
 
 **What `backup-restore` left open**
 
-61. `backup-hourly-page`: On macOS an agent in a page run can't read or change a backup outside the home folder, external drives, the shared folder and the temp folders, whether its folder was chosen in Settings or given with `--to`. The test tries it from inside the sandbox, and shows that the same read succeeds when the folder isn't closed. `.claude/rules/architecture.md` names the folders of backups among those that can never be opened.
+61. `backup-hourly-page`: A backup folder that lies in what the sandbox opens whatever the launch asks is refused in Settings and with `--to`, on macOS and on Linux, and nothing is written there. The places come from the sandbox's own policy. The refusal names the cause and the places that work, and if the folder already holds a backup, that agents can read it until it is deleted. Restoring from it still works. On each system a test shows from inside the sandbox that an accepted folder can't be read and that a refused one could be. `.claude/rules/architecture.md` says that such a folder is refused.
 62. `backup-hourly-page`: A restore that marked citations as changed says how many, in the terminal and on the page, and that questions with no other current citation are left out of tests. One that marked none says nothing of it.
-63. `backup-hourly-page`: The page doesn't say "from an earlier version of this file" for a citation that is marked as changed while its file is at the same revision.
+63. `backup-hourly-page`: For a citation that is marked as changed while its file is at the same revision, the page doesn't say "from an earlier version of this file", nor "source changed" on the map or "from changed sources" in the topic panel.
 
 ## Acceptance: Later
 
@@ -364,7 +369,7 @@ Agents run everything else, on temporary homes and never on the student's own da
 
 - **A backup isn't encrypted.** Whoever can open the folder, a drive's provider included, can read the course files, the answers and the test history.
 - **Key files are known by name alone.** A secret in a file of another name is copied.
-- **On macOS a backup in some places is open to agents** in page runs until `backup-hourly-page`: one outside the home folder, external drives, the shared folder and the temp folders.
+- **A backup in some places can be read by agents** in page runs, on macOS and on Linux. Until `backup-hourly-page` Groundly accepts such a [folder](#every-hour-and-settings). A backup made there before stays readable until the student deletes it.
 - **A backup is one state, not a history.** A question deleted by mistake is gone from the next backup too.
 - **It takes space.** Every course file is stored once more, and changed files stay until the backup after next. A new map or a rebuilt index writes its data files anew: 243 MB before compression for 30,000 passages.
 - **The student can't open files in the backup folder,** because their names say nothing.
@@ -380,7 +385,7 @@ Agents run everything else, on temporary homes and never on the student's own da
 
 With this spec:
 
-- **Architecture spec:** §3, how the test history leaves; group 3, the lane for backups and the folders closed to agents; group 4, the tagged IDs; group 5, the backup's form; §6 and §7, the order of the cards and the link to this spec. Each says "From `<key>`".
+- **Architecture spec:** §3, how the test history leaves; group 3, the lane for backups; group 4, the tagged IDs; group 5, the backup's form and which folders are refused; §6 and §7, the order of the cards and the link to this spec. Each says "From `<key>`".
 - **9a:** what `bundle-fixes` and `replace-safety` change in it.
 - **Feature cards:** `bundle-fixes` blocks `bundles-on-page` and `backup-restore`, and all wait for `safe-files`.
 - **Parity:** a restore takes a folder, not a drive's zips.
@@ -392,6 +397,6 @@ With the code: each card's rule changes are its own items above.
 - Names of tables, fields, routes' bodies, messages not quoted here, functions and files, within the module rules.
 - How the four characters of a tag are worked out, as long as the marker alone decides them.
 - How Core notices that an index changed since the last backup, as long as a change is never missed.
-- How Groundly knows the folders that `--to` named, so that it can close them to agents.
+- How Core learns from the sandbox's policy which places are open to every run.
 - Where the digests of a course's lists are kept, as long as they go with the course.
 - The layout of the dialogs and the section, within the page's existing style.
