@@ -170,7 +170,7 @@ async def test_a_lookup_that_runs_out_of_its_own_time_is_stopped(tmp_path, monke
     await looking.wait()
     cancel.set()
     assert await asyncio.wait_for(run, 5) is True
-    assert staged_at_stop and rig.staging() == []
+    assert len(staged_at_stop) == 1 and rig.staging() == []  # one stop, staging still there
     assert not _placed(rig)
 
 
