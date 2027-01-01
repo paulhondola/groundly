@@ -16,7 +16,7 @@
 
 The approved spec's own commits on this branch already hold that edit, with those of the architecture spec and the architecture map. No task edits any of the three again.
 
-**Shared code:** with `feat/backup-restore`: `modules/sharing/application.py` (`RunImportJobHandler._build`, `_index`, `_check_citations`), `modules/sharing/ports.py` (`Passages`), `tests/server/test_import.py` (`_Rig`) and the jobs paragraph of `.claude/rules/architecture.md`. Expect small text conflicts in the imports of `application.py`, in `Passages` (it adds `indexed` there, this plan adds `stop_now`) and around `_Rig`'s methods. One conflict is not textual: its restore calls `self._passages.indexed(...)` in `_build`, a RAG request of an import job with a 60 s limit. Whichever branch lands second must send that call through `_cancellable` of Task 3 and turn a failure after the cancel into `_Stopped`, as `_index` does. `RunImportJobHandler`'s constructor, `container.py`, `hosts/api.py` and `tests/server/fakes.py` are not touched here. `feat/usage-limit` and the open pull requests 203, 225 and 235 share no function with this plan.
+**Shared code:** with `feat/backup-restore` ([PR 244](https://github.com/paulhondola/groundly/pull/244)), which will probably land first. Likely text conflicts: `modules/sharing/application.py` (the imports, `RunImportJobHandler._index`, and `_check_citations`, whose call of `check_import` gets `mark_missing` there and is wrapped by Task 3 here), `modules/sharing/ports.py` (`Passages`, which gets `indexed` there and `stop_now` here), `tests/server/test_import.py` (`_Rig`) and the neighbouring lines on jobs in `.claude/rules/architecture.md`. It also changes other parts of `modules/grounding/application/citations.py` (`check_import` and `_look_up`, not `revalidate`), `tests/server/fakes.py` (`InMemoryJobStore`, not `RecordingRevalidator`) and `tests/contracts/test_http_rag.py`, which git should merge by itself. One conflict is not textual: its restore calls `self._passages.indexed(...)` in `_build`, a RAG request of an import job with a 60 s limit. Whichever branch lands second must send that call through `_cancellable` of Task 3 and turn a failure after the cancel into `_Stopped`, as `_index` does. Its `RunBackupJob` handler has a `_cancellable` of its own, which waits for a frozen RAG without a limit; the spec gives exports no new limit, so this card leaves it alone. `RunImportJobHandler`'s constructor, which it changes, `container.py` and `hosts/api.py` are not touched here. `usage-limit` and `semantic-chunking` are on `main` now and changed no function this plan names. The open pull requests 203 and 225 share none either; 225 changes only the export in `modules/sharing/application.py`.
 
 **Lands after:** none
 
@@ -26,11 +26,13 @@ The approved spec's own commits on this branch already hold that edit, with thos
 
 - Guard: `Supervisor` never stops a working service except when Core ends; `stop_now` (Task 1) does, for a cancelled import (Task 3) and a cancelled index job (Task 4). Today: `stop_if_idle` returns False and `unload` raises `WorkerBusy` while work is running, and nothing else stops RAG. After this change: both still refuse, and the two cancelled jobs may stop RAG through `stop_now`. Spec: orders it, in "Stopping RAG".
 - Limit: a healthy import build that needs longer than 30 s after the cancel is cut off, Task 3. Today: the job waits until the build notices the cancel between two files, 32.7 s measured for a file of 20,000 passages. After this change: RAG is stopped at 30 s and the job ends as `cancelled`. Spec: accepts it.
+- Limit: every other request that runs in RAG when it is stopped ends with it: an export, and a backup's once `backup-restore` is merged; a page or heading read; a gate's checks of an agent's questions or topic map; a cache clear; and the removal of a course or an index, Tasks 3 and 4. Today: a cancel never ends another request. After this change: each fails with the named cause below. It can be run again, and the same command finishes an interrupted removal. Spec: doesn't say; the owner accepted it on 1 January 2027.
 - Limit: a search or a model download that runs when RAG is stopped is cut off, and models load again, Tasks 3 and 4. Today: a cancel never ends another request. After this change: the search fails with "the RAG service stopped unexpectedly (SIGKILL) — try again", or the cause of however the process ended, and the download stops. Spec: accepts it.
-- Limit: a cancel while the index job waits for its models no longer ends at once when RAG is silent, Task 4. Today: the job ends at once and leaves a frozen RAG running. After this change: it ends at RAG's first answer, which a healthy RAG gives at once, or after RAG was stopped, about 36 s later. Spec: orders it, in Must item 6.
-- Limit: the real waits are a little longer than 30 s plus 5 s for the stop, Tasks 3 and 4. Today: there is no limit. After this change: an import takes up to 0.3 s more, and an index job up to about 1.5 s more, because one health question waits 0.5 s and the next follows after 1 s. These figures are worked out from the constants, not measured. Spec: doesn't say.
-- Limit: RAG frozen while the index job rechecks stored citations, after the removed files were cleaned up, Task 4. Today: each file's lookup waits up to 60 s, its failure is only logged, and the job ends as finished without a warning. After this change: a cancel has RAG stopped, and the job still ends as finished without a warning. The next run rechecks. Spec: doesn't say; its item 8 names `prune_failed` for the cleanup of removed files only.
-- Guard: `CitationLookup.revalidate` swallows every `RagFailed`, Task 4. Today: a timeout of the last file is logged and nothing is raised. After this change: it still asks every file, then raises the timeout if the last lookup ended with one. Its only caller, `SourceIndexer`, already catches and logs it, so a run that nobody cancelled gets one more log line. Spec: doesn't say.
+- Limit: a cancel of an index job before the first file is sent no longer ends it at once when RAG is silent, Task 4. This holds during the copy, the scan and the wait for models. Today: the job ends at once and leaves the frozen RAG running. After this change: it ends at RAG's first answer since the cancel, which a healthy RAG gives at once, or after RAG was stopped, up to about 37 s later. A RAG that is starting or not running costs no wait. Spec: orders it, in Must item 6; the owner confirmed on 1 January 2027 that it also holds while no request is running.
+- Limit: the real waits are a little longer than 30 s plus 5 s for the stop, Tasks 3 and 4. Today: there is no limit. After this change: an import takes up to 0.3 s more, about 35 s in all. An index job takes up to 1.5 s more, about 37 s in all, because one health question waits 0.5 s and the next follows after 1 s. These figures are worked out from the constants, not measured. Spec: doesn't say.
+- Limit: an index job whose request ran into its own 60 s limit after the cancel doesn't stop RAG at once, Task 4. Today: such a job fails with "the RAG service did not answer within 60 s" and leaves RAG running. After this change: RAG gets about 5 more seconds, which is three or four more health questions, and is stopped only if it stays silent. With the stop that is about 10 s after the timeout, and never later than the 37 s above. The job ends as `cancelled` either way. Spec: doesn't say; its design text stops RAG at once, its Must item 7 forbids a stop after one missed answer, and the owner decided for item 7 on 1 January 2027.
+- Limit: a cancelled index job whose recheck of stored citations ran out of time, or whose RAG was stopped during it, still ends as finished without a warning, Task 4. Today: the failure of each file's lookup is only logged, and the job ends the same way. After this change: the same, and the next run rechecks what is left. Spec: doesn't say.
+- Guard: `CitationLookup.revalidate` swallows every `RagFailed`, Task 4. Today: a lookup that runs out of its 60 s is logged and the next file is asked, also after a cancel. After this change: after a cancel the first such timeout ends the recheck. A run nobody cancelled stays as it is: every file is asked, each failure is only logged, and nothing is raised. Spec: orders it, in "A cancelled index job", which ends the wait at a request's own limit until the job's last request.
 
 ## Global Constraints
 
@@ -56,6 +58,9 @@ The approved spec's own commits on this branch already hold that edit, with thos
 - **A request that ran out of its own time** gets its own type, `RagTimedOut(RagFailed)`, because a module may not import httpx.
 - **`silent()`** is True only when RAG's process is running and its health route gave no answer. A RAG that is starting, or isn't running, holds nothing up and is not silent. That keeps the 30 s from running during a start.
 - **The index watch decides "cancelled", not the exception's type.** A RAG that crashes by itself after the cancel still fails the job.
+- **A cancel while no request to RAG is running also stops a frozen RAG.** Decided by the owner on 1 January 2027, as Must item 6 says. Every exit of `SourceIndexer.run` on a cancel before the first file is sent waits until RAG has answered since the cancel or was stopped: after the copy, before the scan is recorded, before the models are fetched, and during and after that fetch. One wait in `run`, after the inner run returned, covers them all. `silent()` is False for a RAG that is healthy, starting or not running, so none of these waits longer than one health question, and none starts RAG.
+- **One missed answer never stops RAG.** Decided by the owner on 1 January 2027: Must item 7 wins over the design text. When a request ran into its own limit after the cancel and RAG hasn't answered since, the watch keeps asking for `_LAST_CHANCE_SECONDS`, 5 s, and RAG is stopped only if it stays silent. This is for the index job only. A cancelled import keeps its fixed 30 s and its stop at the timeout.
+- **The recheck learns of the cancel through the cancel event itself:** `revalidate(subject, index, cancel=None)`. Its one caller in the product is `SourceIndexer`.
 - **The index watch goes on after its own stop,** because the recheck after a failed cleanup starts a new RAG.
 - **The container doesn't change:** `HttpRag` already is `sharing.Passages` and `RagIndexer`.
 
@@ -64,8 +69,8 @@ The approved spec's own commits on this branch already hold that edit, with thos
 | 1, 2, 3 | Task 5 `test_a_cancel_ends_an_import_whose_build_is_frozen`; Task 3 `test_staging_goes_only_after_the_stop` |
 | 4 | Task 3 `test_a_build_that_answers_cancels_but_does_not_end_is_stopped`, `test_a_build_that_ends_within_the_limit_keeps_its_rag`; Task 5 `test_a_healthy_build_that_is_cancelled_keeps_its_process` |
 | 5 | Task 3 `test_a_frozen_lookup_is_stopped`, `test_a_lookup_that_runs_out_of_its_own_time_is_stopped`; Task 5 `test_a_cancel_ends_an_import_whose_lookup_is_frozen` |
-| 6 | Task 4, the tests of `indexed`, the fetch and the stream; Task 5 `test_a_cancel_ends_an_index_job_and_the_next_one_finishes_it`, `test_a_cancel_before_the_first_file_ends_the_job` |
-| 7 | Task 4 `test_a_rag_that_answers_is_never_stopped`, `test_one_missed_answer_stops_nothing` |
+| 6 | Task 4, the tests of `indexed`, the fetch, the stream and the exits without a request; Task 5 `test_a_cancel_ends_an_index_job_and_the_next_one_finishes_it`, `test_a_cancel_before_the_first_file_ends_the_job` |
+| 7 | Task 4 `test_a_rag_that_answers_is_never_stopped`, `test_one_missed_answer_stops_nothing`, `test_an_answer_after_a_timeout_stops_nothing` |
 | 8 | Task 4 `test_a_frozen_cleanup_ends_the_job_as_finished`; Task 5 `test_a_cancel_in_a_frozen_cleanup_ends_the_job_as_finished` |
 | 9 | Task 1 `test_a_stop_goes_on_when_its_caller_is_cancelled`; Task 5 `test_core_that_stops_during_the_stop_leaves_no_rag` |
 | 10 | Task 1 `test_stop_now_leaves_a_starting_worker_alone`; Task 3 `test_a_starting_rag_is_left_alone_and_gets_no_build` |
@@ -133,7 +138,7 @@ The approved spec's own commits on this branch already hold that edit, with thos
 
 - [ ] **Step 1: Write the failing tests** in `tests/contracts/test_http_rag.py`.
   - `test_a_request_that_runs_out_of_time_has_its_own_type`: a `MockTransport` that raises `httpx.ReadTimeout`. `find_citations` and `indexed` raise `RagTimedOut` with "the RAG service did not answer within 60 s". A 500 answer raises a `RagFailed` that is not a `RagTimedOut`.
-  - `test_only_a_running_rag_without_an_answer_is_silent`: a `FixedWorker` with `mute = True` and state `running` is silent; with `mute = False` it isn't; with `mute = True` and state `starting` or `stopped` it isn't.
+  - `test_only_a_running_rag_without_an_answer_is_silent`: a `FixedWorker` with `mute = True` and state `running` is silent; with `mute = False` it isn't; with `mute = True` and state `starting` or `stopped` it isn't. In none of them was the worker's `use` entered, which would start RAG.
   - `test_stop_now_reaches_the_worker`: `HttpRag(worker).stop_now()` returns what the worker returned, for True and for False, and the worker recorded one stop each.
 - [ ] **Step 2: See them fail.** Run `uv run --locked pytest tests/contracts/test_http_rag.py -q`.
 - [ ] **Step 3: Write it.**
@@ -224,34 +229,40 @@ The approved spec's own commits on this branch already hold that edit, with thos
 ### Task 4: End a cancelled index job when RAG is silent
 
 **Files:**
-- Modify: `S/modules/indexing/ports.py` (`RagIndexer`), `S/modules/indexing/application.py`
+- Modify: `S/modules/indexing/ports.py` (`RagIndexer`, `EvidenceRevalidator`), `S/modules/indexing/application.py`
 - Modify: `S/modules/grounding/application/citations.py` (`revalidate`)
-- Modify: `tests/server/test_handlers.py` (`FakeRag` only: `silent`, `stop_now`)
+- Modify: `tests/server/test_handlers.py` (`FakeRag`: `silent`, `stop_now`; the two local `Evidence` doubles: the new parameter), `tests/server/fakes.py` (`RecordingRevalidator`: the new parameter)
 - Create: `tests/server/test_frozen_index.py`
 - Test: `tests/server/test_citation_lookup.py`
 
 **Interfaces:**
 - Consumes: `RagTimedOut`, `HttpRag.silent() -> bool`, `HttpRag.stop_now() -> bool`.
-- Produces: `RagIndexer.silent`, `RagIndexer.stop_now`; `_SILENT_SECONDS = 30.0`, `_ASK_AGAIN_SECONDS = 1.0`; the private class `_SilenceWatch`. `SourceIndexer`'s constructor and `run` keep their signatures.
+- Produces: `RagIndexer.silent`, `RagIndexer.stop_now`; `EvidenceRevalidator.revalidate(subject, index, cancel: asyncio.Event | None = None)`; `_SILENT_SECONDS = 30.0`, `_ASK_AGAIN_SECONDS = 1.0`, `_LAST_CHANCE_SECONDS = 5.0`; the private class `_SilenceWatch`. `SourceIndexer`'s constructor and `run` keep their signatures.
 
-- [ ] **Step 1: Prepare the double.** `FakeRag.silent` returns False. `FakeRag.stop_now` returns True.
-- [ ] **Step 2: Write the failing tests** in `tests/server/test_frozen_index.py`, reusing `FakeRag`, `World`, `_two_files`, `_indexed`, `_rows` and `_states` from `tests.server.test_handlers`. Set `_SILENT_SECONDS` to 0.3 and `_ASK_AGAIN_SECONDS` to 0.02, and put `asyncio.wait_for(..., 10)` around each run. A `FreezingRag(FakeRag)` freezes in one named call: that call sets `frozen`, waits until `stop_now` has run and raises `RagCrashed("SIGKILL")`. Until then `silent()` is True. It counts stops.
-  - `test_a_cancel_ends_a_run_frozen_in_a_file`: freezes in the stream after the first file's outcome. `stopped_on_cancel` is True, one stop, the first file's row is `indexed` and in the result, the second has no status. A later run with a sound RAG sends only the second file.
+- [ ] **Step 1: Prepare the doubles.** `FakeRag.silent` returns False. `FakeRag.stop_now` returns True. `RecordingRevalidator.revalidate` and the two `Evidence.revalidate` in `test_handlers.py` take `cancel=None`; what they record stays the same.
+- [ ] **Step 2: Write the failing tests** in `tests/server/test_frozen_index.py`, reusing `FakeRag`, `World`, `_two_files`, `_indexed`, `_rows` and `_states` from `tests.server.test_handlers`. Set `_SILENT_SECONDS` to 0.3, `_ASK_AGAIN_SECONDS` to 0.02 and `_LAST_CHANCE_SECONDS` to 0.2, and put `asyncio.wait_for(..., 10)` around each run. A `FreezingRag(FakeRag)` freezes in one named call: that call sets `frozen`, waits until `stop_now` has run and raises `RagCrashed("SIGKILL")`. Until then `silent()` is True. It counts stops. A file whose outcome it gave is in its `held`, as in `FakeRag`.
+  - `test_a_cancel_ends_a_run_frozen_in_a_file`: freezes in the stream after the first file's outcome. `stopped_on_cancel` is True, one stop, the first file's row is `indexed` and in the result, the second has no status. A later run with a sound `FakeRag` whose `held` is a copy of the first one's, so that it holds the first file, sends only the second. With an empty `held` the source would count as lost and both would be sent.
   - `test_a_cancel_before_the_first_file_ends_the_run`, for `indexed` and `prepare`: `stopped_on_cancel`, no files in the result, one stop, no index request.
-  - `test_a_request_that_runs_out_of_its_own_time_ends_the_run`: `indexed` waits for the cancel, then raises `RagTimedOut`; the limit is 30. With `silent()` True: `stopped_on_cancel` and one stop. With `silent()` False and the timeout only after the first answer: `stopped_on_cancel` and no stop.
+  - `test_a_request_that_runs_out_of_its_own_time_ends_the_run`: `indexed` waits for the cancel, then raises `RagTimedOut`; the limit is 30. With `silent()` True: `stopped_on_cancel`, one stop, and at least three health questions before it. With `silent()` False and the timeout only after the first answer: `stopped_on_cancel` and no stop.
+  - `test_an_answer_after_a_timeout_stops_nothing`: the limit is 30. `silent()` is True for the first question after the cancel, `indexed` raises `RagTimedOut` right after that question, and every later question gets False. `stopped_on_cancel` and no stop.
+  - `test_a_cancel_without_a_request_ends_a_frozen_rag`, for each exit before the first file, with a RAG whose `silent()` is True from the cancel until `stop_now` has run, and whose `stop_now` takes 0.1 s. `copy`: the cancel comes at the second copied file, as in `test_a_cancel_during_the_mirror_keeps_the_previous_copy` of `tests/server/test_scan.py`, whose `Copied` and `_on_second_copy` can be reused with this RAG as its world's. `scan`: `indexed` sets the cancel and returns, for an index the course doesn't record yet. `before the fetch`: the same for an index the course records. `after the fetch`: `prepare` sets the cancel and returns. Each: `stopped_on_cancel`, one stop, the run returns only after that stop is over, and no index request. `prepare` is called only in the last.
+  - `test_a_cancel_without_a_request_does_not_wait_for_a_healthy_rag`: the same four exits with `silent()` False and the limit at 30. Each ends within 2 s without a stop.
   - `test_a_timeout_without_a_cancel_still_fails_the_run`: raises `RagTimedOut`, no stop.
   - `test_a_rag_that_answers_is_never_stopped`: `silent()` is False, and the stream stays on one file for three times the limit after the cancel. No stop, and the run ends by its own done line.
   - `test_one_missed_answer_stops_nothing`: `silent()` is True once, then False. The same expectations.
   - `test_a_healthy_fetch_ends_at_once_on_a_cancel`: `prepare` waits forever, `silent()` is False, the limit is 30. The run ends within 2 s, without a stop.
   - `test_a_frozen_cleanup_ends_the_job_as_finished`: freezes in `prune_cache`. `stopped_on_cancel` is False, `cache_warnings == ["prune_failed"]`, every file is `indexed`, one stop.
-  - `test_a_recheck_that_runs_out_of_time_stops_rag`: the evidence double raises `RagTimedOut` after the cancel while `silent()` is True; the limit is 30. Finished, no warning, one stop.
+  - `test_a_recheck_that_runs_out_of_time_stops_a_silent_rag`: the evidence double gets the run's cancel event, waits for it and raises `RagTimedOut` while `silent()` is True; the limit is 30. Finished, no warning, one stop.
+  - `test_a_recheck_that_runs_out_of_time_leaves_a_rag_that_answers`: the same with `silent()` False. Finished, no warning, no stop.
   - `test_a_rag_that_crashes_after_a_cancel_still_fails_the_run`: the stream raises `RagCrashed("SIGKILL")` after the cancel, without a stop. `RagCrashed` is raised.
   - `test_the_run_ends_only_after_the_stop`: `stop_now` fails the stream first and returns 0.1 s later. The run returns only after that.
   - `test_nothing_is_asked_without_a_cancel`: a normal run with a cancel event that is never set calls `silent` zero times.
 
-  In `tests/server/test_citation_lookup.py`: `test_a_recheck_raises_a_timeout_after_the_last_file`. With files a and b and RAG raising `RagTimedOut` for both, both are asked, then `RagTimedOut` is raised. When only a times out and b is answered, nothing is raised.
+  In `tests/server/test_citation_lookup.py`, with files a and b and RAG raising `RagTimedOut` for both:
+  - `test_after_a_cancel_the_first_timeout_ends_the_recheck`: with the cancel event set, only a is asked and `RagTimedOut` is raised. With the event set during a's lookup, the same.
+  - `test_without_a_cancel_every_file_is_asked_after_a_timeout`, for no event and for one that isn't set: both files are asked, two warnings are logged by type, and nothing is raised.
 - [ ] **Step 3: See them fail.** Run `uv run --locked pytest tests/server/test_frozen_index.py tests/server/test_citation_lookup.py -q`.
-- [ ] **Step 4: Write it.** The ports get the docstrings of `HttpRag.silent` and `Passages.stop_now`. Comments of the two constants: "A cancelled run stops a RAG that has answered nothing for this long." and "How often a cancelled run asks RAG's health route."
+- [ ] **Step 4: Write it.** The ports get the docstrings of `HttpRag.silent` and `Passages.stop_now`. `EvidenceRevalidator.revalidate` adds to its docstring: "Once `cancel` is set, the first lookup that runs out of time ends it and is raised." Comments of the three constants: "A cancelled run stops a RAG that has answered nothing for this long.", "How often a cancelled run asks RAG's health route." and "What a silent RAG still gets once a cancelled run's request ran out of its own time: one missed answer never stops it."
 
 ```python
 class _SilenceWatch:
@@ -262,8 +273,8 @@ class _SilenceWatch:
         self._cancel = cancel
         self._task: asyncio.Task[None] | None = None
         self._stop: asyncio.Task[bool] | None = None
-        self._answered = False  # since the cancel
-        self.settled = asyncio.Event()  # since the cancel, RAG has answered or was stopped
+        # Since the cancel, RAG has answered or was stopped, or holds nothing up.
+        self._settled = asyncio.Event()
 
     async def __aenter__(self) -> "_SilenceWatch":
         if self._cancel is not None:
@@ -284,38 +295,46 @@ class _SilenceWatch:
         heard = loop.time()
         while True:
             if not await self._rag.silent():
-                self._answered = True
                 heard = loop.time()
-                self.settled.set()
+                self._settled.set()
             elif loop.time() - heard >= _SILENT_SECONDS:
                 await self._stop_rag()
                 heard = loop.time()
-                self.settled.set()
             await asyncio.sleep(_ASK_AGAIN_SECONDS)
 
     async def _stop_rag(self) -> None:
         if self._stop is None or self._stop.done():
             self._stop = asyncio.ensure_future(self._rag.stop_now())
         await asyncio.wait([self._stop])
+        self._settled.set()
+
+    async def settle(self) -> None:
+        """After a cancel, wait until RAG has answered or was stopped. Starts nothing."""
+        if self._cancel is not None and self._cancel.is_set():
+            await self._settled.wait()
 
     async def ended(self, error: Exception) -> bool:
         """Whether `error` ended a request because the run was cancelled: RAG was stopped for it,
-        or the request ran out of its own time, and then RAG is stopped unless it has answered."""
+        or the request ran out of its own time. RAG is then stopped too, unless it has answered
+        since the cancel or does so within a last few questions."""
         if self._stop is not None and await asyncio.shield(self._stop):
             return True
         if self._cancel is None or not self._cancel.is_set() or not isinstance(error, RagTimedOut):
             return False
-        if not self._answered:
+        with suppress(TimeoutError):  # from contextlib
+            async with asyncio.timeout(_LAST_CHANCE_SECONDS):
+                await self._settled.wait()
+        if not self._settled.is_set():
             await self._stop_rag()
         return True
 ```
 
-  - `SourceIndexer.run` keeps its signature and docstring, opens the watch and returns `await self._run(..., watch)`. The present body becomes `_run`. Its docstring says that it is `run` under the watch.
+  - `SourceIndexer.run` keeps its signature and docstring, opens the watch, awaits `self._run(..., watch)`, and when that run has `stopped_on_cancel`, awaits `watch.settle()` inside the watch before it returns it. That one wait covers every exit before the first file. Without a cancel `settle` returns at once, because RAG can also report a stop nobody here asked for. The present body becomes `_run`. Its docstring says that it is `run` under the watch.
   - Around `self._rag.indexed`: on `(RagFailed, RagUnavailable)`, when `await watch.ended(exc)`, return an `IndexRun` with no files and `stopped_on_cancel=True`, as the other early exits do; otherwise raise.
   - Around `_prepare` and `_index` in the `if sent:` block: on the same two, when `await watch.ended(exc)`, `stopped = True`; otherwise raise. What was committed stays in `outcomes`, and `unavailable_sources` is reported as today.
-  - `_prepare` takes the watch. When the cancel wins, it awaits `watch.settled.wait()` before it returns True, with `prepare_task` still running. The `finally` then cancels it as today. Update its docstring.
-  - The `except` of `prune_cache` and the one of `revalidate` call `await watch.ended(exc)` and ignore the answer: the first then waits for the stop's end, and the second stops RAG for a timeout.
-  - `CitationLookup.revalidate`: remember a `RagTimedOut`, forget it when a later file's lookup ends in any other way, and raise it after the loop. Keep the warning per file. Say so in the docstring.
+  - `_prepare` stays as it is: a cancel still ends its own wait at once, and `run` then waits in `settle`.
+  - The `except` of `prune_cache` and the one of `revalidate` call `await watch.ended(exc)` and ignore the answer: the first then waits for the stop's end, and the second stops a silent RAG for a timeout. `run` passes its `cancel` to `revalidate`.
+  - `CitationLookup.revalidate` takes `cancel: asyncio.Event | None = None`. In its `except RagFailed`, after the warning, it raises again when the error is a `RagTimedOut` and `cancel` is set. Nothing else changes. Say so in its docstring.
 - [ ] **Step 5: See them pass:** `uv run --locked pytest tests/server/test_frozen_index.py tests/server/test_citation_lookup.py tests/server/test_handlers.py tests/server/test_scan.py tests/server/test_drives.py tests/security/test_linked_folders.py -q`. Then the checks.
 - [ ] **Step 6: Commit** as `fix(index): end a cancelled index job when RAG freezes (#182)`.
 
@@ -325,16 +344,16 @@ class _SilenceWatch:
 - Create: `tests/integration/test_frozen_rag.py`
 
 **Interfaces:**
-- Consumes: the constants `_CANCELLED_SECONDS` (`S/modules/sharing/application.py`), `_SILENT_SECONDS` and `_ASK_AGAIN_SECONDS` (`S/modules/indexing/application.py`) and `_STOP_TIMEOUT` (`S/infra/supervisor.py`).
+- Consumes: the constants `_CANCELLED_SECONDS` (`S/modules/sharing/application.py`), `_SILENT_SECONDS`, `_ASK_AGAIN_SECONDS` and `_LAST_CHANCE_SECONDS` (`S/modules/indexing/application.py`) and `_STOP_TIMEOUT` (`S/infra/supervisor.py`).
 
-- [ ] **Step 1: Write the fixture.** Mark the module `slow` and skip it where `signal.SIGSTOP` is missing. Core runs in the test's process, as in `tests/conftest.py`'s `core`, but with the real `rag_supervisor(settings)`: `GROUNDLY_RAG_EMBEDDER=hash` and `GROUNDLY_RAG_EXTRACTOR=<tests/rag/stub_worker.py>` in the environment, a home under `tmp_path`, and `no_agents()`. Await the supervisor's `shutdown()` in a `finally`. Set the import limit to 1 s, the silence limit to 2 s, the pause between questions to 0.1 s and `_STOP_TIMEOUT` to 0.5 s. A helper `freeze()` sends `SIGSTOP` to `supervisor.state.pid` and returns the PID. Every test's teardown sends `SIGCONT` to it if it still exists.
+- [ ] **Step 1: Write the fixture.** Mark the module `slow` and skip it where `signal.SIGSTOP` is missing. Core runs in the test's process, as in `tests/conftest.py`'s `core`, but with the real `rag_supervisor(settings)`: `GROUNDLY_RAG_EMBEDDER=hash` and `GROUNDLY_RAG_EXTRACTOR=<tests/rag/stub_worker.py>` in the environment, a home under `tmp_path`, and `no_agents()`. Await the supervisor's `shutdown()` in a `finally`. Set the import limit to 1 s, the silence limit to 2 s, the pause between questions to 0.1 s, the last chance to 1 s and `_STOP_TIMEOUT` to 0.5 s. A helper `freeze()` sends `SIGSTOP` to `supervisor.state.pid` and returns the PID. Every test's teardown sends `SIGCONT` to it if it still exists.
 - [ ] **Step 2: Write a bundle with a long build.** Patch `TEXTS` in `tests.server.bundles` to its three texts and 3,000 generated ones, and `PAGES` to their number, then call `sound_bundle`. The build is under way once `home/staging/op-*/passages.db` exists: poll for it every 5 ms. Fail the test, naming the cause, if the job ends first.
 - [ ] **Step 3: Write the tests.** A `wait_job` for a job that should be cancelled gets a timeout of 30 s, and one for a job that should succeed 120 s. Before a test freezes RAG at a job's first request, start RAG with `GET /api/subjects/<course>/search` or an earlier index job: without that there is no PID. Where a timeout of 60 becomes 1, the wrapper freezes RAG, cancels the job over HTTP and only then sends the request, so that the cancel always comes before the timeout.
   - `test_a_cancel_ends_an_import_whose_build_is_frozen`: index a course `demo` first. Import the long bundle as `apd`, freeze RAG during the build, and cancel. Wrap `application._remove` so that it notes whether the frozen PID still exists. The job is `cancelled` with no error, within the limit, the stop and 5 s of leeway; the PID was gone when staging was deleted; nothing is left of `transfers/import-*`; `subjects/apd` doesn't exist; and the hits of `demo` are as before. The same bundle then imports as `apd` with success, under another PID, and no folder of the killed build is left under `staging/`.
   - `test_a_healthy_build_that_is_cancelled_keeps_its_process`: the import limit at 30 s. Cancel during the long build. `cancelled`, the same PID, no staging left.
   - `test_a_cancel_ends_an_import_whose_lookup_is_frozen`, for the limit and for the request's own time: wrap `HttpRag.find_citations` to freeze RAG before the request. For the second case set the import limit to 30 s and wrap `HttpRag._request` so that a timeout of 60 becomes 1. `cancelled` with no error, the PID gone before staging was deleted, nothing placed.
   - `test_a_cancel_ends_an_index_job_and_the_next_one_finishes_it`: a course of four files `slowpages-<n>.txt`. Freeze after the first committed file, and cancel. `cancelled` with no error, and the PID is gone. The first file is found by a search, and the course lists the other files as waiting. A new index job succeeds under another PID, reads only the files that were not committed, and then all four are found.
-  - `test_a_cancel_before_the_first_file_ends_the_job`, for a freeze in `indexed` under the silence limit, in `indexed` under its own time (60 becomes 1, the silence limit 30 s) and in `prepare`: `cancelled` with no error, no item recorded, the PID gone.
+  - `test_a_cancel_before_the_first_file_ends_the_job`, for a freeze in `indexed` under the silence limit, in `indexed` under its own time (60 becomes 1, the silence limit 30 s), in `prepare`, and right after `indexed` has answered, with the cancel sent before the scan goes on, so that no request is running: `cancelled` with no error, no item recorded, the PID gone.
   - `test_a_cancel_in_a_frozen_cleanup_ends_the_job_as_finished`: freeze before `prune_cache`, and cancel. `succeeded` with the `prune_failed` warning, every file indexed, the PID gone.
   - `test_a_search_fails_by_name_and_the_next_one_works`: a search waits on the frozen RAG while an index job is cancelled. The search fails with "stopped unexpectedly (SIGKILL)". `/api/status` then shows RAG as `stopped`, `failed` and "did not stop in time". The next search succeeds. Use the course of four files, and keep the last use before the status request that search, so that no new start clears the cause.
   - `test_core_that_stops_during_the_stop_leaves_no_rag`: `_STOP_TIMEOUT` at 3 s. Cancel a frozen import. Once the supervisor's state is `stopped` and the PID still exists, end the app's lifespan and await the supervisor's `shutdown()`, in the order of `groundly_server/__main__.py`. The PID is gone.
