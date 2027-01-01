@@ -167,15 +167,15 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
 - Modify: `tooling/ci_jobs.py` (`QUICK`), `.gitignore`
 - Test: `tests/architecture/test_ci_jobs.py`, `tests/architecture/test_ci_table.py` (unchanged)
 
-- [ ] **Step 1: TL-5.** Search again: `git grep -n "github/hooks"` must show only `tooling/ci_jobs.py` and files in `docs/`. Delete the hook file and take ` .github/hooks` out of `QUICK`. `.impeccable` stays there, because that folder holds a tracked file. Run `uv run --locked pytest tests/architecture/test_ci_jobs.py tests/architecture/test_ci_table.py -q` and the checks. Commit: `chore: remove the Copilot hook (TL-5)`.
-- [ ] **Step 2: Look before removing the ignore line.** List what only `logs/` ignores, in every checkout:
+- [x] **Step 1: TL-5.** Search again: `git grep -n "github/hooks"` must show only `tooling/ci_jobs.py` and files in `docs/`. Delete the hook file and take ` .github/hooks` out of `QUICK`. `.impeccable` stays there, because that folder holds a tracked file. Run `uv run --locked pytest tests/architecture/test_ci_jobs.py tests/architecture/test_ci_table.py -q` and the checks. Commit: `chore: remove the Copilot hook (TL-5)`.
+- [x] **Step 2: Look before removing the ignore line.** List what only `logs/` ignores, in every checkout:
   ```sh
   git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r w; do
     git -C "$w" ls-files -oi --exclude='logs/' | git -C "$w" check-ignore -v --stdin | grep -F '.gitignore:' | grep -F ':logs/'
   done
   ```
   Expected: nothing. If a line shows a file outside `.venv`, leave `logs/` in `.gitignore` and report it as dropped, without the file's name. Only read in the other checkouts.
-- [ ] **Step 3: TL-6.** Search again for `groundlyignore`: only files in `docs/` may name it. Delete `.groundlyignore` and `tooling/.gitkeep`. In `.gitignore`, remove the line `logs/` with its comment. Keep `/data/` and `results-*.json`. The comment of `results-*.json` names a command of v1, so it becomes `# Evaluation results: they can hold course text.` Run `git status --short` in this checkout: no new untracked file. Commit: `chore: remove leftovers of v1 (TL-6)`.
+- [x] **Step 3: TL-6.** Search again for `groundlyignore`: only files in `docs/` may name it. Delete `.groundlyignore` and `tooling/.gitkeep`. In `.gitignore`, remove the line `logs/` with its comment. Keep `/data/` and `results-*.json`. The comment of `results-*.json` names a command of v1, so it becomes `# Evaluation results: they can hold course text.` Run `git status --short` in this checkout: no new untracked file. Commit: `chore: remove leftovers of v1 (TL-6)`.
 
 ### Task 4: Line lengths and comments (item D)
 
