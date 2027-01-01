@@ -77,6 +77,11 @@ class Passages(Protocol):
 
     async def cancel(self, operation: str) -> None: ...
 
+    async def stop_now(self) -> bool:
+        """Stop RAG although it is working, and return once its process has ended. False when it
+        is still starting, which is left alone."""
+        ...
+
 
 class CitationCheck(Protocol):
     async def check_import(

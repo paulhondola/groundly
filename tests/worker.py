@@ -23,6 +23,8 @@ class FixedWorker:
         self._client = client
         self.now = WorkerState("running", None, None)  # a test may set what the status reads
         self.mute = False  # set it, and the health probe gets no answer
+        self.stops = 0  # how often stop_now was asked for
+        self.stopped = True  # what stop_now answers
         self.on_idle: Callable[[], Awaitable[None]] | None = None
 
     @property
@@ -51,6 +53,10 @@ class FixedWorker:
             return WorkerHealth.model_validate_json(response.content)
         except ValidationError:
             return None
+
+    async def stop_now(self) -> bool:
+        self.stops += 1
+        return self.stopped
 
     async def stop_if_idle(self) -> bool:
         return False
