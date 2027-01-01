@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from groundly_bridge.profiles import Unavailable
 from groundly_server.modules.jobs import application as jobs_application
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
@@ -104,6 +105,20 @@ async def test_an_unread_limit_starts_the_run(tmp_path, cached_models, script, c
         assert await _usage(rc) == {"pools": [], "update_command": command}
         job = await rc.finished(await rc.start())
         assert job["state"] == "succeeded", job
+
+
+@pytest.mark.parametrize(
+    ("agent", "missing", "status"),
+    [("codex", None, 409), ("claude", Unavailable("the adapter is missing", UPDATE), 503)],
+    ids=["not offered", "not installed"],
+)
+async def test_an_agent_that_cannot_run_has_no_usage(
+    tmp_path, cached_models, agent, missing, status
+):
+    async with run_core(tmp_path, cached_models, missing=missing) as rc:
+        r = await rc.client.get(f"/api/runs/agents/{agent}/usage")
+        assert r.status_code == status, r.text
+        assert rc.launches == []
 
 
 class _Kept(logging.Handler):

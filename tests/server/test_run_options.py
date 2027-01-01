@@ -248,3 +248,20 @@ async def test_an_unread_usage_is_held_too(clock):
     clock.at = NOW + timedelta(seconds=59)
     assert await readings.get(CLAUDE, read) == AgentUsage()
     assert len(reads) == 1
+
+
+async def test_a_usage_is_held_from_when_its_reading_began(clock):
+    readings, reads = UsageReadings(), []
+
+    async def read() -> AgentUsage:
+        reads.append(1)
+        clock.at += timedelta(seconds=30)  # the reading takes this long
+        return AgentUsage()
+
+    await readings.get(CLAUDE, read)
+    clock.at = NOW + timedelta(seconds=59)
+    await readings.get(CLAUDE, read)
+    assert len(reads) == 1
+    clock.at = NOW + timedelta(seconds=60)
+    await readings.get(CLAUDE, read)
+    assert len(reads) == 2
