@@ -93,8 +93,33 @@ def _lint_with(tmp_path: Path, planted: list[tuple[str, str]]) -> subprocess.Com
         ),
         pytest.param(
             "Adapters and infrastructure are wired only by the composition root",
-            [(f"{M}.runs._probe", f"{S}.infra.events")],
+            [
+                (f"{M}.runs._probe", f"{S}.infra.events"),
+                (f"{M}.runs._probe", f"{S}.infra.mediation"),
+            ],
             id="composition-root",
+        ),
+        pytest.param(
+            "Only a module's adapters reach a database",
+            [
+                (f"{M}.subjects.domain", "sqlite3"),
+                (f"{M}.subjects.application", f"{S}.infra.subject_db"),
+                (f"{M}.jobs.ports", "sqlalchemy"),
+                (f"{M}.jobs.application", f"{S}.infra.db"),
+                (f"{M}.practice.ports", f"{S}.infra.progress_db"),
+            ],
+            id="database",
+        ),
+        pytest.param(
+            "No module imports Dishka or a web framework",
+            [
+                (f"{M}.jobs.adapters", "dishka"),
+                (f"{M}.subjects.application", "fastapi"),
+                (f"{M}.runs.application", "fastmcp"),
+                (f"{M}.sharing.domain", "starlette"),
+                (f"{M}.system.ports", "httpx"),
+            ],
+            id="frameworks",
         ),
     ],
 )

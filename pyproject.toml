@@ -161,6 +161,7 @@ forbidden_modules = [
     "groundly_server.infra.sandbox",
     "groundly_server.infra.supervisor",
     "groundly_server.infra.memory",
+    "groundly_server.infra.mediation",
     "groundly_server.container",
     "groundly_server.app",
 ]
@@ -188,6 +189,30 @@ name = "Domain is framework-free"
 type = "forbidden"
 source_modules = ["groundly_server.modules.*.domain"]
 forbidden_modules = ["sqlalchemy", "fastapi", "fastmcp", "dishka", "mediary", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "Only a module's adapters reach a database"
+type = "forbidden"
+source_modules = [
+    "groundly_server.modules.*.domain",
+    "groundly_server.modules.*.application",
+    "groundly_server.modules.*.ports",
+]
+forbidden_modules = [
+    "sqlalchemy",
+    "sqlite3",
+    "groundly_server.infra.db",
+    "groundly_server.infra.subject_db",
+    "groundly_server.infra.progress_db",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "No module imports Dishka or a web framework"
+type = "forbidden"
+source_modules = ["groundly_server.modules"]
+forbidden_modules = ["dishka", "fastapi", "fastmcp", "starlette", "httpx"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "Core imports no ACP SDK"
