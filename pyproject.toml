@@ -1,17 +1,17 @@
 [project]
 name = "groundly"
-version = "2.0.0.dev0"
+version = "2.0.0rc1"
 description = "Groundly CLI, MCP adapter, application server and RAG service"
 license = "MIT"
 requires-python = ">=3.11,<3.15"
 dependencies = [
-    "groundly-bridge==2.0.0.dev0",
-    "groundly-cli==2.0.0.dev0",
-    "groundly-mcp==2.0.0.dev0",
-    "groundly-rag==2.0.0.dev0",
-    "groundly-sandbox==2.0.0.dev0",
-    "groundly-server==2.0.0.dev0",
-    "groundly-telemetry==2.0.0.dev0",
+    "groundly-bridge==2.0.0rc1",
+    "groundly-cli==2.0.0rc1",
+    "groundly-mcp==2.0.0rc1",
+    "groundly-rag==2.0.0rc1",
+    "groundly-sandbox==2.0.0rc1",
+    "groundly-server==2.0.0rc1",
+    "groundly-telemetry==2.0.0rc1",
 ]
 
 [build-system]
@@ -21,6 +21,8 @@ build-backend = "uv_build"
 [tool.uv]
 # docling pulls opencv-python; RapidOCR runs on onnxruntime, so the wheel is never needed.
 override-dependencies = ["opencv-python ; sys_platform == 'never'"]
+# 5.1.0.95 has no wheel for macOS 14.
+constraint-dependencies = ["opencv-python-headless==5.0.0.93"]
 
 [tool.uv.workspace]
 members = [
@@ -77,6 +79,7 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "slow: starts real processes or loads real models",
     "models: loads the real embedding or reranking models",
+    "critical: the page's main path, also run in Firefox and WebKit",
 ]
 testpaths = ["tests", "apps", "packages", "services"]
 
