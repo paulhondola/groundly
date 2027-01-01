@@ -39,7 +39,10 @@ STARTS = " ".join(
         ("services/bridge/src/groundly_bridge", "__main__ app codex profiles signin"),
         (
             "services/rag/src/groundly_rag",
-            "__main__ engines extraction/extract extraction/extract_worker models/fetch models/store",
+            (
+                "__main__ engines extraction/extract extraction/extract_worker "
+                "models/fetch models/store"
+            ),
         ),
         ("services/sandbox/src/groundly_sandbox", "__main__ app bubblewrap stub"),
     )
