@@ -205,6 +205,7 @@ def _cancelled(job: dict) -> None:
 async def test_a_cancel_ends_an_import_whose_build_is_frozen(rig, long_bundle):
     await rig.index("demo", rig.course("demo", "a.txt", "b.txt"))
     before = (await rig.search("demo"))["hits"]
+    assert before
     removed = rig.note_staging_removal()
     job_id = await rig.post_import(long_bundle)
     await rig.building(job_id)
@@ -299,6 +300,12 @@ async def test_a_cancel_before_the_first_file_ends_the_job(rig, monkeypatch, pat
     job_id = await rig.post_index("demo", rig.course("demo", "a.txt", "b.txt"))
     async with asyncio.timeout(60):
         await reached.wait()
+    if path == "/models/install":
+        # A cancel ends the wait for the models, so the request is sent to RAG first.
+        go.set()
+        async with asyncio.timeout(10):
+            while "installing models" not in rig.supervisor._uses.values():
+                await asyncio.sleep(0.01)
     await rig.cancel(job_id)
     go.set()
 
