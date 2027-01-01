@@ -16,7 +16,7 @@
 
 **Shared code:** `feat/backup-restore` (#122, PR 244): the `workspace` and `macos` rows of `JOBS` in `tooling/ci_jobs.py`; keep both sides' entries. `fix/cancel-frozen-rag` (#182, only a plan so far): `FixedWorker` in `tests/worker.py`, where it adds `stops`, `stopped` and `stop_now`, and `tooling/ci_jobs.py` if its table test asks for it. `feat/engine-choice` (#112, only a plan so far): `tooling/ci_jobs.py`, if its table test asks for it. PRs 203 and 225, `fix/run-error-kind`, `feat/material-reader` and `feat/semantic-chunking` share nothing.
 
-**Lands after:** none. #117 `usage-limit`, which this card waited for, is on `main` (PR 242).
+**Lands after:** none
 
 **Approved runs:** none. No task starts a real agent or uses a real sign-in.
 
@@ -29,7 +29,7 @@
 
 ## Findings checked again
 
-All 17 findings were compared with `7c52b903` and still hold. Line numbers below are from that commit. Three are done slightly differently, and the PR says so:
+All 17 findings were compared with `7c52b903`, which holds #117, and still hold. Line numbers below are from that commit. Three are done slightly differently, and the PR says so:
 
 - **AG-3** also takes `tests/fake_agent.py` out of the `py (mcp)` row of `tooling/ci_jobs.py`, because nothing there uses it afterwards.
 - **AG-6** turns `checked`, `renewing` and `signed_in` into one function, because all three replace fields of a fake's launch.
@@ -113,7 +113,7 @@ One finding is new, in code that #117 added:
   uv run --locked pytest tests/bridge/test_signin.py tests/bridge/test_codex_signin.py -q
   uv run --locked pytest tests/security/test_module_path.py -q
   ```
-  *Break* each of these in turn and see the named test fail: close the socket before `shutdown_tracing()` (`test_a_private_port_is_reported_first_and_closed_last`); in the bridge, build the app before the `with`, then take the token inside it (`test_a_service_takes_its_token_first…[groundly_bridge]`, both times); leave out `exit_at_eof` (`test_a_service_exits_when_core_dies_uncleanly[groundly_bridge]` and `[groundly_sandbox]`).
+  *Break* each of these in turn and see the named test fail: close the socket before `shutdown_tracing()` (`test_a_private_port_is_reported_first_and_closed_last`); in the bridge, build the app before the `with` and, as a separate try, take the token inside the `with` (the `groundly_bridge` case of `test_a_service_takes_its_token_first_and_reports_its_port_before_its_app_is_built`, both times); leave out `exit_at_eof` (`test_a_service_exits_when_core_dies_uncleanly[groundly_bridge]` and `[groundly_sandbox]`).
 - [ ] **Step 6: Run the checks and commit** as `refactor(services): start the bridge and the sandbox through one function (AG-1)`.
 
 ### Task 2: One wait, one version and one offline relay (AG-2 and the small items)
