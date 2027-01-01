@@ -524,7 +524,7 @@ CAUSES = {
     "a topic citing one twice": "a topic cites 1 to 5",
     "an infinite score": "finite number",
     "a score that is no number": "finite number",
-    "a huge score": "finite number",
+    "a huge score": "score: Input should be a valid number",
     "kind code": "aren't supported",
     "unknown kind": "unknown question kind",
     "two keys": "exactly one correct option",
@@ -659,6 +659,41 @@ def test_a_list_of_wrong_items_stops_at_the_first(shape, field):
     with pytest.raises(ValidationError) as refused:
         shape.model_validate_json(json.dumps({field: [1] * 1000}))
     assert len([e for e in refused.value.errors() if e["loc"][0] == field]) == 1
+
+
+def test_a_line_of_unknown_fields_is_one_error():
+    """pydantic keeps one error for each unknown field: hundreds of MB for one line."""
+    unknown = {f"secret_{n}": 1 for n in range(1000)}
+    for model, line, field in (
+        (transfer._Header, unknown, None),
+        (transfer._Topic, {"evidence": [unknown]}, "evidence"),
+    ):
+        with pytest.raises(ValidationError) as refused:
+            model.model_validate_json(json.dumps(line))
+        errors = refused.value.errors()
+        assert [e["type"] for e in errors].count("extra_forbidden") == 1
+        assert len([e for e in errors if field is None or e["loc"][0] == field]) <= 3
+        assert "secret" not in transfer._fault(refused.value)
+        assert "<" not in transfer._fault(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("model", "line", "cause"),
+    [
+        (transfer._Header, {"secret": 1}, "highest_id: Field required"),
+        (transfer._Question, _question(1) | {"stem": ..., "secret": 1}, "stem: Field required"),
+        (transfer._Topic, _topic_line(1) | {"title": 1, "secret": 1}, "title: Input should be"),
+        (transfer._Evidence, _evidence(1) | {"handle": ..., "secret": 1}, "handle: Field required"),
+    ],
+    ids=["header", "question", "topic", "evidence"],
+)
+def test_an_unknown_field_does_not_hide_the_faulty_one(model, line, cause):
+    line = {k: v for k, v in line.items() if v is not ...}
+    sent = dict(line)
+    with pytest.raises(ValidationError) as refused:
+        model.model_validate(line)
+    assert transfer._fault(refused.value).startswith(cause)
+    assert line == sent
 
 
 async def test_the_refusal_names_the_file_and_line(staged, tmp_path):

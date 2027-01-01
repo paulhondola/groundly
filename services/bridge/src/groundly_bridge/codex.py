@@ -177,7 +177,7 @@ async def _drain(stdout: asyncio.StreamReader) -> None:
         pass
 
 
-async def _exited(process: asyncio.subprocess.Process) -> None:
+async def exited(process: asyncio.subprocess.Process) -> None:
     # Not `wait()`: it also waits for the pipes, which what the process started can hold open.
     while process.returncode is None:
         await asyncio.sleep(0.05)
@@ -214,7 +214,7 @@ async def renew(sign_in: CodexSignIn, folder: str) -> str | None:
                 process.stdin.close()
                 drain = asyncio.create_task(_drain(process.stdout))  # unread output holds it up
                 async with asyncio.timeout(_EXIT_GRACE):
-                    await _exited(process)
+                    await exited(process)
     except (OSError, ValueError, RecursionError):  # a TimeoutError is an OSError
         pass  # once both answers are in, the verdict stands
     finally:
@@ -224,7 +224,7 @@ async def renew(sign_in: CodexSignIn, folder: str) -> str | None:
             # Even after a good answer: what it started may outlive it.
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
-            await _exited(process)
+            await exited(process)
             # Our ends of the pipes, which a process of another group may still hold.
             process._transport.close()  # pyrefly: ignore[missing-attribute]
     return UNCHECKED if answers is None else _verdict(*answers)

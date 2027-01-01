@@ -14,7 +14,14 @@ from pathlib import Path
 from typing import Annotated, Any, TypeVar
 
 from groundly_contracts.rag import MAX_HEADING_PATH, Handle, Sha256, SourceName
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError
 
 from groundly_server.modules.grounding.domain import (
@@ -131,8 +138,20 @@ _Short = Annotated[str, Field(min_length=1, max_length=_MAX_SHORT)]
 _List = Annotated[list[_T], Field(fail_fast=True)]
 
 
+_UNKNOWN = "<unknown>"  # stands in for a line's unknown fields
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _known_fields(cls, data: Any) -> Any:
+        """All unknown fields become one: pydantic keeps an error for each in memory, and
+        reports the known fields' faults first."""
+        if isinstance(data, dict) and not data.keys() <= cls.model_fields.keys():
+            return {k: v for k, v in data.items() if k in cls.model_fields} | {_UNKNOWN: None}
+        return data
 
 
 class _Header(_Strict):
