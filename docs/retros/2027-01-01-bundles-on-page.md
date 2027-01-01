@@ -19,7 +19,7 @@ A `full` run through `servo`: [PR 204](https://github.com/paulhondola/groundly/p
 | CI runs that failed by chance | 4, in code and tests this PR doesn't change |
 | Post-merge fixes | 0 |
 | Later fallout | 0 |
-| CI on the merge commit | [Still running](https://github.com/paulhondola/groundly/actions/runs/53121010292) at 11:57: only `macos` was left, all other jobs had passed |
+| CI on the merge commit | [Passed](https://github.com/paulhondola/groundly/actions/runs/53121010292) |
 
 Where the time went:
 
@@ -186,7 +186,7 @@ Both issues carry the `bug` label, so Servo's small fixes can pick them up witho
 - `servo watch remove w-21ffe73f`: Servo PR 23 covers it.
 - Leave `w-fb851ea6`. The audit found this planner's session, but PR 23 didn't change that lookup.
 - Leave `w-c8d8bb6b`. A reviewer again found that a screen reader says nothing after "Show what it holds", but that is a missing message, not proof of the VoiceOver question.
-- Leave `w-5ba257bb` until CI on the merge commit has finished and the coordinator has looked at it.
+- Leave `w-5ba257bb` until a run's history shows Servo's own check of `main` after a merge. CI on this merge commit passed, but I read that myself.
 - Leave the other entries as they are.
 
 Check next time:
