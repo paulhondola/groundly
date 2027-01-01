@@ -116,6 +116,7 @@ class Fake:
         return self.restored.pop(0)
 
     def job(self, job_id):
+        self.calls.append(("job", job_id))
         step = self.finished[job_id]
         if isinstance(step, BaseException):
             raise step
@@ -230,7 +231,7 @@ def test_backup_names_every_outcome(fake):
         *left_out[:3],
         left_out[3].format("passc"),
     ]
-    assert "so: skipped — it is being read or imported; its earlier backup stays" in lines
+    assert "so: skipped — it is being read or imported, so it wasn't backed up this time" in lines
     assert "pc: failed — the drive is full" in lines
     assert "lft: failed — cancelled" in lines
     assert lines[-1] == "os is still in the backup — delete its folder there if you don't want it"
@@ -323,6 +324,25 @@ def test_a_key_file_is_named_after_a_second_request(fake):
     r = backup(answers="y\n")
     lines = r.output.splitlines()
     assert lines[lines.index("passc: backed up") + 1].strip().startswith("corpus/keys.pem looks")
+
+
+def test_ctrl_c_at_the_question_names_the_jobs_already_working(fake):
+    fake.replies.append(BackupReply(courses=[_jobbed("passc", 7), _other("apd")], left=[]))
+    r = backup(answers="")
+    assert r.exit_code == 1, r.output
+    assert "still running — groundly jobs cancel 7" in r.output.splitlines()
+    assert len(sent(fake, "back_up")) == 1
+
+
+def test_jobs_are_followed_in_the_order_they_run(fake):
+    fake.replies += [
+        BackupReply(courses=[_other("apd"), _jobbed("passc", 1)], left=[]),
+        BackupReply(courses=[_jobbed("apd", 2)], left=[]),
+    ]
+    fake.finished[1] = _job(1, "passc")
+    fake.finished[2] = _job(2, "apd")
+    assert backup("-y").exit_code == 0
+    assert sent(fake, "job") == [("job", 1), ("job", 2)]
 
 
 def test_ctrl_c_leaves_the_backup_jobs_working(fake):

@@ -726,7 +726,8 @@ def _wait(client: Client, jobs: dict[str, int], verb: str) -> dict[str, JobDetai
     """Follow each course's job to its end, however it ends. Ctrl-C leaves them working."""
     done: dict[str, JobDetail] = {}
     try:
-        for subject, job_id in jobs.items():
+        # The lane runs one at a time, in the order of the ids.
+        for subject, job_id in sorted(jobs.items(), key=lambda job: job[1]):
             show = _steps(f"{subject}: {verb}")
             while True:
                 job = client.job(job_id)
@@ -769,11 +770,18 @@ def backup(
         courses = {c.subject: c for c in reply.courses}
         left = reply.left
         asked = {c.subject: c.other for c in reply.courses if c.state == "other" and c.other}
-        agreed = {
-            subject: other.digest
-            for subject, other in asked.items()
-            if yes or typer.confirm(_inert(_overwrite_question(subject, other)))
-        }
+        try:
+            agreed = {
+                subject: other.digest
+                for subject, other in asked.items()
+                if yes or typer.confirm(_inert(_overwrite_question(subject, other)))
+            }
+        except typer.Abort:
+            _echo("")  # the question's line has no end of its own
+            for course in reply.courses:
+                if course.job is not None:
+                    _echo(f"still running — groundly jobs cancel {course.job.id}")
+            raise
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     refused = None  # why the second request failed; the first one's jobs are still working
@@ -808,7 +816,7 @@ def backup(
             case "unchanged":
                 line = "unchanged"
             case "busy":
-                line = "skipped — it is being read or imported; its earlier backup stays"
+                line = "skipped — it is being read or imported, so it wasn't backed up this time"
             case "other" if subject in agreed and refused is not None:
                 line, failed = f"failed — {refused}", True
             case "other" if subject in agreed:
