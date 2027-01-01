@@ -198,13 +198,15 @@ async def test_a_refused_share_shows_its_cause_and_downloads_nothing(site, page)
         await download_button(page).click()
 
 
-async def test_a_long_share_refusal_is_scrolled_into_view(site, page):
-    names = [f"lecture-{i:02d}-parallel-algorithms-and-synchronisation-notes.md" for i in range(12)]
+@pytest.mark.parametrize(("width", "height", "repeat"), [(375, 667, 1), (1280, 640, 2)])
+async def test_a_long_share_refusal_is_scrolled_into_view(site, page, width, height, repeat):
+    about = "-parallel-algorithms-and-synchronisation" * repeat
+    names = [f"lecture-{i:02d}{about}-notes.md" for i in range(12)]
     await index(site, "demo", **{n: f"# A{i}\n\n{LEDGER} {i}\n" for i, n in enumerate(names)})
     await map_course(site, "demo", draft(LEDGER))
     for n in names:
         (site.folder / n).unlink()
-    await page.set_viewport_size({"width": 375, "height": 667})
+    await page.set_viewport_size({"width": width, "height": height})
     await page.goto(f"{site.url}/s/demo")
     shown = await open_share(page)
     await download_button(page).click()
@@ -791,7 +793,13 @@ async def test_a_refused_replacement_keeps_the_dialog_and_path(site, page, tmp_p
 
 @pytest.mark.parametrize(
     ("width", "height", "refusal"),
-    [(1280, 720, "import"), (1280, 720, "replace"), (1280, 720, "name"), (375, 667, "import")],
+    [
+        (1280, 640, "import"),
+        (1280, 640, "replace"),
+        (1280, 640, "name"),
+        (1280, 640, "look"),
+        (375, 667, "import"),
+    ],
 )
 async def test_a_refusals_cause_is_scrolled_into_view(site, page, tmp_path, width, height, refusal):
     bundle = sound_bundle(tmp_path)
@@ -811,6 +819,8 @@ async def test_a_refusals_cause_is_scrolled_into_view(site, page, tmp_path, widt
         press = button(shown, "Delete and import")
     elif refusal == "name":
         await name_field(shown).fill("apd-2")
+    elif refusal == "look":
+        press = button(shown, "Show what it holds")
     await press.scroll_into_view_if_needed()
     bundle.unlink()
     await press.click()

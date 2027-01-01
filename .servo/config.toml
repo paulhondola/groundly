@@ -21,7 +21,20 @@ forbidden_delivery = [
 [ci]
 workflow = "ci.yml"
 fast_workflow = ""
-slow_jobs = ["workspace", "browser", "macos", "macos-models", "windows"]
+# The early review doesn't wait for these; `servo ready` and the merge still do. Servo compares whole
+# names, so a job with a matrix is listed once for each entry, as GitHub shows it.
+slow_jobs = [
+  "workspace",
+  "browser",
+  "macos",
+  "macos-models",
+  "windows",
+  "py (bridge)",
+  "linux-sandbox (ubuntu-26.04)",
+  "linux-sandbox (ubuntu-26.04-arm)",
+  "linux-sandbox (ubuntu-24.04)",
+  "linux-sandbox (ubuntu-24.04-arm)",
+]
 early_review_on_short_jobs = true
 # No CI job reads these (`NOTHING` in tooling/ci_jobs.py). When landing brings in only such files, the
 # passed CI run still counts. The architecture spec of 2026-12-09 has a test, so it must not match.
