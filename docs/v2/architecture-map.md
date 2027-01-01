@@ -179,7 +179,7 @@ stateDiagram-v2
 | Spawn with token, health wait, stop with Core | 1 (eager, at Core startup) |
 | On-demand `ensure()`, idle stop, unload, restart on next use | 4 |
 
-Core shutdown ends all services in every state. A worker crash fails affected calls without replay. Unload is refused while RAG is working. From `cancel-frozen-rag` Core stops a RAG that holds up a cancelled import or index job ([design](../superpowers/specs/2027-01-01-cancel-frozen-rag-design.md)). A use that arrives during a stop waits, then starts a new process. RAG owns the per-model timers. See [Phase 4](../superpowers/specs/2026-12-13-v2-phase-4-services-on-demand-design.md).
+Core shutdown ends all services in every state. A worker crash fails affected calls without replay. Unload is refused while RAG is working. From `cancel-frozen-rag` Core stops a RAG that holds up a cancelled import or index job, and from `backup-restore` a cancelled or ended backup ([design](../superpowers/specs/2027-01-01-cancel-frozen-rag-design.md)). A use that arrives during a stop waits, then starts a new process. RAG owns the per-model timers. See [Phase 4](../superpowers/specs/2026-12-13-v2-phase-4-services-on-demand-design.md).
 
 ## 5. Status
 
