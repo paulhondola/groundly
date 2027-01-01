@@ -1,7 +1,9 @@
 """Two lanes of jobs. Index: one FIFO of index and import jobs, at most one running job, and at
 most one queued job per subject, which later index requests for that subject join; an import runs
 alone for its subject. Agent runs: several at once, oldest free subject first. A subject has one
-working job across both, the index lane first. Jobs never restart on their own."""
+working job across both, the index lane first. Backups: a third lane, one at a time, oldest first,
+beside every other job; a course's backups don't make it busy. Jobs never restart on their
+own."""
 
 import asyncio
 import logging
@@ -32,6 +34,7 @@ from groundly_server.modules.jobs.domain import (
     NO_WRITES,
     RUN_LIMIT_SECONDS,
     SERVER_STOPPED,
+    BackupNotRetryable,
     CoreStopping,
     DuplicateRun,
     Job,
@@ -41,6 +44,7 @@ from groundly_server.modules.jobs.domain import (
     NotRetryable,
     OtherIndexQueued,
     ReplaceRetryRefused,
+    RestoreRetryRefused,
     RetryRefused,
     RunNotRetryable,
     RunOutcome,
@@ -51,6 +55,7 @@ from groundly_server.modules.jobs.domain import (
     merge_sources,
 )
 from groundly_server.modules.jobs.ports import (
+    BackupExecutor,
     CopyCheck,
     ImportExecutor,
     IndexExecutor,
@@ -61,6 +66,7 @@ from groundly_server.modules.jobs.ports import (
     SubjectGate,
 )
 from groundly_server.modules.subjects import (
+    AlreadyHere,
     CopyFromElsewhere,
     InvalidSourceName,
     InvalidSubjectName,
@@ -96,6 +102,8 @@ _NAMED_FAILURES = (
 )
 # shutdown() waits this long for the worker to unwind; a file in flight never delays a stop.
 _UNWIND_SECONDS = 0.5
+# end_backups() waits this long for a working backup to let go of its course's files.
+_ENDING_SECONDS = 0.5
 # A job whose start could not be recorded is taken up again after this pause.
 _START_RETRY_SECONDS = 2.0
 
@@ -136,10 +144,20 @@ class _Run:
     outcome: RunOutcome | None = None  # set once the executor returns
 
 
+@dataclass
+class _Backup:
+    """The working backup. `ended` is the cause it fails with once it returns."""
+
+    job: Job
+    cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task[None] | None = None
+    ended: str | None = None
+
+
 class JobRunner:
     """Every queue mutation runs under one lock, so a request can never merge into a job the
     worker is taking. The runner is the only writer of jobs.db, which lets it keep the queued
-    job of each subject, and the waiting and working runs, in memory."""
+    job of each subject, and the waiting and working runs and backups, in memory."""
 
     def __init__(
         self,
@@ -150,6 +168,7 @@ class JobRunner:
         runs: RunExecutor | None = None,
         events: JobEvents | None = None,
         run_limit: float = RUN_LIMIT_SECONDS,
+        backups: BackupExecutor | None = None,
     ) -> None:
         self._store = store
         self._executor = executor
@@ -164,6 +183,9 @@ class JobRunner:
         self._lane = asyncio.Condition(self._lock)
         self._waiting: dict[int, Job] = {}  # runs, oldest first
         self._working: dict[int, _Run] = {}
+        self._backup_executor = backups
+        self._backups: dict[int, Job] = {}  # waiting, oldest first
+        self._backup: _Backup | None = None
         self._retries: set[asyncio.Task[None]] = set()
         self._queue: asyncio.Queue[int] = asyncio.Queue()
         # Both keyed by the subject's name casefolded: a disk that ignores case holds apd and APD
@@ -206,11 +228,19 @@ class JobRunner:
             return await self._enqueue("index", subject, sources, params, retry_of)
 
     async def enqueue_import(
-        self, subject: str, path: str, replace: bool, retry_of: int | None = None
+        self,
+        subject: str,
+        path: str,
+        replace: bool,
+        retry_of: int | None = None,
+        *,
+        digest: str | None = None,
     ) -> Job:
         """The caller holds the subject's admission, as for an index request."""
         subject = SubjectName.parse(subject)
-        params = {"path": path, "replace": replace}
+        params: dict[str, Any] = {"path": path, "replace": replace}
+        if digest is not None:
+            params["digest"] = digest
         async with self._lock:
             return await self._enqueue("import", subject, None, params, retry_of)
 
@@ -311,6 +341,97 @@ class JobRunner:
             await self._advance()
             return queued
 
+    async def enqueue_backup(
+        self, subject: str, folder: str, created_at: str, confirmed: str | None
+    ) -> Job:
+        """A queued backup of the course to `folder`, or the one it already has. The caller
+        holds the subject's admission."""
+        subject = SubjectName.parse(subject)
+        async with self._lock:
+            if self._stopped:
+                raise CoreStopping()
+            if (job := await self._join_backup(subject, folder, confirmed)) is not None:
+                return job
+            params = {"folder": folder, "created_at": created_at, "confirmed": confirmed}
+            job = await self._add(
+                Job("backup", subject, None, created_at=self._now(), params=params)
+            )
+            assert job.id is not None
+            self._backups[job.id] = job
+            _record_enqueue(job.id, None)
+            ctx = trace.get_current_span().get_span_context()
+            if ctx.is_valid:
+                self._links[job.id] = ctx
+            queued = replace(job)
+            await self._start_backup()
+            return queued
+
+    async def backup_of(self, subject: str, folder: str, confirmed: str | None) -> Job | None:
+        """The course's waiting or working backup to `folder`; a waiting one takes `confirmed`
+        over. The caller holds the subject's admission."""
+        async with self._lock:
+            return await self._join_backup(subject, folder, confirmed)
+
+    async def _join_backup(self, subject: str, folder: str, confirmed: str | None) -> Job | None:
+        """The lock is held. A backup that is being cancelled or ended backs nothing up, so
+        it is not joined."""
+        key = subject.casefold()
+
+        def same(job: Job) -> bool:
+            return job.subject.casefold() == key and (job.params or {}).get("folder") == folder
+
+        working = self._backup
+        if (
+            working is not None
+            and working.ended is None
+            and working.job.state == "running"
+            and same(working.job)
+        ):
+            return replace(working.job)
+        waiting = next((job for job in self._backups.values() if same(job)), None)
+        if waiting is None:
+            return None
+        if confirmed is not None:
+            params = {**(waiting.params or {}), "confirmed": confirmed}
+            confirmed_job = replace(waiting, params=params)
+            await self._save(confirmed_job)
+            assert confirmed_job.id is not None
+            self._backups[confirmed_job.id] = waiting = confirmed_job
+        return replace(waiting)
+
+    def reading(self, subject: str) -> bool:
+        """An index or import job of the course is queued, running or being cancelled."""
+        key, current = subject.casefold(), self._current
+        return key in self._queued or (
+            current is not None and current.subject.casefold() == key and current.state in _ACTIVE
+        )
+
+    async def importing(self, subject: str) -> bool:
+        """The job that makes the course busy is an import."""
+        active = self.active(subject)
+        return active is not None and (await self._get(active[1])).kind == "import"
+
+    async def end_backups(self, subject: str, cause: str) -> None:
+        """Fails every backup of the course with `cause`, to any folder: a waiting one at once,
+        the working one when it returns. Waits for that half a second at most."""
+        key, task = subject.casefold(), None
+        async with self._lock:
+            working = self._backup
+            if working is not None and working.job.subject.casefold() == key:
+                working.ended = working.ended or cause
+                working.cancel.set()
+                task = working.task
+            for job_id, waiting in list(self._backups.items()):
+                if waiting.subject.casefold() != key:
+                    continue
+                failed = replace(waiting)
+                failed.fail(self._now(), cause)
+                await self._save(failed)
+                del self._backups[job_id]
+                self._links.pop(job_id, None)
+        if task is not None:  # outside the lock, which the backup's end needs
+            await asyncio.wait([task], timeout=_ENDING_SECONDS)
+
     async def cancel(self, job_id: int) -> Job:
         """A queued job is cancelled at once; a running index job is asked to stop after its
         current file, a working run to stop its agent. Cancelling a working job again records
@@ -318,10 +439,15 @@ class JobRunner:
         async with self._lock:
             current = self._current
             run = self._working.get(job_id)
+            backup = self._backup
+            if backup is not None and backup.job.id != job_id:
+                backup = None
             if current is not None and current.id == job_id:
                 job = current  # the worker's own copy, so its finish sees the cancel
             elif run is not None:
                 job = run.job
+            elif backup is not None:
+                job = backup.job
             else:
                 job = await self._get(job_id)
             before = job.state
@@ -330,17 +456,20 @@ class JobRunner:
             # working. A row left running by a failed save belongs to neither lane: stop nothing.
             if stop and run is not None:
                 run.cancel.set()
+            elif stop and backup is not None:
+                backup.cancel.set()
             elif stop and job is current:
                 self._cancel.set()
-            live = run is not None or job is current
+            live = run is not None or backup is not None or job is current
             if job.state != before or (live and job.state == "cancelling"):
                 await self._save(job)
                 # A queued job holds its place until its cancel is recorded.
                 if before == "queued":
-                    if job.kind != "run":
+                    if job.kind in ("index", "import"):
                         self._queued.pop(job.subject.casefold(), None)
                     self._links.pop(job_id, None)
                 self._waiting.pop(job_id, None)
+                self._backups.pop(job_id, None)
             await self._advance()
             return job
 
@@ -356,7 +485,8 @@ class JobRunner:
         """A new job linked to the old one, of its kind and with its parameters."""
         async with self._lock:
             job = await self.retryable(job_id)
-            assert job.kind != "run"  # RetryJobHandler refuses a run
+            # RetryJobHandler refuses a run and a backup
+            assert job.kind != "run" and job.kind != "backup"
             queued = self._queued.get(job.subject.casefold())
             if queued is not None:
                 waiting = await self._get(queued[1])
@@ -453,6 +583,8 @@ class JobRunner:
                     if run is not None:
                         job = run.job  # the live copy, which the run's span reads
                         job.gate_writes, job.isolation = self._so_far(run)
+                    elif self._backup is not None and self._backup.job.id == stored.id:
+                        job = self._backup.job
                     else:
                         job = self._waiting.get(stored.id, stored)
                     job.interrupt(now, reason)
@@ -460,6 +592,8 @@ class JobRunner:
         finally:
             tasks = [run.task for run in self._working.values() if run.task is not None]
             tasks += self._retries
+            if self._backup is not None and self._backup.task is not None:
+                tasks.append(self._backup.task)
             if self._worker is not None:
                 tasks.append(self._worker)
             if tasks:
@@ -474,9 +608,13 @@ class JobRunner:
         return {job_id: self._so_far(run)[0] for job_id, run in self._working.items()}
 
     def progress(self) -> dict[int, tuple[int, int]]:
-        """How far the working index or import job is, by job id."""
-        job = self._current
-        return {} if job is None or not job.id or job.progress is None else {job.id: job.progress}
+        """How far the working index or import job and the working backup are, by job id."""
+        backup = None if self._backup is None else self._backup.job
+        return {
+            job.id: job.progress
+            for job in (self._current, backup)
+            if job is not None and job.id and job.progress is not None
+        }
 
     def _so_far(self, run: _Run) -> tuple[dict[str, int], str]:
         """What a working run has written: its outcome once the executor returned it."""
@@ -520,9 +658,11 @@ class JobRunner:
         )
 
     async def _advance(self) -> None:
-        """Start the oldest waiting runs whose subject is free. The lock is held."""
+        """Start the next backup, and the oldest waiting runs whose subject is free. The lock
+        is held."""
         if self._stopped:
             return
+        await self._start_backup()
         for job_id, waiting in list(self._waiting.items()):
             if len(self._working) >= MAX_WORKING_RUNS:
                 break
@@ -543,6 +683,96 @@ class JobRunner:
             run = self._working[job_id] = _Run(job)
             run.task = asyncio.create_task(self._drive(run, self._links.pop(job_id, None)))
         self._lane.notify_all()
+
+    async def _start_backup(self) -> None:
+        """The oldest waiting backup, once the one before it has returned. The lock is held."""
+        if self._stopped or self._backup is not None or not self._backups:
+            return
+        job_id, waiting = next(iter(self._backups.items()))
+        job = replace(waiting)
+        job.start(self._now())
+        try:
+            await self._save(job)
+        except Exception:
+            log.exception("job %s: could not record its start; it stays queued", job_id)
+            self._advance_later()
+            return
+        except BaseException:
+            self._advance_later()
+            raise
+        del self._backups[job_id]
+        backup = self._backup = _Backup(job)
+        backup.task = asyncio.create_task(self._drive_backup(backup, self._links.pop(job_id, None)))
+
+    async def _drive_backup(self, backup: _Backup, link: trace.SpanContext | None) -> None:
+        job = backup.job
+        job_id = job.id
+        assert job_id is not None
+
+        async def record(outcomes: Sequence[FileOutcome]) -> None:
+            await self._store.add_items(job_id, outcomes, self._now())
+
+        def progressed(done: int, total: int) -> None:
+            job.progress = (done, total)
+
+        with traced(
+            "job",
+            links=(link,) if link is not None else (),
+            root=True,
+            job_id=job_id,
+            subject=job.subject,
+            kind="backup",
+        ) as span:
+            error: str | None = None
+            stopped = False
+            try:
+                try:
+                    if self._backup_executor is None:
+                        raise JobFailed("backup is not available")
+                    params = job.params or {}
+                    stopped = await self._backup_executor.run(
+                        job_id,
+                        job.subject,
+                        params["folder"],
+                        params["created_at"],
+                        params["confirmed"],
+                        record,
+                        backup.cancel,
+                        progressed,
+                    )
+                except _NAMED_FAILURES as exc:
+                    error = str(exc)
+                except asyncio.CancelledError:
+                    if self._stopped:
+                        span.set_attribute("groundly.outcome", "interrupted")
+                    raise
+                except Exception as exc:  # noqa: BLE001 - logged below, by kind only
+                    # Its text can hold the backup folder: only its kind is kept or logged.
+                    kind = type(exc).__name__
+                    log.error("job %s failed unexpectedly: %s", job_id, kind)
+                    error = f"unexpected error ({kind})"
+
+                async with self._lock:
+                    if self._stopped:
+                        span.set_attribute("groundly.outcome", "interrupted")
+                        return  # shutdown already recorded it interrupted
+                    try:
+                        if (cause := backup.ended or error) is not None:
+                            job.fail(self._now(), cause)
+                        else:
+                            job.finish(
+                                self._now(), stopped_on_cancel=stopped, unavailable_sources=[]
+                            )
+                        await self._save(job)
+                        span.set_attribute("groundly.outcome", job.state)
+                    except Exception:
+                        log.exception("job %s: could not record its state", job_id)
+                    finally:
+                        self._backup = None
+                        await self._advance()
+            finally:
+                if self._backup is backup:
+                    self._backup = None
 
     def _advance_later(self) -> None:
         def spawn() -> None:
@@ -722,6 +952,7 @@ class JobRunner:
                             record,
                             self._cancel,
                             progressed,
+                            params.get("digest"),
                         )
                     else:
                         run = await self._executor.run(
@@ -797,7 +1028,7 @@ class JobChanged:
     """A job was queued, changed state or recorded a file."""
 
     job_id: int
-    kind: Literal["index", "import", "run"]
+    kind: Literal["index", "import", "run"]  # nothing publishes a backup
     subject: str
     state: JobState
 
@@ -827,9 +1058,11 @@ class ListedJob:
 @dataclass(frozen=True)
 class ListJobs(Query[list[ListedJob]]):
     """Newest first: the newest `limit` jobs, and each older one that is unfinished or is the
-    last to have ended of its kind."""
+    last to have ended of its kind. Backups are only listed when asked for, and count among
+    neither."""
 
     limit: int = 50
+    backups: bool = False
 
 
 @query
@@ -993,18 +1226,27 @@ class RetryJobHandler:
             raise JobNotFound(cmd.job_id)
         if job.kind == "run":
             raise RunNotRetryable(cmd.job_id)
+        if job.kind == "backup":
+            raise BackupNotRetryable(cmd.job_id)
         async with self._runner.admission(job.subject):
             job = await self._runner.retryable(cmd.job_id)
             if job.kind == "index":
                 await choose_index(
                     self._runner, self._subjects, job.subject, index_of(job), retry_of=cmd.job_id
                 )
+            restoring = job.kind == "import" and (job.params or {}).get("digest") is not None
+            if restoring:
+                other = await asyncio.to_thread(self._subjects.other_case, job.subject)
+                if other is not None:
+                    raise AlreadyHere(other, job.subject)
             exists = await asyncio.to_thread(self._subjects.exists, job.subject)
+            if restoring and (exists or (job.params or {}).get("replace")):
+                raise RestoreRetryRefused(cmd.job_id, short_name(job.subject))
             if job.kind == "index" and not exists:
                 raise SubjectNotFound(job.subject)
             if job.kind == "index" and _mirror(job):
                 await self._refuse_stale_copy(job)
-            if job.kind == "import" and exists:
+            if job.kind == "import" and exists and not restoring:
                 manifest = await asyncio.to_thread(self._subjects.manifest, job.subject)
                 assert manifest is not None  # it exists
                 name = own_spelling(job.subject, manifest.name)
@@ -1042,7 +1284,11 @@ class ListJobsHandler:
 
     async def handle(self, q: ListJobs) -> list[ListedJob]:
         live, progress = self._runner.live_counts(), self._runner.progress()
-        return await _listed(self._store, live, progress, await self._store.listed(q.limit))
+        jobs = await self._store.listed(q.limit)
+        if q.backups:
+            jobs += await self._store.backups(q.limit)
+            jobs.sort(key=lambda job: job.id or 0, reverse=True)
+        return await _listed(self._store, live, progress, jobs)
 
 
 class GetJobHandler:

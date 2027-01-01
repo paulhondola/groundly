@@ -49,6 +49,7 @@ from groundly_server.modules.practice.domain import (
     ReviewRefused,
     Topic,
     UnknownAttempt,
+    UnknownScope,
     answer_state,
     check_call,
     check_id,
@@ -244,6 +245,9 @@ class SubmitAttemptHandler:
             if marker != cmd.bank:
                 raise BankReplaced(subject)
             check_call(cmd.token, cmd.topic_id, cmd.answers)
+            # A removed topic stays allowed; one the map never gave would refuse a restore.
+            if cmd.topic_id is not None and cmd.topic_id > await self._bank.highest_topic(subject):
+                raise UnknownScope(f"no topic has id {cmd.topic_id} in this subject")
             _, found = await self._bank.questions(subject, [g.question_id for g in cmd.answers])
             graded = [
                 grade(_key(found[g.question_id]), g) for g in cmd.answers if g.question_id in found

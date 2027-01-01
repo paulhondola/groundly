@@ -1,12 +1,14 @@
 """Format tables and plain-text probe shared by the pipeline and the extraction worker.
-Stdlib-only: extract_worker imports this at module load, before it decides whether it even
-needs docling — pulling in a heavier module here would defeat that."""
+Stdlib-only, like groundly_contracts.keyfiles: extract_worker imports this at module load, before
+it decides whether it even needs docling — pulling in a heavier module here would defeat that."""
 
 import codecs
 import errno
 import os
 import stat
 from pathlib import Path
+
+from groundly_contracts.keyfiles import is_key_file
 
 DOCLING_FORMATS = {
     ".pdf": "pdf",
@@ -43,9 +45,6 @@ DOCLING_SUFFIXES = set(DOCLING_FORMATS)
 NOTEBOOK_SUFFIXES = {".ipynb"}
 # Machine-generated or vector text formats that decode as UTF-8 but are noise in a course index.
 SKIPPED_TEXT_SUFFIXES = {".lock", ".svg", ".map"}
-# Key and credential files decode as text but must never be indexed: materials/ exports whole.
-SECRET_SUFFIXES = {".key", ".pem", ".env"}
-SECRET_NAMES = {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
 PLAIN_TEXT_PROBE_BYTES = 8192
 # ponytail: fixed cap on plain text only (data dumps, logs); a config key if a course needs more
 PLAIN_TEXT_MAX_BYTES = 10 * 1024 * 1024
@@ -68,7 +67,8 @@ def skip_reason(path: Path) -> str | None:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise OSError(errno.EINVAL, "not a regular file", str(path))
-        if suffix in SECRET_SUFFIXES or path.name in SECRET_NAMES:
+        # They decode as text but must never be indexed: materials/ exports whole.
+        if is_key_file(path.name):
             return "looks like a key or credentials file — never indexed, it would ship in exports"
         if suffix in DOCLING_SUFFIXES or suffix in NOTEBOOK_SUFFIXES:
             return None

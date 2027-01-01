@@ -64,6 +64,8 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         ["title", "demo", "OS"],
         ["remove", "demo", "-y"],
         ["jobs"],
+        ["backup", "--to", "bk"],
+        ["restore", "bk"],
         ["jobs", "cancel", "1"],
         ["jobs", "retry", "1"],
         ["models"],
@@ -161,7 +163,7 @@ class FakeClient:
             raise step
         return step
 
-    def jobs(self):
+    def jobs(self, backups=False):
         return JobList(
             jobs=[_job(8, "running", kind="import"), _job(7, "failed", error="RAG down")]
         )
@@ -1425,7 +1427,7 @@ def test_jobs_lists_a_run_with_its_flow_and_counts(fake, monkeypatch):
         _run(11, "interrupted", "map", _writes(), "foreign_tool", reason="server stopped"),
         _run(10, "failed", "map", _writes(), "outside_scope", error="stopped after 20 minutes"),
     ]
-    monkeypatch.setattr(fake, "jobs", lambda self: JobList(jobs=listed))
+    monkeypatch.setattr(fake, "jobs", lambda self, backups=False: JobList(jobs=listed))
     r = CliRunner().invoke(app, ["jobs"])
     assert r.exit_code == 0, r.output
     assert r.output.splitlines() == [
@@ -1462,7 +1464,7 @@ def test_a_working_run_that_stored_nothing_shows_no_counts(fake, monkeypatch):
         _run(2, "cancelling", "map", _writes()),
         _run(1, "running", "grade", _writes(reviews=2)),
     ]
-    monkeypatch.setattr(fake, "jobs", lambda self: JobList(jobs=listed))
+    monkeypatch.setattr(fake, "jobs", lambda self, backups=False: JobList(jobs=listed))
     r = CliRunner().invoke(app, ["jobs"])
     assert r.exit_code == 0, r.output
     assert r.output.splitlines() == [
@@ -1848,7 +1850,9 @@ def test_text_from_the_server_is_printed_without_control_characters(importer, mo
     assert r.output.count(INERT) == 2
 
     monkeypatch.setattr(
-        FakeImporter, "jobs", lambda self: JobList(jobs=[_job(7, "failed", error=HOSTILE)])
+        FakeImporter,
+        "jobs",
+        lambda self, backups=False: JobList(jobs=[_job(7, "failed", error=HOSTILE)]),
     )
     importer.script += [_job(7, "failed", items=[])]
     clean(CliRunner().invoke(app, ["jobs"]))
@@ -2178,7 +2182,7 @@ def test_jobs_names_non_default_index(fake, monkeypatch):
         _job(2, "succeeded", index=None),
         _job(1, "succeeded", kind="import"),
     ]
-    monkeypatch.setattr(fake, "jobs", lambda self: JobList(jobs=listed))
+    monkeypatch.setattr(fake, "jobs", lambda self, backups=False: JobList(jobs=listed))
     fake.script += [_job(i, "succeeded", items=[B]) for i in (4, 3, 2, 1)]
     r = CliRunner().invoke(app, ["jobs"])
     assert r.exit_code == 0, r.output

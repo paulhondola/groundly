@@ -3,10 +3,11 @@ macOS. It uses their account: run it by hand, never from a test.
 
     python tooling/real_run.py map write grade stop limit [--agent codex] [--expired]
 
-`limit` prints what the page is told about the agent's limit, and sends no prompt. It starts a Core of its own in a temporary home on a free port, with no model to download, and
-stops it at the end. `--expired`, for Claude on Linux only, first makes the stored login look expired, to
-see that the sign-in check renews it before the run starts. With Codex it says before and after
-the flows whether Codex is signed in. No value of a sign-in file is printed."""
+`limit` prints what the page is told about the agent's limit, and sends no prompt. It starts a Core
+of its own in a temporary home on a free port, with no model to download, and stops it at the end.
+`--expired`, for Claude on Linux only, first makes the stored login look expired, to see that the
+sign-in check renews it before the run starts. With Codex it says before and after the flows whether
+Codex is signed in. No value of a sign-in file is printed."""
 
 import argparse
 import asyncio

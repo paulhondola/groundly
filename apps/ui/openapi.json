@@ -638,6 +638,145 @@
         "title": "AttemptSummary",
         "type": "object"
       },
+      "BackupBody": {
+        "additionalProperties": false,
+        "description": "`confirmed`: course -> digest of the list in the folder that may be overwritten.",
+        "properties": {
+          "confirmed": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Confirmed",
+            "type": "object"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder"
+        ],
+        "title": "BackupBody",
+        "type": "object"
+      },
+      "BackupCourse": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key_files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Key Files",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/FileReason"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "other": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OtherCopy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/FileReason"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "job",
+              "unchanged",
+              "busy",
+              "other",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "unread": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unread",
+            "type": "array"
+          }
+        },
+        "required": [
+          "subject",
+          "state",
+          "job",
+          "cause",
+          "other",
+          "missing",
+          "key_files",
+          "skipped",
+          "unread"
+        ],
+        "title": "BackupCourse",
+        "type": "object"
+      },
+      "BackupReply": {
+        "additionalProperties": false,
+        "properties": {
+          "courses": {
+            "items": {
+              "$ref": "#/components/schemas/BackupCourse"
+            },
+            "title": "Courses",
+            "type": "array"
+          },
+          "left": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Left",
+            "type": "array"
+          }
+        },
+        "required": [
+          "courses",
+          "left"
+        ],
+        "title": "BackupReply",
+        "type": "object"
+      },
       "BrokenSubject": {
         "additionalProperties": false,
         "description": "A subject that cannot be read. `error` names a known fault, and says only that the data\ncan't be read for any other.",
@@ -852,6 +991,43 @@
           "memory_mb"
         ],
         "title": "CoreStatus",
+        "type": "object"
+      },
+      "CourseRestore": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "job",
+          "cause"
+        ],
+        "title": "CourseRestore",
         "type": "object"
       },
       "DrawnOption": {
@@ -1183,6 +1359,33 @@
           "error"
         ],
         "title": "FileOutcome",
+        "type": "object"
+      },
+      "FileReason": {
+        "additionalProperties": false,
+        "description": "A file that a backup lacks, and why; null where indexing recorded no reason.",
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "file",
+          "reason"
+        ],
+        "title": "FileReason",
         "type": "object"
       },
       "FusedPlace": {
@@ -1639,7 +1842,8 @@
             "enum": [
               "index",
               "import",
-              "run"
+              "run",
+              "backup"
             ],
             "title": "Kind",
             "type": "string"
@@ -1875,7 +2079,8 @@
             "enum": [
               "index",
               "import",
-              "run"
+              "run",
+              "backup"
             ],
             "title": "Kind",
             "type": "string"
@@ -2224,6 +2429,57 @@
         "title": "Option",
         "type": "object"
       },
+      "OtherCopy": {
+        "additionalProperties": false,
+        "description": "The list another copy of a course wrote. Null where it can't be read.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "questions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questions"
+          },
+          "tests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tests"
+          },
+          "written_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Written At"
+          }
+        },
+        "required": [
+          "digest",
+          "written_at",
+          "questions",
+          "tests"
+        ],
+        "title": "OtherCopy",
+        "type": "object"
+      },
       "OutlineNode": {
         "additionalProperties": false,
         "properties": {
@@ -2539,6 +2795,210 @@
           "subject"
         ],
         "title": "Removed",
+        "type": "object"
+      },
+      "RestorableCourse": {
+        "additionalProperties": false,
+        "description": "A course in a backup, or why it can't be restored.",
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "existing_questions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Questions"
+          },
+          "existing_tests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Tests"
+          },
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/FileReason"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "questions": {
+            "title": "Questions",
+            "type": "integer"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "tests": {
+            "title": "Tests",
+            "type": "integer"
+          },
+          "written_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Written At"
+          }
+        },
+        "required": [
+          "subject",
+          "cause",
+          "digest",
+          "written_at",
+          "size",
+          "files",
+          "questions",
+          "tests",
+          "missing",
+          "exists",
+          "existing_questions",
+          "existing_tests"
+        ],
+        "title": "RestorableCourse",
+        "type": "object"
+      },
+      "RestoreBody": {
+        "additionalProperties": false,
+        "properties": {
+          "courses": {
+            "items": {
+              "$ref": "#/components/schemas/RestoreChoice"
+            },
+            "minItems": 1,
+            "title": "Courses",
+            "type": "array"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "courses"
+        ],
+        "title": "RestoreBody",
+        "type": "object"
+      },
+      "RestoreChoice": {
+        "additionalProperties": false,
+        "description": "A course to restore: the digest of the list that was shown, and the yes to replace.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "replace": {
+            "default": false,
+            "title": "Replace",
+            "type": "boolean"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "digest"
+        ],
+        "title": "RestoreChoice",
+        "type": "object"
+      },
+      "RestoreInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "courses": {
+            "items": {
+              "$ref": "#/components/schemas/RestorableCourse"
+            },
+            "title": "Courses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "courses"
+        ],
+        "title": "RestoreInfo",
+        "type": "object"
+      },
+      "RestoreInfoBody": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder"
+        ],
+        "title": "RestoreInfoBody",
+        "type": "object"
+      },
+      "RestoreReply": {
+        "additionalProperties": false,
+        "properties": {
+          "courses": {
+            "items": {
+              "$ref": "#/components/schemas/CourseRestore"
+            },
+            "title": "Courses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "courses"
+        ],
+        "title": "RestoreReply",
         "type": "object"
       },
       "ResultOption": {
@@ -3961,6 +4421,45 @@
         "summary": "Call Trace"
       }
     },
+    "/api/backup": {
+      "post": {
+        "description": "Queue a backup of every course that changed since the folder was last written.",
+        "operationId": "back_up_api_backup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Back Up"
+      }
+    },
     "/api/cache": {
       "get": {
         "operationId": "cache_api_cache_get",
@@ -4188,7 +4687,20 @@
     },
     "/api/jobs": {
       "get": {
+        "description": "Backups, made every hour once scheduled, are listed only when asked for.",
         "operationId": "jobs_api_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "backups",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Backups",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4199,6 +4711,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Jobs"
@@ -4569,6 +5091,84 @@
           }
         },
         "summary": "Standings"
+      }
+    },
+    "/api/restore": {
+      "post": {
+        "description": "Queue the restore of the chosen courses of a backup folder, one job each.",
+        "operationId": "restore_api_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore"
+      }
+    },
+    "/api/restore/info": {
+      "post": {
+        "description": "What a backup folder holds; only its lists are read.",
+        "operationId": "restore_info_api_restore_info_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreInfoBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Info"
       }
     },
     "/api/runs/agents": {

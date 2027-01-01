@@ -47,6 +47,10 @@ class TransferRefused(Exception):
     """A folder or data this service will not work with; the message names the cause."""
 
 
+class _Stopped(Exception):
+    """An export was told to stop between two passages."""
+
+
 _UNKNOWN = "<unknown>"  # stands in for a line's unknown fields
 
 
@@ -149,23 +153,37 @@ def named_failures(doing: str) -> Iterator[None]:
 
 
 def export_passages(
-    store: IndexStore, folder: Path, req: RagTransferExportRequest
+    store: IndexStore,
+    folder: Path,
+    req: RagTransferExportRequest,
+    stop: threading.Event | None = None,
 ) -> RagTransferExport:
     """Write the listed files' passages under `folder`, from one read of the index. A listed
-    file the index holds at another revision, or not at all, is stale: nothing is written."""
+    file the index holds at another revision, or not at all, is stale: nothing is written.
+    Setting `stop` ends it between two passages or inside a query."""
+    stop = stop or threading.Event()
     conn = store.conn
     conn.execute("BEGIN")  # sqlite3 opens no transaction for a SELECT by itself
+    conn.set_progress_handler(stop.is_set, 1000)  # a true return interrupts the query
+    stale: list[RagIndexedFile] = []
+    passages, cancelled = 0, False
     try:
         held = {
             (source, path): sha
             for source, path, sha in conn.execute("SELECT source, relative_path, sha256 FROM files")
         }
         stale = [file for file in req.files if held.get(_key(file)) != file.sha256]
-        passages = 0 if stale else _write(conn, folder / "index", req.files)
+        passages = 0 if stale else _write(conn, folder / "index", req.files, stop)
+    except (_Stopped, sqlite3.OperationalError):
+        if not stop.is_set():
+            raise
+        stale, cancelled = [], True
     finally:
+        conn.set_progress_handler(None, 0)  # before the rollback, which it would interrupt
         conn.rollback()
     return RagTransferExport(
         passages=passages,
+        cancelled=cancelled,
         stale=stale,
         model=EMBEDDING_MODEL,
         revision=HF_REVISION,
@@ -175,7 +193,9 @@ def export_passages(
     )
 
 
-def _write(conn: sqlite3.Connection, index: Path, files: list[RagIndexedFile]) -> int:
+def _write(
+    conn: sqlite3.Connection, index: Path, files: list[RagIndexedFile], stop: threading.Event
+) -> int:
     if is_link(index):
         raise TransferRefused("the folder under transfers holds a link")
     index.mkdir(mode=0o700, exist_ok=True)
@@ -192,6 +212,8 @@ def _write(conn: sqlite3.Connection, index: Path, files: list[RagIndexedFile]) -
                 key,
             )
             for position, (chunk, page, heading, text, ranking, spans, tokens) in enumerate(rows):
+                if stop.is_set():
+                    raise _Stopped
                 (blob,) = conn.execute(
                     "SELECT embedding FROM vectors WHERE chunk_id = ?", (chunk,)
                 ).fetchone()

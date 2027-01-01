@@ -28,12 +28,8 @@ graphify-out/
 .DS_Store
 Icon?
 
-# Eval run outputs — the gold sets are versioned, the results they produce are not.
-# Unanchored: `groundly eval --out` takes any path, and results carry chunk ids.
+# Evaluation results: they can hold course text.
 results-*.json
-
-# logs/ dirs graphrag wrote into the CWD in older versions (docs/infrastructure/security.md)
-logs/
 
 # bench outputs
 /data/

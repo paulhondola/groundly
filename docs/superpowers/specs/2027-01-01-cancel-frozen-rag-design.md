@@ -12,12 +12,12 @@
 
 Today a cancelled import asks RAG to stop every half second and waits for the build with no limit. If RAG is frozen, the job stays `cancelling` and holds the index lane until Groundly is restarted. A cancelled index job has the same fault: it reads RAG's stream with no limit.
 
-After this, a cancel ends either job also when RAG is frozen. Core stops that RAG, so the next job gets a new one. Release 2.0 ([#127](https://github.com/paulhondola/groundly/issues/127)) waits for this.
+After this, a cancel ends either job also when RAG is frozen. Core stops that RAG, so the next job gets a new one. From [`backup-restore`](2026-12-26-v2-backup-and-sharing-design.md#writing) the same holds for a backup that is cancelled, or ended by removing or replacing its course. Release 2.0 ([#127](https://github.com/paulhondola/groundly/issues/127)) waits for this.
 
 **Not in scope:**
 
 - A job nobody cancelled. With a frozen RAG it still waits until the student cancels it, and then this applies.
-- Searches, exports and model operations. None of them gets a new limit.
+- Searches, exports for a bundle and model operations. None of them gets a new limit.
 - Finding out why RAG froze.
 - Making a healthy build notice a cancel sooner.
 
@@ -53,7 +53,7 @@ Measured on an M1 Pro that was also doing other work.
 - It never stops a RAG that is still starting. A start has its own limit of 60 s.
 - A request that arrives during the stop waits for it, then starts a new RAG.
 - `groundly status` shows RAG as stopped and `failed`, with the cause "did not stop in time", until it starts again.
-- Only the two cases below use it. An idle stop and `groundly models unload` still refuse a working RAG.
+- Only the cases below use it. An idle stop and `groundly models unload` still refuse a working RAG.
 
 It reaches the `sharing` and `indexing` modules through their own narrow ports, as `cancel` does. Both call it from the job's handler, which Mediary dispatched.
 
@@ -67,6 +67,8 @@ It reaches the `sharing` and `indexing` modules through their own narrow ports, 
 Some requests, such as the citation lookup, have a limit of 60 s of their own, which can run out first when the cancel came late. After a cancel that counts as the 30 s being up, and the same four steps follow.
 
 With the 5 s for the stop, RAG holds a cancelled import for about 35 s at most.
+
+**A cancelled or ended backup** (from `backup-restore`). RAG works for a backup only while it writes the passages. The rule of a cancelled import holds from the cancel, or from the moment that removing or replacing the course ends the backup: 30 s, whether RAG answers or not, then the stop, then the staging folder is deleted. The earlier backup stays. A cancelled backup ends as `cancelled`, an ended one as `failed` with the cause that ended it. Another course's index or import job that uses RAG at that moment fails with its cause. Ending the backup holds up removing or replacing the course for half a second at most. A removal then asks RAG to delete the index, so with a frozen RAG it fails once that RAG is stopped, and works when it is asked for again.
 
 **A cancelled index job.** From the cancel until the job's last request to RAG ends, the cleanup of removed files included, Core asks RAG's existing health route once a second. That route starts nothing and doesn't keep RAG awake.
 

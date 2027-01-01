@@ -1,4 +1,5 @@
 from groundly_server.modules.grounding.domain.evidence import (
+    NOT_FOUND,
     Evidence,
     EvidenceState,
     Files,
@@ -92,6 +93,7 @@ __all__ = [
     "MAX_SUMMARY",
     "MAX_TITLE",
     "MAX_TOPICS",
+    "NOT_FOUND",
     "POOL",
     "PROFILE",
     "QUESTION_CHANNELS",

@@ -8,6 +8,8 @@ from groundly_server.modules.jobs.adapters import SCHEMA_VERSION, SqlJobStore
 from groundly_server.modules.jobs.domain import Job, RunOutcome
 from groundly_server.modules.subjects import StoreTooNew
 
+from tests.server.fakes import InMemoryJobStore
+
 
 def outcome(path: str) -> FileOutcome:
     return FileOutcome(
@@ -429,3 +431,24 @@ async def test_a_file_cause_is_read_without_paths_and_a_folders_keeps_its_own(tm
     file, folder = [o.error for o in await store.items(job.id)]
     assert file.startswith("an earlier version")
     assert folder == moved
+
+
+@pytest.mark.parametrize(
+    "make", [lambda p: SqlJobStore(p / "jobs.db"), lambda _: InMemoryJobStore()]
+)
+async def test_backups_never_fill_the_newest_jobs(tmp_path, make):
+    store = make(tmp_path)
+
+    async def add(kind, subject, state="succeeded"):
+        job = await store.add(Job(kind, subject, None, created_at="t"))
+        job.state, job.finished_at = state, None if state == "queued" else "t"
+        await store.save(job)
+        return job.id
+
+    # one subject: only their place among the newest can keep the older ones listed
+    others = [await add("index", "os") for _ in range(50)]
+    waiting = await add("backup", "os", "queued")
+    backups = [await add("backup", f"b{i}") for i in range(60)]
+
+    assert [j.id for j in await store.listed(50)] == others[::-1]
+    assert [j.id for j in await store.backups(50)] == [*backups[:9:-1], waiting]

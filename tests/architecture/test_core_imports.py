@@ -34,7 +34,8 @@ def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_p
                 return False
         def rag(request):
             if request.url.path == "/index":
-                return httpx.Response(200, content='{{"source": "corpus", "relative_path": "a.pdf", '
+                return httpx.Response(200, content='{{"source": "corpus", '
+                    '"relative_path": "a.pdf", '
                     '"status": "indexed", "pages": 1, "chunks": 1, "error": null, '
                     '"sha256": "{sha}"}}\\n'
                     '{{"done": true, "cancelled": false}}\\n')
@@ -48,13 +49,14 @@ def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_p
             return httpx.Response(200, json={{"hits": [], "settings": {{"profile": "rrf",
                 "channels": ["dense"], "depth": 50, "fusion": "rrf", "rerank_pool": 12}}}})
         async def main():
+            home = Path({str(tmp_path / "home")!r})
+            corpus = {str(tmp_path / "corpus")!r}
             client = httpx.AsyncClient(transport=httpx.MockTransport(rag), base_url="http://rag")
-            app = build_app(
-                Settings(home=Path({str(tmp_path / "home")!r}), port=8765), _Worker(client), *no_agents())
+            app = build_app(Settings(home=home, port=8765), _Worker(client), *no_agents())
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app),
                                              base_url="http://127.0.0.1:8765") as c:
-                    r = await c.post("/api/subjects/demo/index", json={{"path": {str(tmp_path / "corpus")!r}}})
+                    r = await c.post("/api/subjects/demo/index", json={{"path": corpus}})
                     assert r.status_code == 202, r.text
                     while r.json()["state"] not in ("succeeded", "failed", "interrupted"):
                         await asyncio.sleep(0.01)

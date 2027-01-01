@@ -140,7 +140,9 @@ class FakeImports:
     def __init__(self) -> None:
         self.entered, self.release = asyncio.Event(), asyncio.Event()
 
-    async def run(self, subject, path, replace, on_outcomes, cancel, on_progress) -> bool:
+    async def run(
+        self, subject, path, replace, on_outcomes, cancel, on_progress, digest=None
+    ) -> bool:
         self.entered.set()
         await self.release.wait()
         return False
