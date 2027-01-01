@@ -72,15 +72,15 @@ One finding is new, in code that #117 added:
 **Interfaces:**
 - Produces: `private_port(service: str, traces_db: Path) -> Iterator[socket.socket]`, a `@contextmanager` in `groundly_telemetry.service`.
 
-- [ ] **Step 1: Pin today's behavior.** In `tests/integration/test_rag_orphan.py`:
+- [x] **Step 1: Pin today's behavior.** In `tests/integration/test_rag_orphan.py`:
   - Let `PARENT` start the module named in `sys.argv[1]`, with `GROUNDLY_RAG_TOKEN`, `GROUNDLY_BRIDGE_TOKEN` and `GROUNDLY_SANDBOX_TOKEN` all set to `t`. Rename the test to `test_a_service_exits_when_core_dies_uncleanly` and parametrize it over `groundly_rag`, `groundly_bridge` and `groundly_sandbox`. Its steps and limits stay.
   - Add `test_a_service_takes_its_token_first_and_reports_its_port_before_its_app_is_built`, parametrized over `("groundly_bridge", "GROUNDLY_BRIDGE_TOKEN")` and `("groundly_sandbox", "GROUNDLY_SANDBOX_TOKEN")`. It starts a script with `GROUNDLY_HOME` in `tmp_path` that imports `<module>.__main__`, replaces its `create_app` with a function that prints the `token` it was given and `os.environ.get(<token variable>)` and then raises `SystemExit(0)`, and calls `main()`. Use `Popen` with three pipes and keep stdin open until the process has ended: `communicate` closes it first, which would stop the service. Assertions:
     - With the variable set to `t`: the exit code is 0, stdout is exactly one line of digits, and stderr holds `t None`. So the port was written although the app was never built, and the token was gone from the environment.
     - Without the variable: the exit code isn't 0 and stdout is empty. So the token is taken before anything is reported.
 
   Run `uv run --locked pytest tests/integration/test_rag_orphan.py -q`. Expected: all pass on today's code. Commit.
-- [ ] **Step 2: Write the failing test** `test_a_private_port_is_reported_first_and_closed_last` in `tests/telemetry/test_service.py`. Run it in a subprocess, never in pytest's own process: `exit_at_eof` would see the end of pytest's stdin and stop pytest. The script wraps `service.shutdown_tracing` so that, after the real one, it prints `socket open` or `socket closed` by `sock.fileno()`. Then, inside `with service.private_port("probe", Path(sys.argv[1])) as sock:`, it prints `stray`, records a span with `traced("op")`, prints `recorded` with `flush=True` and sleeps for 60 s. The test reads the port from the first line of stdout and connects to it. Then it reads stderr until the line `recorded`, for at most 15 s, and keeps what it read. Only then does it close stdin, and it waits up to 15 s for the end. The port is reported before the body of the `with` runs, so closing stdin at the port would stop the script too early. `recorded` arrives on stderr, because descriptor 1 points there by then. Assertions: exit code 0; nothing more on stdout; `stray` and `socket open` on stderr; the database holds the span `op` of the service `probe`. Run it. Expected: FAIL, no `private_port`.
-- [ ] **Step 3: Write `private_port`.** Move `_on_signal` with its docstring into `service.py`. The order is fixed:
+- [x] **Step 2: Write the failing test** `test_a_private_port_is_reported_first_and_closed_last` in `tests/telemetry/test_service.py`. Run it in a subprocess, never in pytest's own process: `exit_at_eof` would see the end of pytest's stdin and stop pytest. The script wraps `service.shutdown_tracing` so that, after the real one, it prints `socket open` or `socket closed` by `sock.fileno()`. Then, inside `with service.private_port("probe", Path(sys.argv[1])) as sock:`, it prints `stray`, records a span with `traced("op")`, prints `recorded` with `flush=True` and sleeps for 60 s. The test reads the port from the first line of stdout and connects to it. Then it reads stderr until the line `recorded`, for at most 15 s, and keeps what it read. Only then does it close stdin, and it waits up to 15 s for the end. The port is reported before the body of the `with` runs, so closing stdin at the port would stop the script too early. `recorded` arrives on stderr, because descriptor 1 points there by then. Assertions: exit code 0; nothing more on stdout; `stray` and `socket open` on stderr; the database holds the span `op` of the service `probe`. Run it. Expected: FAIL, no `private_port`.
+- [x] **Step 3: Write `private_port`.** Move `_on_signal` with its docstring into `service.py`. The order is fixed:
   ```python
   @contextmanager
   def private_port(service: str, traces_db: Path) -> Iterator[socket.socket]:
@@ -105,8 +105,8 @@ One finding is new, in code that #117 added:
               sock.close()
   ```
   The docstring says: a private service's loopback socket, with its port reported to Core, logging and tracing set up, and its end tied to Core's; take the token before, and build the app inside. Import the three set-up functions from `groundly_telemetry`. The module's docstring names the start-up too. Import no web framework or uvicorn.
-- [ ] **Step 4: Use it.** In both `__main__.py`, `main` takes the token with `os.environ.pop` first, then opens `with private_port("groundly-bridge", home() / "traces.db") as sock:` (the sandbox: `"groundly-sandbox"`, with `root = home()` before it), and inside builds its `uvicorn.Config` and serves with `sockets=[sock]`. Unchanged: every `Config` argument with its comment, `timeout_graceful_shutdown=1`, the bridge's `_Server` with `handle_exit`, the sandbox's `closed=[root]`. `create_app` stays a global name of each module, because `tests/linux_bridge.py` and `_SERVICE` in `tests/bridge/test_signin.py` replace it there. Remove what is unused.
-- [ ] **Step 5: Run** at the same time:
+- [x] **Step 4: Use it.** In both `__main__.py`, `main` takes the token with `os.environ.pop` first, then opens `with private_port("groundly-bridge", home() / "traces.db") as sock:` (the sandbox: `"groundly-sandbox"`, with `root = home()` before it), and inside builds its `uvicorn.Config` and serves with `sockets=[sock]`. Unchanged: every `Config` argument with its comment, `timeout_graceful_shutdown=1`, the bridge's `_Server` with `handle_exit`, the sandbox's `closed=[root]`. `create_app` stays a global name of each module, because `tests/linux_bridge.py` and `_SERVICE` in `tests/bridge/test_signin.py` replace it there. Remove what is unused.
+- [x] **Step 5: Run** at the same time:
   ```sh
   uv run --locked pytest tests/telemetry/test_service.py tests/rag/test_lifeline.py tests/rag/test_presets.py tests/sandbox/test_app.py -q
   uv run --locked pytest tests/integration/test_rag_orphan.py "tests/integration/test_core_process.py::test_stopping_core_leaves_no_service" -q
@@ -114,7 +114,7 @@ One finding is new, in code that #117 added:
   uv run --locked pytest tests/security/test_module_path.py -q
   ```
   *Break* each of these in turn and see the named test fail: close the socket before `shutdown_tracing()` (`test_a_private_port_is_reported_first_and_closed_last`); in the bridge, build the app before the `with` and, as a separate try, take the token inside the `with` (the `groundly_bridge` case of `test_a_service_takes_its_token_first_and_reports_its_port_before_its_app_is_built`, both times); leave out `exit_at_eof` (`test_a_service_exits_when_core_dies_uncleanly[groundly_bridge]` and `[groundly_sandbox]`).
-- [ ] **Step 6: Run the checks and commit** as `refactor(services): start the bridge and the sandbox through one function (AG-1)`.
+- [x] **Step 6: Run the checks and commit** as `refactor(services): start the bridge and the sandbox through one function (AG-1)`.
 
 ### Task 2: One wait, one version and one offline relay (AG-2 and the small items)
 
