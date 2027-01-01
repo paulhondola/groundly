@@ -324,6 +324,8 @@ def create_app(
         def _register() -> None:
             with in_flight_lock:
                 _clear_way_locked([req.subject], 5.0)
+                if stop.is_set():
+                    return  # the request was cancelled while this waited
                 if req.operation in operations:
                     raise HTTPException(409, f"operation {req.operation} is already running")
                 _reject_maintenance(req.subject)
@@ -332,7 +334,16 @@ def create_app(
 
         # Registered before the store is opened (which creates index.db), so a drop that arrives
         # once the run is accepted is refused instead of deleting the folder under it.
-        await run_in_threadpool(_register)
+        try:
+            await run_in_threadpool(_register)
+        except BaseException:
+            # A cancel leaves the thread running: it registers nothing once `stop` is set, and
+            # what it had registered is released here.
+            with in_flight_lock:
+                stop.set()
+                if operations.get(req.operation) is stop:
+                    _release(req)
+            raise
 
         def _prepare() -> tuple[Path | None, Path | None, Chunker, IndexStore]:
             docling_path = model_store.path("docling") if own_extractor else None

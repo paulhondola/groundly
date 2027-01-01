@@ -2807,7 +2807,7 @@ async def test_a_backups_export_gives_way(tmp_path, held, other):
     ) as c:
         export = await _held_export(c, tmp_path, held, **_BACKUP)
         request = asyncio.create_task(c.post(url, json=body))
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.05)
         assert not request.done()  # it waits for the export's end, off the event loop
         held.release.set()
         reply, exported = await request, await export
@@ -2883,3 +2883,23 @@ async def test_another_courses_export_is_left_alone(tmp_path, held):
         exported = await export
     assert reply.status_code == 200, reply.text
     assert (exported.json()["cancelled"], exported.json()["passages"]) == (False, 2)
+
+
+async def test_an_index_cancelled_while_it_waits_leaves_the_course_free(tmp_path, held):
+    _exporting_home(tmp_path)
+    url, body = _others(tmp_path)["index"]
+    async with _transfer_app(
+        tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker(), extractor_argv=STUB
+    ) as c:
+        export = await _held_export(c, tmp_path, held, **_BACKUP)
+        request = asyncio.create_task(c.post(url, json=body))
+        await asyncio.sleep(0.1)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        held.release.set()
+        await export
+        for _ in range(100):  # the waiting thread may still be on its way out
+            await asyncio.sleep(0.01)
+        assert (await c.get("/health")).json()["working"] == []
+        assert (await c.post("/subjects/apd/drop")).status_code == 200
