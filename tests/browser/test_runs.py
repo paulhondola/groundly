@@ -286,6 +286,25 @@ async def test_a_refused_stop_shows_on_a_strip_above_the_map(run_site, page):
     )
 
 
+async def test_a_strip_above_the_topics_keeps_the_focus(run_site, page):
+    rc = run_site
+    topic_id, _ = await _mapped(rc)
+    await listed(page, job(9, topic=topic_id, state="running"))
+
+    async def cancel(route):
+        cancelling = job(9, topic=topic_id, state="cancelling")
+        await listed(page, cancelling)
+        await route.fulfill(json=cancelling)
+
+    await page.route("**/api/jobs/9/cancel", cancel)
+    await page.goto(f"{rc.url}/s/demo")
+    stop = button(page, "Stop run")
+    await stop.focus()
+    await page.keyboard.press("Enter")
+    await expect(stop).to_have_count(0)
+    await expect(strip(page, "Question")).to_be_focused()
+
+
 async def test_a_job_under_another_case_refreshes_the_map(run_site, page):
     rc = run_site
     await rc.course()

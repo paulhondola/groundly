@@ -375,6 +375,7 @@ async def test_stop_on_a_row_stops_its_run(run_site, page):
     await page.keyboard.press("Enter")
     assert (await rc.finished(job_id))["state"] == "cancelled"
     await expect(stop).to_have_count(0)
+    await expect(row(page)).to_be_focused()
 
 
 @pytest.mark.parametrize(
