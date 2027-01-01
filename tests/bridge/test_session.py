@@ -41,6 +41,7 @@ async def test_a_run_calls_an_allowed_tool_through_the_socket_with_the_token(tmp
     assert b.core.calls == ["search"]
     assert set(b.core.headers) == {f"Bearer {TOKEN}"}
     assert TOKEN not in (tmp_path / "env.json").read_text() + fake.seen_file.read_text()
+    assert fake.seen()["permissions"] == ["selected"]
 
 
 async def test_the_skill_is_the_system_prompt_and_the_folder_is_the_cwd(tmp_path):
