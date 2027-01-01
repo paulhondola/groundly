@@ -124,7 +124,7 @@ One finding is new, in code that #117 added:
 - Modify: `apps/mcp/src/groundly_mcp/__init__.py`, `packages/telemetry/src/groundly_telemetry/__init__.py`
 - Test: existing ones
 
-- [ ] **Step 1: AG-2.** In `session.py` add a module function:
+- [x] **Step 1: AG-2.** In `session.py` add a module function:
   ```python
   async def settled(work: Coroutine[Any, Any, _T], event: asyncio.Event) -> asyncio.Task[_T]:
       """`work`'s finished task. It was cancelled if `event` came first."""
@@ -139,14 +139,14 @@ One finding is new, in code that #117 added:
       return task
   ```
   `Run._check` awaits it with `self.checks.check(sign_in)` and `self._decided`, and raises the task's exception only if the task wasn't cancelled. `Reading._while_wanted` awaits it with `work` and `self._given_up`, raises `Unread(502, _GAVE_UP)` if the task was cancelled, else returns `task.result()`. Both keep their docstrings. Don't return `None` for "the event came first": a passed check returns `None` too. Name no agent in `session.py` or `options.py`; a test scans their source.
-- [ ] **Step 2: Run** at the same time:
+- [x] **Step 2: Run** at the same time:
   ```sh
   uv run --locked pytest tests/bridge/test_signin.py tests/bridge/test_codex_signin.py -q
   uv run --locked pytest tests/bridge/test_options.py tests/bridge/test_session.py tests/bridge/test_usage.py -q
   ```
   *Break:* leave out `task.cancel()`. `test_a_waiting_check_of_a_stopped_run_never_starts` or `test_a_stop_during_the_check` must fail. Commit.
-- [ ] **Step 3: The package's version.** Move `_version(package: Path) -> str | None` from `codex.py` to `profiles.py`, above `installed`, and import it in `codex.py`. `installed` becomes: `_version(_package_root(Path(launch.argv[0])))` inside a `try`, `None` on `OSError`, and the returned pair is `(launch.argv[0], version or "")`. The `OSError` stays caught, because `_package_root` reads files as well. Run `uv run --locked pytest tests/bridge/test_codex.py tests/bridge/test_profiles.py tests/bridge/test_app.py tests/bridge/test_options.py -q`. Commit as a small item of the findings list.
-- [ ] **Step 4: The relay and the docstring.** `_NotRunning.__init__` takes the offline server as `offline: FastMCP`, and `build_relay` passes the one it built. The first line of `groundly_telemetry/__init__.py` says `Local tracing for Core and its private services.` and the rest of that docstring stays. Run `uv run --locked pytest tests/relay/test_relay.py tests/relay/test_relay_names.py tests/relay/test_relay_socket.py -q`. Run the checks. Commit each file by itself.
+- [x] **Step 3: The package's version.** Move `_version(package: Path) -> str | None` from `codex.py` to `profiles.py`, above `installed`, and import it in `codex.py`. `installed` becomes: `_version(_package_root(Path(launch.argv[0])))` inside a `try`, `None` on `OSError`, and the returned pair is `(launch.argv[0], version or "")`. The `OSError` stays caught, because `_package_root` reads files as well. Run `uv run --locked pytest tests/bridge/test_codex.py tests/bridge/test_profiles.py tests/bridge/test_app.py tests/bridge/test_options.py -q`. Commit as a small item of the findings list.
+- [x] **Step 4: The relay and the docstring.** `_NotRunning.__init__` takes the offline server as `offline: FastMCP`, and `build_relay` passes the one it built. The first line of `groundly_telemetry/__init__.py` says `Local tracing for Core and its private services.` and the rest of that docstring stays. Run `uv run --locked pytest tests/relay/test_relay.py tests/relay/test_relay_names.py tests/relay/test_relay_socket.py -q`. Run the checks. Commit each file by itself.
 
 ### Task 3: No upgrade of an old `traces.db` (AG-4)
 

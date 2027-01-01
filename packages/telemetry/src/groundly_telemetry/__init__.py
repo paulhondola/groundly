@@ -1,4 +1,4 @@
-"""Local tracing for Core and the RAG service. Spans carry operation names, HTTP methods, route
+"""Local tracing for Core and its private services. Spans carry operation names, HTTP methods, route
 templates and status codes only: never course text, query text, paths or exception messages."""
 
 import logging
