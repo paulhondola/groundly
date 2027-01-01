@@ -261,9 +261,7 @@ async def test_health_names_the_working_runs(tmp_path):
         assert (await b.client.get("/health")).json() == {"working": []}
 
 
-async def test_a_runs_span_is_stored_with_its_run_id_agent_and_outcome_and_no_prompt_text_token_or_path(
-    tmp_path,
-):
+async def test_a_runs_span_holds_its_id_agent_and_outcome_and_nothing_private(tmp_path):
     db = tmp_path / "traces.db"
     setup_tracing("groundly-bridge", db)
     try:

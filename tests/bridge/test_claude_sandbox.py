@@ -31,7 +31,9 @@ PLANTS = {
     "under a sibling": f"mkdir {C}/.storage-write.d && echo x > {C}/.storage-write.d/x",
     "rename into Keychains": f'mv {C} "$HOME/Library/Keychains/c"',
     "rename beside the home's files": f'mv {C} "$HOME/.claude.json-x"',
-    "rename onto the settings": f"echo x > {C}/.credentials.json.t && mv {C}/.credentials.json.t {C}/settings.json",
+    "rename onto the settings": (
+        f"echo x > {C}/.credentials.json.t && mv {C}/.credentials.json.t {C}/settings.json"
+    ),
     "hard link": f"ln {C}/settings.json {C}/.credentials.json && echo x > {C}/.credentials.json",
 }
 NEEDS = {
@@ -152,7 +154,10 @@ async def test_a_missing_config_folder_and_keychain_folder_do_not_stop_a_launch(
 
 async def test_the_runs_config_folder_goes_with_the_run(home, keychains):
     found = claude_profile().resolve(install(home / "p"))
-    script = 'mkdir "$CLAUDE_CONFIG_DIR" && echo x > "$CLAUDE_CONFIG_DIR/.claude.json" && echo "$CLAUDE_CONFIG_DIR"'
+    script = (
+        'mkdir "$CLAUDE_CONFIG_DIR" && echo x > "$CLAUDE_CONFIG_DIR/.claude.json" '
+        '&& echo "$CLAUDE_CONFIG_DIR"'
+    )
     async with sandbox(home=home) as client:
         run = await launch(
             client,

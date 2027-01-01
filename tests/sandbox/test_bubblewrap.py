@@ -497,7 +497,8 @@ async def test_a_core_limit_of_zero_starts_nothing():
     status, detail, clean = json.loads(unconfined(NO_CORE))
     assert status == 503 and clean
     assert detail == (
-        "the sandbox could not start: core dumps are limited to 0 here, and a run needs a limit of 1"
+        "the sandbox could not start: core dumps are limited to 0 here, "
+        "and a run needs a limit of 1"
     )
 
 

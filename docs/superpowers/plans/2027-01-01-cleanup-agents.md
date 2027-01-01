@@ -259,9 +259,9 @@ One finding is new, in code that #117 added:
 **Files:**
 - Modify: `tests/bridge/test_profiles.py`, `tests/bridge/test_session.py`, `tests/bridge/test_app.py`, `tests/bridge/test_claude_sandbox.py`, `tests/fake_agent.py`, `tests/sandbox/test_bubblewrap.py`, `tests/sandbox/test_egress.py`
 
-- [ ] **Step 1: AG-17.** Delete the three comments left that name a v1 test: above `test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs`, `test_a_foreign_tool_call_ends_the_run_at_once` and `test_a_stop_after_the_result_ends_the_run_once`. Commit.
-- [ ] **Step 2: Long lines.** Rename `test_a_runs_span_is_stored_with_its_run_id_agent_and_outcome_and_no_prompt_text_token_or_path` in `test_app.py` to `test_a_runs_span_holds_its_id_agent_and_outcome_and_nothing_private`; no document names it. Split the other long lines without changing a string's value: two in `test_claude_sandbox.py`, one each in `test_bubblewrap.py` (`starts_nothing`'s sentence) and `test_egress.py`, and the docstring of `fake_agent.py`. In `test_egress.py` the line is inside a program's text: break it where that program stays the same Python.
-- [ ] **Step 3: Check.** This must print `All checks passed!`:
+- [x] **Step 1: AG-17.** Delete the three comments left that name a v1 test: above `test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs`, `test_a_foreign_tool_call_ends_the_run_at_once` and `test_a_stop_after_the_result_ends_the_run_once`. Commit.
+- [x] **Step 2: Long lines.** Rename `test_a_runs_span_is_stored_with_its_run_id_agent_and_outcome_and_no_prompt_text_token_or_path` in `test_app.py` to `test_a_runs_span_holds_its_id_agent_and_outcome_and_nothing_private`; no document names it. Split the other long lines without changing a string's value: two in `test_claude_sandbox.py`, one each in `test_bubblewrap.py` (`starts_nothing`'s sentence) and `test_egress.py`, and the docstring of `fake_agent.py`. In `test_egress.py` the line is inside a program's text: break it where that program stays the same Python.
+- [x] **Step 3: Check.** This must print `All checks passed!`:
   ```sh
   uv run --locked ruff check --select E501 services/bridge services/sandbox apps/mcp packages/telemetry tests/bridge tests/sandbox tests/relay tests/telemetry tests/fake_agent.py tests/linux_bridge.py tests/worker.py tests/runs.py tests/serving.py tests/integration/test_run_scope.py tests/integration/test_rag_orphan.py
   ```

@@ -143,7 +143,9 @@ async def test_the_limits_hold_in_the_sandbox(monkeypatch, caplog):
         print(read(held[-1]).split(b"\\r\\n")[0])
     """)
     heads = inside("""
-        s, status = ask(b"CONNECT canary.test:443 HTTP/1.1\\r\\nX: " + b"a" * 9000 + b"\\r\\n\\r\\n")
+        s, status = ask(
+            b"CONNECT canary.test:443 HTTP/1.1\\r\\nX: " + b"a" * 9000 + b"\\r\\n\\r\\n"
+        )
         print(status)
         s = connect()
         s.sendall(b"CONNECT ")
