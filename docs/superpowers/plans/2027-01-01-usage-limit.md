@@ -268,7 +268,7 @@ Before Core and the page are built on it. No prompt is sent to a real account, a
 - `LimitReached` is 409 in `_STATUS`, with its `code` in the body.
 - The container provides `UsageReadings` once for each Core, beside `option_lists`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/server/test_run_options.py`: `test_a_usage_is_held_for_a_minute`, `test_a_usage_is_read_again_after_a_reset`, `test_a_usage_is_read_again_when_the_clock_went_back`, `test_an_unread_usage_is_held_too`. Move the clock with a monkeypatched function, never with a sleep. The existing tests of `OptionLists` stay as they are.
   - `tests/server/test_run_handlers.py`: the stand-in `Agents` gets `usage`, which records its reads and answers `AgentUsage()` unless told otherwise. New: `test_a_click_at_the_limit_queues_nothing` (also with a paid pool available), `test_a_models_limit_refuses_that_model_only`, `test_an_unread_limit_queues_the_run`, `test_closed_folders_that_cannot_be_read_queue_the_run` (for `SourcesFileInvalid` and `PermissionError`: no usage is read from the agent, the run is queued, the query answers `AgentUsage()`, and once the folders can be read the next query reads the limit), `test_a_slow_reading_does_not_hold_the_click` (the wait shortened; the run is queued, the reading finishes and is held), `test_the_course_is_free_while_the_limit_is_read`, `test_a_queued_run_reads_no_limit_in_core`.
   - `tests/integration/test_run_limit.py`, all real but the agent:
@@ -278,10 +278,10 @@ Before Core and the page are built on it. No prompt is sent to a real account, a
     - `test_opening_a_course_reads_no_limit`: the page's ordinary routes cause no launch.
     - `test_an_unread_limit_starts_the_run`: an older adapter, an error and empty pools. The usage route answers 200 without pools, with the command for the first alone, and the run succeeds.
     - `test_nothing_private_is_kept`: the canaries of Task 3 for a reading, a refused click and a run that ends at the limit. They are in no reply, no log, no span of `traces.db` and no byte of `jobs.db` with its WAL. Use `until_jobs_traced` before reading the spans.
-- [ ] **Step 2:** Run the three files. Expected: the new tests fail for the missing names and route.
-- [ ] **Step 3: Build it.** Regenerate the OpenAPI file and the types.
-- [ ] **Step 4:** Run these side by side: `uv run --locked pytest tests/server/test_run_options.py tests/server/test_run_handlers.py tests/server/test_run_lane.py tests/architecture -q`, `uv run --locked pytest tests/integration/test_run_limit.py tests/integration/test_run_choice.py tests/integration/test_runs.py tests/integration/test_events.py tests/security -q`, and `uv run --locked pytest tests/e2e/test_confined_run.py tests/integration/test_core_process.py -q`. A click now launches the agent once more than before, so check each assertion on `rc.launches` and `rc.seen` that fails: count the reading, don't loosen the assertion. `test_runs.py::test_an_unreadable_sources_file_fails_the_run_and_starts_no_agent` stays unchanged and passes in both of its cases.
-- [ ] **Step 5:** Run the checks. Commit: `feat(runs): refuse a run at the agent's limit, with the reset time`.
+- [x] **Step 2:** Run the three files. Expected: the new tests fail for the missing names and route.
+- [x] **Step 3: Build it.** Regenerate the OpenAPI file and the types.
+- [x] **Step 4:** Run these side by side: `uv run --locked pytest tests/server/test_run_options.py tests/server/test_run_handlers.py tests/server/test_run_lane.py tests/architecture -q`, `uv run --locked pytest tests/integration/test_run_limit.py tests/integration/test_run_choice.py tests/integration/test_runs.py tests/integration/test_events.py tests/security -q`, and `uv run --locked pytest tests/e2e/test_confined_run.py tests/integration/test_core_process.py -q`. A click now launches the agent once more than before, so check each assertion on `rc.launches` and `rc.seen` that fails: count the reading, don't loosen the assertion. `test_runs.py::test_an_unreadable_sources_file_fails_the_run_and_starts_no_agent` stays unchanged and passes in both of its cases.
+- [x] **Step 5:** Run the checks. Commit: `feat(runs): refuse a run at the agent's limit, with the reset time`.
 
 ### Task 6: The picker shows the limit
 

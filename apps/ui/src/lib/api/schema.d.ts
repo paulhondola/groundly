@@ -385,6 +385,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/runs/agents/{agent}/usage": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Agent Usage
+     * @description How much of the agent's limit is used; no pools if it can't be read.
+     */
+    get: operations["agent_usage_api_runs_agents__agent__usage_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/status": {
     parameters: {
       query?: never;
@@ -810,6 +830,20 @@ export interface components {
       last_call: string;
       /** Name */
       name: string | null;
+    };
+    /**
+     * AgentUsage
+     * @description The limit can't be read when no unpaid pool is exhausted and no unpaid meter has a share.
+     *     `update_command` is there only for an adapter that is too old.
+     */
+    AgentUsage: {
+      /**
+       * Pools
+       * @default []
+       */
+      pools: components["schemas"]["Pool"][];
+      /** Update Command */
+      update_command?: string | null;
     };
     /** AnswerInput */
     AnswerInput: {
@@ -1435,6 +1469,20 @@ export interface components {
       /** Total */
       total: number;
     };
+    /**
+     * Meter
+     * @description `used` is the share of the limit, from 0 to 100.
+     */
+    Meter: {
+      /** Label */
+      label: string;
+      /** Resets At */
+      resets_at: string | null;
+      /** Used */
+      used: number | null;
+      /** Window */
+      window: string | null;
+    };
     /** ModelInfo */
     ModelInfo: {
       /** Downloaded */
@@ -1521,6 +1569,26 @@ export interface components {
       chunks: components["schemas"]["PageChunk"][];
       /** Uri */
       uri: string;
+    };
+    /**
+     * Pool
+     * @description `models` are the IDs of the offered models it covers: None is a pool that isn't for one
+     *     model, an empty list is one that matched none.
+     */
+    Pool: {
+      /** Label */
+      label: string;
+      /** Meters */
+      meters: components["schemas"]["Meter"][];
+      /** Models */
+      models: string[] | null;
+      /** Paid */
+      paid: boolean;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "available" | "exhausted" | "unknown";
     };
     /** PreparedExport */
     PreparedExport: {
@@ -2607,6 +2675,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AgentOptions"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  agent_usage_api_runs_agents__agent__usage_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        agent: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentUsage"];
         };
       };
       /** @description Validation Error */

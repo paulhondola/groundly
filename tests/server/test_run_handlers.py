@@ -3,15 +3,27 @@
 import asyncio
 import contextlib
 import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
-from groundly_contracts.acp import AgentOptions, BridgeEvent, ModelOption, Option, Provider
+from groundly_contracts.acp import (
+    AgentOptions,
+    AgentUsage,
+    BridgeEvent,
+    Meter,
+    ModelOption,
+    Option,
+    Pool,
+    Provider,
+)
 from groundly_server.container import CoreSubjectFacts
 from groundly_server.modules.jobs import Job
 from groundly_server.modules.runs import (
     TOOLS,
     ChoiceNotOffered,
     InvalidRunRequest,
+    LimitReached,
     NoAgent,
     NotEligible,
     OptionsUnread,
@@ -19,6 +31,8 @@ from groundly_server.modules.runs import (
     application,
 )
 from groundly_server.modules.runs.application import (
+    GetAgentUsage,
+    GetAgentUsageHandler,
     GetRunLog,
     GetRunLogHandler,
     ListAgents,
@@ -30,9 +44,15 @@ from groundly_server.modules.runs.application import (
     RunTokens,
     StartRun,
     StartRunHandler,
+    UsageReadings,
 )
 from groundly_server.modules.runs.domain import RunTopic
-from groundly_server.modules.subjects import InvalidSubjectName, Material, SubjectNotFound
+from groundly_server.modules.subjects import (
+    InvalidSubjectName,
+    Material,
+    SourcesFileInvalid,
+    SubjectNotFound,
+)
 from groundly_server.settings import Settings
 
 from tests.server.fakes import InMemorySubjectStore
@@ -126,6 +146,16 @@ class Agents:
         self.unread: Exception | None = None
         self.reads = []
         self.asked = lambda: None  # called whenever Core asks the agent service something
+        self.limit = AgentUsage()
+        self.limit_reads = []
+        self.limit_open = asyncio.Event()  # cleared: a reading of the limit waits for it
+        self.limit_open.set()
+
+    async def usage(self, agent, deny):
+        self.asked()
+        self.limit_reads.append((agent, deny))
+        await self.limit_open.wait()
+        return self.limit
 
     async def providers(self):
         self.asked()
@@ -173,9 +203,12 @@ class World:
         self.tokens, self.log = RunTokens(), RunLog()
         self.cancel = asyncio.Event()
         self.lists = OptionLists()
+        self.readings = UsageReadings()
 
     async def request(self, flow="map", topic_id=None, subject="demo", **choice):
-        handler = RequestRunHandler(self.jobs, self.facts, self.agents, self.sandbox, self.lists)
+        handler = RequestRunHandler(
+            self.jobs, self.facts, self.agents, self.sandbox, self.lists, self.readings
+        )
         return await handler.handle(RequestRun(subject, flow, topic_id, **choice))
 
     async def start(self, flow="map", topic_id=None, job_id=1, model=None, effort=None):
@@ -194,6 +227,10 @@ class World:
     @property
     def token(self):
         return self.agents.specs[0].token
+
+    async def usage(self):
+        handler = GetAgentUsageHandler(self.agents, self.sandbox, self.facts, self.readings)
+        return await handler.handle(GetAgentUsage("claude"))
 
     def count(self, name, n):
         self.tokens.count(self.token, name, n)
@@ -611,7 +648,7 @@ async def test_admission_is_free_while_the_agent_is_checked():
     held: list[bool] = []
     w.agents.asked = lambda: held.append(w.jobs.held)
     await w.request(model="opus")
-    assert held == [False, False]  # the agents, then the list
+    assert held == [False, False, False]  # the agents, the list, then the limit
 
 
 async def test_a_queued_run_starts_with_its_own_choice_and_reads_no_list():
@@ -653,3 +690,96 @@ async def test_a_choice_that_fails_before_the_agent_is_asked_drops_the_list():
     w.facts.is_mapped = False
     await w.request(model="opus")
     assert len(w.agents.reads) == 2
+
+
+RESET = datetime.now(UTC) + timedelta(days=3)
+
+
+def _pool(used, label="Plan", models=None, paid=False) -> Pool:
+    meter = Meter(label="5-hour limit", used=used, window="PT5H", resets_at=RESET)
+    return Pool(label=label, paid=paid, models=models, state="available", meters=[meter])
+
+
+@pytest.mark.parametrize(
+    "pools",
+    [[_pool(100)], [_pool(100), _pool(1, "Paid usage", paid=True)]],
+    ids=["plan", "with paid usage left"],
+)
+async def test_a_click_at_the_limit_queues_nothing(pools):
+    w = World()
+    w.agents.limit = AgentUsage(pools=pools)
+    with pytest.raises(
+        LimitReached, match="Claude's 5-hour limit is reached. It resets"
+    ) as refused:
+        await w.request()
+    assert refused.value.code == "limit_reached"
+    assert w.jobs.queued == []
+
+
+async def test_a_models_limit_refuses_that_model_only():
+    w = World()
+    w.agents.limit = AgentUsage(pools=[_pool(100, "Opus 5", ["opus"])])
+    with pytest.raises(LimitReached, match="5-hour limit for Opus 5 is reached"):
+        await w.request(model="opus")
+    await w.request(model="haiku")
+    await w.request()
+    await w.request(effort="low")
+    assert len(w.jobs.queued) == 3
+
+
+async def test_an_unread_limit_queues_the_run():
+    w = World()
+    await w.request()
+    assert w.jobs.queued == [("demo", "map", None, "claude")]
+    assert w.agents.limit_reads == [("claude", ("/home/g/.groundly", "/home/g/course"))]
+
+
+@pytest.mark.parametrize(
+    "error", [SourcesFileInvalid(Path("sources.toml"), "sources", "damaged"), PermissionError()]
+)
+async def test_closed_folders_that_cannot_be_read_queue_the_run(error):
+    w = World()
+    closed = w.facts.closed_paths
+    w.agents.limit = AgentUsage(pools=[_pool(100)])
+
+    def fail():
+        raise error
+
+    w.facts.closed_paths = fail
+    await w.request()
+    assert w.jobs.queued == [("demo", "map", None, "claude")]
+    assert await w.usage() == AgentUsage()
+    assert w.agents.limit_reads == []
+    w.facts.closed_paths = closed
+    assert await w.usage() == w.agents.limit
+
+
+async def test_a_slow_reading_does_not_hold_the_click(monkeypatch):
+    monkeypatch.setattr(application, "_LIMIT_WAIT", 0.05)
+    w = World()
+    w.agents.limit = AgentUsage(pools=[_pool(100)])
+    w.agents.limit_open.clear()
+    await asyncio.wait_for(w.request(), 5)
+    assert w.jobs.queued == [("demo", "map", None, "claude")]
+    w.agents.limit_open.set()
+    assert await w.usage() == w.agents.limit  # the same reading went on, and is held
+    assert len(w.agents.limit_reads) == 1
+
+
+async def test_the_course_is_free_while_the_limit_is_read():
+    w = World()
+    w.agents.limit_open.clear()
+    click = asyncio.create_task(w.request())
+    while not w.agents.limit_reads:
+        await asyncio.sleep(0.01)
+    assert not w.jobs.held and not click.done()
+    w.agents.limit_open.set()
+    await click
+
+
+async def test_a_queued_run_reads_no_limit_in_core():
+    w = World()
+    w.agents.limit = AgentUsage(pools=[_pool(100)])
+    w.agents.end("completed")
+    assert (await w.start()).state == "succeeded"
+    assert w.agents.limit_reads == []

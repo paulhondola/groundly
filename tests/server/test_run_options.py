@@ -3,10 +3,12 @@
 import asyncio
 import gc
 import logging
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from groundly_contracts.acp import AgentOptions, ModelOption, Provider
-from groundly_server.modules.runs.application import OptionLists
+from groundly_contracts.acp import AgentOptions, AgentUsage, Meter, ModelOption, Pool, Provider
+from groundly_server.modules.runs import application
+from groundly_server.modules.runs.application import OptionLists, UsageReadings
 
 CLAUDE = Provider(
     id="claude",
@@ -179,3 +181,70 @@ async def test_an_older_reading_finishing_first_does_not_clear_the_newer_reading
     assert reads == 2
     assert await lists.get(newer_provider, read) == _list("model-2")
     assert reads == 2
+
+
+NOW = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The wall clock the readings look at; move it by setting `at`."""
+
+    class Clock:
+        at = NOW
+
+    monkeypatch.setattr(application, "_now", lambda: Clock.at)
+    return Clock
+
+
+def _usage(*resets: datetime) -> AgentUsage:
+    meters = [Meter(label="Limit", used=1, window=None, resets_at=r) for r in resets]
+    pool = Pool(label="Plan", paid=False, models=None, state="available", meters=meters)
+    return AgentUsage(pools=[pool])
+
+
+def _reader(usage: AgentUsage):
+    reads = []
+
+    async def read() -> AgentUsage:
+        reads.append(1)
+        return usage
+
+    return reads, read
+
+
+async def test_a_usage_is_held_for_a_minute(clock):
+    readings, (reads, read) = UsageReadings(), _reader(_usage(NOW + timedelta(hours=1)))
+    for seconds, count in ((0, 1), (59, 1), (60, 2)):
+        clock.at = NOW + timedelta(seconds=seconds)
+        await readings.get(CLAUDE, read)
+        assert len(reads) == count, seconds
+    await readings.get(CLAUDE.model_copy(update={"install": "adapter-2"}), read)
+    assert len(reads) == 3
+
+
+async def test_a_usage_is_read_again_after_a_reset(clock):
+    readings, (reads, read) = UsageReadings(), _reader(_usage(NOW + timedelta(seconds=30)))
+    await readings.get(CLAUDE, read)
+    clock.at = NOW + timedelta(seconds=29)
+    await readings.get(CLAUDE, read)
+    assert len(reads) == 1
+    clock.at = NOW + timedelta(seconds=30)
+    await readings.get(CLAUDE, read)
+    assert len(reads) == 2
+
+
+async def test_a_usage_is_read_again_when_the_clock_went_back(clock):
+    readings, (reads, read) = UsageReadings(), _reader(_usage())
+    await readings.get(CLAUDE, read)
+    clock.at = NOW - timedelta(seconds=1)
+    await readings.get(CLAUDE, read)
+    assert len(reads) == 2
+
+
+async def test_an_unread_usage_is_held_too(clock):
+    readings, (reads, read) = UsageReadings(), _reader(AgentUsage())
+    await readings.get(CLAUDE, read)
+    clock.at = NOW + timedelta(seconds=59)
+    assert await readings.get(CLAUDE, read) == AgentUsage()
+    assert len(reads) == 1

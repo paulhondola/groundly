@@ -5,7 +5,14 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from groundly_contracts.acp import AgentOptions, BridgeEvent, Option, Provider, ToolState
+from groundly_contracts.acp import (
+    AgentOptions,
+    AgentUsage,
+    BridgeEvent,
+    Option,
+    Provider,
+    ToolState,
+)
 
 from groundly_server.modules.jobs import Job
 from groundly_server.modules.runs.domain import RunScope, RunTopic
@@ -82,6 +89,11 @@ class Agents(Protocol):
 
     async def options(self, agent: str, deny: tuple[str, ...]) -> AgentOptions:
         """What the agent offers, read now. Raises OptionsUnread or BridgeUnavailable."""
+        ...
+
+    async def usage(self, agent: str, deny: tuple[str, ...]) -> AgentUsage:
+        """The agent's limit, read now. An agent or a service that didn't answer raises nothing:
+        that is a usage without pools."""
         ...
 
 

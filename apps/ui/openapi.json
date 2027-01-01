@@ -244,6 +244,34 @@
         "title": "AgentSeen",
         "type": "object"
       },
+      "AgentUsage": {
+        "additionalProperties": false,
+        "description": "The limit can't be read when no unpaid pool is exhausted and no unpaid meter has a share.\n`update_command` is there only for an adapter that is too old.",
+        "properties": {
+          "pools": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Pool"
+            },
+            "maxItems": 20,
+            "title": "Pools",
+            "type": "array"
+          },
+          "update_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Command"
+          }
+        },
+        "title": "AgentUsage",
+        "type": "object"
+      },
       "AnswerInput": {
         "additionalProperties": false,
         "properties": {
@@ -2018,6 +2046,63 @@
         "title": "JobProgress",
         "type": "object"
       },
+      "Meter": {
+        "additionalProperties": false,
+        "description": "`used` is the share of the limit, from 0 to 100.",
+        "properties": {
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          },
+          "used": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "pattern": "^P(\\d{1,4}[DWM]|T\\d{1,4}[HM])$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
+          }
+        },
+        "required": [
+          "label",
+          "used",
+          "window",
+          "resets_at"
+        ],
+        "title": "Meter",
+        "type": "object"
+      },
       "ModelInfo": {
         "additionalProperties": false,
         "properties": {
@@ -2272,6 +2357,65 @@
           "chunks"
         ],
         "title": "PageResult",
+        "type": "object"
+      },
+      "Pool": {
+        "additionalProperties": false,
+        "description": "`models` are the IDs of the offered models it covers: None is a pool that isn't for one\nmodel, an empty list is one that matched none.",
+        "properties": {
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "meters": {
+            "items": {
+              "$ref": "#/components/schemas/Meter"
+            },
+            "maxItems": 10,
+            "title": "Meters",
+            "type": "array"
+          },
+          "models": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models"
+          },
+          "paid": {
+            "title": "Paid",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "available",
+              "exhausted",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "paid",
+          "models",
+          "state",
+          "meters"
+        ],
+        "title": "Pool",
         "type": "object"
       },
       "PreparedExport": {
@@ -4489,6 +4633,46 @@
           }
         },
         "summary": "Agent Options"
+      }
+    },
+    "/api/runs/agents/{agent}/usage": {
+      "get": {
+        "description": "How much of the agent's limit is used; no pools if it can't be read.",
+        "operationId": "agent_usage_api_runs_agents__agent__usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentUsage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agent Usage"
       }
     },
     "/api/status": {
