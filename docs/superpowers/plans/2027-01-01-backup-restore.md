@@ -29,6 +29,10 @@
 - **Guard narrowed (Task 1):** in a backup's list, `map` may stand without `index`. A bundle still refuses that.
 - **Limit:** a source that no scan has read yet has no rows, so its files aren't in the backup, and the summary names it. A course where that is true of every source fails with that cause instead of being backed up empty. This includes a course imported from a bundle of files only, until `groundly index` has run.
 - **Limit:** a course that an import would refuse can't be backed up: a file name that import refuses, over 100,000 files, 200,000 passages or 100,000 tests, a stored citation or passage that is too long. It fails with its cause, and the other courses are backed up.
+- **Limit:** key and credentials files never travel, and the summary names them (the owner's decision). They are recognized by name alone, by the rule that indexing uses: `.key`, `.pem`, `.env`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`. A secret in a file of another name isn't noticed.
+- **Limit, for the owner to decide:** a file that indexing skipped for another reason (a generated type, text over 10 MB, binary content) isn't in the backup, and the summary doesn't name it. The spec lists only waiting and failed files besides the indexed ones. Until it has been read, such a file is waiting, so it travels. A source that holds nothing else doesn't come back with a restore.
+- **Limit:** a course file that opens but fails while it is read is read again by each request, up to where it fails, so that no job is made while it still fails. That costs the reading up to there and the drive's own timeouts, at every backup. Once it can be read, it is read twice, in the request and in the job.
+- **Limit:** if the list in the folder is from a restore or another copy, the note doesn't know which files only the list before it names. They stay until a job replaces the list.
 - **Limit:** each request writes a course's map, questions and history into staging to compare them, while holding that course. The spec measured the reading.
 - **Limit:** a linked folder that a broken course names can't be checked against the backup folder, because its list of sources can't be read.
 - **Limit:** after an update of Groundly, each course makes one job, because the list names the version.
@@ -65,22 +69,32 @@
 
 **The list**
 
-- **Keys:** a backup's `bundle.json` has all keys of a bundle's, `format` 1 included, plus `tests` (a number). Each file also has `indexed` (bool) and `missing` (`null`, `"unplugged"`, `"gone"` or `"changed"`). An exported bundle keeps exactly its present keys and bytes.
+- **Keys:** a backup's `bundle.json` has all keys of a bundle's, `format` 1 included, plus `tests` (a number). Each file also has `indexed` (bool) and `missing` (`null`, `"unplugged"`, `"gone"`, `"changed"` or `"unreadable"`). An exported bundle keeps exactly its present keys and bytes.
 - **Parts:** `materials`, `map`, `questions` and `progress` always; `index` only if at least one file is searchable. `representation` always names the course's index. `pin` and `representation_kind` are set exactly when `index` is a part.
 - **The history is one file,** `progress/tests.jsonl`. Its first line is `{"highest_attempt": n, "highest_answer": n}`, always present. Then one line for each test in id order: `id`, `token`, `submitted_at`, `scope_topic_id`, `drawn` and `answers`, each with `id`, `position`, `question_id`, `topic_id`, `kind`, `response`, `correct`, `comment`, `reviewed_at`.
-- **Which files:** every row that the last scan found (`available`). `indexed` is `searchable`; every other row is listed with `pages` null. A row that the last scan didn't find is not part of the course.
+- **Which files:** the searchable, waiting and failed rows, as `Material` defines them. `indexed` is `searchable`; the others are listed with `pages` null. A skipped row, and one that the last scan didn't find, is left out.
+- **Key and credentials files** are left out by name, whatever their row says: no bytes, no line in the list, no passages asked for. One definition serves RAG and Core, in `C/keyfiles.py`, because both may import contracts and neither may import the other. The request names them in its reply, from the rows. The list doesn't hold them, so they never make a job.
+- **Why a file is missing:** `unplugged`, its source's folder isn't there; `gone`, no regular file is at its path; `changed`, its bytes are another revision; `unreadable`, it is there, but opening or reading it fails.
 - **The digest of a list** is the sha256 of the bytes of its `bundle.json`.
 
 **Writing**
 
 - **Temporary names:** `.<name>.<32 hex>.part`, beside the file they become. They are hidden, so a folder whose marker was never finished still counts as empty.
 - **Names a backup makes:** the marker, `bundle.json`, `files/<64 lowercase hex>` and the temporary names of these. Nothing else is ever deleted.
-- **The note** is `backups.json` in the course's folder: `{"lists": [{"digest", "kept"}], "index": {...}}`, newest last, at most 100 lists. `kept` holds the names that only the list it replaced names, for the newest 10. `index` holds the fingerprint of the index that was last written, with the two data entries, pin, kind and passages. An unreadable note counts as none, so the student is asked rather than a copy overwritten.
+- **The note** is `backups.json` in the course's folder: `{"lists": [{"digest", "own", "kept"}], "index": {...}}`, newest last, at most 100 lists. `own` is true for a list that this course wrote or was restored from, and false for one that only a yes covers. `kept` holds the names that only the list it replaced names, for the newest 10. It is null where that isn't known: for older lists, a restored one and another copy's. `index` holds the fingerprint of the index that was last written, with the two data entries, pin, kind and passages. An unreadable note counts as none, so the student is asked rather than a copy overwritten.
 - **Did the index change?** The fingerprint is the sha256 over the index's name and, sorted, each searchable file's source, path, sha256 and `indexed_at`. Every outcome that a run records gets that run's time, so reading a file again always changes it.
-- **Unchanged** means: the rows give the list in the folder, `written_at` aside; that list is this course's own; each named file is there with its size; no `unplugged` or `gone` file can be opened now; no temporary file lies there; and, if the note knows the list, no file lies in `files/` that neither the list nor its `kept` names. The last two let the next backup clean up after a cut.
+- **Unchanged** means: the rows give the list in the folder, `written_at` aside, whoever wrote it; each named file is there with its size; no missing file can be tried again; no temporary file lies there; and, if the note knows the list's `kept`, no file lies in `files/` that neither the list nor its `kept` names. The last two let the next backup clean up after a cut.
+- **Ownership is asked only when something has to be written,** a cleanup included.
+- **Which missing mark counts:** only one from a list that the note holds with `own`. In another copy's list a mark says nothing about this computer, so the rows don't give such a list, and after a yes every file that isn't in the folder is tried. And a file whose sha256 is in the folder, or was stored in this job, is never missing, whatever a list says and in whatever order the files come.
+- **When a missing file is tried again,** if the list marks it at the same path and sha256. By any job, unless it is `changed`. And the request makes a job for it alone:
+  - `unplugged` and `gone`: if the request can open it as a regular file.
+  - `unreadable`: if the request can open it and read it to the end. It keeps nothing of what it reads. While the read fails, the course is unchanged, so item 22 holds.
+  - `changed`: never. Only a scan that gives the file another revision changes the list.
 - **Order in the job:** passages if needed, then rows again while holding the course, then files, then the note, then the list, then the old files.
-- **Read again during a backup** ends it in every phase (item 26). While RAG exports, the index run stops the export. Later, the note step holds the course and compares. Nothing makes the index job wait.
-- **A yes** also goes into the note, as the digest of the list it covers. So a cut between the note and the list leads to no second question.
+- **Read again during a backup** ends it in every phase (item 26). While RAG exports, the index run stops the export. Later, the note step holds the course and compares. Nothing makes the index job wait. A switch of the search index ends the backup too, with a cause of its own.
+- **A yes** also goes into the note, as the digest of the list it covers, with `own` false. So a cut between the note and the list leads to no second question.
+- **An equal list isn't written again.** Everything else of the job runs: the note gets the digest of the list that is there, as `own`, the yes and the index's entries. Otherwise a new fingerprint would never be stored, and each later backup would make a job and ask RAG again.
+- **The marker** is read again by every call that reads or writes a course in the folder, through the descriptor the call then works with. A drive that was unplugged and left an empty folder is never written to.
 - **A list that can't be parsed** counts as another copy: the student is asked, without a date or counts. A list that can't be *read* (an I/O error) fails that course. Neither is ever taken for "no list".
 - **Names that differ only in case:** if the folder holds `APD` and the course is `apd`, the course fails with that cause, on every disk.
 
@@ -88,6 +102,7 @@
 
 - **Kind `backup`,** `params` `{"folder", "created_at", "confirmed"}`. `jobs.kind` is free text, so `jobs.db` keeps its version.
 - **Files that couldn't be copied** are the job's items with status `failed` and the reason as their cause. The CLI reads them from there.
+- **Asking again** for a course whose backup to that folder waits or works returns that job, before anything else is read or asked.
 - **A retry of a backup** is refused and names `groundly backup --to <folder>`. Only the request can ask about another copy.
 - **`GET /api/jobs`** leaves backups out. `GET /api/jobs?backups=true` adds the newest 20, for `groundly jobs`. The counts in `GET /api/status` leave them out too, because the page reads them.
 - **A restore** is a job of kind `import` whose params also hold `digest`. Its handler is the import's, with a second reader.
@@ -95,7 +110,7 @@
 **Restoring**
 
 - **The title of an index that isn't built** (no file was searchable) comes from RAG's `indexed`, which also refuses a preset that isn't offered. It loads no model.
-- **A course is restored only under its own name.** There is no `--as`.
+- **A course is restored only under its own name.** There is no `--as`, and no cause of a restore advises it.
 
 ## Coverage
 
@@ -103,21 +118,21 @@
 | --- | --- | --- |
 | 20 | 7, 8, 12 | `test_a_restored_course_is_the_course_that_was_backed_up` |
 | 21 | 6 | `test_the_folder_holds_only_what_the_format_names` |
-| 22 | 6 | `test_a_second_backup_makes_no_job_and_asks_rag_nothing`, `test_one_test_changes_only_the_list_and_the_history`, `test_each_change_is_in_the_next_backup` |
+| 22 | 6 | `test_a_second_backup_makes_no_job_and_asks_rag_nothing`, `test_one_test_changes_only_the_list_and_the_history`, `test_each_change_is_in_the_next_backup`, `test_an_equal_list_is_noted`, `test_an_unreadable_file_makes_one_job_until_it_can_be_read` |
 | 23 | 10 | `test_a_backup_killed_at_any_moment_restores` on APFS and on exFAT |
-| 24 | 6 | `test_a_file_that_cannot_be_copied_is_named_with_its_reason`, `test_an_earlier_copy_counts`, `test_an_edited_file_makes_one_job` |
-| 25 | 6, 7 | `test_waiting_and_failed_files_come_back_waiting` |
-| 26 | 3, 4, 6, 8 | `test_a_course_being_read_is_skipped`, `test_a_backup_beside_an_agent_run`, `test_a_reread_in_each_phase_keeps_the_earlier_backup`, `test_remove_and_replace_end_a_backup_within_a_second` |
+| 24 | 6 | `test_a_file_that_cannot_be_copied_is_named_with_its_reason`, `test_an_earlier_copy_counts`, `test_an_edited_file_makes_one_job`, `test_one_of_two_equal_files_is_enough`, `test_another_copys_marks_are_not_taken` |
+| 25 | 6, 7 | `test_waiting_and_failed_files_come_back_waiting`, `test_a_key_file_never_reaches_the_folder` |
+| 26 | 3, 4, 6, 8 | `test_a_course_being_read_is_skipped`, `test_a_backup_beside_an_agent_run`, `test_a_reread_in_each_phase_keeps_the_earlier_backup`, `test_a_switch_of_the_index_ends_the_backup`, `test_remove_and_replace_end_a_backup_within_a_second` |
 | 27 | 10 | `test_a_slow_folder_holds_nothing_up` |
-| 28 | 6 | the five table tests and the four others that Task 6 names |
-| 29 | 5 | `test_a_folder_is_refused_and_nothing_is_written`, `test_no_link_inside_is_followed` |
+| 28 | 6 | the five table tests and the others that Task 6 names for item 28 |
+| 29 | 5, 6 | `test_a_folder_is_refused_and_nothing_is_written`, `test_no_link_inside_is_followed`, `test_a_folder_swapped_for_an_empty_one_is_not_written` |
 | 30 | 5, 6 | `test_only_names_a_backup_makes_are_deleted` |
 | 31 | 7, 9 | `test_a_course_already_here_is_skipped`, `test_replace_asks_for_each_course`, `test_one_failed_restore_stops_no_other` |
 | 32 | 7 | `test_missing_and_damaged_files_are_counted`, `test_a_backup_that_changed_since_it_was_shown_is_refused` |
 | 33 | 2, 7 | `test_a_hostile_history_is_refused`, `test_a_hostile_backup_changes_nothing` |
 | 34 | 1, 7, 9 | `test_import_refuses_a_backup`, `test_restore_refuses_a_zip`, `test_export_refuses_the_history_part` |
 | 35 | 7 | `test_a_restored_history_goes_on` |
-| 36 | 7, 10 | `test_a_restore_cut_anywhere_leaves_a_whole_course`, `test_a_retried_replacing_restore_is_refused` |
+| 36 | 7, 10 | `test_a_restore_cut_anywhere_leaves_a_whole_course`, `test_a_retried_restore_never_replaces` |
 | 37 | 3, 8, 9 | `test_the_backup_routes_refuse_foreign_requests`, `test_a_backup_leaves_no_private_text`, `test_the_page_never_sees_a_backup`, `test_text_from_a_backup_is_printed_inert` |
 | 38 | 6, 7 | the two rule files; read in review |
 | 49 | 8, 11 | `tests/architecture/test_openapi_drift.py`, the parity tests, and the counterparts that Task 11 names |
@@ -131,6 +146,8 @@
 - Can an export, also indirectly, reach the test history?
 - Does a hung thread of a backup block `remove`, an import, an index job or `groundly stop`?
 - Is a course that lost rows or files ever reported as backed up?
+- Can a key or credentials file reach the folder, whatever its row says?
+- Can a course without a change make a job twice?
 
 ---
 
@@ -138,16 +155,18 @@
 
 **Files:**
 
-- Modify: `S/modules/sharing/domain.py`, `S/modules/sharing/adapters.py` (`_opened`), `S/modules/sharing/__init__.py`
-- Test: `tests/server/test_backup_format.py` (new), `tests/server/test_bundle_format.py`, `tests/server/test_bundle_reader.py`, `tests/server/test_export.py`
+- Create: `C/keyfiles.py`
+- Modify: `S/modules/sharing/domain.py`, `S/modules/sharing/adapters.py` (`_opened`), `S/modules/sharing/__init__.py`, `R/extraction/formats.py`
+- Test: `tests/contracts/test_keyfiles.py` (new), `tests/server/test_backup_format.py` (new), `tests/server/test_bundle_format.py`, `tests/server/test_bundle_reader.py`, `tests/server/test_export.py`
 
 **Interfaces:**
 
-- `BackupFile(BundleFile)` with `indexed: bool`, `missing: Missing | None`; `Missing = Literal["unplugged", "gone", "changed"]`.
+- `BackupFile(BundleFile)` with `indexed: bool`, `missing: Missing | None`; `Missing = Literal["unplugged", "gone", "changed", "unreadable"]`.
 - `BackupList(BundleManifest)` with `tests: int`; its `files` are `BackupFile`.
 - `HISTORY_ENTRY = "progress/tests.jsonl"`, `BACKUP_FORMAT = 1`, `MARKER = "groundly-backup.json"`.
 - `read_list(raw: bytes) -> BackupList`, raising `InvalidBundle`. `read_manifest(raw)` keeps its signature. Both share the present checks; the code isn't copied.
 - `list_digest(raw: bytes) -> str`.
+- `C/keyfiles.py`: `SECRET_SUFFIXES` and `SECRET_NAMES`, moved from `formats.py`, and `is_key_file(name: str) -> bool`, which takes a file's name or relative path. `skip_reason` calls it and keeps its text.
 - `stored_files(listed: BackupList) -> dict[str, int]`: each name under `files/` that the list needs, with its size: its entries and its files without `missing`. Two uses of one sha256 with different sizes raise `InvalidBundle`.
 
 **What must hold:**
@@ -157,13 +176,14 @@
 - `PARTS` and `parse_parts` stay as they are, so `--parts progress` stays an unknown part.
 - `_opened` on a folder that holds the marker or a `bundle.json` gives the same message. Another folder keeps "is not a file".
 - `manifest_bytes` of a bundle gives the same bytes as before.
+- `is_key_file` decides as `skip_reason` does today: the suffix in any case, the whole name exactly. RAG skips the same files as before. The suffixes and names stand in no second place.
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.** `test_backup_format.py`: `test_a_list_is_read_back_as_written`, with and without `index`; `test_a_faulty_list_is_refused`, one case for each refusal above, and for a path that escapes, a name listed twice and two names that differ in case; `test_one_digest_with_two_sizes_is_refused`. `test_bundle_reader.py`: `test_import_refuses_a_backup`, for a zip with a `progress` part, a zip with a missing file and a backup's folder, each with the message. `test_export.py`: `test_export_refuses_the_history_part`. `test_bundle_format.py`: `test_a_bundles_manifest_keeps_its_keys`, against a literal set of keys.
+- [ ] **Step 1: Write the failing tests.** `test_keyfiles.py`: `test_key_files_are_known_by_name`: each suffix, also in capitals, each name, a name in a folder, and `keys.pdf` and `id_rsa.pub`, which are none. `test_backup_format.py`: `test_a_list_is_read_back_as_written`, with and without `index`; `test_a_faulty_list_is_refused`, one case for each refusal above, and for a path that escapes, a name listed twice and two names that differ in case; `test_one_digest_with_two_sizes_is_refused`. `test_bundle_reader.py`: `test_import_refuses_a_backup`, for a zip with a `progress` part, a zip with a missing file and a backup's folder, each with the message. `test_export.py`: `test_export_refuses_the_history_part`. `test_bundle_format.py`: `test_a_bundles_manifest_keeps_its_keys`, against a literal set of keys.
 - [ ] **Step 2:** Run them. They fail.
 - [ ] **Step 3:** Build it.
-- [ ] **Step 4:** Run the four files and `tests/security/test_bundle_import.py`, then the checks. Commit: `feat(sharing): read and write a backup's list`.
+- [ ] **Step 4:** Run the five files, `tests/rag/test_cause_paths.py`, `tests/security/test_linked_folders.py` and `tests/security/test_bundle_import.py`, then the checks. Commit: `feat(sharing): read and write a backup's list`.
 
 ### Task 2: The test history as rows
 
@@ -186,12 +206,12 @@
 - `dump` reads in one transaction. A course without a test history writes a header with two zeros, and no database is created.
 - `dump` refuses over `MAX_TESTS = 100_000` tests, as `load` does: "the test history holds more than 100000 tests, the most a backup carries".
 - `load` writes everything in one transaction and sets `sqlite_sequence` of both tables to the header's numbers, so an id is never given twice. It disposes of its engine, so the staged folder can be renamed.
-- Checks, each naming file, line and cause, never text: strict types and no unknown keys; kinds `single`, `multiple`, `open`; test ids, answer ids and tokens once; ids at most the header's; 1 to `MAX_ANSWERS` answers, at most `drawn`, and `drawn` at most `MAX_ANSWERS`; positions exactly 0 to n-1; `question_id` and `topic_id` at most the bank's highest; `response` of the shape and lengths that Submit stores for its kind; `correct` is null only for `open`; `comment` and `reviewed_at` only on `open`; times are ISO-8601. Use `practice`'s own constants.
+- Checks, each naming file, line and cause, never text: strict types and no unknown keys; kinds `single`, `multiple`, `open`; test ids, answer ids and tokens once; ids at most the header's; 1 to `MAX_ANSWERS` answers, at most `drawn`, and `drawn` at most `MAX_ANSWERS`; positions exactly 0 to n-1; `scope_topic_id` null or from 1 to the bank's highest topic; `question_id` and `topic_id` at most the bank's highest; `response` of the shape and lengths that Submit stores for its kind; `correct` is null only for `open`; `comment` and `reviewed_at` only on `open`; times are ISO-8601. the header's two numbers from 0 to `MAX_HIGHEST = 2**62`, half of what SQLite can count to, so new ids always have room. Use `practice`'s own constants.
 - An answer whose question isn't in the bank is accepted.
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.** `test_a_history_comes_back_row_for_row`: reviewed and waiting answers, each kind, ids with gaps; all rows and both sequences are equal, and a second `dump` gives the same bytes. `test_an_empty_history_creates_no_database`. `test_a_hostile_history_is_refused`: one case for each check above; nothing is stored. `test_a_test_that_lost_a_question_loads`: `drawn` 3 with 2 answers, one of a question that is gone. `test_ids_go_on_after_a_load`: a new test and a new answer get ids above the header's. `test_no_message_quotes_a_line`.
+- [ ] **Step 1: Write the failing tests.** `test_a_history_comes_back_row_for_row`: reviewed and waiting answers, each kind, ids with gaps; all rows and both sequences are equal, and a second `dump` gives the same bytes. `test_an_empty_history_creates_no_database`. `test_a_hostile_history_is_refused`: one case for each check above, a `scope_topic_id` of 0, of 2**63 and above the bank's highest, and a header of 2**63-1 included; nothing is stored. `test_a_test_that_lost_a_question_loads`: `drawn` 3 with 2 answers, one of a question that is gone. `test_ids_go_on_after_a_load`: a new test and a new answer get ids above the header's. `test_no_message_quotes_a_line`.
 - [ ] **Step 2:** Run them. They fail.
 - [ ] **Step 3:** Move the shared reader first. `tests/server/test_bank_transfer.py` passes unchanged. Then build the rest.
 - [ ] **Step 4:** Run `tests/server/test_history_transfer.py`, `test_bank_transfer.py`, `test_progress_db.py`, `test_import.py`, `test_export.py` and the checks. Commit: `feat(practice): write and read the test history as rows`.
@@ -208,6 +228,7 @@
 - `Job.kind` gains `"backup"`. `JobChanged.kind` doesn't: nothing publishes a backup.
 - `BackupExecutor.run(job_id, subject, folder, created_at, confirmed, on_outcomes, cancel, on_progress) -> bool`, True when it stopped on the cancel. `JobRunner(..., backups: BackupExecutor | None = None)`.
 - `JobRunner.enqueue_backup(subject, folder: str, created_at: str, confirmed: str | None) -> Job`. The caller holds the admission.
+- `JobRunner.backup_of(subject, folder: str, confirmed: str | None) -> Job | None`: the course's waiting or working backup to that folder, which takes over a `confirmed` as below. The caller holds the admission.
 - `JobRunner.reading(subject) -> bool`: an index or import job of the course is queued, running or being cancelled. Case is ignored.
 - `JobRunner.end_backups(subject, cause: str) -> None`.
 - `ListJobs(limit=50, backups: bool = False)`; `JobStore.listed(limit)` leaves backups out; `JobStore.backups(limit)`.
@@ -217,7 +238,7 @@
 
 - One backup works at a time, oldest first. It takes no place in the other lanes: `active`, `refuse_busy`, `_busy`, `running`, `working` and `queued` ignore it. `progress()` includes it.
 - The lane starts its next job only when the executor has returned, so a hung thread never has a second one beside it.
-- The same course and folder, waiting or working: `enqueue_backup` returns that job. If `confirmed` is given and the job still waits, the job takes it over. If it already works without it, the job goes on and ends with its own cause.
+- The same course and folder, waiting or working: `enqueue_backup` and `backup_of` return that job. If `confirmed` is given and the job still waits, the job takes it over. If it already works without it, the job goes on and ends with its own cause.
 - `end_backups` ends every backup of the course, to any folder. A waiting one is recorded `failed` with the cause at once. A working one gets its cancel event and is recorded `failed` with the cause when it returns. The call waits for that at most 0.5 s and then returns, whatever the thread does. RAG's drop may wait another 0.5 s (Task 4), so both together stay within the spec's second. It is called while the caller holds the admission, so the executor must never wait for an admission without also watching the cancel.
 - `RemoveSubjectHandler` calls it after its refusal of active jobs and before `rag.drop`: "apd was removed during its backup". The import calls it under its second admission, right before `place`, when it replaces: "apd was replaced during its backup".
 - A cancel by the student ends as `cancelled`. A stop or crash leaves `interrupted`, like other jobs. Nothing restarts.
@@ -267,10 +288,11 @@
 **Interfaces:** the port `BackupFolders`, implemented by `FolderBackups` in `adapters.py`. All calls are blocking.
 
 - `check(folder: Path, closed: Sequence[Path]) -> Path`: the resolved folder, or `BackupFolderRefused(cause)`. Writes nothing.
-- `prepare(folder)`: creates the folder and its marker if they aren't there.
-- `courses(folder) -> list[str]`: the names of the folders in it, hidden ones left out. Raises `NotABackup` without a marker.
+- `prepare(folder)`: creates the folder and its marker if they aren't there, and removes the marker's own leftover temporary files.
+- `courses(folder) -> list[Found]`: each folder in it, hidden ones left out, as `Found(name, link, listed)`. `listed` says that an entry `bundle.json` is in it, also one that can't be read. A link isn't followed, so it is never `listed`. Raises `NotABackup` without a marker.
 - `held(folder, subject) -> Held | None`: the list's bytes and digest, the parsed `BackupList` or its cause, and `names`: each own name in `files/` with its size, and whether temporary files lie there.
-- `store(folder, subject, sha256, size, source: Callable[[], BinaryIO], stop, wrote) -> bool`: copies into a temporary file while it hashes. False, and no file left, when the bytes differ.
+- `store(folder, subject, sha256, size, source: Callable[[], BinaryIO], stop, wrote) -> Stored`: copies into a temporary file while it hashes. `Stored = Literal["stored", "changed", "gone", "unreadable"]`. `"changed"` means other bytes. `"gone"` and `"unreadable"` mean that the source failed, when it was opened or while it was read. Then no file is left. A failure of the folder raises.
+- `open_source(root: Path, relative_path: str) -> BinaryIO`: a course file, for the request and the job. Raises `SourceGone` or `SourceUnreadable`.
 - `replace_list(folder, subject, raw: bytes, allowed: Collection[str], stop)`: raises `OtherList` if the folder's list isn't absent and its digest isn't in `allowed`.
 - `delete(folder, subject, names: Collection[str], stop)`.
 - `open_file(folder, subject, sha256) -> BinaryIO`, for the restore.
@@ -279,15 +301,18 @@
 
 - **Refused, in this order,** each with its cause: not an absolute path; a file; a parent that doesn't exist; inside, equal to or around Groundly's home or a linked folder; not empty and without a marker; a marker that is a link, unreadable or of another format ("made by a later Groundly"). Hidden entries don't count. The overlap check is the one linking uses (`within`), which compares by identity, so links and other spellings don't pass it. For a folder that doesn't exist yet, it is asked of the parent, and the folder's own path is compared too.
 - **Links:** the folder's path is resolved once. Below it, each step opens with `O_DIRECTORY | O_NOFOLLOW` and `dir_fd`, as `subjects/adapters/material_files.py` does, and each file with `O_NOFOLLOW`; creating, renaming and deleting use the same `dir_fd`. Where the platform has neither, each part is checked with `lstat` and `is_junction` first. A link in the place of a course's folder, of `files` or of a list fails that course: "apd in the backup folder is a link — Groundly doesn't follow it". A link under `files/` with a digest's name isn't one of `names`, so it is replaced by the rename and never opened.
-- **Special files:** everything in the folder is opened with `O_NONBLOCK` and used only if `fstat` says it is a regular file, so a pipe never hangs a thread. A list over `MAX_MANIFEST_BYTES` isn't read into memory: it counts as one that can't be parsed, and its digest is computed in chunks.
+- **Special files:** everything in the folder is opened with `O_NONBLOCK` and used only if `fstat` says it is a regular file, so a pipe never hangs a thread. `open_source` does the same for every course file and follows no link below the source's folder. A missing entry, a link and anything that isn't a regular file is `SourceGone`; any other failure to open it is `SourceUnreadable`. A list over `MAX_MANIFEST_BYTES` isn't read into memory: it counts as one that can't be parsed, and its digest is computed in chunks.
+- **The marker, again:** `held`, `store`, `replace_list` and `delete` open the folder, read the marker through that descriptor and do all their work relative to it. Without a valid marker they raise "the backup folder can't be reached" and write nothing. So a job can't store its first file, nor replace the list, in a folder that took the place of the backup.
+- **Source or folder:** `store` reads and writes in separate `try` blocks. Only an `OSError` from opening or reading the source gives `"gone"` or `"unreadable"`.
+- **`prepare`** runs one at a time in this Core. It deletes only regular files named `.groundly-backup.json.<32 hex>.part`.
 - **Each file:** created with `O_CREAT | O_EXCL`, mode 0600, written in chunks of 1 MiB with `stop` asked before each, flushed with the registry's `_sync` rule (`F_FULLFSYNC`, else `fsync`), renamed, and the folder synced. An experiment on an exFAT image showed that `F_FULLFSYNC`, `fsync` of a folder and `os.replace` with `dir_fd` all work there, and that macOS adds `._` files.
-- **`replace_list`** writes and flushes the temporary file, then asks `stop`, then compares the digest, then renames. Nothing else stands between the comparison and the rename.
+- **`replace_list`** writes and flushes the temporary file, then asks `stop`, then reads the marker again, then compares the digest, then renames. Nothing else stands between the comparison and the rename.
 - **`delete`** takes only names of 64 lowercase hex characters, and temporary names of this format in the course's folder and in `files/`. It checks the pattern itself and refuses anything else with a `ValueError`. An entry that is not a regular file stays.
 - **Causes:** a full disk is "the disk is full"; a folder that is gone is "the backup folder can't be reached"; others by their kind.
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.** `test_backup_folder.py`: `test_a_folder_is_refused_and_nothing_is_written`, one case for each refusal, also through a link, through another spelling of the case where the disk ignores it, and for a folder *around* a linked one; the tree is compared before and after. `test_an_empty_folder_and_a_cut_one_are_taken`: hidden files only, and a leftover temporary marker. `test_a_file_is_stored_whole_or_not_at_all`: wrong bytes, a stop after the first chunk, an error while writing. `test_another_list_is_never_replaced`: the list changes while the new one is flushed (patch the sync). `test_a_stop_after_the_flush_keeps_the_list`. `test_only_names_a_backup_makes_are_deleted`: `._<sha>`, `.DS_Store`, `notes.pdf`, `desktop.ini`, a folder with a digest's name and uppercase hex all stay. `tests/security/test_backup_folder.py`: `test_no_link_inside_is_followed`: a link as the course's folder, as `files`, as the list, as a stored file and as a temporary name, for reading, writing and deleting; the target outside keeps its bytes and gets no new file. `test_a_folder_swapped_for_a_link_is_not_followed`: swapped between two calls. `test_a_pipe_hangs_nothing`: as the marker, the list and a stored file, each answered within 1 s. `test_an_endless_list_is_not_loaded`.
+- [ ] **Step 1: Write the failing tests.** `test_backup_folder.py`: `test_a_folder_is_refused_and_nothing_is_written`, one case for each refusal, also through a link, through another spelling of the case where the disk ignores it, and for a folder *around* a linked one; the tree is compared before and after. `test_an_empty_folder_and_a_cut_one_are_taken`: hidden files only, and a leftover temporary marker, which is gone after `prepare`, while `.notes.part` and a folder with such a name stay. `test_a_file_is_stored_whole_or_not_at_all`: wrong bytes, a stop after the first chunk, an error while writing. `test_a_failed_source_is_told_from_a_failed_folder`: the source fails when it is opened and after the first chunk, and the folder fails at the same points; the first gives its reason and the second raises. `test_without_its_marker_a_folder_gets_nothing`: the marker is gone before `store`, and before the rename in `replace_list`; the cause is the one above, and the tree is unchanged. `test_a_folder_without_a_list_is_not_listed`. `test_another_list_is_never_replaced`: the list changes while the new one is flushed (patch the sync). `test_a_stop_after_the_flush_keeps_the_list`. `test_only_names_a_backup_makes_are_deleted`: `._<sha>`, `.DS_Store`, `notes.pdf`, `desktop.ini`, a folder with a digest's name and uppercase hex all stay. `tests/security/test_backup_folder.py`: `test_no_link_inside_is_followed`: a link as the course's folder, as `files`, as the list, as a stored file and as a temporary name, for reading, writing and deleting; the target outside keeps its bytes and gets no new file. `test_a_folder_swapped_for_a_link_is_not_followed`: swapped between two calls. `test_a_pipe_hangs_nothing`: as the marker, the list, a stored file and a course file, each answered within 1 s. `test_an_endless_list_is_not_loaded`.
 - [ ] **Step 2:** Run them. They fail.
 - [ ] **Step 3:** Build it.
 - [ ] **Step 4:** Run the two files, `tests/server/test_bundle_reader.py` and the checks. Commit: `feat(sharing): write a backup folder that no cut can break`.
@@ -302,42 +327,48 @@
 
 **Interfaces:**
 
-- `BackUp(folder: str, confirmed: Mapping[str, str])`, a command: `BackupReport(courses, left)`. Each `CourseBackup` has `subject`, `state` (`"job"`, `"unchanged"`, `"busy"`, `"other"`, `"failed"`), `job`, `cause`, `other: OtherCopy | None` (`digest`, `written_at`, `questions`, `tests`; the last three null when it can't be read) `missing`, the files with their reasons, and `unread`, the sources without any row, whose files the backup lacks. `left` names the folders in the backup that are no course here.
+- `BackUp(folder: str, confirmed: Mapping[str, str])`, a command: `BackupReport(courses, left)`. Each `CourseBackup` has `subject`, `state` (`"job"`, `"unchanged"`, `"busy"`, `"other"`, `"failed"`), `job`, `cause`, `other: OtherCopy | None` (`digest`, `written_at`, `questions`, `tests`; the last three null when it can't be read), `missing`, the files with their reasons, `key_files`, the key and credentials files that were left out, and `unread`, the sources without any row, whose files the backup lacks. `left` names the folders in the backup that are `listed` and no course here.
 - `RunBackupJob(subject, folder, created_at, confirmed, on_outcomes, cancel, on_progress)`, internal, dispatched by a `DispatchingBackups` in `container.py` that mirrors `DispatchingImporter`, with its own tuple of causes.
 - `SubjectFiles` gains `names()`, which includes broken courses, `backup_note(subject) -> str | None` and `write_backup_note(subject, created_at, text)`. The write is durable and atomic, and refuses when the manifest's `created_at` is another or the manifest is gone, so it never recreates a removed course's folder.
-- `Admissions` gains `reading(subject)` and `enqueue_backup(...)`.
-- Note functions, pure, in `domain.py`: `read_note(text) -> Note`, `Note.noted(digest, kept)`, `Note.owns(digest)`.
+- `Admissions` gains `reading(subject)`, `backup_of(...)` and `enqueue_backup(...)`.
+- Note functions, pure, in `domain.py`: `read_note(text) -> Note`, `Note.noted(digest, kept, own)`, `Note.owns(digest)`, for a list that may be overwritten, and `Note.wrote(digest)`, for one that is there with `own`.
 
 **The request,** for each course by itself. A failure of one is that course's `failed`, with its cause:
 
 1. `check` the folder once, for all courses, against Groundly's home and every linked folder. They come from a method of its own, `SubjectFiles.linked_folders()`, which skips a course whose sources can't be read. `CoreSubjectFacts.closed_paths()`, which the sandbox relies on, stays as it is and keeps raising. Then `prepare`.
 2. Outside the admission: `held(folder, subject)`.
-3. Holding the admission: manifest, `reading` → `busy`, rows, sources, note; dump map, questions and history into a folder of `transfer("backup")`. An index or import never begins meanwhile.
-4. Outside again: hash what was dumped and build the list these rows give. A file takes its `missing` from the list in the folder when path and sha256 are the same. Otherwise it counts as not missing. The index entries come from the note if the fingerprint is the same and both files are in the folder; otherwise the course has changed.
-5. Compare as "Unchanged" above says. For `unplugged` and `gone`, open the file without reading it.
-6. Changed, or to be cleaned: if the folder's list isn't absent, isn't `owns`, and isn't the one `confirmed` names → `other`. Otherwise `enqueue_backup`, under the admission, after `reading` and the marker were asked again.
+3. Holding the admission: the manifest; then `backup_of`, whose job is the answer if there is one; then `reading` → `busy`; then rows, sources, note; dump map, questions and history into a folder of `transfer("backup")`. An index or import never begins meanwhile.
+4. Outside again: hash what was dumped and build the list these rows give. A file whose sha256 is in `held.names` isn't missing. Another takes its `missing` from the list in the folder when path and sha256 are the same and the note `wrote` that list. Otherwise it counts as not missing. The index entries come from the note if the fingerprint is the same and both files are in the folder; otherwise the course has changed.
+5. Compare as "Unchanged" above says, and try the missing files as "When a missing file is tried again" says, through `open_source`.
+6. Changed, to be cleaned, or a missing file can be had: under the admission, ask the marker, `backup_of` and `reading` again. A job that came meanwhile is the answer. If the folder's list isn't absent, isn't `owns`, and isn't the one `confirmed` names → `other`. Otherwise `enqueue_backup`.
 7. The staging folder is removed.
 
 **The job:**
 
-1. Holding the admission: the marker and `reading` are asked and the rows are read. Without it: if the fingerprint is new or its files aren't in the folder, RAG exports into staging, with an `operation`. A cancel is sent again every 0.5 s, as for a build. If the export gives no passages, the cause is found in this order, holding the course again:
+1. Without the admission: `held`, which also finds a folder that is no backup any more. Holding the admission: the course's marker and `reading` are asked and the rows are read. Without it: if the fingerprint is new or its files aren't in the folder, RAG exports into staging, with an `operation`. A cancel is sent again every 0.5 s, as for a build. If the export gives no passages, the cause is found in this order, holding the course again:
    - the job was cancelled or ended: that;
-   - the course was removed or replaced: that;
-   - it is being read, or its fingerprint is another: "apd was read again during its backup — its earlier backup stays";
+   - one of the causes under "What ends the job";
    - the reply names stale files: `SubjectStale`, which names `groundly index apd`;
    - the reply is `cancelled`: "the backup of apd gave way to other work on its index — run `groundly backup` again";
    - RAG failed or refused, such as over a passage that is too long: RAG's own cause.
-2. Holding the admission again: the marker and `reading` are asked, rows are read, the fingerprint is compared with step 1, and map, questions and history are dumped. They are hashed after the admission is released. A removed or replaced course, or one being read, ends the job with that cause.
-3. Without the admission: each needed name that isn't in `held.names` with its size is stored. A course file comes from its source: the source's folder isn't there → `unplugged`; the file can't be opened → `gone`; the bytes differ → `changed`. A file that the folder's list marks as `changed` at the same path and sha256 keeps that mark and isn't read. A file whose sha256 is already in the folder is never opened. Progress counts bytes. The missing ones are recorded as items.
-4. Holding the admission: marker and `reading` again, and the file rows and fingerprint must equal those of step 2. Then the note is written: the new digest with its `kept`, the digest of `confirmed` if that is the list in the folder, and the index's entries.
-5. `replace_list`, allowing absent, the note's own digests and `confirmed`. `OtherList` ends the job: "another copy of apd appeared in the folder meanwhile — run `groundly backup` again".
-6. Delete every own name that neither the new list nor the replaced one names, and the temporary files.
+2. Holding the admission again: what ends the job is asked, against the rows of step 1, and map, questions and history are dumped. They are hashed after the admission is released.
+3. Without the admission: each needed name that isn't in `held.names` with its size is stored. Course files with the same sha256 are one name: they are tried in turn until one is stored, and then none of them is missing. If none is, each has its own reason: `store`'s, or `unplugged` if the source's folder isn't there, asked again after a failed read. A file that the folder's list marks as `changed` at the same path and sha256 isn't read and keeps that mark, if the note `wrote` that list when the job began. A file whose sha256 is already in the folder is never opened. Progress counts bytes. The missing ones are recorded as items.
+4. Holding the admission: what ends the job is asked again, and the file rows must equal those of step 2. Then the note is written: the digest of the new list with its `kept`, or, if the list in the folder is equal, that list's digest with the `kept` the note has for it, else null; both as `own`. Also the digest of `confirmed`, if that is the list in the folder and isn't `own`, and the index's entries with the fingerprint.
+5. `replace_list`, allowing absent, the note's own digests and `confirmed`. `OtherList` ends the job: "another copy of apd appeared in the folder meanwhile — run `groundly backup` again". An equal list isn't written again: only this step is left out.
+6. Delete the temporary files, and every own name that neither the new list nor the replaced one names. If the list was equal, nothing was replaced: then every own name that neither the list nor its `kept` names is deleted, and with an unknown `kept` none is.
 
-Waiting for the admission also watches `cancel`. If the index changed between the request and the job, the job takes the newer state. A list equal to the one in the folder isn't written again: then only step 6 runs.
+**What ends the job,** in this order, each time the course is held. The earlier backup stays:
+
+- the course was removed or replaced: that;
+- its index has another name than in step 1: "the index of apd was switched during its backup — its earlier backup stays";
+- it is being read, or its fingerprint or file rows are others: "apd was read again during its backup — its earlier backup stays".
+
+Waiting for the admission also watches `cancel`. If the index changed between the request and the job, the job takes the newer state.
 
 **What must hold besides:**
 
 - A course with sources but no recorded index: `failed`, "no file of apd has been read yet — run `groundly index apd`, then back up again". The same for a course without any source or file, with "apd holds nothing to back up".
+- `is_key_file` is asked of every row before anything else is done with it, in the request and in the job, through one function that gives the course's files. Searchable rows that it names aren't in what RAG is asked for.
 - With no searchable file, RAG isn't asked and the list has no `index` part.
 - Causes never suggest `--parts`. Wordings that do today are made without it here.
 - The list holds no path of a source and nothing of the note.
@@ -348,12 +379,14 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 
 - [ ] **Step 1: Write the failing tests,** with real subject files, `BankTransfer`, `HistoryTransfer` and `FolderBackups`, and a fake RAG that records what it is asked.
   - Item 21: `test_the_folder_holds_only_what_the_format_names`: every name matches the format; no file holds the home's path, a source's path or the note.
-  - Item 22: `test_a_second_backup_makes_no_job_and_asks_rag_nothing`: the same names, bytes and times. `test_one_test_changes_only_the_list_and_the_history`. `test_each_change_is_in_the_next_backup`: title, map, question, review, file.
-  - Item 24: `test_a_file_that_cannot_be_copied_is_named_with_its_reason`, for each reason. `test_an_earlier_copy_counts`. `test_a_source_that_is_back_is_copied`. `test_an_edited_file_makes_one_job`: edited before the first backup; the second request makes none and never opens the file.
-  - Item 26: `test_a_course_being_read_is_skipped`, queued and running, index and import. `test_a_reread_in_each_phase_keeps_the_earlier_backup`: during RAG's export, during the copying and finished before the note step. `test_a_failed_export_names_its_own_cause`, one case for each of the six above. `test_a_course_removed_or_replaced_in_each_phase_keeps_the_earlier_backup`, and no folder of the removed course comes back. `test_a_question_stored_meanwhile_is_whole_or_absent`.
+  - Item 22: `test_a_second_backup_makes_no_job_and_asks_rag_nothing`: the same names, bytes and times. `test_one_test_changes_only_the_list_and_the_history`. `test_each_change_is_in_the_next_backup`: title, map, question, review, file. `test_an_equal_list_is_noted`: a course without a map whose note knows its list but no fingerprint, as after a restore: the first backup makes a job, writes no list, and the second makes none and asks RAG nothing. The same after a yes to an equal list of another copy: the next request is `unchanged`. `test_an_equal_list_of_another_copy_is_unchanged`, as when a home folder was copied with its note and the other computer wrote: no question and no job; with a temporary file there, it asks. `test_an_unreadable_file_makes_one_job_until_it_can_be_read`: reading fails after the first chunk; the rest of the course is saved and the file is named; the next two requests make no job and change no file; once it can be read, one job copies it, and the request after that makes none.
+  - Item 24: `test_a_file_that_cannot_be_copied_is_named_with_its_reason`, for each reason, a pipe at the file's path and a source's folder that goes while the file is read included. `test_an_earlier_copy_counts`. `test_one_of_two_equal_files_is_enough`: two files with the same content, one of them edited before the first backup, in both orders: neither is missing. `test_another_copys_marks_are_not_taken`: the other copy's list marks a file as `changed` that is good here; after the yes it is copied, also when a first job after that yes was cut behind its note. `test_a_source_that_is_back_is_copied`. `test_an_edited_file_makes_one_job`: edited before the first backup; the second request makes none and never opens the file.
+  - Item 25: `test_a_key_file_never_reaches_the_folder`: a skipped and a waiting one, and an indexed row with such a name: no file in the folder has its sha256 or its name, RAG isn't asked for it, each is named, and the second backup is `unchanged`. `test_a_skipped_file_is_left_out`.
+  - Item 26: `test_a_course_being_read_is_skipped`, queued and running, index and import. `test_a_reread_in_each_phase_keeps_the_earlier_backup`: during RAG's export, during the copying and finished before the note step. `test_a_failed_export_names_its_own_cause`, one case for each of the causes in step 1. `test_a_switch_of_the_index_ends_the_backup`: during the copying, to another index of the course: the cause names the switch, and the folder's list is the earlier one. `test_a_course_removed_or_replaced_in_each_phase_keeps_the_earlier_backup`, and no folder of the removed course comes back. `test_a_question_stored_meanwhile_is_whole_or_absent`.
   - Item 28, the table: `test_a_new_course_of_the_name_asks`, `test_a_course_replaced_by_an_import_asks_once`, `test_the_first_backup_after_a_restore_goes_through` (the note is planted here; Task 7 writes it), `test_a_restored_course_asks_after_the_old_computer_wrote`, `test_the_second_of_two_computers_asks`.
-  - Item 28, the rest: `test_a_removed_or_broken_course_stays_in_the_backup`. `test_a_list_that_arrives_after_the_yes_is_kept`, before the job starts, while it waits and while it copies. `test_a_cut_after_the_note_asks_nothing`, also after a yes. `test_an_unreadable_list_asks_without_counts`.
-  - `test_one_bad_course_stops_no_other`: a broken manifest, a file name import refuses, a history over the limit. `test_a_course_never_read_says_so`. `test_a_source_never_read_is_named`. `test_a_changed_file_is_not_read_again_by_another_change`. `test_a_broken_course_leaves_the_sandboxs_folders_strict`: `closed_paths()` still raises. `test_a_course_with_only_waiting_files_is_backed_up`. `test_a_cut_cleanup_is_finished_by_the_next_backup`. `test_a_name_in_other_case_is_refused`. `test_the_note_keeps_a_hundred_lists`. `test_nothing_outside_is_touched_while_a_course_is_held`: every call of the folder port and every opened source finds the admission free.
+  - Item 28, the rest: `test_a_removed_or_broken_course_stays_in_the_backup`. `test_a_list_that_arrives_after_the_yes_is_kept`, before the job starts, while it waits and while it copies. `test_a_cut_after_the_note_asks_nothing`, also after a yes. `test_an_unreadable_list_asks_without_counts`. `test_asking_again_after_a_yes_returns_the_job`, while it waits and while it copies. `test_only_a_folder_with_a_list_is_named_as_left`: a removed course and one with an unreadable list are, a plain folder beside them isn't.
+  - Item 29: `test_a_folder_swapped_for_an_empty_one_is_not_written`: swapped while the job waits; it ends with "the backup folder can't be reached", and the folder stays empty.
+  - `test_one_bad_course_stops_no_other`: a broken manifest, a file name import refuses, a history over the limit. `test_a_course_never_read_says_so`. `test_a_source_never_read_is_named`. `test_a_changed_file_is_not_read_again_by_another_change`. `test_a_broken_course_leaves_the_sandboxs_folders_strict`: `closed_paths()` still raises. `test_a_course_with_only_waiting_files_is_backed_up`. `test_a_cut_cleanup_is_finished_by_the_next_backup`: what neither list names goes, and the files that only the previous list names stay. `test_a_name_in_other_case_is_refused`. `test_the_note_keeps_a_hundred_lists`. `test_nothing_outside_is_touched_while_a_course_is_held`: every call of the folder port and every opened source finds the admission free.
 - [ ] **Step 2:** Run them. They fail.
 - [ ] **Step 3:** Build it, and edit the rule.
 - [ ] **Step 4:** Run `tests/server/test_backup.py`, `test_backup_lane.py`, `test_backup_folder.py`, `test_subject_registry.py`, `test_export.py` and the checks. Commit: `feat(sharing): back up every course into a folder`.
@@ -375,19 +408,20 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 **What must hold:**
 
 - **A zip,** or any file: "unzip it first — if the drive gave you several, unzip them all into one folder". A folder without a marker: "<folder> is not a Groundly backup".
-- **Info** reads lists only. A course whose list can't be read, whose folder is a link, or whose list names another course has its cause. A folder without a list is left out if it holds no own name except temporary ones; otherwise its cause is "its backup never finished".
+- **Info** reads lists only. It goes through `courses`. A course whose list can't be read, whose folder is a link, or whose list names another course has its cause. A folder without a list is left out if it holds no own name except temporary ones; otherwise its cause is "its backup never finished".
 - **The request** refuses, for that course alone: a digest that isn't the list's ("the backup of apd changed since it was shown — run `groundly restore` again"), a course that is here without `replace`, a busy one, a name that differs from one here only in case. The others get their jobs.
 - **The job** reads the list again and compares the digest before anything else. `FolderBundles.extract` first compares the size of every needed file, then copies each into staging while hashing it, with `_new_file` from the zip reader, so no name leaves its folder and no link is followed. It counts all files that are absent, of another size or of another digest, and then refuses: "3 files of this backup are missing or incomplete — wait until the drive has synced, then try again", with "1 file … is". It checks for free space as the zip reader does.
 - **The build,** beyond what an import does: history is loaded after the map and questions, with their highest ids, and its count must equal `tests`. Only files with `indexed` go to RAG. With no `index` part RAG builds nothing, and the title comes from `indexed`. Rows: an indexed file as today, with `mtime_ns` 0 if `missing`; another file has status null, no pages and no outcome. A file marked as missing gets no bytes, and the folder of each source exists even if it is empty, so the next scan finds the files gone.
 - The staged course gets a new `created_at` and a note whose only list is the one it was restored from.
-- **A retry** of a restore that replaces: `RestoreRetryRefused`, "job 7 would replace apd — run `groundly restore <folder> apd --replace`, which asks first". Another retry goes through the present checks.
+- **A name that is taken** has the restore's own cause, in the request and in the job: `AlreadyHere`, "apd is already here — run `groundly restore <folder> apd --replace`, which asks first", or "APD is already here and differs from apd only in case, so apd can't be restored beside it". With a digest, `SubjectExists` never reaches the student, because its text advises `--as`.
+- **A retry** of a job with a `digest` is refused if the job replaces or if its course is here by now: `RestoreRetryRefused`, "job 7 would have to replace apd — run `groundly restore <folder> apd --replace`, which asks first". Another retry goes through the present checks, with the causes above.
 - Causes that can quote SQL or paths stay out, as for imports: new ones go into `_IMPORT_CAUSES`, whose completeness test is in `test_import.py`.
 - `.claude/rules/grounding-and-privacy.md`, **Privacy and models:** the test history leaves only as rows in a backup to a folder the student chose, never as a database; a backup overwrites only a list that its own course wrote or was restored from, or one the student said yes to; `import` refuses a backup, and only `restore` takes it. The sentences there that say less are replaced, not repeated.
 
 **Steps:**
 
 - [ ] **Step 1: Write the failing tests.**
-  - `test_restore.py`: `test_a_restored_course_has_the_same_rows`: map, questions, evidence, tests, files. `test_waiting_and_failed_files_come_back_waiting`, and RAG is asked only for the others. `test_a_course_with_only_waiting_files_is_restored`. `test_a_missing_file_keeps_its_passages`. `test_a_course_already_here_is_skipped`. `test_one_failed_restore_stops_no_other`. `test_missing_and_damaged_files_are_counted`: absent, cut short, changed; one and three. `test_a_backup_that_changed_since_it_was_shown_is_refused`, before the request and before the job. `test_restore_refuses_a_zip`. `test_a_restored_history_goes_on` (item 35): Check and Submit of a test drawn before are refused, a waiting answer is reviewed, and a new test, topic and question get new ids. `test_a_retried_replacing_restore_is_refused`. `test_a_restored_course_notes_its_list`, then a backup to that folder asks nothing. `test_a_restore_cut_anywhere_leaves_a_whole_course`: the process's end is raised before and after each step up to and after the renames, as the import's test of that kind does.
+  - `test_restore.py`: `test_a_restored_course_has_the_same_rows`: map, questions, evidence, tests, files. `test_waiting_and_failed_files_come_back_waiting`, and RAG is asked only for the others. `test_a_course_with_only_waiting_files_is_restored`. `test_a_missing_file_keeps_its_passages`. `test_a_course_already_here_is_skipped`. `test_one_failed_restore_stops_no_other`. `test_missing_and_damaged_files_are_counted`: absent, cut short, changed; one and three. `test_a_backup_that_changed_since_it_was_shown_is_refused`, before the request and before the job. `test_restore_refuses_a_zip`. `test_a_restored_history_goes_on` (item 35): Check and Submit of a test drawn before are refused, a waiting answer is reviewed, and a new test, topic and question get new ids. `test_a_retried_restore_never_replaces`: a job with `replace`, and one without it whose course was made meanwhile; both have the message above. `test_no_cause_of_a_restore_names_as`: each way a name can be taken, in the request, the job and the retry. `test_a_restored_course_notes_its_list`, then a backup to that folder asks nothing. `test_a_restored_course_is_unchanged_after_one_backup`: a course without a map, backed up twice after its restore; the second makes no job and asks RAG nothing. `test_a_restore_cut_anywhere_leaves_a_whole_course`: the process's end is raised before and after each step up to and after the renames, as the import's test of that kind does.
   - `tests/security/test_backup_restore.py`: `test_a_hostile_backup_changes_nothing`: each case of `tests/security/test_bundle_import.py` that a folder can express, a pipe in the place of the list or a file, and each hostile history of Task 2; the course that is here stays byte for byte, and another course in the same backup restores. `test_a_file_swapped_for_a_link_after_the_list_was_shown_is_not_followed`. `test_no_cause_holds_text_of_a_backup_uncut`.
 - [ ] **Step 2:** Run them. They fail.
 - [ ] **Step 3:** Build it, and edit the rule.
@@ -443,7 +477,7 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 - The first request sends no digest. For each `other`: "the folder holds another copy of apd, written <time>, with 40 questions and 3 tests — overwrite it?", or "… another copy of apd that can't be read — overwrite it?". A no skips that course only. `-y` answers yes.
 - With any yes, a second request names those digests. Its answer counts for the courses that were asked about and for any course it gives a job; for all others the first answer stays. Otherwise a course whose first job is already done would be called unchanged.
 - It follows each job with a percentage, and Ctrl-C leaves the jobs working, as elsewhere.
-- **At the end** one line for each course: backed up, unchanged, skipped (being read, or the student said no) or failed with the cause; under it each file that couldn't be copied, with its reason, and each unread source: "no file of slides has been read yet, so none is in the backup — run `groundly index apd`". Then for each name in `left`: "os is still in the backup — delete its folder there if you don't want it". Exit code 1 if a course failed.
+- **At the end** one line for each course: backed up, unchanged, skipped (being read, or the student said no) or failed with the cause; under it each file that couldn't be copied, with its reason, each key file: "keys.pem looks like a key or credentials file, so it isn't in the backup", and each unread source: "no file of slides has been read yet, so none is in the backup — run `groundly index apd`". Then for each name in `left`: "os is still in the backup — delete its folder there if you don't want it". Exit code 1 if a course failed.
 
 **`groundly restore <folder> [courses] [--replace] [-y]`:**
 
@@ -456,7 +490,7 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests** in `tests/cli/test_backup.py`: `test_backup_names_every_outcome`. `test_backup_asks_before_it_overwrites`: no, yes and `-y`; the second request holds only the digests that were agreed to. `test_a_course_backed_up_before_the_question_is_not_called_unchanged`. `test_replace_asks_for_each_course`. `test_yes_never_replaces_without_replace`. `test_restore_takes_only_the_named_courses`. `test_restore_names_missing_and_waiting_files`. `test_text_from_a_backup_is_printed_inert`: control characters in a title, a file name and a cause. `test_jobs_shows_backups`. `test_backup_needs_a_folder`.
+- [ ] **Step 1: Write the failing tests** in `tests/cli/test_backup.py`: `test_backup_names_every_outcome`, a key file, an unreadable file and an unread source included, also for an unchanged course. `test_backup_asks_before_it_overwrites`: no, yes and `-y`; the second request holds only the digests that were agreed to. `test_a_course_backed_up_before_the_question_is_not_called_unchanged`. `test_replace_asks_for_each_course`. `test_yes_never_replaces_without_replace`. `test_restore_takes_only_the_named_courses`. `test_restore_names_missing_and_waiting_files`. `test_text_from_a_backup_is_printed_inert`: control characters in a title, a file name and a cause. `test_jobs_shows_backups`. `test_backup_needs_a_folder`.
 - [ ] **Step 2:** Run them. They fail.
 - [ ] **Step 3:** Build it.
 - [ ] **Step 4:** Run `tests/cli/test_backup.py`, `tests/cli/test_cli.py` and the checks. Commit: `feat(cli): groundly backup and groundly restore`.
@@ -481,7 +515,7 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 - [ ] **Step 1:** Write the tests. They should pass against Tasks 5 to 7. Show that they can fail: with the order of list and deletion swapped, and with the list written in place, the kill test fails. Undo both changes, and say so in the report.
 - [ ] **Step 2:** Run `uv run --locked pytest tests/integration/test_backup_kills.py -q -m slow --durations=5`. Report the seconds of each. If one takes over 5 minutes on this Mac, make each round cheaper, never the number of kills smaller.
 - [ ] **Step 3:** Fix what they find, each with a fast test in the file of the task it belongs to.
-- [ ] **Step 4:** Run the slow tests of the packages this card changed once: `uv run --locked pytest tests/integration tests/cli -q -m "slow and not models"`. Then the checks. Commit: `test(sharing): kill a backup 200 times on APFS and exFAT`.
+- [ ] **Step 4:** Run the other slow tests that this card touches, once: `uv run --locked pytest tests/integration/test_core_process.py tests/cli/test_cli.py -q -m "slow and not models"`. Then the checks. Commit: `test(sharing): kill a backup 200 times on APFS and exFAT`.
 
 ### Task 11: Parity and the map
 
@@ -509,7 +543,7 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 
 Work in a folder from `mktemp -d`, called `$W`. Every `groundly` command gets `GROUNDLY_HOME=$W/a` (or `$W/b`) and a free `GROUNDLY_PORT` of that home on the command itself. After each `start` and before each `stop`, `groundly status` must show that port. If it doesn't, run no further `groundly` command and ask. Use `GROUNDLY_RAG_EMBEDDER=hash` and `GROUNDLY_RAG_EXTRACTOR=<repository>/tests/rag/stub_worker.py`; the stub reads files whose name starts with `echo`. Make the course files yourself. No real agent runs.
 
-- [ ] **Step 1: Back up.** In home a: a linked and a copied course, with a map, questions and a submitted test with one written answer, made over HTTP and `/mcp`. Run `groundly backup --to $W/backup`, then again. *Look for:* both backed up, then both unchanged; the folder holds only the format's names; `grep -r` finds neither `$W` nor the home's path in it.
+- [ ] **Step 1: Back up.** In home a: a linked and a copied course, with a map, questions and a submitted test with one written answer, made over HTTP and `/mcp`. Put a made-up `echo.pem` into the linked folder. Run `groundly backup --to $W/backup`, then again. *Look for:* both backed up, then both unchanged, and `echo.pem` named each time; no file in the folder has its sha256; the folder holds only the format's names; `grep -r` finds neither `$W` nor the home's path in it.
 - [ ] **Step 2: Change and leave out.** Submit another test, move a linked file away and back up. *Look for:* one course backed up, the other unchanged. The moved file isn't called missing, because its earlier copy counts. Remove a course and back up: it is named as still in the backup.
 - [ ] **Step 3: Restore.** Start home b and run `groundly restore $W/backup`. *Look for:* the list with dates, sizes and tests; both courses restored. Over HTTP, map, questions, results, comments and progress equal those of home a; search gives the same passages; the page shows the course and a citation opens its page. `groundly status` shows no loaded model before the first search.
 - [ ] **Step 4: Ask.** Back up from home a after home b did. *Look for:* the question with time and counts; a no keeps the copy; a yes overwrites it. Then `groundly restore $W/backup` in home b skips both, and with `--replace` asks for each.
