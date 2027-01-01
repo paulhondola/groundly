@@ -445,7 +445,8 @@ async def test_backups_never_fill_the_newest_jobs(tmp_path, make):
         await store.save(job)
         return job.id
 
-    others = [await add("index", f"s{i}") for i in range(50)]
+    # one subject: only their place among the newest can keep the older ones listed
+    others = [await add("index", "os") for _ in range(50)]
     waiting = await add("backup", "os", "queued")
     backups = [await add("backup", f"b{i}") for i in range(60)]
 

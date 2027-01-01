@@ -266,3 +266,21 @@ async def test_backups_are_listed_only_when_asked_for():
     (listed,) = await listing.handle(ListJobs(backups=True))
     assert (listed.job.id, listed.job.progress, listed.files) == (job.id, (1, 2), None)
     await runner.shutdown()
+
+
+@pytest.mark.parametrize("how", ["cancel", "end"])
+async def test_a_backup_that_is_being_stopped_is_not_joined(how):
+    runner, _, _, _, backups = await make()
+    stopping = await back_up(runner, "os")
+    call = await backups.next()
+    if how == "cancel":
+        await runner.cancel(stopping.id)
+    else:
+        await runner.end_backups("os", "gone")
+    assert await runner.backup_of("os", FOLDER, None) is None
+    again = await back_up(runner, "os")
+    assert again.id != stopping.id
+    await backups.none_starts()
+    call.result.set_result(True)
+    assert (await backups.next()).job_id == again.id
+    await runner.shutdown()
