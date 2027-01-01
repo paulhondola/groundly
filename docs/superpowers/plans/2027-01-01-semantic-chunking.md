@@ -91,9 +91,9 @@ def _windows(
 ) -> Iterator[Passage]: ...
 ```
 
-- [ ] **Step 1: Write `test_the_passages_of_default_and_fixed_are_pinned`.** Generate 120 pages by index arithmetic, not with `random`, whose sequences aren't promised between Python versions. Together they hold every block kind (`title`, `heading`, `paragraph`, `list_item`, `text`, `table` with `header_row`, `row` and `cell` boundaries, `code` with `line` boundaries, `equation`), nested heading paths, pages that end in headings, pages without a page number, one-word blocks and blocks of more than 600 words. Split them with `OfflineTokenizer` by `StructuralChunker` and `FixedChunker` at (size, overlap) (512, 64), (30, 5), (12, 2) and (12, 0). Serialize each passage with `json.dumps` of `[text, ranking_text, page, heading_path, [[order, start, end], …], token_count]`, and compare one SHA-256 per chunker class with a constant in the test.
-- [ ] **Step 2:** Run it on the unchanged code, put the two digests it prints into the test, and run it again: it passes. From here on the constants don't change. Commit `test(rag): pin the passages of the structural and fixed chunkers`.
-- [ ] **Step 3: Move the window loop** of `FixedChunker.chunks` into `_windows`, and the joining of blocks into `_joined`. `FixedChunker.chunks` then calls `_windows` once, over the whole text, with its own overlap and heading rule. Decisions:
+- [x] **Step 1: Write `test_the_passages_of_default_and_fixed_are_pinned`.** Generate 120 pages by index arithmetic, not with `random`, whose sequences aren't promised between Python versions. Together they hold every block kind (`title`, `heading`, `paragraph`, `list_item`, `text`, `table` with `header_row`, `row` and `cell` boundaries, `code` with `line` boundaries, `equation`), nested heading paths, pages that end in headings, pages without a page number, one-word blocks and blocks of more than 600 words. Split them with `OfflineTokenizer` by `StructuralChunker` and `FixedChunker` at (size, overlap) (512, 64), (30, 5), (12, 2) and (12, 0). Serialize each passage with `json.dumps` of `[text, ranking_text, page, heading_path, [[order, start, end], …], token_count]`, and compare one SHA-256 per chunker class with a constant in the test.
+- [x] **Step 2:** Run it on the unchanged code, put the two digests it prints into the test, and run it again: it passes. From here on the constants don't change. Commit `test(rag): pin the passages of the structural and fixed chunkers`.
+- [x] **Step 3: Move the window loop** of `FixedChunker.chunks` into `_windows`, and the joining of blocks into `_joined`. `FixedChunker.chunks` then calls `_windows` once, over the whole text, with its own overlap and heading rule. Decisions:
   - `_windows` never reads or cuts outside `[start, end)`. The first block and the first token of a window are found with `bisect`, not by walking from the page's start. The source spans are collected from that first block on and stop at the first block that starts at or after the window's end. `FixedChunker` today slices and scans all blocks for every window, which is quadratic once a page has many pieces.
   - `fixed` keeps its heading rule: the first block that ends after the window's start and isn't a heading, **also beyond the window's end**, else the page's last block. Its `heading` ignores the second argument.
   - The heading depends on where the window ends, and the end depends on the room the heading takes. So fit, look again, and refit under the same end if the heading changed:
@@ -110,7 +110,7 @@ def _windows(
     ```
     With `fixed`'s rule the loop always ends at its first pass.
   - `max_context_tokens` stays `floor(0.20 * size)`.
-- [ ] **Step 4:** Run `uv run --locked pytest tests/rag/test_chunking.py tests/rag/test_citations.py tests/bench/test_citation_survival.py -q`. All pass and the digests are unchanged. Run the checks and commit `refactor(rag): share the windows of the fixed chunker`.
+- [x] **Step 4:** Run `uv run --locked pytest tests/rag/test_chunking.py tests/rag/test_citations.py tests/bench/test_citation_survival.py -q`. All pass and the digests are unchanged. Run the checks and commit `refactor(rag): share the windows of the fixed chunker`.
 
 ---
 

@@ -18,6 +18,8 @@ from groundly_rag.chunking import (
     FixedChunker,
     Passage,
     StructuralChunker,
+    _joined,
+    _windows,
     load_tokenizer,
 )
 from groundly_rag.document import Block, Locator, Page, SplitBoundary
@@ -863,3 +865,36 @@ def test_the_passages_of_default_and_fixed_are_pinned(
                 ]
                 digest.update(json.dumps(row).encode() + b"\n")
     assert digest.hexdigest() == expected
+
+
+def test_windows_stay_in_their_range_and_end_with_the_heading_they_were_fitted_to() -> None:
+    first = " ".join(f"a{i}" for i in range(30))
+    second = " ".join(f"b{i}" for i in range(30))
+    blocks = tuple(
+        Block(kind="paragraph", text=text, heading_path=(), order=i, locator=Locator(page=1))
+        for i, text in enumerate((first, second))
+    )
+    tokenizer = StubTokenizer()
+    joined = _joined(tokenizer, Page(ordinal=0, physical_page=1, blocks=blocks))
+    assert joined is not None
+    start, end = joined.offsets[3][0], joined.offsets[40][1]
+    # The token limit of the first window lies past `mark`, and its fitted end before it.
+    mark = joined.offsets[3 + 19][0]
+
+    def heading(_start: int, window_end: int) -> tuple[str, ...]:
+        return () if window_end > mark else ("early",)
+
+    passages = list(_windows(tokenizer, joined, start, end, size=20, overlap=4, heading=heading))
+
+    assert passages[0].heading_path == ("early",)
+    assert passages[0].ranking_text == f"early\n{passages[0].text}"
+    assert passages[0].text.startswith("a3 ")
+    assert passages[-1].text.endswith("b10")
+    for passage in passages:
+        assert passage.text in joined.text[start:end]
+        assert passage.token_count == tokenizer.count_tokens(passage.ranking_text) <= 20
+        for span in passage.source_spans:
+            assert span.start >= (start if span.block_order == 0 else 0)
+            assert span.end <= len((first, second)[span.block_order])
+    assert passages[-1].source_spans[-1].end == end - len(first) - 1
+    assert len(passages) > 2

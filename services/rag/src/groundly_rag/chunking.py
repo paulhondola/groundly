@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import math
 import unicodedata
-from bisect import bisect_right
-from collections.abc import Iterator
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -247,6 +247,102 @@ def _fit_token_slice(
     if best_cut is None or best_cut <= start:
         raise ChunkingError(f"cannot make forward progress within token budget {size}")
     return best_cut, best_ranking, best_tokens
+
+
+@dataclass(frozen=True, slots=True)
+class _Joined:
+    """A page as one text, a line break between two blocks, with one tokenization of it."""
+
+    page: int | None
+    text: str
+    blocks: tuple[tuple[Block, int, int], ...]  # a block, its start and end in `text`
+    offsets: tuple[tuple[int, int], ...]
+
+
+def _joined(tokenizer: Tokenizer, page: Page) -> _Joined | None:
+    """Return `page` joined, or None when no block has text."""
+    ranges: list[tuple[Block, int, int]] = []
+    pos = 0
+    for block in page.blocks:
+        if not block.text:
+            continue
+        if ranges:
+            pos += 1
+        ranges.append((block, pos, pos + len(block.text)))
+        pos += len(block.text)
+    if not ranges:
+        return None
+    text = "\n".join(block.text for block, _, _ in ranges)
+    return _Joined(page.physical_page, text, tuple(ranges), tokenizer.token_offsets(text))
+
+
+def _windows(
+    tokenizer: Tokenizer,
+    joined: _Joined,
+    start: int,
+    end: int,
+    *,
+    size: int,
+    overlap: int,
+    heading: Callable[[int, int], tuple[str, ...]],
+) -> Iterator[Passage]:
+    """Cut `[start, end)` of a joined page into windows of at most `size` tokens.
+
+    `heading` names a window by its start and end; each window is fitted with the context of
+    the heading it ends up with.
+    """
+    text, blocks, offsets = joined.text, joined.blocks, joined.offsets
+    max_context_tokens = math.floor(0.20 * size)
+    cursor = start
+    while cursor < end:
+        tok_idx = bisect_left(offsets, cursor, key=lambda offset: offset[0])
+        limit = end
+        if tok_idx + size < len(offsets):
+            limit = min(offsets[tok_idx + size][0], end)
+        path = heading(cursor, limit)
+        while True:
+            prefix = _build_context_prefix(tokenizer, path, max_context_tokens)
+            end_pos, ranking_text, token_count = _fit_token_slice(
+                tokenizer, size, text, cursor, limit, prefix
+            )
+            found = heading(cursor, end_pos)
+            if found == path:
+                break
+            path, limit = found, end_pos  # the window only shrinks, so this ends
+
+        spans: list[SourceSpan] = []
+        for idx in range(bisect_right(blocks, cursor, key=lambda item: item[2]), len(blocks)):
+            block, b_start, b_end = blocks[idx]
+            if b_start >= end_pos:
+                break
+            low, high = max(cursor, b_start), min(end_pos, b_end)
+            if low < high:
+                spans.append(SourceSpan(block.order, low - b_start, high - b_start, block.locator))
+        yield Passage(
+            text=text[cursor:end_pos],
+            ranking_text=ranking_text,
+            page=joined.page,
+            heading_path=path,
+            source_spans=tuple(spans),
+            token_count=token_count,
+        )
+
+        if end_pos >= end:
+            break
+
+        if overlap == 0:
+            cursor = end_pos
+            continue
+
+        end_tok_idx = tok_idx
+        while end_tok_idx < len(offsets) and offsets[end_tok_idx][1] <= end_pos:
+            end_tok_idx += 1
+        if end_tok_idx - tok_idx > overlap:
+            cand = offsets[end_tok_idx - overlap][0]
+            cand = _extend_past_combining(text, cand, end_pos)
+            cursor = cand if cursor < cand < end_pos else end_pos
+        else:
+            cursor = end_pos
 
 
 class StructuralChunker:
@@ -646,96 +742,30 @@ class FixedChunker:
         self._tokenizer = tokenizer
         self._size = size
         self._overlap = overlap
-        self._max_context_tokens = max_context_tokens
 
     def chunks(self, page: Page) -> Iterator[Passage]:
-        blocks = [b for b in page.blocks if b.text]
-        if not blocks:
+        joined = _joined(self._tokenizer, page)
+        if joined is None:
             return
+        named = [
+            (end, block.heading_path)
+            for block, _, end in joined.blocks
+            if block.kind not in _HEADING_KINDS
+        ]
+        last = joined.blocks[-1][0].heading_path
 
-        parts: list[str] = []
-        block_ranges: list[tuple[Block, int, int]] = []
-        pos = 0
-        for idx, block in enumerate(blocks):
-            if idx > 0:
-                parts.append("\n")
-                pos += 1
-            start = pos
-            parts.append(block.text)
-            pos += len(block.text)
-            block_ranges.append((block, start, pos))
+        def heading(start: int, _end: int) -> tuple[str, ...]:
+            # The window's first text names it, even past the window's end: a heading's own
+            # path doesn't include the heading.
+            idx = bisect_right(named, start, key=lambda item: item[0])
+            return named[idx][1] if idx < len(named) else last
 
-        page_text = "".join(parts)
-        n = len(page_text)
-        all_offsets = self._tokenizer.token_offsets(page_text)
-
-        cursor = 0
-        block_idx = 0
-        tok_idx = 0
-        while cursor < n:
-            while block_idx + 1 < len(block_ranges) and block_ranges[block_idx][2] <= cursor:
-                block_idx += 1
-            # The window's first text names it: a heading's own path doesn't include the heading.
-            heading_path = next(
-                (
-                    block.heading_path
-                    for block, _, _ in block_ranges[block_idx:]
-                    if block.kind not in _HEADING_KINDS
-                ),
-                block_ranges[-1][0].heading_path,
-            )
-            context_prefix = _build_context_prefix(
-                self._tokenizer, heading_path, self._max_context_tokens
-            )
-
-            while tok_idx < len(all_offsets) and all_offsets[tok_idx][0] < cursor:
-                tok_idx += 1
-            if tok_idx + self._size < len(all_offsets):
-                slice_end = all_offsets[tok_idx + self._size][0]
-            else:
-                slice_end = n
-
-            end_pos, ranking_text, token_count = _fit_token_slice(
-                self._tokenizer,
-                self._size,
-                page_text,
-                cursor,
-                slice_end,
-                context_prefix,
-            )
-
-            spans = tuple(
-                SourceSpan(
-                    block_order=block.order,
-                    start=max(cursor, b_start) - b_start,
-                    end=min(end_pos, b_end) - b_start,
-                    locator=block.locator,
-                )
-                for block, b_start, b_end in block_ranges
-                if max(cursor, b_start) < min(end_pos, b_end)
-            )
-            yield Passage(
-                text=page_text[cursor:end_pos],
-                ranking_text=ranking_text,
-                page=page.physical_page,
-                heading_path=heading_path,
-                source_spans=spans,
-                token_count=token_count,
-            )
-
-            if end_pos >= n:
-                break
-
-            if self._overlap == 0:
-                cursor = end_pos
-                continue
-
-            end_tok_idx = tok_idx
-            while end_tok_idx < len(all_offsets) and all_offsets[end_tok_idx][1] <= end_pos:
-                end_tok_idx += 1
-            if end_tok_idx - tok_idx > self._overlap:
-                cand = all_offsets[end_tok_idx - self._overlap][0]
-                cand = _extend_past_combining(page_text, cand, end_pos)
-                cursor = cand if cursor < cand < end_pos else end_pos
-            else:
-                cursor = end_pos
+        yield from _windows(
+            self._tokenizer,
+            joined,
+            0,
+            len(joined.text),
+            size=self._size,
+            overlap=self._overlap,
+            heading=heading,
+        )
