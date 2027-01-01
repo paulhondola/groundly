@@ -267,15 +267,15 @@ Use a fresh temporary home and a free port, and put `GROUNDLY_HOME=<home> GROUND
 
 **Files:** modify `docs/v2/baseline.md`, `docs/v2/architecture-map.md`. Only if the question gate has to be fixed in Step 3, also `bench/question_gate.py` and `tests/bench/test_question_gate.py`.
 
-- [ ] **Step 1: Prepare.** Everything is committed and `git status` is clean. Take `origin/main` in first if it changed `services/rag/` or `bench/`. Check with `pmset -g batt` that the Mac is on AC power and that no other Groundly, benchmark or GPU work runs. Note the commit.
-- [ ] **Step 2: Run these one after another, in one session,** each detached with `nohup caffeinate -i uv run --locked python -m …` and its output in `bench/results/`, because a foreground command ends after 10 minutes. Don't pass `--home`: each run makes a home of its own.
+- [x] **Step 1: Prepare.** Everything is committed and `git status` is clean. Take `origin/main` in first if it changed `services/rag/` or `bench/`. Check with `pmset -g batt` that the Mac is on AC power and that no other Groundly, benchmark or GPU work runs. Note the commit.
+- [x] **Step 2: Run these one after another, in one session,** each detached with `nohup caffeinate -i uv run --locked python -m …` and its output in `bench/results/`, because a foreground command ends after 10 minutes. Don't pass `--home`: each run makes a home of its own.
   1. `bench.retrieval.run --label semantic-chunking --preset default`, then the same for `fixed` and `semantic`
   2. `bench.topic_gate --preset semantic`
   3. `bench.question_gate --preset semantic`
   4. `bench.retrieval.citations`
 
   Expect about 40 minutes in all, judged by the times of the runs of 27 December. The course materials are found in the main checkout by themselves.
-- [ ] **Step 3: Judge them.**
+- [x] **Step 3: Judge them.**
   - `default` must score 0.960, 1.000 and 0.840 and have 2,186 passages; `fixed` 0.940, 0.980 and 0.852 and 1,212. Anything else means that Task 1 changed them: stop and find out why.
   - A gate that exits 1 and wrote a result with `failures` missed a limit. Record the counts and go on. Change and tune nothing. A gate that wrote no result crashed, which is a bug. In one case a missed limit is behind it:
   - If the question gate also refuses the map of `apd` without its rejected topics, no map is stored, `_wrong` finds no topic to submit to, and the run ends with `LookupError: every leaf holds questions`. It writes no result, and `passc`, which comes second, is never measured. The same error can also come from a stored map whose every leaf holds questions, so confirm it: with a throwaway script outside the repository, submit that map to a `semantic` index of `apd` in a temporary home, drop the rejected topics and submit it again. If `accepted` is true, treat the error as any other crash.
@@ -287,8 +287,8 @@ Use a fresh temporary home and a free port, and put `GROUNDLY_HOME=<home> GROUND
     If this doesn't happen, change nothing in the gate.
   - `bench.retrieval.citations` must exit 0. A text that isn't found, or a hit without a citation, is a bug.
   - After fixing a bug, run again every benchmark whose code it touches, and use only the last results.
-- [ ] **Step 4:** Copy the result files to `bench/results/` of the main checkout, which git ignores, because this worktree is removed later. Overwrite nothing there.
-- [ ] **Step 5: Write the section** ``## v2: a chunker that follows the topic (`semantic-chunking`)`` at the end of `baseline.md` (Must 10), in the form of the section on two presets:
+- [x] **Step 4:** Copy the result files to `bench/results/` of the main checkout, which git ignores, because this worktree is removed later. Overwrite nothing there.
+- [x] **Step 5: Write the section** ``## v2: a chunker that follows the topic (`semantic-chunking`)`` at the end of `baseline.md` (Must 10), in the form of the section on two presets:
   - date, machine, macOS, AC power, commit, model revisions, and each index's settings as its own `manifest.json` records them;
   - both gates on `semantic`: every count beside its limit, and whether it passed;
   - the 50 queries on the three presets: the three scores, build time, peak memory, size of `index.db`, `search` p50 and p95, number of passages;
@@ -297,9 +297,9 @@ Use a fresh temporary home and a free port, and put `GROUNDLY_HOME=<home> GROUND
   - the large file of Task 6: characters, seconds, peak memory;
   - from the spec: the cutoff is about the 20th percentile of neighbouring sentences on `apd` and `passc`, three variants were tried on these same 50 queries, so they are no clean test, and a difference in a long text can come from the missing overlap;
   - lines added and removed for each commit of Tasks 1 to 5 and any fix, from `git show --numstat`, with source, tests and benchmarks apart.
-- [ ] **Step 6: Say whether the claim held** (Must 9), in the same section. Run `git diff --name-only $(git merge-base HEAD origin/main) -- apps packages services`. It held if the two files `chunking.py` and `presets.py` of RAG are all it prints. Otherwise name what else changed, and why. Name the registration's commit.
-- [ ] **Step 7: `architecture-map.md`** (Must 11). In the table of RAG's parts, replace the last row with two: "Semantic chunker, for benchmarks only", linked as `semantic-chunking` to the spec, and "Offering engines to students", 5d. In the table of phases, the row 5e becomes `semantic-chunking`, linked to the spec: "Add a chunker that cuts where neighbouring sentences are least alike, for benchmarks only, and compare it with structural and fixed-size chunks."
-- [ ] **Step 8:** Read both diffs for course text, file names, queries and private paths. Commit `docs: measure the semantic chunker`.
+- [x] **Step 6: Say whether the claim held** (Must 9), in the same section. Run `git diff --name-only $(git merge-base HEAD origin/main) -- apps packages services`. It held if the two files `chunking.py` and `presets.py` of RAG are all it prints. Otherwise name what else changed, and why. Name the registration's commit.
+- [x] **Step 7: `architecture-map.md`** (Must 11). In the table of RAG's parts, replace the last row with two: "Semantic chunker, for benchmarks only", linked as `semantic-chunking` to the spec, and "Offering engines to students", 5d. In the table of phases, the row 5e becomes `semantic-chunking`, linked to the spec: "Add a chunker that cuts where neighbouring sentences are least alike, for benchmarks only, and compare it with structural and fixed-size chunks."
+- [x] **Step 8:** Read both diffs for course text, file names, queries and private paths. Commit `docs: measure the semantic chunker`.
 
 **If a later fix or merge, one from the review included, changes `chunking.py`, `presets.py`, `citations.py`, `index_store.py`, retrieval or a gate,** run the affected benchmarks again and correct the section, its commit and its line counts.
 

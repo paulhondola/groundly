@@ -157,7 +157,7 @@ Measured on 27 December 2026 on the same machine, macOS 27.3, on commit `534268b
 | `default` | `fixed` | 2,186 | 2,186 | 2,148 | 947 | 98.3% |
 | `fixed` | `default` | 1,212 | 1,212 | 953 | 947 | 78.6% |
 
-The limit is on the first row: every passage found, and at least 97% with a handle. A passage that is found without a handle stays current, and no one passage of the other index holds it. A later change to `citations.py`, `chunking.py`, `presets.py` or `index_store.py` of the RAG service makes these figures old.
+The limit is on the first row: every passage found, and at least 97% with a handle. A passage that is found without a handle stays current, and no one passage of the other index holds it. A later change to `citations.py`, `chunking.py`, `presets.py` or `index_store.py` of the RAG service makes these figures old. Newer figures, with `semantic` beside them, are in [the section on `semantic-chunking`](#v2-a-chunker-that-follows-the-topic-semantic-chunking).
 
 ## v2: a second engine (`granite-engine`)
 
@@ -293,3 +293,100 @@ The search latencies and model load come from a second run of each preset on its
 The first readings are loaded times: other sessions' test suites were seen in 11 of the 15 half-minute samples of the `default` run and in 29 of the 313 of the `mineru` run. A first attempt at the `mineru` reading was discarded: a model file disappeared from the benchmark's temporary home, most likely through macOS's nightly cleanup. The run reported here, and the accuracy run, kept that home outside the system's temporary folder.
 
 The gates on `mineru` belong to `engine-choice` and were not run.
+
+## v2: a chunker that follows the topic (`semantic-chunking`)
+
+Measured on 1 January 2027 on the same machine (MacBook Pro, Apple M1 Pro, 16 GB, macOS 27.3, Python 3.14.6), on AC power, on commit `f7225a52`, one benchmark at a time. Other worktrees ran their tests on the Mac throughout, so **every time below was measured under load**: the median of the 1-minute load average, sampled every 30 s, is given beside the times. Scores, counts and passages don't depend on it.
+
+| Preset | Settings in the index's own `manifest.json` |
+|---|---|
+| `default` | chunker `structural`, version 1, size 512, overlap 64, engine `docling` |
+| `fixed` | chunker `fixed`, version 1, size 512, overlap 64, engine `docling` |
+| `semantic` | chunker `semantic`, version 1, size 512, overlap 0, minimum 64, cutoff_percent 43, engine `docling` |
+
+Models: `BAAI/bge-m3` at `5617a9f61b028005a4858fdac845db406aefb181`, `BAAI/bge-reranker-v2-m3` at `953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e`, `docling-project/docling-layout-heron` at `8f39ad3c0b4c58e9c2d2c84a38465abf757272d8`, `docling-project/docling-models` at `fc0f2d45e2218ea24bce5045f58a389aed16dc23`.
+
+**What the trial said, and still holds.** The cutoff is about the 20th percentile of the similarity of neighbouring sentences on apd (0.432) and passc (0.428). Three variants were tried on the same 50 queries used below, so they are no clean test of the one chosen. `semantic` doesn't overlap passages and the other two chunkers do, so a difference in a long text can come from that.
+
+### Both gates on `semantic`
+
+| Count | apd | passc | Limit | Passed |
+|---|---|---|---|---|
+| Topics passed | 78 of 80 | 47 of 47 | 79; 47 | **no** (apd) |
+| Real questions accepted | 50 of 70 | 10 of 10 | 78 of 80 together | **no** (60) |
+| New questions accepted | 20 of 20 | none | 19 | yes |
+| Wrong citations accepted | 8 of 350 | none | 18 | yes |
+| Longest search wait (s) | 4.5 (17 searches) | not timed | 5.0 | yes |
+| Timed call of 50 questions (s) | 1.1 | not timed | under 10 | yes |
+
+Both limits that were missed come from topics. The topic gate rejected two of apd's topics as below the relevance cutoff. The question gate's map lost them and what was under them (74 of 80 topics kept, and that map was accepted), so 20 real questions had no topic and were not submitted. No real question that was submitted was rejected. passc's map lost nothing. The other course's topics, proposed for a course, were rejected as a tree: apd's in passc 79 of 80, passc's in apd 47 of 47. Nothing was changed or tuned to pass, and `semantic` isn't offered.
+
+### 50 queries on apd
+
+`bench.retrieval.run --preset`, `k=8`, reranked, each preset in a temporary home of its own with an empty extraction cache. One run each.
+
+| Metric | `default` | `fixed` | `semantic` |
+|---|---|---|---|
+| `hit_exact@8` | 0.960 | 0.940 | 0.940 |
+| `hit_within1@8` | 1.000 | 0.980 | 0.980 |
+| `mrr_within1@8` | 0.830 | 0.842 | 0.852 |
+| Passages | 2,186 | 1,212 | 1,275 |
+| Build time, 200 files (s) | 260.6 | 271.3 | 387.6 |
+| Peak RSS / peak footprint (MB) | 3,467 / 8,218 | 3,083 / 8,255 | 2,613 / 8,563 |
+| Size of `index.db` (bytes) | 19,734,528 | 14,733,312 | 14,639,104 |
+| `search` p50 / p95 (ms) | 564 / 803 | 613 / 815 | 582 / 805 |
+| Load during the run (median) | 7.4 | 10.8 | 16.7 |
+
+The load differed too much between the runs to rank the presets by build time. The MRR differences are small; the trial found a larger one not distinguishable. `index.db` of passc on `semantic`: 6,184,960 bytes.
+
+**Why `default` and `fixed` differ from the older sections.** `default` read 0.840 and `fixed` 0.852 in earlier sessions. The lockfile has since gone back from `opencv-python-headless` 5.1.0.95 to 5.0.0.93 (`30a3803b`, for macOS 14), which changes a little of the text Docling reads from pictures. It isn't this card: on the base commit `d482f94b`, without the card, `default` gave the same hits and scores as above, and with 5.1.0.95 installed there it gave 0.840, 19,763,200 bytes and the same hits as the run of the same day at `2f36b7e6`. `fixed` moved the same way there: 0.842 with 5.0.0.93, with the hits above, and 0.852 with 5.1.0.95, with the hits of the 27 December run. The figures above are with the pinned 5.0.0.93.
+
+### The extra embedding
+
+From `bench.retrieval.citations`, with the model loaded before the clock starts. Load median 9.4.
+
+| Work | Counted | Calls | Seconds |
+|---|---|---|---|
+| Splitting | 6,517 units | 716 | 34.2 |
+| Embedding the passages | 1,275 passages | 216 | 49.3 |
+
+The units are those that were embedded: a page with one unit calls no embedder and isn't counted.
+
+### Citations
+
+`bench.retrieval.citations`: apd's 200 files indexed with `default` through Core, then `fixed` and `semantic` built beside it from the same extraction cache (no miss for `semantic`).
+
+| Passages of | Looked up in | Passages | Found by text | With a handle | With an identical passage's handle | Share with a handle |
+|---|---|---|---|---|---|---|
+| `default` | `fixed` | 2,186 | 2,186 | 2,148 | 947 | 98.3% |
+| `fixed` | `default` | 1,212 | 1,212 | 953 | 947 | 78.6% |
+| `default` | `semantic` | 2,186 | 2,186 | 1,923 | 744 | 88.0% |
+| `semantic` | `default` | 1,275 | 1,275 | 832 | 744 | 65.3% |
+
+Every text was found. The limit, on the first row, is met.
+
+### A very large file
+
+One made-up Markdown file of 1,100,217 characters, on a running Groundly, at `68fc74a3`, while other worktrees ran tests.
+
+| Preset | Seconds | Peak footprint of RAG (MiB) | Passages |
+|---|---|---|---|
+| `default` | 53 | 1,944 | 660 |
+| `semantic` | 109 | 2,231 | 504 |
+
+A cancelled job ends after its current file, so on `semantic` a cancel during such a file can wait about 55 s longer.
+
+### What adding `semantic` cost
+
+Lines added and removed (`git show --numstat`), without the plan.
+
+| Commit | Source | Tests | Benchmarks |
+|---|---|---|---|
+| `b0c1020a`, pins the other chunkers | none | +104 −1 | none |
+| `58f2d0d0`, shares the windows of `fixed` | +122 −92, `chunking.py` | +35 −0 | none |
+| `2faf8ebd`, the chunker | +165 −1, `chunking.py` | +476 −2 | none |
+| `d916a47c`, registers `semantic` | +17 −1, `presets.py` | +32 −8 | none |
+| `85c7f2eb`, through Core | none | +148 −0 | none |
+| `68fc74a3`, the benchmark | none | +41 −0 | +89 −31 |
+
+**The claim held.** Of `apps`, `packages` and `services`, only `chunking.py` and `presets.py` of RAG differ from `main`. The registration is `d916a47c`.
