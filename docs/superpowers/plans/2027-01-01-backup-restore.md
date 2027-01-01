@@ -538,8 +538,8 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 
 **Steps:**
 
-- [ ] **Step 1:** Edit both. `git diff --stat $(git merge-base HEAD origin/main) -- docs/superpowers/specs AGENTS.md CLAUDE.md .github` shows nothing.
-- [ ] **Step 2:** Run the checks; `tests/architecture` has the parity tests. Commit: `docs(v2): backup and restore in the parity matrix and the map`.
+- [x] **Step 1:** Edit both. `git diff --stat $(git merge-base HEAD origin/main) -- docs/superpowers/specs AGENTS.md CLAUDE.md .github` shows nothing.
+- [x] **Step 2:** Run the checks; `tests/architecture` has the parity tests. Commit: `docs(v2): backup and restore in the parity matrix and the map`.
 
 ### Task 12: Check it for real
 

@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here and the Planned labels on the [website](https://github.com/paulhondola/groundly-web); the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 8a, in 8c, in 8d, in 9a and by `activity`. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 8a, in 8c, in 8d, in 9a, by `activity` and by `backup-restore`. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -99,6 +99,10 @@ flowchart TB
     SHR --> PS[Passages]:::built
     SHR --> CC[CitationCheck]:::built
     SHR --> SA["Admissions (sharing)"]:::built
+    SHR --> HD[HistoryData]:::built
+    JOB --> BE[BackupExecutor]:::built
+    SHR -. implements .-> BE
+    PRA -. implements .-> HD
     SUB -. implements .-> SF
     GRD -. implements .-> MD
     GRD -. implements .-> CC
@@ -115,7 +119,9 @@ flowchart TB
 | `grounding` questions (question gate and bank) | 6b |
 | `grounding` citation lookup, after each completed run (for `indexing`), before a switch (for `subjects`) and in an import (for `sharing`) | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md), [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | `practice` (tests, attempts, mastery, reviews; reads the bank through `QuestionBank`, the subject's existence through `Subjects` and holds a subject's admission through `Admissions`) | 7 |
+| The test history written and read as rows, for `sharing` (`HistoryData`) | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | `sharing` (the bundle format, export and import; holds no SQL: `subjects`, `grounding` and RAG read and write their own rows as data files, and its own zip adapter reads and writes the file) | 9a |
+| `sharing` backups and restores: its own adapter writes and reads the backup folder; `jobs` runs a backup through `BackupExecutor` | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | runs | 8 |
 
 A module reaches another only through its `__init__` (messages, results, errors, domain values). What it needs from another module it declares as its own port; the provider implements it structurally and the composition root wires it.
@@ -149,6 +155,7 @@ sequenceDiagram
 | Endpoint dispatch, tracing behavior, isolated notifications | 1 |
 | `RunIndexJob` (internal command, linked spans), `StopIdleWorker`, `UnloadModels` | 4, where on-demand services need every call inside a dispatch |
 | `RunImportJob` (internal command of an import job) | 9a |
+| `RunBackupJob` (internal command of a backup job) | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | `StartRun` (internal), run-authorization behavior, notifications feeding SSE | 8a |
 
 Rule: Core contacts a service only from a handler Mediary dispatched. An endpoint starts a dispatch; Core's own triggers (job runner, idle timer) send internal commands that no host can send because they are not exported. Only Core's own process lifetime is outside Mediary; services die with Core.
@@ -242,6 +249,7 @@ flowchart TB
 | Health with loaded models and work in progress, the fetch process, model list, install and uninstall | 4 |
 | Verified snapshots, RAG-owned chunking, cache and index orchestration outside `app.py` | 5a |
 | Passages and vectors as data files: export of the listed files, build of a staged index through the indexing writer; folders under `transfers/` only | 9a |
+| A backup's export of passages carries an operation id: it can be cancelled by it and gives way, so other work on the course stops it instead of being refused; an export for a bundle still refuses that work | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | Files left out of each channel before ranking | 5b1 |
 | Named presets and the active index | [`index-presets`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | `/citations`: a file's pages rebuilt from its stored passages, and each citation's text found in them, in the course's index or a staged one | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
@@ -317,6 +325,11 @@ flowchart LR
     EI[EnqueueIndex]:::built --> IL[Index lane]:::built
     EM[EnqueueImport]:::built --> IL
     IL --> IMP[sharing]:::built
+    EB[BackUp]:::built --> BL[Backup lane]:::built
+    RS[Restore]:::built --> IL
+    BL --> IMP
+    BL --> RAG
+    BL --> JDB
     SR[StartRun]:::built --> RL[Run lane]:::built
     IL --> RAG[RAG]:::built
     RL --> ACP[ACP bridge]:::built
@@ -331,6 +344,7 @@ flowchart LR
 | Run lane: kind `run`, 5 running, 10 waiting, a blocked head is skipped, 20-minute limit (v1 ran one at a time) | 8a |
 | The agent's limit checked at the click and before each start | `usage-limit` |
 | One running job per subject across index and run lanes; a queued index job goes first | 8a |
+| Backup lane: kind `backup`, one at a time, oldest first, beside a course's other job; removing or replacing a course first ends its backup. A restore is an `import` job, with the digest of the list that was shown | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 
 A Core crash leaves unfinished jobs interrupted. A worker crash fails affected jobs. No attempt restarts automatically. A run records its outcome, gate writes and isolation result; streamed text goes to the page only, never to `jobs.db`.
 
@@ -354,12 +368,15 @@ flowchart TB
             IDB[(representations/id/index.db)]:::built
             CACHE[extraction-cache]:::built
             COPY[materials, the copies]:::built
+            NOTE[backups.json]:::built
         end
     end
     LINK[Linked folders]:::built
+    BK["Backup folder: groundly-backup.json, course/bundle.json, course/files/sha256"]:::built
 
     CORE[Core] --> RT & MAN & SDB & TR & COPY
     CORE --> CFG
+    CORE --> NOTE & BK
     RAGS[RAG] --> IDB & MOD
     RAGS -.-> CACHE
     RAGS -. reads .-> LINK
@@ -380,9 +397,10 @@ flowchart TB
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
 | Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/` (cleared at the next start; what a stopped replace set aside is put back first; a set-aside course whose name was taken again is deleted only when the course there records that it replaced it, and one an earlier Groundly set aside only when an import took it) | 9a |
 | General configuration commands | 9b |
+| A backup folder the student chose, outside the home: `groundly-backup.json` marks it, and each course has `bundle.json`, its list, and `files/<sha256>`. `backups.json` in a course's folder notes the lists the course wrote or was restored from; no export or backup holds it. Backup and restore stage under `transfers/` | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | `remote.db` | 9c |
 
-The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders. A source is linked or copied: a linked folder is indexed in place; `--copy` and import give the subject its own files under `materials/`, and never modify the folder they came from. v2 assumes a v2-only home (no users of v1 data).
+The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into a linked folder; the one folder of the student's it writes to is the backup folder they chose, which gets data files and never a database. A source is linked or copied: a linked folder is indexed in place; `--copy` and import give the subject its own files under `materials/`, and never modify the folder they came from. v2 assumes a v2-only home (no users of v1 data).
 
 ```mermaid
 erDiagram
@@ -499,7 +517,7 @@ flowchart LR
     end
     SVC --> Sandbox
     IMP[Import]:::built --> CORE
-    RST[Restore]:::planned --> CORE
+    RST[Restore]:::built --> CORE
 ```
 
 | Part | Phase |
@@ -508,7 +526,7 @@ flowchart LR
 | Run token, permission seam, sandbox | 8a |
 | Linux sandbox and egress proxy | 8c |
 | Import trust boundary | 9a |
-| Restore trust boundary | 9b |
+| Restore trust boundary | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | Tailscale socket | 9c |
 
 Local processes running as the student are trusted. The sandbox is what keeps an agent out of that zone; the run token scopes it and attributes its writes.
@@ -564,4 +582,5 @@ The [board](https://github.com/users/paulhondola/projects/6) has the delivery st
 | [8b](../superpowers/specs/2026-12-27-v2-agents-design.md) | Delivered: the pick of agent, model and effort before a run, and Codex on macOS. Still to build: Codex on Linux, usage and the quota check; Antigravity when it speaks ACP v2. |
 | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) | The Linux sandbox. |
 | [9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md) | Delivered: `sharing` module, bundles of data files in parts, export and import, import as a job, copied sources with `index --copy`. No page change. |
+| [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) | Delivered: `groundly backup` writes every course, its test history included, into a folder, and `groundly restore` brings the courses back; backups have a lane of their own. |
 | [safe-files](../superpowers/specs/2026-12-25-v2-phase-safe-files-design.md) | Delivered: a run compares each folder's drive before and after reading it; Core holds its port until its process is gone and ends hard, so whatever it writes survives a cut; `groundly remove` goes through `transfers/`. |
