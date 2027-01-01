@@ -109,10 +109,10 @@ async def test_a_history_comes_back_row_for_row(tmp_path):
     with source.engine("os").begin() as conn:
         conn.execute(delete(attempts_table).where(attempts_table.c.token == "gone"))
 
-    assert await _history(source).dump("os", tmp_path / "data") == 2
+    assert await _history(source).dump("os", tmp_path / "data", 100) == 2
     staged = _staged(tmp_path)
     loaded = await _history(source).load(tmp_path / "staged", "os", tmp_path / "data", 4, 2)
-    await _history(staged).dump("os", tmp_path / "again")
+    await _history(staged).dump("os", tmp_path / "again", 100)
 
     assert loaded == 2
     assert await _history(staged).count("os") == 2
@@ -123,7 +123,7 @@ async def test_a_history_comes_back_row_for_row(tmp_path):
 async def test_an_empty_history_creates_no_database(tmp_path):
     database = _database(tmp_path / "home")
 
-    assert await _history(database).dump("os", tmp_path / "data") == 0
+    assert await _history(database).dump("os", tmp_path / "data", 100) == 0
     assert await _history(database).count("os") == 0
     assert await _load(tmp_path) == 0
 
@@ -235,7 +235,7 @@ async def test_more_tests_than_a_backup_carries_are_refused(tmp_path, monkeypatc
     with pytest.raises(InvalidHistory, match=cause):
         await _load(tmp_path)
     with pytest.raises(InvalidHistory, match=cause):
-        await _history(source).dump("os", tmp_path / "dumped")
+        await _history(source).dump("os", tmp_path / "dumped", 100)
 
 
 async def test_a_test_that_lost_a_question_loads(tmp_path):

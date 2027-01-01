@@ -91,6 +91,16 @@ def _capped(items: Iterable[_T]) -> Iterator[_T]:
         yield item
 
 
+def _restorable(tests: Iterable[Mapping[str, Any]], highest_topic: int) -> Iterator[Mapping]:
+    for number, test in enumerate(tests):
+        if (scope := test["scope_topic_id"]) is not None and scope > highest_topic:
+            cause = (
+                f"test {test['id']} is on a topic the map never had, so no restore would take it"
+            )
+            raise InvalidHistory(FILE, number + 2, cause)
+        yield test
+
+
 def _answer_fault(answer: _Answer) -> str | None:
     response = answer.response
     if answer.kind == "open":
@@ -152,14 +162,15 @@ class HistoryTransfer:
     def __init__(self, store: HistoryStore) -> None:
         self._store = store
 
-    async def dump(self, subject: str, folder: Path) -> int:
+    async def dump(self, subject: str, folder: Path, highest_topic: int) -> int:
         """The number of tests written."""
 
         def write(
             highest_attempt: int, highest_answer: int, tests: Iterator[Mapping[str, Any]]
         ) -> int:
             header = {"highest_attempt": highest_attempt, "highest_answer": highest_answer}
-            return write_lines(folder, FILE, _capped(tests), header)
+            rows = _restorable(_capped(tests), highest_topic)
+            return write_lines(folder, FILE, rows, header)
 
         return await self._store.dump(subject, write)
 

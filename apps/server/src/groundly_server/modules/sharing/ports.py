@@ -101,8 +101,9 @@ class MapData(Protocol):
 
 
 class HistoryData(Protocol):
-    async def dump(self, subject: str, folder: Path) -> int:
-        """The number of tests written. Nothing is created for a course without any."""
+    async def dump(self, subject: str, folder: Path, highest_topic: int) -> int:
+        """The number of tests written. Nothing is created for a course without any. A stored
+        test that `load` would refuse for its topic is refused here, by its number."""
         ...
 
     async def load(

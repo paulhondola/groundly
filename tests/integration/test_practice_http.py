@@ -344,3 +344,36 @@ async def test_a_course_removed_during_the_standings_is_left_out(core, tmp_path,
         subjects, broken = await _standings(client)
         assert removed == ["other"]
         assert list(subjects) == ["demo"] and broken == {}
+
+
+async def test_submit_refuses_a_topic_the_map_never_gave(core, tmp_path):
+    async with _mapping(core, tmp_path) as (mcp, client, (first, second, *_)):
+        stored = (await _call(mcp, "submit_tree", tree=[first, second]))["topics"]
+        topic_id, removed = (number(t["id"]) for t in stored)
+        read = await _call(mcp, "topic", topic_id=stored[0]["id"])
+        added = await _call(
+            mcp, "submit_questions", topic_id=stored[0]["id"], questions=_three(read["sources"][0])
+        )
+        single = number(added["accepted"][0]["id"])
+        await _call(mcp, "submit_tree", tree=[first])
+        bank = (await _draw(client, topic=topic_id))["bank"]
+
+        async def submit(token, topic):
+            body = {
+                "token": token,
+                "bank": bank,
+                "topic_id": topic,
+                "answers": [{"question_id": single, "selected": [0]}],
+            }
+            return await client.post("/api/subjects/demo/attempts", json=body, headers=ORIGIN)
+
+        refused = await submit("never", removed + 1)
+        assert refused.status_code == 404, refused.text
+        assert refused.json()["detail"] == f"no topic has id {removed + 1} in this subject"
+        assert (await client.get("/api/subjects/demo/attempts")).json()["attempts"] == []
+
+        kept = await submit("gone", removed)
+        assert kept.status_code == 200, kept.text
+        assert (await submit("whole", None)).status_code == 200
+        again = await submit("gone", removed + 1)
+        assert again.status_code == 200 and again.json() == kept.json()

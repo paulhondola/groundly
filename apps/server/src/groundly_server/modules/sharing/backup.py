@@ -653,7 +653,7 @@ class BackUpHandler:
                 course.refuse_empty()
                 note = read_note(self._subjects.backup_note(subject) or "")
                 counts = await self._map.dump(subject, staging, _PROGRESS)
-                tests = await self._history.dump(subject, staging)
+                tests = await self._history.dump(subject, staging, counts.highest_topic)
             # The course is released: the folder and the sources can be slow.
             held = await run_to_end(self._folders.held, folder, subject)
             missing, unchanged = await run_to_end(
@@ -852,7 +852,7 @@ class RunBackupJobHandler:
         async with self._holding(cmd):
             course = await self._rows(cmd, course)  # the title may have changed
             counts = await self._map.dump(subject, staging, _PROGRESS)
-            tests = await self._history.dump(subject, staging)
+            tests = await self._history.dump(subject, staging, counts.highest_topic)
         data = await run_to_end(_data_entries, staging)
         copy = partial(self._copy, cmd, course, staging, data, index, held, marks)
         missing, written = await self._threaded(cmd, copy)

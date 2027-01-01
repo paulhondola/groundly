@@ -153,6 +153,10 @@ class BankStore(Protocol):
         """The marker and the map, whose topics carry their own questions."""
         ...
 
+    async def highest_topic(self, subject: str) -> int:
+        """The highest topic id the map ever gave, a removed topic's too; 0 when none."""
+        ...
+
     async def questions(
         self, subject: str, ids: Sequence[int], *, include_sources: bool
     ) -> tuple[str | None, dict[int, StoredQuestion]]:

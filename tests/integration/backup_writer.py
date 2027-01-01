@@ -148,8 +148,8 @@ class Course:
         dumped = self.work / "dumped"
         shutil.rmtree(dumped, ignore_errors=True)
         dumped.mkdir()
-        await self.maps.dump(SUBJECT, dumped, ("map", "questions"))
-        await self.history.dump(SUBJECT, dumped)
+        counts = await self.maps.dump(SUBJECT, dumped, ("map", "questions"))
+        await self.history.dump(SUBJECT, dumped, counts.highest_topic)
         return {
             "title": TITLE,
             "files": {p.name: sha(p.read_bytes()) for p in self.folder.iterdir()},

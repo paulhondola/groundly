@@ -66,7 +66,7 @@ class InvalidMapData(LineFault):
 class MapCounts:
     topics: int
     questions: int
-    # The highest ids ever given, which only `load` fills; they are no part of what is counted.
+    # The highest ids ever given, which `dump` and `load` fill; no part of what is counted.
     highest_topic: int = field(default=0, compare=False)
     highest_question: int = field(default=0, compare=False)
 
@@ -84,6 +84,7 @@ def _importable(rows: Iterable[Row], refused: set[str]) -> Iterator[Row]:
 
 def _dump(snapshot: TransferSnapshot | None, folder: Path, parts: Sequence[str]) -> MapCounts:
     counts = {"map": 0, "questions": 0}
+    highests = {"map": 0, "questions": 0}
     refused: set[str] = set()
     for part, rows_name, table in (
         ("map", "topics", "topics"),
@@ -97,13 +98,13 @@ def _dump(snapshot: TransferSnapshot | None, folder: Path, parts: Sequence[str])
         if snapshot is not None:
             rows = snapshot.topics() if table == "topics" else snapshot.questions()
             evidence = snapshot.evidence(table)
-            highest = snapshot.highest_id(table)
+            highest = highests[part] = snapshot.highest_id(table)
         header = {"highest_id": highest} if highest else None
         counts[part] = write_lines(folder, f"{part}/{rows_name}.jsonl", rows, header)
         write_lines(folder, f"{part}/evidence.jsonl", _importable(evidence, refused))
     if refused:
         raise UnexportableEvidence(sorted(refused))
-    return MapCounts(counts["map"], counts["questions"])
+    return MapCounts(counts["map"], counts["questions"], highests["map"], highests["questions"])
 
 
 def _relative_path(value: str) -> str:

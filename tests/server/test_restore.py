@@ -150,8 +150,8 @@ class Machine(World):
 
     async def dumped(self, name: str = "apd") -> dict:
         folder = self.catalog.transfer("backup")
-        await self.maps.dump(name, folder, ("map", "questions"))
-        await self.history.dump(name, folder)
+        counts = await self.maps.dump(name, folder, ("map", "questions"))
+        await self.history.dump(name, folder, counts.highest_topic)
         found = {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*.jsonl")}
         shutil.rmtree(folder)
         # A handle names a passage of this computer's index, not of the old one's.

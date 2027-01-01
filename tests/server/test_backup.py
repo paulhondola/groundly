@@ -1434,6 +1434,26 @@ async def test_a_name_in_other_case_is_refused(world):
     assert list((world.drive / "APD").iterdir()) == []
 
 
+async def test_a_stored_test_on_a_topic_the_map_never_gave_fails_its_course(world):
+    await world.course()
+    await world.course("os")
+    await world.add_topic()
+    await world.add_test()
+    await world.back_up()
+    # A test that an older Submit stored.
+    await world.attempts.add("apd", "t2", 999, 1, [NewAnswer(1, 1, "open", "An answer.", None)])
+    before = {k: v for k, v in world.files().items() if k.startswith("apd/")}
+    await world.add_test("t1", "os")
+    courses = {c.subject: c for c in (await world.back_up()).courses}
+    assert courses["apd"].state == "failed"
+    assert "test 2 is on a topic the map never had" in courses["apd"].cause
+    assert str(world.tmp) not in courses["apd"].cause
+    assert courses["os"].state == "job"
+    assert (await world.jobs.get(courses["os"].job.id)).state == "succeeded"
+    assert {k: v for k, v in world.files().items() if k.startswith("apd/")} == before
+    assert await world.history.count("apd") == 2
+
+
 def test_the_note_keeps_a_hundred_lists():
     note = read_note("not json")
     for n in range(120):
