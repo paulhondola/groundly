@@ -138,15 +138,19 @@ _Short = Annotated[str, Field(min_length=1, max_length=_MAX_SHORT)]
 _List = Annotated[list[_T], Field(fail_fast=True)]
 
 
+_UNKNOWN = "<unknown>"  # stands in for a line's unknown fields
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     @model_validator(mode="before")
     @classmethod
     def _known_fields(cls, data: Any) -> Any:
-        """One error for all unknown fields: pydantic keeps one for each in memory."""
+        """All unknown fields become one: pydantic keeps an error for each in memory, and
+        reports the known fields' faults first."""
         if isinstance(data, dict) and not data.keys() <= cls.model_fields.keys():
-            raise PydanticCustomError("unknown_fields", "Extra inputs are not permitted")
+            return {k: v for k, v in data.items() if k in cls.model_fields} | {_UNKNOWN: None}
         return data
 
 
@@ -212,7 +216,8 @@ def _fault(error: ValidationError) -> str:
     first = error.errors(include_url=False, include_input=False, include_context=False)[0]
     if first["type"] == "json_invalid":
         return "not JSON Groundly can read"
-    where = ".".join(map(str, first["loc"]))
+    loc = first["loc"][:-1] if first["type"] == "extra_forbidden" else first["loc"]
+    where = ".".join(map(str, loc))
     return f"{where}: {first['msg']}" if where else first["msg"]
 
 

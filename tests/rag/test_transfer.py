@@ -439,10 +439,29 @@ def test_a_line_of_wrong_fields_keeps_few_errors(over, field):
     with pytest.raises(ValidationError) as refused:
         transfer._Line.model_validate_json(raw)
     errors = refused.value.errors()
-    assert len([e for e in errors if field is None or e["loc"][0] == field]) == 1
+    within = [e for e in errors if field is None or e["loc"][0] == field]
+    assert len(within) == 1
+    if field != "sparse":
+        assert within[0]["type"] == "extra_forbidden"
     with pytest.raises(transfer.TransferRefused) as message:
         transfer._parse(raw, 1)
     assert MARKER not in str(message.value)
+    assert "<" not in str(message.value)
+
+
+@pytest.mark.parametrize(
+    ("over", "cause"),
+    [
+        ({"text": ...}, "(text: Field required)"),
+        ({"token_count": None}, "(token_count: Input should be a valid integer)"),
+    ],
+    ids=["missing", "wrong type"],
+)
+def test_an_unknown_field_does_not_hide_the_faulty_one(over, cause):
+    line = {k: v for k, v in _line(**over, **{MARKER: 1}).items() if v is not ...}
+    with pytest.raises(transfer.TransferRefused) as refused:
+        transfer._parse(json.dumps(line).encode(), 1)
+    assert str(refused.value).endswith(cause)
 
 
 def test_a_sound_line_with_spans_and_sparse_terms_is_read():

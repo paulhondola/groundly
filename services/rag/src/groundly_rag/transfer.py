@@ -24,7 +24,6 @@ from groundly_contracts.rag import (
     RagTransferExportRequest,
 )
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-from pydantic_core import PydanticCustomError
 
 from groundly_rag.chunking import SourceSpan
 from groundly_rag.document import InvalidDocument, Locator
@@ -48,15 +47,19 @@ class TransferRefused(Exception):
     """A folder or data this service will not work with; the message names the cause."""
 
 
+_UNKNOWN = "<unknown>"  # stands in for a line's unknown fields
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     @model_validator(mode="before")
     @classmethod
     def _known_fields(cls, data: Any) -> Any:
-        """One error for all unknown fields: pydantic keeps one for each in memory."""
+        """All unknown fields become one: pydantic keeps an error for each in memory, and
+        reports the known fields' faults first."""
         if isinstance(data, dict) and not data.keys() <= cls.model_fields.keys():
-            raise PydanticCustomError("unknown_fields", "Extra inputs are not permitted")
+            return {k: v for k, v in data.items() if k in cls.model_fields} | {_UNKNOWN: None}
         return data
 
 
