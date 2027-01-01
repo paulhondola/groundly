@@ -89,7 +89,7 @@ The approved spec's own commits on this branch already hold that edit, with thos
 **Interfaces:**
 - Produces: `async def stop_now(self) -> bool` on `Supervisor`. Not on `ManagedService`: the bridge and the sandbox don't need it.
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_supervisor.py`, with the file's `make` fixture and stub. Freeze a worker with `os.kill(pid, signal.SIGSTOP)`; mark those tests `skipif(not hasattr(signal, "SIGSTOP"))`. In the tests that wait for the kill, set `supervisor_mod._STOP_TIMEOUT` to 0.25.
+- [x] **Step 1: Write the failing tests** in `tests/server/test_supervisor.py`, with the file's `make` fixture and stub. Freeze a worker with `os.kill(pid, signal.SIGSTOP)`; mark those tests `skipif(not hasattr(signal, "SIGSTOP"))`. In the tests that wait for the kill, set `supervisor_mod._STOP_TIMEOUT` to 0.25.
   - `test_stop_now_ends_a_working_worker_and_says_so`: env `STUB_SPAWN_CHILD=1`, a use in flight on `/sleep?s=30`, the worker suspended. `stop_now()` returns True, the worker's and its child's PIDs are gone, the use fails with `RagCrashed` matching `SIGKILL`, and the state is `WorkerState("stopped", None, "did not stop in time", "failed")`. The next use gets another PID, and the state then has no cause.
   - `test_a_use_during_stop_now_waits_for_a_new_process`: as `test_a_use_that_arrives_during_a_stop_gets_a_new_process`, with `stop_now` on a suspended worker.
   - `test_a_stop_goes_on_when_its_caller_is_cancelled`: worker suspended, `stop_now()` in a task. Once the state is `stopped` and the PID still exists, cancel the task and await `sup.shutdown()`. The PID is gone.
@@ -98,8 +98,8 @@ The approved spec's own commits on this branch already hold that edit, with thos
   - `test_stop_now_spares_a_process_that_took_its_place`: hold `sup._lock`, call `stop_now()` in a task, replace `sup._proc` with another object while the lock is held, release it. The call returns True and `_terminate_tree`, replaced by a recorder, was not called. Put the real `_proc` back before the test ends.
   - `test_idle_and_unload_still_refuse_a_working_worker`: with a use in flight, `stop_if_idle()` returns False and `unload()` raises `WorkerBusy`. The same without a use when `/work` reports work. The PID stays the same.
   - `test_a_crash_before_stop_now_keeps_its_cause`: hold `sup._lock`, call `stop_now()` in a task, kill the worker with `SIGKILL` and wait for its end, then release the lock. The state is `WorkerState("stopped", None, "SIGKILL", "failed")`.
-- [ ] **Step 2: See them fail.** Run `uv run --locked pytest tests/server/test_supervisor.py -q`. Expected: the new ones fail with `AttributeError: ... 'stop_now'`, and `test_idle_and_unload_still_refuse_a_working_worker` passes.
-- [ ] **Step 3: Write it.**
+- [x] **Step 2: See them fail.** Run `uv run --locked pytest tests/server/test_supervisor.py -q`. Expected: the new ones fail with `AttributeError: ... 'stop_now'`, and `test_idle_and_unload_still_refuse_a_working_worker` passes.
+- [x] **Step 3: Write it.**
   - `_stop_locked` gets `ended: Ended = "asleep"` as a keyword and passes it to `_record`. Existing callers stay as they are.
   - Add `self._stop_task: asyncio.Task[None] | None = None`.
 
@@ -123,8 +123,8 @@ The approved spec's own commits on this branch already hold that edit, with thos
             await self._stop_locked("did not stop in time", ended="failed")
 ```
 
-- [ ] **Step 4: See them pass:** the same command. Then the checks.
-- [ ] **Step 5: Commit** as `feat(server): let the supervisor stop a working service`.
+- [x] **Step 4: See them pass:** the same command. Then the checks.
+- [x] **Step 5: Commit** as `feat(server): let the supervisor stop a working service`.
 
 ### Task 2: Say that RAG is silent, that a request ran out of time, and stop it
 
