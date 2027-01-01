@@ -204,15 +204,15 @@ def _join_short(tokens: list[int], cuts: list[float], minimum: int) -> list[int]
 
 **Files:** modify `services/rag/src/groundly_rag/presets.py`. Test in `tests/rag/test_presets.py`. Nothing else is in this commit (Must 9).
 
-- [ ] **Step 1: Change the tests first** (Must 6, 8):
+- [x] **Step 1: Change the tests first** (Must 6, 8):
   - `test_both_presets_are_pinned` becomes `test_the_presets_are_pinned`, with a fifth row: name `semantic`, title `Semantic`, `BuiltWith("semantic", 1, {"size": 512, "overlap": 0, "minimum": 64, "cutoff_percent": 43})`, not offered, type `SemanticChunker`. Its chunker has `(_size, _minimum, _cutoff_percent) == (512, 64, 43)`. The other four keep `(_size, _overlap) == (512, 64)`. Its `_embedder` is the very object given to `build` (Must 7).
   - `test_the_presets_keep_their_chunkers` lists it last, with engine `docling`.
   - `test_the_list_holds_only_offered_presets`: `{"name": "semantic", "title": "Semantic"}` appears after `mineru` with `all_presets=True`, and not without it.
   - `test_an_unoffered_preset_is_refused` runs for `semantic` as well as `by-line`, on all three routes, with the message "the preset `semantic` isn't offered — use one of: default, fixed".
   - `test_making_a_chunker_never_calls_the_embedder` covers it as it is (Must 7).
-- [ ] **Step 2:** Run `uv run --locked pytest tests/rag/test_presets.py -q` and see them fail.
-- [ ] **Step 3:** Add the preset as the last entry of `PRESETS`, because tests read `PRESETS[0]`. Its `build` is `lambda tokenizer, embedder: SemanticChunker(tokenizer, embedder, size=512, minimum=64, cutoff_percent=43)`, with a comment that only benchmarks use it.
-- [ ] **Step 4:** Run `tests/rag/test_presets.py tests/rag/test_citations.py tests/rag/test_granite.py tests/rag/test_mineru.py tests/rag/test_transfer.py tests/bench/test_preset_argument.py`, then the checks. Commit `feat(rag): register the preset semantic, for benchmarks only`.
+- [x] **Step 2:** Run `uv run --locked pytest tests/rag/test_presets.py -q` and see them fail.
+- [x] **Step 3:** Add the preset as the last entry of `PRESETS`, because tests read `PRESETS[0]`. Its `build` is `lambda tokenizer, embedder: SemanticChunker(tokenizer, embedder, size=512, minimum=64, cutoff_percent=43)`, with a comment that only benchmarks use it.
+- [x] **Step 4:** Run `tests/rag/test_presets.py tests/rag/test_citations.py tests/rag/test_granite.py tests/rag/test_mineru.py tests/rag/test_transfer.py tests/bench/test_preset_argument.py`, then the checks. Commit `feat(rag): register the preset semantic, for benchmarks only`.
 
 ---
 
