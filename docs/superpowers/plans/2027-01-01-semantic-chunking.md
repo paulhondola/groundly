@@ -235,17 +235,17 @@ def _join_short(tokens: list[int], cuts: list[float], minimum: int) -> list[int]
 
 `bench.topic_gate`, `bench.question_gate` and `bench.retrieval.run` already accept `--preset semantic`, and need no change.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_the_timer_counts_calls_texts_and_seconds`: `_Timed(inner)` passes texts and rows through unchanged and adds up `calls`, `texts` and `seconds`, with `time.perf_counter` patched.
   - `test_a_text_that_is_not_found_fails_the_run`: a new function `holds(report) -> bool` is False when `default_in_fixed` misses its limit as today, when either of `default_in_semantic` and `semantic_in_default` has `found` below `passages`, and when any of these three has no passages. A low `with_handle` in the two `semantic` rows doesn't matter.
-- [ ] **Step 2: Implement:**
+- [x] **Step 2: Implement:**
   - `_build_both` becomes `_build_all`. After `fixed`, it builds `semantic` in the same home from the same cache. One `BgeM3(default_store(home))` is shared. One `_Timed` around it goes to the preset's `build`, and another to `rebuild(embedder=…)`. So splitting and passages are timed apart, without a change to the pipeline.
   - Encode one short made-up text before timing, so that loading the model isn't counted. Unload the model at the end, also after an error.
   - `fixed` is still built with `HashEmbedder`.
   - The `semantic` build must index every file, without a cache miss, or the run stops with "the semantic index does not hold every file of the default one".
   - The report gains `default_in_semantic`, `semantic_in_default`, the record of `semantic` in `built_with`, and `embedding: {"splitting": {units, calls, seconds}, "passages": {passages, calls, seconds}}`. Like the rest, it holds counts only.
   - `main` exits 1 unless `holds(report)`. `MIN_WITH_HANDLE` and `survival` don't change. Correct the module's docstring.
-- [ ] **Step 3:** Run `uv run --locked pytest tests/bench/test_citation_survival.py tests/bench/test_preset_argument.py -q` and the checks. Commit `bench: citations of the semantic index, and its extra embedding apart`.
+- [x] **Step 3:** Run `uv run --locked pytest tests/bench/test_citation_survival.py tests/bench/test_preset_argument.py -q` and the checks. Commit `bench: citations of the semantic index, and its extra embedding apart`.
 
 ---
 
