@@ -107,17 +107,36 @@ async def test_a_reading_lists_each_model_with_its_efforts(tmp_path, grouped):
     assert unknown.json() == {"detail": "there is no agent named nobody"}
 
 
-async def test_a_reading_gets_no_token_no_tool_and_no_prompt(tmp_path):
-    fake = Fake(tmp_path, models=MODELS)
+@pytest.mark.parametrize(
+    ("what", "script", "config", "asked"),
+    [
+        ("options", {"models": MODELS}, [["model", "opus"], ["model", "haiku"]], 0),
+        (
+            "usage",
+            {
+                "models": [model("opus", name="Opus 5"), model("sonnet", name="Sonnet")],
+                "quota": {"pools": []},
+            },
+            [],
+            1,
+        ),
+    ],
+    ids=["options", "usage"],
+)
+async def test_a_reading_gets_no_token_no_tool_and_no_prompt(tmp_path, what, script, config, asked):
+    fake = Fake(tmp_path, **script)
     options = claude_profile().session_meta
     fake.profile = dataclasses.replace(fake.profile, session_meta=options)
     async with bridge(fake) as b:
-        assert (await b.options()).status_code == 200
+        r = await getattr(b, what)()
         assert await b.sandboxes() == []
+    assert r.status_code == 200, r.text
+    if what == "usage":
+        assert r.json() == {"pools": [], "update_command": None}
     seen = fake.seen()
     assert (seen["mcp_servers"], seen["prompts"], seen["system_prompt"]) == ([], [], None)
     assert seen["meta"] == options
-    assert seen["config"] == [["model", "opus"], ["model", "haiku"]]
+    assert (seen["config"], seen.get("quota_asked", 0)) == (config, asked)
     (launch,) = b.launched
     sent = launch.model_dump_json()
     assert SANDBOX_TOKEN not in sent and TOKEN not in sent
