@@ -202,6 +202,16 @@ async def test_a_dump_loads_back_equal(database, staged, tmp_path):
         tmp_path / "staged", "os", tmp_path / "data", BOTH, "default"
     )
     assert loaded == counts
+    highest = {
+        name: json.loads((tmp_path / "data" / f"{part}/{name}.jsonl").read_text().splitlines()[0])[
+            "highest_id"
+        ]
+        for part, name in (("map", "topics"), ("questions", "questions"))
+    }
+    assert (loaded.highest_topic, loaded.highest_question) == (
+        highest["topics"],
+        highest["questions"],
+    )
     assert await _read(staged) == await _read(database)
     await _transfer(staged).dump("os", tmp_path / "again", BOTH)
     assert _numbered(tmp_path / "again") == _numbered(tmp_path / "data")

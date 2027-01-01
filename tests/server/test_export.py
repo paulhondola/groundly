@@ -24,6 +24,7 @@ from groundly_server.modules.sharing import (
     Exported,
     ExportGone,
     GetExportInfo,
+    InvalidParts,
     MaterialsUnavailable,
     NotExportable,
     SubjectStale,
@@ -300,6 +301,13 @@ async def test_evidence_import_would_refuse_is_not_exported(tmp_path):
     with pytest.raises(NotExportable, match=r"a\\b\.pdf.*leave map out"):
         await _export(course)
     assert course.staging() == []
+
+
+async def test_export_refuses_the_history_part(tmp_path):
+    course = _Course(tmp_path)
+    with pytest.raises(InvalidParts, match="unknown part 'progress'"):
+        await _export(course, "materials,progress")
+    assert course.staging() == [] and course.asked == []
 
 
 async def test_an_export_without_index_never_calls_rag(tmp_path):

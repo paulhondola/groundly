@@ -10,6 +10,7 @@ from groundly_contracts.ids import CourseId
 LENGTHS, MAX_ANSWERS, MAX_TEXT = (5, 10, 20), 20, 4_000
 WINDOW, MASTERED_AT = 10, 9
 MAX_TOKEN = 100
+MAX_OPTIONS = 8  # the most options a stored question has
 MAX_ID = 2**63 - 1
 
 

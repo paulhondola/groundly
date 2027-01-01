@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
@@ -34,6 +34,18 @@ class SqlBankStore:
             with engine.begin() as conn:
                 conn.exec_driver_sql("BEGIN")  # the marker and the map come from one snapshot
                 return created_at(conn), read_map(conn)
+
+        return await run_unit_of_work(work)
+
+    async def highest_topic(self, subject: str) -> int:
+        if not self._database.exists(subject):
+            return 0
+        engine = self._database.engine(subject)
+
+        def work(_check) -> int:
+            query = text("SELECT seq FROM sqlite_sequence WHERE name = 'topics'")
+            with engine.connect() as conn:
+                return conn.execute(query).scalar() or 0
 
         return await run_unit_of_work(work)
 

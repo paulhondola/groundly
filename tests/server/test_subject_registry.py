@@ -1663,3 +1663,19 @@ def test_an_owner_file_that_cannot_be_synced_refuses_the_replace(tmp_path, monke
         with pytest.raises(OSError, match="boom"):
             FileRegistry(tmp_path).place(staged, "os", replace=True)
     assert _tree(folder) == before and _set_aside(tmp_path) == []
+
+
+def test_a_backup_note_is_never_written_to_another_or_a_removed_course(tmp_path):
+    registry = FileRegistry(tmp_path)
+    registry.write_manifest(Manifest("apd", None, "first"))
+    registry.write_backup_note("apd", "first", "kept")
+
+    with pytest.raises(SubjectNotFound):
+        registry.write_backup_note("apd", "second", "another's")
+    assert registry.backup_note("apd") == "kept"
+
+    registry.remove("apd")
+    with pytest.raises(SubjectNotFound):
+        registry.write_backup_note("apd", "first", "back")
+    assert not (tmp_path / "subjects" / "apd").exists()
+    assert registry.backup_note("apd") is None

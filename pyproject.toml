@@ -135,7 +135,7 @@ containers = [
     "groundly_server.modules.runs",
     "groundly_server.modules.sharing",
 ]
-layers = ["(adapters)", "(application)", "(ports)", "(domain)"]
+layers = ["(adapters)", "(application) : (backup) : (transfer)", "(ports)", "(domain)"]
 exhaustive = false
 
 [[tool.importlinter.contracts]]

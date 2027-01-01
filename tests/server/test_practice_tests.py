@@ -340,9 +340,13 @@ async def test_a_topic_id_too_large_for_sqlite_is_malformed(bank):
 
 
 async def test_a_gone_scope_is_kept_as_a_label(bank):
-    await bank.submit([bank.given(bank.ids[bank.subs[0]][0])], topic=9999)
+    gone = bank.subs[1]
+    await bank.remove(*bank.ids[gone])
+    with bank.subject_db.engine("os").begin() as conn:
+        conn.exec_driver_sql("DELETE FROM topics WHERE id = ?", (gone,))
+    await bank.submit([bank.given(bank.ids[bank.subs[0]][0])], topic=gone)
     (attempt,) = await bank.stored()
-    assert attempt.scope_topic_id == 9999
+    assert attempt.scope_topic_id == gone
 
 
 async def test_check_answer_agrees_with_submit_and_reveals_key_and_sources(bank):

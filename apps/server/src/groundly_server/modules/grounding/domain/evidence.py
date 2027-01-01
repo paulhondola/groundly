@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from typing import Literal
 
 EvidenceState = Literal["current", "changed", "removed"]
+# A confirmation holding this in place of a revision says the opposite: a restore didn't find the
+# passage's text in its backup's index, so it reads as changed, at its own revision too, until a
+# lookup finds it. It is never dumped.
+NOT_FOUND = ""
 
 
 class MaterialChanged(RuntimeError):
@@ -115,6 +119,7 @@ class Found:
     found: bool
     page: int | None
     handle: str | None
+    mark: bool = False  # not found, and the citation is to be marked `NOT_FOUND`
 
 
 def usable(passage: Passage, files: Files) -> bool:
@@ -130,6 +135,8 @@ def evidence_state(sha256: str, confirmed: str | None, present: str | None) -> E
     didn't find."""
     if present is None:
         return "removed"
+    if confirmed == NOT_FOUND:
+        return "changed"
     return "current" if present in (sha256, confirmed) else "changed"
 
 

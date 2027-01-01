@@ -219,6 +219,14 @@ async def test_a_switch_raises_when_rag_cannot_search_the_index(where, error):
         await CitationLookup(store, RefusingRag()).before_switch("os", "by-line", probe)
 
 
+async def test_an_ordinary_recheck_marks_no_current_citation():
+    store = Store(a=[_wanted(1, current=True)])
+
+    await CitationLookup(store, Rag()).revalidate("os", "by-line")
+
+    assert store.stored == [("a.pdf", [Found("key-1", False, None, None)])]
+
+
 class TimingOut(Rag):
     """Every lookup runs out of its own time; `during` runs as one does."""
 

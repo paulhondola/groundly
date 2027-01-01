@@ -145,6 +145,10 @@ class SubjectName:
             raise InvalidSubjectName(raw)
         return raw
 
+    @staticmethod
+    def valid(raw: str) -> bool:
+        return _NAME.fullmatch(raw) is not None
+
 
 def own_spelling(subject: str, recorded: object) -> str:
     """The manifest's spelling of a validated subject name, for building a path or a file name.
@@ -341,6 +345,23 @@ class ReplacedCopySetAside(OSError):
 
     def __init__(self, subject: str, source: str, error: OSError) -> None:
         super().__init__(_set_aside(f"the copy of {source} in {subject}", subject, error))
+
+
+class AlreadyHere(RuntimeError):
+    """A restore's name is taken. A course is restored only under its own name, so nothing here
+    advises another."""
+
+    def __init__(self, subject: str, asked: str) -> None:
+        if subject == asked:
+            super().__init__(
+                f"{short_name(subject)} is already here — run `groundly restore <folder> "
+                f"{short_name(subject)} --replace`, which asks first"
+            )
+        else:
+            super().__init__(
+                f"{short_name(subject)} is already here and differs from {short_name(asked)} only "
+                f"in case, so {short_name(asked)} can't be restored beside it"
+            )
 
 
 class LeftoverSubjectData(RuntimeError):
