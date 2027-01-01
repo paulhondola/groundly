@@ -36,6 +36,23 @@ export const indexesQuery = (subject: string) =>
     },
   });
 
+// Read afresh at each opening. The course's name stays second in the key, so a finished job of the
+// course reads it again.
+export const exportInfoQuery = (subject: string, open: boolean) =>
+  queryOptions({
+    queryKey: ["export-info", subject],
+    enabled: open,
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: async () => {
+      const { data, error } = await api.GET("/api/subjects/{subject}/export/info", {
+        params: { path: { subject } },
+      });
+      if (error) throw new Error(message(error, `could not read what ${subject} would share`));
+      return data;
+    },
+  });
+
 /**
  * A search runs only when it is asked for, because it starts a service: no focus, reconnect or
  * return to the tab repeats it, and it isn't kept once it leaves the screen.

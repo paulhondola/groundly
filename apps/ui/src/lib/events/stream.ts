@@ -137,6 +137,13 @@ export function followEvents(client: QueryClient): () => void {
   const askedFor = new Set<number>();
   const unsubscribe = client.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return;
+    // Core announces no progress: a working import is followed by reading the list again. A
+    // hidden tab holds no stream, and a read that fails repeats nothing.
+    const { queryKey } = event.query;
+    if (source && queryKey.length === 1 && queryKey[0] === "jobs") {
+      const listed = client.getQueryData<Schemas["JobList"]>(["jobs"])?.jobs;
+      if (listed?.some((j) => j.kind === "import" && j.state === "running")) read(["jobs"]);
+    }
     const jobs = client.getQueryData<Schemas["JobList"]>(["jobs"])?.jobs;
     const list = client.getQueryData<Schemas["SubjectList"]>(["subjects"]);
     if (!jobs || !list) return;

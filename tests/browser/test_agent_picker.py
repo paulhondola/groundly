@@ -6,6 +6,8 @@ import json
 import re
 
 import pytest
+from groundly_bridge.codex import ADAPTER_VERSION, INSTALL
+from groundly_bridge.profiles import Unavailable
 from playwright.async_api import Page, expect
 
 from tests.browser.course import (
@@ -27,9 +29,11 @@ from tests.browser.test_runs import (
     RAN,
     create,
     open_panel,
+    strip,
     unavailable,
 )
 from tests.integration.test_runs import _mapped
+from tests.runs import run_core
 
 MODELS = [
     {"id": "opus", "name": "Opus", "efforts": [["low", "Low"], ["high", "High"]]},
@@ -517,6 +521,131 @@ async def test_the_picker_fits_a_small_phone(run_site, page):
     await fits()
     sheet = page.get_by_role("dialog", name=name)
     assert await sheet.evaluate("node => node.scrollWidth <= node.clientWidth")
+
+
+LIMIT = "Codex's limit can't be read"
+
+
+@pytest.fixture
+async def codex_site(request, tmp_path, cached_models):
+    """A Core that offers Codex beside Claude; an indirect parameter is why Claude is missing."""
+    missing = getattr(request, "param", None)
+    async with run_core(tmp_path, cached_models, codex={}, missing=missing) as core:
+        yield core
+
+
+def agent_radio(page: Page, label: str):
+    return panel(page).get_by_role("radio", name=label)
+
+
+async def test_codex_is_picked_beside_claude(codex_site, page):
+    rc = codex_site
+    await rc.course()
+    await page.goto(f"{rc.url}/s/demo")
+    await picker(page).click()
+    await expect(agent_radio(page, "Fake Claude")).to_be_checked()
+    await agent_radio(page, "Fake Codex").check()
+    await said(page, "Fake Codex · Default")
+    await expect(
+        page.get_by_text("This uses your Fake Codex account and sends course text to Fake Codex.")
+    ).to_be_visible()
+
+    body, job = await start(page)
+
+    assert body["agent"] == "codex"
+    await rc.finished(job["id"])
+    await expect(strip(page)).to_contain_text(re.compile(r"\bCodex\b"), timeout=RAN)
+    await page.goto(f"{rc.url}/settings")
+    activity = page.get_by_role("region", name="Jobs")
+    await expect(activity).to_contain_text(re.compile(r"\bCodex\b"))
+
+
+@pytest.mark.parametrize(
+    "codex_site", [Unavailable("Claude Code needs its adapter")], indirect=True
+)
+async def test_codex_alone_can_be_picked(codex_site, page):
+    rc = codex_site
+    await rc.course()
+    await page.goto(f"{rc.url}/s/demo")
+    await picker(page).click()
+    await expect(agent_radio(page, "Fake Claude")).to_be_disabled()
+    await expect(panel(page)).to_contain_text("Claude Code needs its adapter")
+    await agent_radio(page, "Fake Codex").check()
+
+    body, job = await start(page)
+
+    assert body["agent"] == "codex"
+    assert (await rc.finished(job["id"]))["run"]["agent"] == "codex"
+
+
+def both(codex: dict) -> dict:
+    """Core's list with Claude available and Codex as given."""
+    claude = {"id": "claude", "label": "Claude", "available": True, "cause": None}
+    return {
+        "agents": [
+            claude | {"install_command": None},
+            {"id": "codex", "label": "Codex"} | codex,
+        ]
+    }
+
+
+UNTESTED = {
+    "available": False,
+    "cause": f"Groundly was tested with codex-acp {ADAPTER_VERSION}, "
+    "and another version is installed",
+    "install_command": INSTALL,
+}
+
+
+async def whole(page: Page, target) -> None:
+    await expect(target).to_be_visible()
+    assert await page.evaluate(OUTSIDE) == []
+    assert await page.evaluate("document.documentElement.scrollWidth") <= 320
+
+
+async def test_an_untested_codex_shows_its_command(run_site, page):
+    await page.set_viewport_size({"width": 320, "height": 640})
+    await page.route(AGENTS, lambda route: route.fulfill(json=both(UNTESTED)))
+    await ready(run_site, page)
+    await picker(page).click()
+
+    await expect(agent_radio(page, "Codex")).to_be_disabled()
+    await expect(panel(page)).to_contain_text(UNTESTED["cause"])
+    await whole(page, panel(page).get_by_text(INSTALL))
+
+
+async def test_codexs_limit_shows(codex_site, page):
+    rc = codex_site
+    await page.set_viewport_size({"width": 320, "height": 640})
+    for agent, pool_id, used in (("claude", "plan", 40), ("codex", "codex", 7)):
+        meter = {"meterId": "m", "usedPercent": used, "window": "P7D"}
+        quota = {"pools": [{"poolId": pool_id, "state": "available", "meters": [meter]}]}
+        rc.script(agent=agent, quota=quota)
+    await rc.course()
+    await page.goto(f"{rc.url}/s/demo")
+    await picker(page).click()
+    await expect(agent_radio(page, "Fake Claude")).to_be_checked()
+    await expect(panel(page)).to_contain_text("Weekly limit: 40% used", timeout=RAN)
+
+    await agent_radio(page, "Fake Codex").check()
+
+    line = panel(page).get_by_text("Weekly limit: 7% used", exact=True)
+    await expect(line).to_be_visible(timeout=RAN)
+    await whole(page, line)
+    await expect(panel(page)).not_to_contain_text("40% used")
+    body, job = await start(page)
+    assert body["agent"] == "codex"
+    await rc.finished(job["id"])
+
+
+async def test_an_unavailable_codex_has_no_limit_sentence(run_site, page):
+    await page.route(AGENTS, lambda route: route.fulfill(json=both(UNTESTED)))
+    await ready(run_site, page)
+    await seed(page, stored() | {"agent": "codex"})
+    await picker(page).click()
+
+    await expect(panel(page)).to_contain_text(UNTESTED["cause"])
+    await expect(panel(page)).not_to_contain_text(LIMIT)
 
 
 async def test_a_label_with_markup_is_text(run_site, page):

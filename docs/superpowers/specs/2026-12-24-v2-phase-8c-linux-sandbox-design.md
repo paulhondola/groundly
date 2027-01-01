@@ -123,7 +123,7 @@ The page needs no change: it already shows an agent's cause and install command.
 
 **Node.** The adapter needs version 22 or later. Supported: nvm, fnm and the system's packages, though of the supported systems only Ubuntu 26.04 packages one that new. After links are followed, the file must be a native program named `node` or `node-<major version>` (Fedora's name), not under `/nix` or `/home/linuxbrew`, and `node --version` must say 22 or later. Anything else, such as a Volta, asdf or mise shim for `node`, makes the agent unavailable with "Groundly can't use this Node.js — install version 22 or later with nvm or fnm". A shim in place of the adapter keeps 8a's sentence.
 
-**The sign-in check.** Before each launch the bridge runs `claude auth status` with the student's installed `claude`, outside the sandbox. It opens no session, and it is how an expired login gets renewed. This and `node --version` are the only commands the bridge starts itself.
+**The sign-in check.** Before each launch the bridge runs `claude auth status` with the student's installed `claude`, outside the sandbox, unless a run can use a reading's check (item 22). It opens no session, and it is how an expired login gets renewed. This and `node --version` are the only commands the bridge starts itself.
 
 - It runs in an empty temporary folder that is also its `CLAUDE_CONFIG_DIR`, with `CLAUDE_SECURESTORAGE_CONFIG_DIR` at the student's own. So it renews when needed and loads none of their settings, hooks or MCP servers. The folder is removed afterwards.
 - Its environment is a short allowlist with the same optional traffic switched off, so an API key in Core's environment doesn't count as a login.
@@ -189,7 +189,7 @@ As in 8a, no test needs Claude, an account or a network, and no setting turns th
 19. nvm, fnm, Debian's and Fedora's layouts are accepted. A shim for `node`, a script, a Nix or Homebrew path and a Node below 22 are refused with the sentence.
 20. A stand-in `claude` records what the check gives it: an empty config folder, the student's sign-in folder and no key from Core's environment. The folder is gone after every outcome.
 21. Signed out (exit code 1), another kind of login, no answer and nonsense each end the run with their sentence, and nothing is launched. The answer's email address is in no log, trace or event.
-22. Two runs at once check one after the other. A stop during the check ends the run, launches nothing, and the stand-in still finishes, also when the service stops during a check of 3 seconds.
+22. Two runs at once check one after the other and never share a check. One run may use the check that a reading of the models or the limit has under way for the same sign-in, if it passes. A stop during the check ends the run, launches nothing, and the stand-in still finishes, also when the service stops during a check of 3 seconds.
 23. A sign-in refused after a check gives the new sentence, and without one 8a's.
 
 **Leftovers and the whole system**

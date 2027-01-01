@@ -9,6 +9,7 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
@@ -149,7 +150,7 @@ class JobInfo(_Strict):
     request created, on that request's answer only."""
 
     id: int
-    kind: Literal["index", "import", "run"]
+    kind: Literal["index", "import", "run", "backup"]
     subject: str
     sources: list[str] | None
     state: JobState
@@ -413,6 +414,16 @@ class ExportInfo(_Strict):
     sentence: str
     waiting: int  # files the bundle lacks
     failed: int
+
+
+class ExportBody(_Strict):
+    parts: str | None = None
+
+
+class PreparedExport(_Strict):
+    id: str  # good for one download
+    file_name: str
+    size: int
 
 
 class ImportInfoBody(_Strict):
@@ -723,8 +734,8 @@ class AttemptResult(AttemptSummary):
 
 
 class AwaitingAnswer(_Strict):
-    answer_id: int
-    question_id: int
+    answer_id: str
+    question_id: str
     stem: str
     reference_answer: str
     answer: str
@@ -740,13 +751,13 @@ class AnswersToReview(_Strict):
 class ReviewInput(BaseModel):
     """A verdict as an agent sends it. Unknown fields are ignored."""
 
-    answer_id: StrictInt
+    answer_id: str
     correct: StrictBool
     comment: str = Field(max_length=1000)
 
 
 class ReviewsRecorded(_Strict):
-    ids: list[int]
+    ids: list[str]
     remaining: int
 
 
@@ -767,7 +778,7 @@ class SubjectTree(_Strict):
 
 
 class TopicSummary(_Strict):
-    id: int
+    id: str
     title: str
     summary: str
     source_count: int
@@ -785,7 +796,7 @@ class TopicPassage(TopicSource):
 
 
 class TopicRef(_Strict):
-    id: int
+    id: str
     title: str
 
 
@@ -797,7 +808,7 @@ class SubtopicRef(TopicRef):
 class TopicQuestion(_Strict):
     """What a topic lists of a stored question: never its options, code or answer."""
 
-    id: int
+    id: str
     kind: Literal["single", "multiple", "open"]
     stem: str
     source_changed: bool
@@ -805,7 +816,7 @@ class TopicQuestion(_Strict):
 
 class TopicDetail(_Strict):
     subject: str
-    id: int
+    id: str
     title: str
     summary: str
     source_changed: bool
@@ -864,7 +875,7 @@ class AcceptedQuestion(_Strict):
     """`index` is the question's 0-based position in the call."""
 
     index: int
-    id: int
+    id: str
 
 
 class QuestionRejection(_Strict):
@@ -883,7 +894,7 @@ class QuestionResult(_Strict):
 
 
 class QuestionsRemoved(_Strict):
-    ids: list[int]
+    ids: list[str]
 
 
 class TopicInput(BaseModel):
@@ -892,7 +903,7 @@ class TopicInput(BaseModel):
 
     title: str
     summary: str
-    id: int | None = None
+    id: str | None = None
     subtopics: list["TopicInput"] = []
 
 
@@ -961,3 +972,98 @@ class TimeTree(_Strict):
     """Where the time of a call or a job went; None when no times are kept."""
 
     trace: TimeStep | None
+
+
+class BackupBody(_Strict):
+    """`confirmed`: course -> digest of the list in the folder that may be overwritten."""
+
+    folder: str
+    confirmed: dict[str, str] = Field(default_factory=dict)
+
+
+class OtherCopy(_Strict):
+    """The list another copy of a course wrote. Null where it can't be read."""
+
+    digest: str
+    written_at: str | None
+    questions: int | None
+    tests: int | None
+
+
+class FileReason(_Strict):
+    """A file that a backup lacks, and why; null where indexing recorded no reason."""
+
+    file: str
+    reason: str | None
+
+
+class BackupCourse(_Strict):
+    subject: str
+    state: Literal["job", "unchanged", "busy", "other", "failed"]
+    job: JobInfo | None
+    cause: str | None
+    other: OtherCopy | None
+    missing: list[FileReason]
+    key_files: list[str]  # key and credentials files, left out
+    skipped: list[FileReason]  # what indexing skips, left out
+    unread: list[str]  # sources without any row, whose files the backup lacks
+
+
+class BackupReply(_Strict):
+    courses: list[BackupCourse]
+    left: list[str]  # folders of the backup with a list and no course here
+
+
+class RestoreInfoBody(_Strict):
+    folder: str
+
+
+class RestorableCourse(_Strict):
+    """A course in a backup, or why it can't be restored."""
+
+    subject: str
+    cause: str | None
+    digest: str | None
+    written_at: str | None
+    size: int  # the bytes of the course files that are in the backup
+    files: int
+    questions: int
+    tests: int
+    missing: list[FileReason]
+    exists: bool
+    existing_questions: int | None  # null when the course here can't be read
+    existing_tests: int | None
+
+
+class RestoreInfo(_Strict):
+    courses: list[RestorableCourse]
+
+
+class RestoreChoice(_Strict):
+    """A course to restore: the digest of the list that was shown, and the yes to replace."""
+
+    subject: str
+    digest: str
+    replace: bool = False
+
+
+class RestoreBody(_Strict):
+    folder: str
+    courses: list[RestoreChoice] = Field(min_length=1)
+
+    @field_validator("courses")
+    @classmethod
+    def _each_once(cls, courses: list[RestoreChoice]) -> list[RestoreChoice]:
+        if len({c.subject for c in courses}) != len(courses):
+            raise ValueError("name each course once")
+        return courses
+
+
+class CourseRestore(_Strict):
+    subject: str
+    job: JobInfo | None
+    cause: str | None
+
+
+class RestoreReply(_Strict):
+    courses: list[CourseRestore]

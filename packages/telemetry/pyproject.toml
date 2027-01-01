@@ -1,11 +1,11 @@
 [project]
 name = "groundly-telemetry"
-version = "2.0.0.dev0"
+version = "2.0.0rc1"
 description = "Groundly local tracing: OpenTelemetry spans written to traces.db"
 license = "MIT"
 requires-python = ">=3.11,<3.15"
 dependencies = [
-    "groundly-contracts==2.0.0.dev0",
+    "groundly-contracts==2.0.0rc1",
     "opentelemetry-api>=1.45,<2",
     "opentelemetry-sdk>=1.45,<2",
     "psutil>=7",

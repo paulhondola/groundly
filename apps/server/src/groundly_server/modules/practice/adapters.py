@@ -2,11 +2,14 @@
 
 import json
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import TypeVar
+from itertools import groupby
+from pathlib import Path
+from typing import Any, TypeVar
 
-from sqlalchemy import select, update
+from groundly_contracts.ids import CourseId
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import StatementError
 
 from groundly_server.infra.db import run_unit_of_work
@@ -140,14 +143,14 @@ class SqlAttemptStore:
                     row.id: row
                     for row in conn.execute(
                         select(_answers.id, _answers.kind, _answers.correct).where(
-                            _answers.id.in_([i for i in ids if 0 < i <= MAX_ID])
+                            _answers.id.in_([i.number for i in ids if 0 < i.number <= MAX_ID])
                         )
                     )
                 }
-                faults: list[tuple[int, ReviewReason]] = []
-                seen: set[int] = set()
+                faults: list[tuple[CourseId, ReviewReason]] = []
+                seen: set[CourseId] = set()
                 for i in ids:
-                    row = rows.get(i)
+                    row = rows.get(i.number)
                     reason: ReviewReason | None = None
                     if row is None or row.kind != "open":
                         reason = "unknown_answer_id"
@@ -164,9 +167,110 @@ class SqlAttemptStore:
                 for r in reviews:
                     conn.execute(
                         update(answers_table)
-                        .where(_answers.id == r.answer_id)
+                        .where(_answers.id == r.answer_id.number)
                         .values(correct=r.correct, comment=r.comment, reviewed_at=now)
                     )
                 check()
 
         await _work(work)
+
+
+_TEST = ("id", "token", "submitted_at", "scope_topic_id", "drawn")
+_ANSWER = ("position", "question_id", "topic_id", "kind", "correct", "comment", "reviewed_at")
+
+
+def _stored_tests(conn) -> Iterator[dict[str, Any]]:
+    query = (
+        select(
+            *(_attempts[name] for name in _TEST),
+            _answers.id.label("answer_id"),
+            _answers.response,
+            *(_answers[name] for name in _ANSWER),
+        )
+        .join_from(attempts_table, answers_table, isouter=True)
+        .order_by(_attempts.id, _answers.position)
+    )
+    for _, rows in groupby(conn.execute(query), key=lambda row: row.id):
+        rows = list(rows)
+        yield {name: getattr(rows[0], name) for name in _TEST} | {
+            "answers": [
+                {name: getattr(row, name) for name in _ANSWER}
+                | {"id": row.answer_id, "response": json.loads(row.response)}
+                for row in rows
+                if row.answer_id is not None
+            ]
+        }
+
+
+class SqlHistoryStore:
+    def __init__(self, database: ProgressDatabase) -> None:
+        self._database = database
+
+    def at(self, home: Path) -> "SqlHistoryStore":
+        return SqlHistoryStore(ProgressDatabase(home))
+
+    async def dump(
+        self, subject: str, write: Callable[[int, int, Iterator[Mapping[str, Any]]], int]
+    ) -> int:
+        if not self._database.exists(subject):
+            return await _work(lambda _check: write(0, 0, iter(())))
+        engine = self._database.engine(subject, create=False)
+
+        def work(_check) -> int:
+            with engine.connect() as conn:
+                conn.exec_driver_sql("BEGIN")
+                sequences = "SELECT name, seq FROM sqlite_sequence"
+                highest = {name: seq for name, seq in conn.exec_driver_sql(sequences)}
+                return write(
+                    highest.get("attempts", 0), highest.get("answers", 0), _stored_tests(conn)
+                )
+
+        return await _work(work)
+
+    async def load(
+        self,
+        subject: str,
+        highest_attempt: int,
+        highest_answer: int,
+        tests: Iterable[Mapping[str, Any]],
+    ) -> int:
+        engine = self._database.engine(subject)
+
+        def work(check) -> int:
+            count = 0
+            with engine.begin() as conn:
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+                for test in tests:
+                    conn.execute(attempts_table.insert().values({n: test[n] for n in _TEST}))
+                    for a in test["answers"]:
+                        response = json.dumps(a["response"], ensure_ascii=False)
+                        conn.execute(
+                            answers_table.insert().values(
+                                {**a, "attempt_id": test["id"], "response": response}
+                            )
+                        )
+                    count += 1
+                # An id is never given twice, also not one of a test that is gone.
+                for table, highest in (("attempts", highest_attempt), ("answers", highest_answer)):
+                    conn.exec_driver_sql("DELETE FROM sqlite_sequence WHERE name = ?", (table,))
+                    conn.exec_driver_sql(
+                        "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, highest)
+                    )
+                check()
+            return count
+
+        try:
+            return await _work(work)
+        finally:
+            engine.dispose()  # a staged folder is renamed next
+
+    async def count(self, subject: str) -> int:
+        if not self._database.exists(subject):
+            return 0
+        engine = self._database.engine(subject, create=False)
+
+        def work(_check) -> int:
+            with engine.connect() as conn:
+                return conn.scalar(select(func.count()).select_from(attempts_table)) or 0
+
+        return await _work(work)

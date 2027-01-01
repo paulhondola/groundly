@@ -29,6 +29,7 @@ from groundly_contracts.api import (
     SubjectProgress,
     TopicProgress,
 )
+from groundly_contracts.ids import CourseId
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.modules.grounding import BankAvailability, BankQuestion, BankTopic
@@ -48,6 +49,7 @@ from groundly_server.modules.practice.domain import (
     ReviewRefused,
     Topic,
     UnknownAttempt,
+    UnknownScope,
     answer_state,
     check_call,
     check_id,
@@ -65,7 +67,12 @@ from groundly_server.modules.practice.ports import (
     QuestionBank,
     Subjects,
 )
-from groundly_server.modules.subjects import SubjectName, SubjectNotFound, broken
+from groundly_server.modules.subjects import (
+    SubjectName,
+    SubjectNotFound,
+    broken,
+    refuse_other_course,
+)
 
 
 def _require_subject(subjects: Subjects, subject: str) -> None:
@@ -238,6 +245,9 @@ class SubmitAttemptHandler:
             if marker != cmd.bank:
                 raise BankReplaced(subject)
             check_call(cmd.token, cmd.topic_id, cmd.answers)
+            # A removed topic stays allowed; one the map never gave would refuse a restore.
+            if cmd.topic_id is not None and cmd.topic_id > await self._bank.highest_topic(subject):
+                raise UnknownScope(f"no topic has id {cmd.topic_id} in this subject")
             _, found = await self._bank.questions(subject, [g.question_id for g in cmd.answers])
             graded = [
                 grade(_key(found[g.question_id]), g) for g in cmd.answers if g.question_id in found
@@ -296,9 +306,17 @@ def _summary(attempt: Attempt, topics: Sequence[Topic], present: set[int]) -> At
     )
 
 
+@dataclass(frozen=True)
+class CourseProgress:
+    """Progress and the marker of the bank it was read from, which tags its topic IDs."""
+
+    marker: str | None
+    progress: SubjectProgress
+
+
 @query
 @dataclass(frozen=True)
-class GetProgress(Query[SubjectProgress]):
+class GetProgress(Query[CourseProgress]):
     subject: str
 
 
@@ -311,20 +329,22 @@ class GetProgressHandler:
         self._admissions = admissions
         self._attempts = attempts
 
-    async def handle(self, q: GetProgress) -> SubjectProgress:
+    async def handle(self, q: GetProgress) -> CourseProgress:
         subject = SubjectName.parse(q.subject)
         async with self._admissions.admission(subject):
             _require_subject(self._subjects, subject)
-            topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+            overview = await self._bank.overview(subject)
+            topics = tuple(_topic(t) for t in overview.topics)
             stored = await self._attempts.read(subject)
             history = [a for attempt in stored for a in attempt.answers]
             known = mastery(topics, history)
-            return SubjectProgress(
+            progress = SubjectProgress(
                 subject=subject,
                 awaiting_review=len(_awaiting(history, _question_ids(topics))),
                 topics=[_progress(t, known) for t in topics],
                 study_next=_next(topics, stored, history, known),
             )
+            return CourseProgress(overview.marker, progress)
 
 
 def _next(
@@ -565,9 +585,10 @@ class GetAnswersToReviewHandler:
             size = 0
             for a in batch:
                 f = found[a.question_id]
+                assert marker is not None  # a waiting answer is on a question of the bank
                 item = AwaitingAnswer(
-                    answer_id=a.id,
-                    question_id=a.question_id,
+                    answer_id=str(CourseId.of(a.id, marker)),
+                    question_id=str(CourseId.of(a.question_id, marker)),
                     stem=f.stem,
                     reference_answer=f.reference_answer or "",
                     answer=str(a.response),
@@ -611,12 +632,12 @@ class ReviewAnswersHandler:
                 raise SubjectNotFound(subject)
             if not cmd.reviews:
                 raise InvalidTest("give at least one review")
-            present = _question_ids(
-                tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
-            )
+            overview = await self._bank.overview(subject)
+            refuse_other_course(subject, overview.marker, [r.answer_id for r in cmd.reviews])
+            present = _question_ids(tuple(_topic(t) for t in overview.topics))
             history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
             if faults := review_faults(cmd.reviews, {a.id: a for a in history}, present):
                 raise ReviewRefused(faults)
             await self._attempts.record(subject, cmd.reviews)
             remaining = len(_awaiting(history, present)) - len(cmd.reviews)
-        return ReviewsRecorded(ids=[r.answer_id for r in cmd.reviews], remaining=remaining)
+        return ReviewsRecorded(ids=[str(r.answer_id) for r in cmd.reviews], remaining=remaining)

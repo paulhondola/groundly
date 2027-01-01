@@ -3,6 +3,7 @@ import os
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import PackageNotFoundError, version
 
 import pytest
 from groundly_contracts import runtime
@@ -150,3 +151,28 @@ def test_on_windows_a_core_has_stopped_once_it_no_longer_answers(monkeypatch):
     server.server_close()
     assert runtime.stopped(_core(port))
     assert not runtime.start_path().exists()
+
+
+def test_the_version_is_that_of_the_contracts_package():
+    assert runtime.VERSION == version("groundly-contracts")
+
+
+def _installed(monkeypatch, **packages: str) -> None:
+    def lookup(name: str) -> str:
+        if name in packages:
+            return packages[name]
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr(runtime, "version", lookup)
+
+
+def test_in_the_one_wheel_groundly_gives_the_version(monkeypatch):
+    _installed(monkeypatch, groundly="9.9")
+    assert runtime._version() == "9.9"
+
+
+def test_without_either_package_the_lookup_fails(monkeypatch):
+    """A made-up version would let a client trust the wrong server."""
+    _installed(monkeypatch)
+    with pytest.raises(PackageNotFoundError):
+        runtime._version()

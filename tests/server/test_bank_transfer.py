@@ -20,8 +20,6 @@ from groundly_server.modules.grounding import (
 )
 from groundly_server.modules.grounding.adapters import (
     SqlBankStore,
-    SqlMapStore,
-    SqlQuestionStore,
     SqlTransferStore,
 )
 from groundly_server.modules.grounding.application import BankTransfer, transfer
@@ -39,6 +37,7 @@ from pydantic import ValidationError
 from sqlalchemy import update
 
 from tests.server.material_rows import change_material, confirm, insert_material
+from tests.server.present_stores import PresentMaps, PresentQuestions
 
 SHA, SHA2, SHA3 = "a" * 64, "b" * 64, "c" * 64
 BOTH = ("map", "questions")
@@ -96,7 +95,7 @@ def _checked(stem, *passages, kind="single", options=None, **draft):
 
 async def _fill(database):
     """Two big topics, one with two subtopics; questions of all three kinds on the leaves."""
-    maps, bank = SqlMapStore(database), SqlQuestionStore(database)
+    maps, bank = PresentMaps(database), PresentQuestions(database)
     shared = _passage(1)
     await maps.replace(
         "os",
@@ -131,7 +130,7 @@ async def _fill(database):
 
 
 async def _read(database):
-    topics = await SqlMapStore(database).read("os")
+    topics = await PresentMaps(database).read("os")
     ids = [q.id for t in topics for s in (t, *t.subtopics) for q in s.questions]
     _, questions = await SqlBankStore(database).questions("os", ids, include_sources=True)
     return topics, questions
@@ -203,6 +202,16 @@ async def test_a_dump_loads_back_equal(database, staged, tmp_path):
         tmp_path / "staged", "os", tmp_path / "data", BOTH, "default"
     )
     assert loaded == counts
+    highest = {
+        name: json.loads((tmp_path / "data" / f"{part}/{name}.jsonl").read_text().splitlines()[0])[
+            "highest_id"
+        ]
+        for part, name in (("map", "topics"), ("questions", "questions"))
+    }
+    assert (loaded.highest_topic, loaded.highest_question) == (
+        highest["topics"],
+        highest["questions"],
+    )
     assert await _read(staged) == await _read(database)
     await _transfer(staged).dump("os", tmp_path / "again", BOTH)
     assert _numbered(tmp_path / "again") == _numbered(tmp_path / "data")
@@ -243,8 +252,8 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
     await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
 
     await _move_materials(database, staged)
-    kept = await SqlMapStore(staged).read("os")
-    await SqlMapStore(staged).replace(
+    kept = await PresentMaps(staged).read("os")
+    await PresentMaps(staged).replace(
         "os",
         "default",
         [
@@ -258,9 +267,9 @@ async def test_ids_continue_above_the_highest_ever_given(database, staged, tmp_p
         ],
         shape(kept),
     )
-    new = (await SqlMapStore(staged).read("os"))[1]
+    new = (await PresentMaps(staged).read("os"))[1]
     assert new.id > last_topic
-    accepted, _ = await SqlQuestionStore(staged).add(
+    accepted, _ = await PresentQuestions(staged).add(
         "os", "default", new.id, [_checked("N?", _passage(1))]
     )
     assert accepted[0][1] > last_question
@@ -280,7 +289,7 @@ async def test_an_empty_map_loads_back(tmp_path, staged, has_database):
         tmp_path / "staged", "os", tmp_path / "data", BOTH, "default"
     )
     assert loaded == MapCounts(0, 0)
-    assert await SqlMapStore(staged).read("os") == []
+    assert await PresentMaps(staged).read("os") == []
 
 
 @pytest.mark.parametrize("handle", [None, _handle(40), "junk"])
@@ -525,7 +534,7 @@ CAUSES = {
     "a topic citing one twice": "a topic cites 1 to 5",
     "an infinite score": "finite number",
     "a score that is no number": "finite number",
-    "a huge score": "finite number",
+    "a huge score": "score: Input should be a valid number",
     "kind code": "aren't supported",
     "unknown kind": "unknown question kind",
     "two keys": "exactly one correct option",
@@ -662,6 +671,41 @@ def test_a_list_of_wrong_items_stops_at_the_first(shape, field):
     assert len([e for e in refused.value.errors() if e["loc"][0] == field]) == 1
 
 
+def test_a_line_of_unknown_fields_is_one_error():
+    """pydantic keeps one error for each unknown field: hundreds of MB for one line."""
+    unknown = {f"secret_{n}": 1 for n in range(1000)}
+    for model, line, field in (
+        (transfer._Header, unknown, None),
+        (transfer._Topic, {"evidence": [unknown]}, "evidence"),
+    ):
+        with pytest.raises(ValidationError) as refused:
+            model.model_validate_json(json.dumps(line))
+        errors = refused.value.errors()
+        assert [e["type"] for e in errors].count("extra_forbidden") == 1
+        assert len([e for e in errors if field is None or e["loc"][0] == field]) <= 3
+        assert "secret" not in transfer._fault(refused.value)
+        assert "<" not in transfer._fault(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("model", "line", "cause"),
+    [
+        (transfer._Header, {"secret": 1}, "highest_id: Field required"),
+        (transfer._Question, _question(1) | {"stem": ..., "secret": 1}, "stem: Field required"),
+        (transfer._Topic, _topic_line(1) | {"title": 1, "secret": 1}, "title: Input should be"),
+        (transfer._Evidence, _evidence(1) | {"handle": ..., "secret": 1}, "handle: Field required"),
+    ],
+    ids=["header", "question", "topic", "evidence"],
+)
+def test_an_unknown_field_does_not_hide_the_faulty_one(model, line, cause):
+    line = {k: v for k, v in line.items() if v is not ...}
+    sent = dict(line)
+    with pytest.raises(ValidationError) as refused:
+        model.model_validate(line)
+    assert transfer._fault(refused.value).startswith(cause)
+    assert line == sent
+
+
 async def test_the_refusal_names_the_file_and_line(staged, tmp_path):
     data = _good()
     _add("map/topics", _topic_line(2, title="x" * 201))(data)
@@ -707,7 +751,7 @@ async def test_a_child_may_have_a_lower_id_than_its_parent(staged, tmp_path):
     data["questions/questions"][1]["topic_id"] = 1
     _write(tmp_path / "data", data)
     await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
-    (big,) = await SqlMapStore(staged).read("os")
+    (big,) = await PresentMaps(staged).read("os")
     assert (big.id, [t.id for t in big.subtopics]) == (2, [1])
 
 
@@ -719,7 +763,7 @@ async def test_evidence_for_an_unlisted_file_loads_and_reads_as_removed(database
     await _move_materials(database, staged)
     transfer = _transfer(staged)
     await transfer.load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
-    (topic,) = await SqlMapStore(staged).read("os")
+    (topic,) = await PresentMaps(staged).read("os")
     assert [s.state for s in topic.sources] == ["current", "removed"]
 
 

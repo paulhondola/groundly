@@ -11,7 +11,7 @@ import httpx
 import pytest
 from groundly_contracts import rag as contracts
 from groundly_rag.app import create_app
-from groundly_rag.chunking import FixedChunker, StructuralChunker
+from groundly_rag.chunking import FixedChunker, SemanticChunker, StructuralChunker
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.pipeline import OfflineTokenizer
 from groundly_rag.presets import PRESETS, UNRECORDED, BuiltWith, recorded, same
@@ -121,9 +121,9 @@ async def _answers_everywhere(client, home, index="default") -> None:
         assert reply.status_code == 200, (route, reply.text)
 
 
-def test_both_presets_are_pinned():
+def test_the_presets_are_pinned():
     pinned = "a changed preset needs bundles that say which settings built their index first"
-    default, fixed, granite = PRESETS
+    default, fixed, granite, mineru, semantic = PRESETS
     for preset, expected, chunker_type in (
         (default, ("default", "Standard", DEFAULT, True), StructuralChunker),
         (fixed, ("fixed", "Fixed-size", FIXED, True), FixedChunker),
@@ -132,11 +132,29 @@ def test_both_presets_are_pinned():
             ("granite", "Granite", replace(DEFAULT, engine="granite"), False),
             StructuralChunker,
         ),
+        (
+            mineru,
+            ("mineru", "MinerU", replace(DEFAULT, engine="mineru"), False),
+            StructuralChunker,
+        ),
     ):
         assert (preset.name, preset.title, preset.built_with, preset.offered) == expected, pinned
         chunker = preset.build(OfflineTokenizer(), HashEmbedder())
         assert type(chunker) is chunker_type, pinned
         assert (chunker._size, chunker._overlap) == (512, 64), pinned
+
+    settings = {"size": 512, "overlap": 0, "minimum": 64, "cutoff_percent": 43}
+    assert (semantic.name, semantic.title, semantic.built_with, semantic.offered) == (
+        "semantic",
+        "Semantic",
+        BuiltWith("semantic", 1, settings),
+        False,
+    ), pinned
+    embedder = HashEmbedder()
+    chunker = semantic.build(OfflineTokenizer(), embedder)
+    assert type(chunker) is SemanticChunker, pinned
+    assert (chunker._size, chunker._minimum, chunker._cutoff_percent) == (512, 64, 43), pinned
+    assert chunker._embedder is embedder
 
 
 async def test_a_slides_title_is_its_heading(tmp_path):
@@ -179,6 +197,19 @@ def test_the_presets_keep_their_chunkers():
             "granite",
             {"chunker": "structural", "version": 1, "settings": window, "engine": "granite"},
         ),
+        (
+            "mineru",
+            {"chunker": "structural", "version": 1, "settings": window, "engine": "mineru"},
+        ),
+        (
+            "semantic",
+            {
+                "chunker": "semantic",
+                "version": 1,
+                "settings": {"size": 512, "overlap": 0, "minimum": 64, "cutoff_percent": 43},
+                "engine": "docling",
+            },
+        ),
     ]
 
 
@@ -215,18 +246,21 @@ async def test_the_list_holds_only_offered_presets(tmp_path):
     assert listed["items"] == [
         *offered,
         {"name": "granite", "title": "Granite"},
+        {"name": "mineru", "title": "MinerU"},
+        {"name": "semantic", "title": "Semantic"},
         {"name": "by-line", "title": "By line"},
     ]
 
 
 @pytest.mark.parametrize("route", ["/indexed", "/index", "/transfer/build"])
-async def test_an_unoffered_preset_is_refused(tmp_path, route):
+@pytest.mark.parametrize("name", ["by-line", "semantic"])
+async def test_an_unoffered_preset_is_refused(tmp_path, route, name):
     home = tmp_path / "home"
     bodies = {
-        "/indexed": _named("by-line"),
-        "/index": _named("by-line", operation="op-00001", files=[]),
+        "/indexed": _named(name),
+        "/index": _named(name, operation="op-00001", files=[]),
         "/transfer/build": _named(
-            "by-line",
+            name,
             operation="op-00001",
             home=str(home / "transfers/staged"),
             folder=str(home / "transfers/staged/data"),
@@ -242,7 +276,7 @@ async def test_an_unoffered_preset_is_refused(tmp_path, route):
         reply = await c.post(route, json=bodies[route])
         assert (reply.status_code, reply.json()["detail"]) == (
             409,
-            "the preset `by-line` isn't offered — use one of: default, fixed",
+            f"the preset `{name}` isn't offered — use one of: default, fixed",
         )
         assert not (home / "subjects").exists()
         assert not (home / "transfers").exists()

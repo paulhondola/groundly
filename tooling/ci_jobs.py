@@ -26,6 +26,29 @@ STUBS = (
     " tests/rag/stub_fetcher.py tests/rag/stub_worker.py"
 )
 
+# Every source file that starts a process or is started as one.
+STARTS = " ".join(
+    f"{folder}/{name}.py"
+    for folder, names in (
+        ("apps/cli/src/groundly_cli", "app"),
+        ("apps/mcp/src/groundly_mcp", "__main__"),
+        (
+            "apps/server/src/groundly_server",
+            "__main__ infra/bridge infra/rag infra/sandbox infra/supervisor",
+        ),
+        ("services/bridge/src/groundly_bridge", "__main__ app codex profiles signin"),
+        (
+            "services/rag/src/groundly_rag",
+            (
+                "__main__ engines extraction/extract extraction/extract_worker "
+                "models/fetch models/store"
+            ),
+        ),
+        ("services/sandbox/src/groundly_sandbox", "__main__ app bubblewrap stub"),
+    )
+    for name in names.split()
+)
+
 # A job to the packages and the other paths it depends on.
 JOBS = {
     "py (cli)": (
@@ -54,7 +77,7 @@ JOBS = {
     "py (sandbox)": ("sandbox contracts telemetry", "tests/sandbox"),
     "py (bridge)": (
         "bridge mcp sandbox contracts telemetry",
-        "tests/bridge tests/fake_agent.py tests/sandbox/test_seatbelt.py",
+        "tests/bridge tests/fake_agent.py tests/sandbox/test_seatbelt.py tests/sandbox/stand_in.py",
     ),
     "workspace": (
         ANY,
@@ -63,33 +86,47 @@ JOBS = {
             f" {STUBS} tests/linux_bridge.py tests/bridge/harness.py tests/bridge/test_profiles.py"
             " tests/sandbox/linux.py tests/server/__init__.py tests/server/bundles.py"
             " tests/server/fakes.py tests/server/stub_service.py tests/server/test_handlers.py"
-            " tests/server/test_scan.py tests/presets.py"
+            " tests/server/test_scan.py tests/server/test_history_transfer.py tests/presets.py"
+            " tests/server/material_rows.py tests/server/practice_bank.py"
+            " tests/server/present_stores.py"
         ),
     ),
     "browser": (
         ANY,
         (
-            "apps/ui tests/browser tests/integration tests/fixtures"
+            "apps/ui tests/browser tests/integration tests/fixtures .github/moved-site"
             f" tests/server/bundles.py tests/server/stub_service.py {RUNS}"
         ),
     ),
+    "browsers": ("", "apps/ui tests/browser"),
+    "install": (
+        "",
+        (
+            "tests/packaging tests/fixtures tooling/build_wheel.py tooling/clean_install.py"
+            " tooling/check_release.py .github/workflows/publish.yml LICENSE"
+            f" {' '.join(f'{folder}/pyproject.toml' for folder in PACKAGES.values())}"
+            f" packages/contracts/src/groundly_contracts/runtime.py {STARTS}"
+        ),
+    ),
     "ui": ("server contracts", "apps/ui"),
-    "web": ("", "web tests/web"),
-    "factory": ("", "factory"),
     "macos": (
         ANY,
         (
             "tests/bridge tests/cli tests/e2e tests/integration tests/sandbox tests/fixtures"
             " tests/linux_bridge.py tests/rag/test_engine.py tests/rag/test_retrieval.py"
-            " tests/rag/test_granite.py"
-            f" tests/presets.py {RUNS} {STUBS}"
+            " tests/rag/test_granite.py tests/rag/test_mineru.py tests/rag/mineru_worker.py"
+            " tests/server/__init__.py tests/server/bundles.py"
+            f" tests/rag/real_engine.py tests/presets.py {RUNS} {STUBS}"
+            " tests/server/material_rows.py tests/server/practice_bank.py"
+            " tests/server/present_stores.py"
         ),
     ),
     "macos-models": (
         ANY,
         (
             "tests/e2e/test_acceptance.py tests/rag/conftest.py tests/rag/test_engine.py"
-            " tests/rag/test_granite.py tests/fixtures"
+            " tests/rag/test_granite.py tests/rag/test_mineru.py tests/fixtures"
+            " tests/rag/mineru_worker.py tests/rag/real_engine.py tests/presets.py"
         ),
     ),
     "windows": (
@@ -104,19 +141,22 @@ JOBS = {
         (
             "tests/sandbox tests/e2e tests/fixtures tests/linux_bridge.py"
             f" tests/bridge/test_profiles.py tests/integration/test_runs.py {RUNS} {STUBS}"
+            " tests/bridge/test_real_codex.py tests/bridge/codex_provider.py"
+            " tests/bridge/harness.py tests/bridge/test_signin.py"
         ),
     ),
 }
+# The jobs a tag runs before its upload; the others ran on `main` for that commit.
+PUBLISH = {"browsers", "install"}
 # Shared by all jobs.
 EVERYTHING = (
     ".github/workflows/ci.yml tooling/ci_jobs.py pyproject.toml uv.lock .python-version"
-    " tests/__init__.py tests/conftest.py tests/worker.py"
+    " tests/__init__.py tests/conftest.py tests/worker.py tests/ids.py"
 )
 # Read by the checks in `quick`.
 QUICK = (
-    "docs/v2 docs/agents docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
-    " AGENTS.md CLAUDE.md .claude tests/architecture tooling lefthook.yml"
-    " .github/workflows/web.yml .github/hooks .impeccable"
+    "docs/v2 docs/agents AGENTS.md CLAUDE.md .claude .servo tests/architecture tooling lefthook.yml"
+    " .github/workflows/web.yml .impeccable"
 )
 # Read by no test.
 NOTHING = "docs README.md PRODUCT.md LICENSE"
@@ -177,8 +217,11 @@ def changed_files(base: str) -> list[str] | None:
 
 def main() -> None:
     """Write the jobs and the `py` matrix to the step's output."""
-    files = changed_files(os.environ["BASE"])
-    jobs = jobs_for(files, on_main=os.environ["GITHUB_EVENT_NAME"] == "push")
+    if os.environ.get("GITHUB_REF", "").startswith("refs/tags/"):
+        files, jobs = [], PUBLISH
+    else:
+        files = changed_files(os.environ["BASE"])
+        jobs = jobs_for(files, on_main=os.environ["GITHUB_EVENT_NAME"] == "push")
     matrix = [
         {"name": name, "src": src, "tests": tests}
         for name, (src, tests) in PY.items()

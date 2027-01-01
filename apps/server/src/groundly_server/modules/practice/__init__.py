@@ -1,5 +1,6 @@
 from groundly_server.modules.practice.application import (
     CheckAnswer,
+    CourseProgress,
     DrawTest,
     GetAnswersToReview,
     GetAttempt,
@@ -25,18 +26,21 @@ from groundly_server.modules.practice.domain import (
     UnknownAttempt,
     UnknownScope,
 )
+from groundly_server.modules.practice.transfer import InvalidHistory
 
 __all__ = [
     "Answer",
     "Attempt",
     "BankReplaced",
     "CheckAnswer",
+    "CourseProgress",
     "DrawTest",
     "GetAnswersToReview",
     "GetAttempt",
     "GetProgress",
     "GetStandings",
     "Given",
+    "InvalidHistory",
     "InvalidTest",
     "ListAttempts",
     "NewAnswer",

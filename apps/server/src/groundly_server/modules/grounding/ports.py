@@ -5,6 +5,7 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any, Literal, Protocol, TypeAlias, TypeVar
 
+from groundly_contracts.ids import CourseId
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagBatchSearchResponse,
@@ -99,7 +100,8 @@ class MapStore(Protocol):
         """Store the whole map or nothing. Raises MapChanged unless the stored map has the shape
         `expected` and every topic that has questions is kept as a leaf, and MaterialChanged when
         a passage's file is no longer the one it was taken from, or `index` doesn't hold it. With `first_map`, raises
-        MapExists when any map is stored, whatever `expected` says."""
+        MapExists when any map is stored, whatever `expected` says. Raises OutdatedId for a topic
+        ID of another course."""
         ...
 
 
@@ -130,15 +132,16 @@ class CitationStore(Protocol):
 
 class QuestionStore(Protocol):
     async def add(
-        self, subject: str, index: str, topic_id: int, checked: Sequence[Checked]
+        self, subject: str, index: str, topic: CourseId, checked: Sequence[Checked]
     ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
         """Store the questions that still pass, all in one transaction: (index, id) of each
         stored one, and (index, fault) of the others. Raises TopicChanged unless the topic is
-        still a leaf."""
+        still a leaf, and
+        OutdatedId for a topic ID of another course."""
         ...
 
-    async def remove(self, subject: str, ids: Sequence[int]) -> None:
-        """All of them or none. Raises UnknownQuestions."""
+    async def remove(self, subject: str, ids: Sequence[CourseId]) -> None:
+        """All of them or none. Raises OutdatedId, then UnknownQuestions."""
         ...
 
 
@@ -148,6 +151,10 @@ class BankStore(Protocol):
 
     async def overview(self, subject: str) -> tuple[str | None, list[Topic]]:
         """The marker and the map, whose topics carry their own questions."""
+        ...
+
+    async def highest_topic(self, subject: str) -> int:
+        """The highest topic id the map ever gave, a removed topic's too; 0 when none."""
         ...
 
     async def questions(

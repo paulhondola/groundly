@@ -232,7 +232,13 @@ async def test_material_shows_the_working_reading_and_not_the_waiting_one(site, 
     await mapped(site)
     gate.clear()
     (site.folder / "later.md").write_text("# Later\n\nmore words to read\n")
-    working, waiting = await start(site), await start(site)
+    working = await start(site)
+    # A request made while the first job is still queued joins it, and then nothing waits.
+    async with asyncio.timeout(15):
+        while await state_of(site, working) != "running":
+            await asyncio.sleep(0.02)
+    waiting = await start(site)
+    assert working != waiting
     await page.goto(f"{site.url}/s/demo?tab=material")
     await expect(page.locator("main").get_by_text(re.compile("^Reading files"))).to_be_visible()
     await expect(page.locator("main").get_by_text("Waiting to read files")).to_have_count(0)

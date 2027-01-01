@@ -11,6 +11,7 @@ from mediary import Mediator
 from playwright.async_api import expect
 
 from tests.conftest import indexed
+from tests.ids import number, present_tree, tagged
 
 LEDGER = "zebrafish quorum ledger harmonica lantern"
 BEACON = "tangerine obelisk cormorant sundial paprika"
@@ -49,6 +50,8 @@ async def index(site, subject="demo", **files: str | Path) -> Path:
 
 
 async def map_course(site, subject, *topics: TopicDraft) -> None:
+    # A test keeps a stored topic by its number, as the page shows it.
+    topics = tuple(present_tree(site.folder.parent / "home", topics, subject))
     async with site.app.state.dishka_container() as request:
         result = await (await request.get(Mediator)).send(SubmitTree(subject, topics))
     assert result.accepted, result.rejections
@@ -95,25 +98,30 @@ def _question(kind: str, stem: str, handle: str) -> dict:
 
 
 async def ask(
-    site, text: str, topic_id: int, kind="single", count=1, mark="", suffix="", **extra
+    site, text: str, topic_id: int | str, kind="single", count=1, mark="", suffix="", **extra
 ) -> list[int]:
     """Store `count` questions on the first passage that `text` finds, through the agent's
-    tool; returns their ids. `suffix` ends each stem; `extra` (code, options) overrides fields."""
+    tool; returns their numbers, as the page takes them. `suffix` ends each stem; `extra` (code, options) overrides fields."""
+    # The page's topics have numbers; the tool takes the ID that carries the course's tag.
+    if isinstance(topic_id, str):
+        topic_id = number(topic_id)
     hit = (await site.client.get("/api/subjects/demo/search", params={"q": text})).json()["hits"][0]
     start = " ".join(hit["text"].split()[:12])
+    bank = (await site.client.get("/api/subjects/demo/test")).json()["bank"]
+    shown = tagged(topic_id, bank)
     tag = f"{topic_id}{kind[0]}{mark}"
     questions = [
         _question(kind, f"{start} STEMMARK{tag}x{i}{suffix}", hit["handle"]) | extra
         for i in range(count)
     ]
     async with Client(site.app.state.mcp) as mcp:
-        arguments = {"subject": "demo", "topic_id": topic_id, "questions": questions}
+        arguments = {"subject": "demo", "topic_id": shown, "questions": questions}
         stored = (await mcp.call_tool("submit_questions", arguments)).structured_content
     assert stored["rejected"] == [], stored
-    return [q["id"] for q in stored["accepted"]]
+    return [number(q["id"]) for q in stored["accepted"]]
 
 
-async def all_kinds(site, text: str, topic_id: int) -> dict[str, int]:
+async def all_kinds(site, text: str, topic_id: int | str) -> dict[str, int]:
     """One question of each kind on a topic."""
     return {
         kind: (await ask(site, text, topic_id, kind))[0] for kind in ("single", "multiple", "open")
@@ -121,8 +129,10 @@ async def all_kinds(site, text: str, topic_id: int) -> dict[str, int]:
 
 
 async def remove_questions(site, *ids: int) -> None:
+    bank = (await site.client.get("/api/subjects/demo/test")).json()["bank"]
+    ids = [tagged(i, bank) for i in ids]
     async with Client(site.app.state.mcp) as mcp:
-        await mcp.call_tool("remove_questions", {"subject": "demo", "question_ids": list(ids)})
+        await mcp.call_tool("remove_questions", {"subject": "demo", "question_ids": ids})
 
 
 async def take(site, topic_id: int | None = None, n: int = 10, right: int | None = None) -> int:

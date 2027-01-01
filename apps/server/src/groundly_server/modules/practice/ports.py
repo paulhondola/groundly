@@ -1,6 +1,7 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from typing import Protocol
+from pathlib import Path
+from typing import Any, Protocol
 
 from groundly_server.modules.grounding import BankAvailability, BankOverview, BankQuestion
 from groundly_server.modules.practice.domain import Attempt, NewAnswer, Review
@@ -24,8 +25,36 @@ class AttemptStore(Protocol):
     async def record(self, subject: str, reviews: Sequence[Review]) -> None: ...  # all or none
 
 
+class HistoryStore(Protocol):
+    """A course's whole history as rows: a test with its `answers` in order."""
+
+    def at(self, home: Path) -> "HistoryStore": ...
+
+    async def dump(
+        self, subject: str, write: Callable[[int, int, Iterator[Mapping[str, Any]]], int]
+    ) -> int:
+        """Calls `write` once, with the highest test and answer ids ever given and the tests in
+        id order, all read in one transaction. A course without a history is all zeros and
+        empty, and nothing is created for it."""
+        ...
+
+    async def load(
+        self,
+        subject: str,
+        highest_attempt: int,
+        highest_answer: int,
+        tests: Iterable[Mapping[str, Any]],
+    ) -> int:
+        """The number of tests stored, all or none: what `tests` raises stores nothing."""
+        ...
+
+    async def count(self, subject: str) -> int: ...
+
+
 class QuestionBank(Protocol):
     async def overview(self, subject: str) -> BankOverview: ...
+
+    async def highest_topic(self, subject: str) -> int: ...  # ever given; 0 when none
 
     def sources(self, subject: str) -> list[Source]: ...
 

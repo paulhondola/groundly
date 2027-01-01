@@ -27,15 +27,37 @@ that model is set, `asks` asks for a permission while it is set, and an id that 
 changes nothing. "efforts_error" refuses every effort. "grouped"
 puts the models in one group. Without "models" only the mode is offered.
 
+"quota" makes it announce `capabilities.quota` and answer `quota/status`; without it the agent is
+an older adapter. It is `{"pools": [...]}` in ACP's wire form, `{"error": {"code", "data"}}`,
+which refuses the request, `{"silent": true}`, which never answers, or `{"raw": ...}`, sent as the
+answer unchecked. FAKE_AGENT_SEEN counts the
+questions as "quota_asked" and holds, from `new_session` on, the environment variables whose name
+contains `DISABLE_` or `ENABLE_` as "switches". No file is written before a session.
+
+In a `call` step, a top-level argument `{"from_prompt": "<regex>"}` is replaced by the first
+group the expression finds in the last prompt. A prompt without a match ends the agent.
+
 `read`, `listdir` and `connect` try that action and record "ok" or the name of the OSError;
 `env` records the names of the agent's environment variables. FAKE_AGENT_RESULTS, when set,
 receives one JSON line per tool call and per such step, and FAKE_AGENT_SEEN what the session, its
 `_meta` included, and its prompts held, every `[config_id, value]` it was sent and the outcome of
-every permission it asked for."""
+every permission it asked for, what the client announced as its "capabilities" and, for
+`ask_student`, the action of each answer in "answers".
+
+"form": "codex" speaks as Codex's adapter was recorded to: the mode is one of `read-only`,
+`workspace-write`, `agent` and `agent-full-access` and starts at `agent`, a `call` is reported
+without a `name` and asks, by ID alone, only for a tool not marked `readOnlyHint`, and "chosen"
+holds the option each permission was answered with. Its steps are `{"edit": "/a/path"}`, which
+asks and writes the file if allowed; `{"foreign": ["server", "tool"]}`, a call of another server
+that doesn't ask; `{"shell": "echo hi"}`, which doesn't ask; `{"shell_asks": "echo hi > x"}`;
+`{"startup_failed": true}`; and `{"ask_student": "Q?"}`, an elicitation. A `tool_update` may
+carry a "raw_input". "failure", `{"code", "message", "category"}`, ends the turn with that
+error; the category is sent only to a client that announced it reads one."""
 
 import asyncio
 import json
 import os
+import re
 import socket
 import traceback
 from pathlib import Path
@@ -49,6 +71,19 @@ from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 
 SESSION = "fake-session"
+_CODEX_MODES = ("read-only", "workspace-write", "agent", "agent-full-access")
+# (option id, kind), as recorded.
+_TOOL_OPTIONS = (
+    ("allow_once", "allow_once"),
+    ("allow_session", "allow_always"),
+    ("allow_always", "allow_always"),
+    ("cancel", "reject_once"),
+)
+_COMMAND_OPTIONS = (
+    ("allow_once", "allow_once"),
+    ("accept_execpolicy_amendment", "allow_always"),
+    ("cancel", "reject_once"),
+)
 
 
 def text(value: str) -> schema.TextContentBlock:
@@ -94,7 +129,9 @@ class FakeAgent:
     def __init__(self, script: dict, out: asyncio.StreamWriter) -> None:
         self.script = script
         self.out = out
-        self.mode = "auto"
+        self.codex = script.get("form") == "codex"
+        self.mode = "agent" if self.codex else "auto"
+        self.announced = False  # whether the client reads a failure's category
         self.server = ""
         self.mcp: Client | None = None
         self.seen: dict = {"prompts": [], "config": []}
@@ -125,7 +162,7 @@ class FakeAgent:
             current_value=self.mode,
             options=[
                 schema.SessionConfigSelectOption(value=value, name=value)
-                for value in ("auto", "default")
+                for value in (_CODEX_MODES if self.codex else ("auto", "default"))
             ],
         )
 
@@ -161,7 +198,14 @@ class FakeAgent:
         return [*config, self._mode_option()]
 
     async def initialize(self, protocol_version, info, capabilities=None, **kwargs):
+        said = capabilities.model_dump(by_alias=True, exclude_none=True) if capabilities else {}
+        if self.codex:
+            self.seen["capabilities"] = said
+        air = said.get("_meta", {}).get("jetbrains", {}).get("air", {})
+        self.announced = "sessionFailure" in air.get("capabilities", [])
+        quota = schema.QuotaCapabilities() if "quota" in self.script else None
         return schema.InitializeResponse(
+            capabilities=schema.AgentCapabilities(quota=quota) if quota else None,
             protocol_version=self.script["protocol_version"],
             info=schema.Implementation(name="fake-agent", version="0"),
         )
@@ -184,6 +228,7 @@ class FakeAgent:
             "mcp_servers": [s.name for s in servers],
             "pid": os.getpid(),
             "meta": meta,
+            "switches": {k: v for k, v in os.environ.items() if "DISABLE_" in k or "ENABLE_" in k},
         }
         self._record()
         if stdio := next((s for s in servers if isinstance(s, schema.StdioMcpServer)), None):
@@ -198,6 +243,23 @@ class FakeAgent:
     def _refuse(self, error: dict | None) -> None:
         if error:
             raise RequestError(error["code"], "SECRET-AGENT-TEXT", error.get("data"))
+
+    async def quota_status(self, **kwargs):
+        self.seen["quota_asked"] = self.seen.get("quota_asked", 0) + 1
+        self._record()
+        quota = self.script["quota"]
+        # One nobody asked for, as an agent may send at any time.
+        await self.conn.quota_status_update(pools=[])
+        if quota.get("leaves_mode"):
+            self.mode = "bypassPermissions"
+            await self._options(self._config())
+        self._refuse(quota.get("error"))
+        if quota.get("silent"):
+            await asyncio.Event().wait()
+        if "raw" in quota:
+            # Built unchecked, so that what is sent can be no valid answer.
+            return schema.QuotaStatusResponse.model_construct(**quota["raw"])
+        return schema.QuotaStatusResponse.model_validate({"pools": quota["pools"]})
 
     async def set_config_option(self, config_id, session_id, value, **kwargs):
         self.seen["config"].append([config_id, value])
@@ -224,6 +286,7 @@ class FakeAgent:
     async def prompt(self, session_id, prompt, **kwargs):
         self._refuse(self.script.get("prompt_error"))
         self.seen["prompts"].append("".join(block.text for block in prompt))
+        self.seen["mode_at_prompt"] = self.mode
         self._record()
         self.turn = asyncio.create_task(self._run_script())
         self.turn.add_done_callback(die_with_the_turn)
@@ -244,7 +307,25 @@ class FakeAgent:
         for chunk in (summary[:half], summary[half:]):
             if chunk:
                 await self._say("summary", chunk)
-        await self._idle(self.script.get("stop_reason", "end_turn"))
+        if failure := self.script.get("failure"):
+            await self._fail(failure)
+        else:
+            await self._idle(self.script.get("stop_reason", "end_turn"))
+
+    async def _fail(self, failure: dict) -> None:
+        category = failure.get("category")
+        meta = None
+        if category is not None and self.announced:
+            meta = {"jetbrains": {"air": {"sessionFailure": {"category": category}}}}
+        await self._send(
+            schema.IdleSessionStateUpdate(
+                session_update="state_update",
+                state="idle",
+                stop_reason="error",
+                error=schema.Error(code=failure["code"], message=failure.get("message", "")),
+                field_meta=meta,
+            )
+        )
 
     async def _say(self, message_id: str, words: str) -> None:
         await self._send(
@@ -260,7 +341,35 @@ class FakeAgent:
             await self._ask(step.get("id") or self._next_id(), step["permission"])
         elif "tool_update" in step:
             call_id = step.get("id") or self._next_id()
-            await self._update(call_id, step.get("status", "pending"), name=step["tool_update"])
+            raw = {"raw_input": step["raw_input"]} if "raw_input" in step else {}
+            status = step.get("status", "pending")
+            await self._update(call_id, status, name=step["tool_update"], **raw)
+        elif "edit" in step:
+            await self._edit(step["edit"])
+        elif "foreign" in step:
+            await self._mcp_call(self._next_id(), *step["foreign"], {})
+        elif "shell" in step:
+            call_id = self._next_id()
+            await self._command(call_id, step["shell"], name="exec_command")
+            await self._update(call_id, "completed")
+        elif "shell_asks" in step:
+            await self._asking_command(step["shell_asks"])
+        elif "startup_failed" in step:
+            await self._update(
+                "mcp_startup.groundly.0f9a",
+                "failed",
+                kind="other",
+                title="mcp__groundly__startup",
+            )
+        elif "ask_student" in step:
+            answer = await self.conn.create_elicitation(
+                message=step["ask_student"],
+                mode="form",
+                session_id=SESSION,
+                requested_schema=schema.ElicitationSchema(properties={}),
+            )
+            self.seen.setdefault("answers", []).append(answer.action)
+            self._record()
         elif "set_mode" in step:
             self.mode = step["set_mode"] or self.mode
             await self._options(self._config() if step["set_mode"] else [])
@@ -283,9 +392,20 @@ class FakeAgent:
 
     async def _call(self, tool: str, arguments: dict) -> None:
         assert self.mcp, "a call step needs a session with a stdio MCP server"
+        arguments = {name: self._from_prompt(value) for name, value in arguments.items()}
         call_id, name = self._next_id(), f"mcp__{self.server}__{tool}"
-        await self._update(call_id, "pending", name=name)
-        if self.mode == "default" and not await self._ask(call_id, name):
+        if self.codex:
+            await self._mcp_call(call_id, self.server, tool, arguments)
+            allowed = await self._reads_only(tool) or await self._ask_codex(
+                "Run MCP tool?",
+                {"tool_call_id": call_id, "kind": "execute"},
+                _TOOL_OPTIONS,
+                is_mcp_tool_approval=True,  # the SDK puts these in `_meta`
+            )
+        else:
+            await self._update(call_id, "pending", name=name)
+            allowed = self.mode != "default" or await self._ask(call_id, name)
+        if not allowed:
             await self._update(call_id, "failed")
             return
         result = await self.mcp.call_tool(tool, arguments, raise_on_error=False)
@@ -295,6 +415,75 @@ class FakeAgent:
             else result.structured_content
         )
         await self._update(call_id, "failed" if result.is_error else "completed")
+
+    async def _reads_only(self, tool: str) -> bool:
+        assert self.mcp
+        found = next((t for t in await self.mcp.list_tools() if t.name == tool), None)
+        return bool(found and found.annotations and found.annotations.readOnlyHint)
+
+    async def _mcp_call(self, call_id: str, server: str, tool: str, arguments: dict) -> None:
+        await self._update(
+            call_id,
+            "in_progress",
+            kind="execute",
+            title=f"{server}: {tool}",
+            raw_input={"server": server, "tool": tool, "arguments": arguments},
+            field_meta={"is_mcp_tool_call": True},
+        )
+
+    async def _edit(self, path: str) -> None:
+        call_id, locations = self._next_id(), [{"path": path}]
+        await self._update(
+            call_id, "in_progress", kind="edit", title="Editing files", locations=locations
+        )
+        call = {"tool_call_id": call_id, "title": "Edit files", "kind": "edit"}
+        if await self._ask_codex("Edit files?", call | {"locations": locations}, _TOOL_OPTIONS):
+            Path(path).write_text("edited")
+            await self._update(call_id, "completed")
+        else:
+            await self._update(call_id, "failed")
+
+    async def _command(self, call_id: str, command: str, **named: Any) -> dict:
+        raw = {"command": f"/bin/zsh -lc '{command}'", "cwd": "/tmp"}
+        await self._update(
+            call_id, "in_progress", kind="execute", title=command, raw_input=raw, **named
+        )
+        return raw
+
+    async def _asking_command(self, command: str) -> None:
+        call_id = self._next_id()
+        raw = await self._command(call_id, command)
+        call = {"tool_call_id": call_id, "title": command, "kind": "execute", "raw_input": raw}
+        if await self._ask_codex("Run command?", call, _COMMAND_OPTIONS):
+            await self._update(call_id, "completed")
+        else:
+            await self._update(call_id, "failed")
+            await self._idle("cancelled")
+
+    async def _ask_codex(self, title: str, call: dict, options: tuple, **meta: Any) -> bool:
+        response = await self.conn.request_permission(
+            session_id=SESSION,
+            title=title,
+            options=[
+                schema.PermissionOption(option_id=id, name=id, kind=kind) for id, kind in options
+            ],
+            subject=schema.ToolCallPermissionSubjectVariant(
+                type="tool_call", tool_call=schema.ToolCallUpdate(**call)
+            ),
+            **meta,
+        )
+        chosen = getattr(response.outcome, "option_id", None)
+        self.seen.setdefault("permissions", []).append(response.outcome.outcome)
+        self.seen.setdefault("chosen", []).append(chosen)
+        self._record()
+        return chosen is not None and chosen.startswith(("allow", "accept"))
+
+    def _from_prompt(self, value: Any) -> Any:
+        if not (isinstance(value, dict) and value.keys() == {"from_prompt"}):
+            return value
+        if found := re.search(value["from_prompt"], self.seen["prompts"][-1]):
+            return found[1]
+        raise ValueError(f"the prompt holds no {value['from_prompt']}")
 
     def _next_id(self) -> str:
         self.calls += 1

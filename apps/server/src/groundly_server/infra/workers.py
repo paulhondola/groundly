@@ -41,6 +41,10 @@ class RagFailed(RuntimeError):
     """The RAG service refused or failed a request; the message is the cause it named."""
 
 
+class RagTimedOut(RagFailed):
+    """The RAG service gave no answer within the request's own limit."""
+
+
 class IndexRefused(RagFailed):
     """The RAG service can't open this index: a newer Groundly wrote it, or it isn't the one its
     folder names."""

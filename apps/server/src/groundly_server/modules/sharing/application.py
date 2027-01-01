@@ -5,19 +5,20 @@ import asyncio
 import contextlib
 import errno
 import hashlib
+import secrets
 import shutil
 import threading
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import TypeVar
 from uuid import uuid4
 
 from groundly_contracts.api import FileOutcome
 from groundly_contracts.rag import (
     RagIndexedFile,
-    RagTransferBuild,
     RagTransferBuildRequest,
     RagTransferExport,
     RagTransferExportRequest,
@@ -27,22 +28,27 @@ from mediary.cqrs import Command, Query, command, query
 from opentelemetry import trace
 
 from groundly_server.infra.threads import run_to_end
-from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagTimedOut, RagUnavailable
 from groundly_server.modules.grounding import CitationNotFound, MapCounts, UnexportableEvidence
 from groundly_server.modules.jobs import Job, JobFailed
 from groundly_server.modules.sharing.domain import (
     DATA_ENTRIES,
+    BackupFile,
+    BackupList,
     BundleFile,
     BundleManifest,
     Entry,
     Exported,
+    ExportGone,
     ExportPart,
     ExportSummary,
     ImportSummary,
     InvalidBundle,
     MaterialsUnavailable,
+    Note,
     NotExportable,
     Pin,
+    Prepared,
     SubjectStale,
     expected_entries,
     manifest_bytes,
@@ -56,14 +62,16 @@ from groundly_server.modules.sharing.ports import (
     Admissions,
     Bundles,
     CitationCheck,
+    HistoryData,
     MapData,
     Passages,
+    RestoreReader,
     SubjectFiles,
 )
 from groundly_server.modules.subjects import (
+    AlreadyHere,
     Coverage,
     Imported,
-    LeftoverSubjectData,
     Manifest,
     Material,
     SubjectBusy,
@@ -72,7 +80,10 @@ from groundly_server.modules.subjects import (
     SubjectNotFound,
     coverage,
     own_spelling,
+    refuse_taken,
 )
+
+_T = TypeVar("_T")
 
 
 @query
@@ -87,6 +98,23 @@ class GetExportInfo(Query[ExportSummary]):
 class ExportBundle(Query[Exported]):
     subject: str
     parts: str | None
+
+
+# How long a prepared bundle waits to be downloaded.
+KEEP_SECONDS = 600.0
+
+
+@command
+@dataclass(frozen=True)
+class PrepareExport(Command[Prepared]):
+    subject: str
+    parts: str | None
+
+
+@command
+@dataclass(frozen=True)
+class TakeExport(Command[Exported]):
+    id: str
 
 
 def _remove(folder: Path) -> None:
@@ -302,8 +330,54 @@ class ExportBundleHandler:
         return reply
 
 
+class PreparedExports:
+    """The bundles waiting for their one download, in memory only: what a stopped Core leaves
+    in staging is cleared at the next start."""
+
+    def __init__(self) -> None:
+        self._waiting: dict[str, tuple[Exported, asyncio.TimerHandle]] = {}
+
+    def keep(self, exported: Exported) -> Prepared:
+        key = secrets.token_urlsafe(32)
+        timer = asyncio.get_running_loop().call_later(KEEP_SECONDS, self._expire, key)
+        self._waiting[key] = (exported, timer)
+        return Prepared(key, exported.file_name, exported.size)
+
+    def take(self, id: str) -> Exported:
+        """Hand a bundle over once; whoever takes it closes it. Never suspends, so neither a
+        second request nor the timer can get it too."""
+        if (found := self._waiting.pop(id, None)) is None:
+            raise ExportGone
+        exported, timer = found
+        timer.cancel()
+        return exported
+
+    def _expire(self, key: str) -> None:
+        self._waiting.pop(key)[0].close()
+
+
+class PrepareExportHandler:
+    def __init__(self, export: ExportBundleHandler, prepared: PreparedExports) -> None:
+        self._export = export
+        self._prepared = prepared
+
+    async def handle(self, cmd: PrepareExport) -> Prepared:
+        return self._prepared.keep(await self._export.handle(ExportBundle(cmd.subject, cmd.parts)))
+
+
+class TakeExportHandler:
+    def __init__(self, prepared: PreparedExports) -> None:
+        self._prepared = prepared
+
+    async def handle(self, cmd: TakeExport) -> Exported:
+        return self._prepared.take(cmd.id)
+
+
 # A cancel RAG gets before it has registered the build is lost, so it is sent again this often.
 _CANCEL_AGAIN_SECONDS = 0.5
+# How long a cancelled import or backup waits for RAG. Its result is thrown away, so RAG is then
+# stopped.
+_CANCELLED_SECONDS = 30.0
 # A cancel is noticed between two batches of recorded files.
 _RECORDED_AT_ONCE = 500
 # A stopping Core waits half a second for the job; a cancel to RAG must fit in that.
@@ -336,23 +410,35 @@ class RunImportJob(Command[bool]):
     on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None
     cancel: asyncio.Event
     on_progress: Callable[[int, int], None]  # bytes extracted and in all, from another thread
+    digest: str | None = None  # set for a restore: of the list at `path`, as it was shown
+
+
+def _already_here(subjects: SubjectFiles, subject: str) -> AlreadyHere:
+    here = subjects.other_case(subject)
+    if here is None:
+        manifest = subjects.manifest(subject)
+        here = subject if manifest is None else own_spelling(subject, manifest.name)
+    return AlreadyHere(here, subject)
+
+
+def refuse_restore(subjects: SubjectFiles, subject: str, replace: bool) -> None:
+    """`refuse_taken`, with a restore's own cause for a taken name."""
+    try:
+        refuse_taken(subjects, subject, replace)
+    except SubjectExists:
+        raise _already_here(subjects, subject) from None
+
+
+def _listed_as_indexed(file: BundleFile) -> bool:
+    return not isinstance(file, BackupFile) or file.indexed
+
+
+def _without_bytes(file: BundleFile) -> bool:
+    return isinstance(file, BackupFile) and file.missing is not None
 
 
 def _target(manifest: BundleManifest, name: str | None) -> str:
     return SubjectName.parse(manifest.subject if name is None else name)
-
-
-def _refuse_taken(subjects: SubjectFiles, subject: str, replace: bool) -> None:
-    if (folder := subjects.leftover(subject)) is not None:
-        raise LeftoverSubjectData(folder)
-    if (other := subjects.other_case(subject)) is not None:
-        raise SubjectExists(other, subject)
-    manifest = subjects.manifest(subject)
-    if manifest is not None:
-        # A disk that ignores case finds another spelling's folder here: never replaced.
-        name = own_spelling(subject, manifest.name)
-        if not replace or name != subject:
-            raise SubjectExists(name, subject)
 
 
 class GetImportInfoHandler:
@@ -392,7 +478,7 @@ class EnqueueImportHandler:
         bundle = await asyncio.to_thread(self._bundles.manifest, Path(cmd.path))
         target = _target(bundle, cmd.name)
         async with self._admissions.admission(target):
-            _refuse_taken(self._subjects, target, cmd.replace)
+            refuse_taken(self._subjects, target, cmd.replace)
             if (active := self._admissions.active(target)) is not None:
                 raise SubjectBusy(*active)
             return await self._admissions.enqueue_import(target, cmd.path, cmd.replace)
@@ -419,19 +505,21 @@ def _materials(
     rows = []
     for f in manifest.files:
         file = staged / "materials" / f.source / f.relative_path
+        indexed = _listed_as_indexed(f)
+        copied = "materials" in manifest.parts and not _without_bytes(f)
         rows.append(
             Material(
                 source=f.source,
                 relative_path=f.relative_path,
                 sha256=f.sha256,
                 size=f.size,
-                mtime_ns=file.stat().st_mtime_ns if "materials" in manifest.parts else 0,
-                status="indexed",
+                mtime_ns=file.stat().st_mtime_ns if copied else 0,
+                status="indexed" if indexed else None,
                 available=True,
                 pages=f.pages,
-                chunks=chunks[f.source, f.relative_path],
+                chunks=chunks[f.source, f.relative_path] if indexed else 0,
                 error=None,
-                indexed_at=now,
+                indexed_at=now if indexed else None,
             )
         )
     return rows
@@ -447,6 +535,57 @@ def _record_import(manifest: BundleManifest, outcome: str) -> None:
         span.set_attribute("groundly.outcome", outcome)
 
 
+async def _stop_operation(passages: Passages, operation: str) -> None:
+    # A cancel that fails is not the job's failure: the work is waited for either way.
+    with contextlib.suppress(RagFailed, RagUnavailable, TimeoutError):
+        async with asyncio.timeout(_STOPPING_SECONDS):
+            await passages.cancel(operation)
+
+
+async def _cancellable(
+    passages: Passages,
+    work: Coroutine[object, object, _T],
+    cancel: asyncio.Event,
+    ask: Callable[[], Awaitable[None]] | None = None,
+) -> _T:
+    """The result of `work`, which holds a request to RAG. After the cancel, `ask` is called
+    again and again to have RAG end it. When the time is up, or the request ran out of its
+    own, RAG is stopped and _Stopped raised. `work` is over on every way out."""
+    loop = asyncio.get_running_loop()
+    task = asyncio.ensure_future(work)
+    cancelled = asyncio.ensure_future(cancel.wait())
+    stopping = False  # from then on nothing is asked of RAG: that would start a new one
+    try:
+        await asyncio.wait([task, cancelled], return_when=asyncio.FIRST_COMPLETED)
+        limit = loop.time() + _CANCELLED_SECONDS
+        while not task.done() and not stopping:
+            if loop.time() >= limit:
+                stopping = True
+                if not await passages.stop_now():
+                    task.cancel()  # RAG is still starting, so the request was never sent
+                await asyncio.wait([task])
+                break
+            if ask is not None:
+                await ask()
+            left = max(0.0, limit - loop.time())
+            await asyncio.wait([task], timeout=min(_CANCEL_AGAIN_SECONDS, left))
+        error = None if task.cancelled() else task.exception()
+        if cancel.is_set() and not stopping and isinstance(error, RagTimedOut):
+            stopping = True
+            await passages.stop_now()
+        if stopping:
+            raise _Stopped
+        return task.result()
+    except asyncio.CancelledError:
+        if ask is not None and not stopping:
+            await ask()
+        task.cancel()
+        await asyncio.wait([task])
+        raise
+    finally:
+        cancelled.cancel()
+
+
 class RunImportJobHandler:
     def __init__(
         self,
@@ -456,7 +595,11 @@ class RunImportJobHandler:
         admissions: Admissions,
         bundles: Bundles,
         citations: CitationCheck,
+        history: HistoryData,
+        restores: RestoreReader,
     ) -> None:
+        self._history = history
+        self._restores = restores
         self._subjects = subjects
         self._map = map_data
         self._passages = passages
@@ -471,18 +614,33 @@ class RunImportJobHandler:
         home = self._subjects.transfer("import")
         placing = stopping = False
         try:
-            async with self._admissions.admission(cmd.subject):
-                manifest = await run_to_end(self._bundles.manifest, Path(cmd.path))
-                _refuse_taken(self._subjects, cmd.subject, cmd.replace)
+            if cmd.digest is None:
+                async with self._admissions.admission(cmd.subject):
+                    manifest = await run_to_end(self._bundles.manifest, Path(cmd.path))
+                    refuse_taken(self._subjects, cmd.subject, cmd.replace)
+            else:
+                # A backup's folder is never touched while a course is held.
+                manifest = await run_to_end(self._restores.manifest, Path(cmd.path), cmd.digest)
+                async with self._admissions.admission(cmd.subject):
+                    refuse_restore(self._subjects, cmd.subject, cmd.replace)
             await self._build(cmd, home, manifest)
             async with self._admissions.admission(cmd.subject):
                 _check(cmd.cancel)
+                if cmd.replace:
+                    name = cmd.subject
+                    cause = f"the backup of {name} was stopped so that {name} could be replaced"
+                    await self._admissions.end_backups(cmd.subject, cause)
+                    _check(cmd.cancel)  # a cancel may have come during that wait
                 placing = True
                 await self._subjects.place(home, cmd.subject, cmd.replace)
             _record_import(manifest, "succeeded")
             return False
         except _Stopped:
             return True
+        except SubjectExists:  # the placing asks too
+            if cmd.digest is None:
+                raise
+            raise _already_here(self._subjects, cmd.subject) from None
         except asyncio.CancelledError:
             stopping = True
             raise
@@ -499,35 +657,70 @@ class RunImportJobHandler:
         _check(cmd.cancel)
         note = Imported(manifest.written_at, manifest.groundly_version)
         now = datetime.now(UTC).isoformat()
+        sources = sorted({f.source for f in manifest.files})
+        restored = None
+        if cmd.digest is not None:
+            # The one list this course may overwrite without asking.
+            restored = Note().noted(cmd.digest, None, False).text()
         self._subjects.stage(
-            home,
-            Manifest(subject, manifest.title, now, imported=note),
-            sorted({f.source for f in manifest.files}),
+            home, Manifest(subject, manifest.title, now, imported=note), sources, restored
         )
-        topics = questions = 0
+        if cmd.digest is not None:
+            # Also a source with nothing to copy: the next scan then finds its files gone.
+            for source in sources:
+                (staged / "materials" / source).mkdir(parents=True, exist_ok=True)
+        topics = questions = highest_topic = highest_question = 0
         if "map" in manifest.parts:
             _check(cmd.cancel)
             counts = await self._map.load(
                 home, subject, data, manifest.parts, manifest.representation
             )
             topics, questions = counts.topics, counts.questions
+            highest_topic, highest_question = counts.highest_topic, counts.highest_question
         _same(topics, manifest.topics, "topics")
         _same(questions, manifest.questions, "questions")
-        if "index" not in manifest.parts:
+        if isinstance(manifest, BackupList):
+            _check(cmd.cancel)
+            tests = await self._history.load(
+                home,
+                subject,
+                data,
+                highest_question=highest_question,
+                highest_topic=highest_topic,
+            )
+            _same(tests, manifest.tests, "tests")
+        chunks: dict[tuple[str, str], int] = {}
+        if "index" in manifest.parts:
+            _check(cmd.cancel)
+            title, chunks = await self._index(cmd, home, manifest)
+        elif cmd.digest is None:
             _same(0, manifest.passages, "passages")
             await self._record(cmd, manifest, None)
             return
-        _check(cmd.cancel)
-        title, chunks = await self._index(cmd, home, manifest)
+        else:
+            # Nothing to build; a restored course still records its index.
+            assert manifest.representation is not None  # read_list
+            _check(cmd.cancel)
+            try:
+                listed = await _cancellable(
+                    self._passages,
+                    self._passages.indexed(subject, manifest.representation),
+                    cmd.cancel,
+                )
+            except (RagFailed, RagUnavailable):
+                _check(cmd.cancel)  # a question that broke after the cancel was cancelled
+                raise
+            title = listed.title
         _same(sum(chunks.values()), manifest.passages, "passages")
         await self._record(cmd, manifest, chunks)
         _check(cmd.cancel)
         rows = _materials(manifest, staged, chunks)
         assert manifest.representation is not None  # read_manifest, with the index part
+        mapped = topics > 0 or cmd.digest is not None
         await self._subjects.stage_materials(
-            home, subject, manifest.representation, title, rows, mapped=topics > 0
+            home, subject, manifest.representation, title, rows, mapped=mapped
         )
-        if "map" in manifest.parts:
+        if "map" in manifest.parts and "index" in manifest.parts:
             _check(cmd.cancel)
             await self._check_citations(cmd, home, manifest.representation)
 
@@ -537,7 +730,7 @@ class RunImportJobHandler:
         stopping = threading.Event()
         extraction = asyncio.ensure_future(
             run_to_end(
-                self._bundles.extract,
+                self._bundles.extract if cmd.digest is None else self._restores.extract,
                 Path(cmd.path),
                 manifest,
                 data,
@@ -570,6 +763,7 @@ class RunImportJobHandler:
             files=[
                 RagIndexedFile(source=f.source, relative_path=f.relative_path, sha256=f.sha256)
                 for f in manifest.files
+                if _listed_as_indexed(f)
             ],
             model=pin.model,
             revision=pin.revision,
@@ -577,7 +771,12 @@ class RunImportJobHandler:
             kind=manifest.representation_kind,
         )
         try:
-            built = await self._cancellable(request, cmd.cancel)
+            built = await _cancellable(
+                self._passages,
+                self._passages.build_index(request),
+                cmd.cancel,
+                lambda: _stop_operation(self._passages, request.operation),
+            )
         except (RagFailed, RagUnavailable):
             _check(cmd.cancel)  # a build that broke after the cancel was cancelled
             raise
@@ -585,31 +784,6 @@ class RunImportJobHandler:
         if built.cancelled:
             raise JobFailed("the index build was stopped before it finished")
         return built.title, {(f.source, f.relative_path): f.chunks for f in built.files}
-
-    async def _stop_build(self, operation: str) -> None:
-        # A cancel that fails is not the job's failure: the build is waited for either way.
-        with contextlib.suppress(RagFailed, RagUnavailable, TimeoutError):
-            async with asyncio.timeout(_STOPPING_SECONDS):
-                await self._passages.cancel(operation)
-
-    async def _cancellable(
-        self, request: RagTransferBuildRequest, cancel: asyncio.Event
-    ) -> RagTransferBuild:
-        build = asyncio.ensure_future(self._passages.build_index(request))
-        cancelled = asyncio.ensure_future(cancel.wait())
-        try:
-            await asyncio.wait([build, cancelled], return_when=asyncio.FIRST_COMPLETED)
-            while not build.done():
-                await self._stop_build(request.operation)
-                await asyncio.wait([build], timeout=_CANCEL_AGAIN_SECONDS)
-            return build.result()
-        except asyncio.CancelledError:
-            await self._stop_build(request.operation)
-            build.cancel()
-            await asyncio.wait([build])
-            raise
-        finally:
-            cancelled.cancel()
 
     async def _record(
         self,
@@ -619,13 +793,14 @@ class RunImportJobHandler:
     ) -> None:
         if cmd.on_outcomes is None:
             return
+        built = chunks or {}
         outcomes = [
             FileOutcome(
                 source=f.source,
                 relative_path=f.relative_path,
-                status="skipped" if chunks is None else "indexed",
+                status="skipped" if (f.source, f.relative_path) not in built else "indexed",
                 pages=f.pages,
-                chunks=0 if chunks is None else chunks[f.source, f.relative_path],
+                chunks=built.get((f.source, f.relative_path), 0),
                 error=None,
             )
             for f in manifest.files
@@ -637,7 +812,17 @@ class RunImportJobHandler:
     async def _check_citations(self, cmd: RunImportJob, home: Path, index: str) -> None:
         """Every current citation's text is on the page it names in the built index."""
         try:
-            await self._citations.check_import(home, cmd.subject, index, lambda: _check(cmd.cancel))
+            await _cancellable(
+                self._passages,
+                self._citations.check_import(
+                    home,
+                    cmd.subject,
+                    index,
+                    lambda: _check(cmd.cancel),
+                    mark_missing=cmd.digest is not None,  # a restore's
+                ),
+                cmd.cancel,
+            )
         except CitationNotFound as e:
             path = quoted(f"{e.source}/{e.relative_path}")
             raise InvalidBundle(

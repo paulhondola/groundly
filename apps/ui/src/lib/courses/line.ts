@@ -35,7 +35,10 @@ export function jobWords(job: JobInfo): string {
       return `Waiting to ${{ map: "make the map", write: "write questions", grade: "grade answers" }[flow]}`;
     return job.kind === "import" ? "Waiting to import" : "Waiting to read files";
   }
-  if (job.kind === "import") return "Importing";
+  if (job.kind === "import") {
+    const { done, total } = job.progress ?? {};
+    return total ? `Importing, ${Math.floor((done! * 100) / total)}%` : "Importing";
+  }
   const counted = (words: string, n: number | undefined, unit: string) =>
     n ? `${words}, ${n} ${unit}` : words;
   if (flow === "map") return "Making the map";
@@ -116,6 +119,51 @@ function unfinishedJob(jobs: JobInfo[]): JobInfo | undefined {
     live.find((j) => j.kind !== "run") ??
     live[0]
   );
+}
+
+/**
+ * The import to show for a name no course has, or null. `readAt` is when the course list was read:
+ * one that succeeded since keeps showing until a list that holds its course arrives.
+ */
+export function importOf(
+  name: string,
+  list: SubjectList | undefined,
+  jobs: JobInfo[],
+  readAt: number,
+): JobInfo | null {
+  const lower = name.toLowerCase();
+  const same = (other: string) => other.toLowerCase() === lower;
+  if (!list || [...list.subjects, ...list.broken].some((c) => same(c.name))) return null;
+  const mine = jobs.filter((j) => same(j.subject));
+  const live = unfinishedJob(mine);
+  if (live) return live.kind === "import" ? live : null;
+  const job = newestReading(mine);
+  if (job?.kind !== "import") return null;
+  if (job.state !== "succeeded") return job;
+  return Date.parse(job.finished_at ?? "") > readAt ? job : null;
+}
+
+/** `importOf` for every name an import has, ignoring case. */
+export function newImports(
+  list: SubjectList | undefined,
+  jobs: JobInfo[],
+  readAt: number,
+): JobInfo[] {
+  const names = new Map(
+    jobs.filter((j) => j.kind === "import").map((j) => [j.subject.toLowerCase(), j.subject]),
+  );
+  return [...names.values()].flatMap((name) => importOf(name, list, jobs, readAt) ?? []);
+}
+
+/** The line of an import into a course that doesn't exist. */
+export function importLine(job: JobInfo): Line {
+  if (!FINISHED.has(job.state)) {
+    const tone = job.state === "queued" ? "waiting" : "live";
+    return { text: jobWords(job), tone, job };
+  }
+  if (job.state === "succeeded") return { text: "Importing", tone: "live" };
+  const text = job.state === "failed" ? "Import failed" : "Import stopped early";
+  return { text, tone: "trouble" };
 }
 
 /** The line of a failure that finished since the course was last opened, or null. */

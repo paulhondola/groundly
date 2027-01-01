@@ -1,14 +1,14 @@
 [project]
 name = "groundly-bridge"
-version = "2.0.0.dev0"
+version = "2.0.0rc1"
 description = "Groundly ACP bridge service: agent runs over ACP v2"
 license = "MIT"
 requires-python = ">=3.11,<3.15"
 dependencies = [
-    "groundly-contracts==2.0.0.dev0",
-    "groundly-mcp==2.0.0.dev0",
-    "groundly-telemetry==2.0.0.dev0",
-    "agent-client-protocol==1.2.0rc1",
+    "groundly-contracts==2.0.0rc1",
+    "groundly-mcp==2.0.0rc1",
+    "groundly-telemetry==2.0.0rc1",
+    "agent-client-protocol==1.2.0",
     "fastapi>=0.165",
     "httpx>=0.28",
     "uvicorn>=0.54",

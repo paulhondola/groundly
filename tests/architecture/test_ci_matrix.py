@@ -1,6 +1,7 @@
 """Every test folder must have exactly one primary CI job."""
 
 import re
+import tomllib
 from pathlib import Path
 
 from tooling.ci_jobs import JOBS, PY
@@ -38,11 +39,9 @@ def test_every_test_file_is_run_by_exactly_one_ci_job() -> None:
 
 
 def test_the_jobs_a_review_does_not_wait_for_exist() -> None:
-    """`deliver ci` starts the review before these end. A renamed job would hold it back for good."""
-    script = (ROOT / "factory/src/github.ts").read_text()
-    listed = script.split("export const SLOW_JOBS = [", 1)[1].split("]", 1)[0]
-    slow = re.findall(r'"([^"]+)"', listed)
-    assert slow == ["workspace", "browser", "macos", "macos-models"]
+    """Servo starts the review before these end. A renamed job would hold it back for good."""
+    slow = tomllib.loads((ROOT / ".servo/config.toml").read_text())["ci"]["slow_jobs"]
+    assert slow == ["workspace", "browser", "macos", "macos-models", "windows"]
     jobs = blocks()
     for name in slow:
         # With a matrix or a name of its own, GitHub reports the job as something else.
@@ -60,7 +59,7 @@ def test_every_job_waits_for_the_choice() -> None:
 
 
 def test_a_run_always_starts() -> None:
-    """The factory needs a run on every commit, so no filter may stop one from starting."""
+    """Servo needs a run on every commit, so no filter may stop one from starting."""
     triggers = CI.split("\njobs:\n", 1)[0]
     assert "paths:" not in triggers
     assert "paths-ignore:" not in triggers
@@ -72,6 +71,14 @@ def test_the_macos_jobs_share_out_every_slow_test() -> None:
     for name, marks in halves.items():
         commands = re.findall(r"pytest (.*)", blocks()[name])
         assert commands == [f"-m {marks} -q --durations=20"], name
+
+
+def test_the_macos_job_installs_the_extra() -> None:
+    """Its tests need the research extra; every other job runs on the plain install."""
+    jobs = blocks()
+    assert "uv sync --locked --extra research\n" in jobs["macos"]
+    assert "uv run --locked --extra research pytest " in jobs["macos"]
+    assert [name for name, block in jobs.items() if "--extra" in block] == ["macos"]
 
 
 def test_a_pr_is_compared_with_its_whole_target() -> None:

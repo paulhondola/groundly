@@ -69,6 +69,7 @@ from groundly_server.infra.workers import (
     RagCrashed,
     RagFailed,
     RagStartFailed,
+    RagTimedOut,
     RagUnavailable,
     UnknownProfile,
     WorkerBusy,
@@ -122,14 +123,16 @@ class RagWorker(Protocol):
 
     async def health(self) -> WorkerHealth | None: ...
 
+    @property
+    def state(self) -> WorkerState: ...
+
+    async def stop_now(self) -> bool: ...
+
 
 class ManagedWorker(RagWorker, Protocol):
     """Full worker handle wired by Core's composition root."""
 
     on_idle: Callable[[], Awaitable[None]] | None
-
-    @property
-    def state(self) -> WorkerState: ...
 
     async def stop_if_idle(self) -> bool: ...
 
@@ -168,7 +171,7 @@ class HttpRag:
                 )
         except httpx.TimeoutException as exc:
             limit = f" within {timeout:g} s" if timeout is not None else ""
-            raise RagFailed(f"the RAG service did not answer{limit}") from exc
+            raise RagTimedOut(f"the RAG service did not answer{limit}") from exc
 
     async def _post(
         self, work: str, path: str, body: BaseModel | None, timeout: float | None
@@ -598,3 +601,11 @@ class HttpRag:
 
     async def health(self) -> bool:
         return await self._worker.health() is not None
+
+    async def silent(self) -> bool:
+        """Whether RAG is running and leaves its health route unanswered. Starts nothing, and
+        doesn't keep RAG awake."""
+        return self._worker.state.state == "running" and await self._worker.health() is None
+
+    async def stop_now(self) -> bool:
+        return await self._worker.stop_now()

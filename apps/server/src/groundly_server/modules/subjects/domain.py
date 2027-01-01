@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from groundly_contracts.api import BrokenSubject
+from groundly_contracts.ids import CourseId
 
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed
 
@@ -43,6 +44,21 @@ class SubjectNotFound(LookupError):
         super().__init__(
             f"no subject named {name} — index it first: groundly index {name} <folder>"
         )
+
+
+class OutdatedId(LookupError):
+    def __init__(self, id: CourseId, subject: str) -> None:
+        super().__init__(
+            f"{id} doesn't belong to the present {short_name(subject)} — read the course again"
+        )
+
+
+def refuse_other_course(subject: str, marker: str | None, ids: Iterable[CourseId]) -> None:
+    """Raise OutdatedId for the first ID that the course made at `marker` never showed. Without
+    a course, every ID is."""
+    for given in ids:
+        if marker is None or given != CourseId.of(given.number, marker):
+            raise OutdatedId(given, subject)
 
 
 class StoreTooNew(RuntimeError):
@@ -128,6 +144,10 @@ class SubjectName:
         if not _NAME.fullmatch(raw):
             raise InvalidSubjectName(raw)
         return raw
+
+    @staticmethod
+    def valid(raw: str) -> bool:
+        return _NAME.fullmatch(raw) is not None
 
 
 def own_spelling(subject: str, recorded: object) -> str:
@@ -327,6 +347,23 @@ class ReplacedCopySetAside(OSError):
         super().__init__(_set_aside(f"the copy of {source} in {subject}", subject, error))
 
 
+class AlreadyHere(RuntimeError):
+    """A restore's name is taken. A course is restored only under its own name, so nothing here
+    advises another."""
+
+    def __init__(self, subject: str, asked: str) -> None:
+        if subject == asked:
+            super().__init__(
+                f"{short_name(subject)} is already here — run `groundly restore <folder> "
+                f"{short_name(subject)} --replace`, which asks first"
+            )
+        else:
+            super().__init__(
+                f"{short_name(subject)} is already here and differs from {short_name(asked)} only "
+                f"in case, so {short_name(asked)} can't be restored beside it"
+            )
+
+
 class LeftoverSubjectData(RuntimeError):
     def __init__(self, folder: Path) -> None:
         super().__init__(
@@ -399,6 +436,7 @@ class Manifest:
     created_at: str
     format: int = 1
     imported: Imported | None = None
+    replaced: str | None = None  # the marker of the course that this one replaced
 
 
 def _identity(folder: Path) -> tuple[int, int] | None:
@@ -479,3 +517,36 @@ def build_outline(sources: list[tuple[str, bool]], materials: list[Material]) ->
             node.children.sort(key=lambda c: (c.kind != "folder", c.name))
         roots.append(root)
     return roots
+
+
+class CourseNames(Protocol):
+    """What says whether a course's name is taken."""
+
+    def leftover(self, subject: str) -> Path | None:
+        """The subject's folder when it exists but holds no manifest."""
+        ...
+
+    def other_case(self, subject: str) -> str | None:
+        """The registered subject that differs from this name only in case, when none has
+        exactly it."""
+        ...
+
+    def manifest(self, subject: str) -> Manifest | None: ...
+
+
+def refuse_taken(names: CourseNames, subject: str, replace: bool) -> Manifest | None:
+    """Whether an import may take the name. Returns the manifest of the course it replaces,
+    None when the name is free. Raises LeftoverSubjectData for a folder without a manifest,
+    and SubjectExists for a course that differs only in case, or for one at the name unless
+    `replace` is set and the name is its own spelling."""
+    if (folder := names.leftover(subject)) is not None:
+        raise LeftoverSubjectData(folder)
+    if (other := names.other_case(subject)) is not None:
+        raise SubjectExists(other, subject)
+    manifest = names.manifest(subject)
+    if manifest is not None:
+        # A disk that ignores case finds another spelling's folder here: never replaced.
+        name = own_spelling(subject, manifest.name)
+        if not replace or name != subject:
+            raise SubjectExists(name, subject)
+    return manifest

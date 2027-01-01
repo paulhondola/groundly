@@ -4,8 +4,9 @@
   import { on } from "svelte/events";
   import type { components } from "#lib/api/schema.js";
   import { Button } from "#lib/components/ui/button/index.js";
+  import AgentLimit from "#lib/runs/AgentLimit.svelte";
   import { choose, chosen, lose, wordsOf, type Pick } from "#lib/runs/choice.svelte.js";
-  import { optionsQuery, refreshOptions } from "#lib/runs/queries.js";
+  import { optionsQuery, refreshOptions, rereadUsage } from "#lib/runs/queries.js";
 
   type Agent = components["schemas"]["AgentInfo"];
 
@@ -92,7 +93,10 @@
     refreshing = true;
     try {
       const now = (await reread())?.find((a) => a.id === agent?.id);
-      if (now?.available) await refreshOptions(client, now.id);
+      if (now?.available) {
+        await refreshOptions(client, now.id);
+        rereadUsage(client);
+      }
     } finally {
       refreshing = false;
     }
@@ -190,6 +194,10 @@
             </select>
           </label>
         {/if}
+        <!-- The models are read first: both start the agent. -->
+        {#key agent.id}
+          <AgentLimit {agent} ready={!!query.data && !query.isFetching && !refreshing} />
+        {/key}
         {#if cause}
           <p class="text-muted-foreground">{cause}</p>
           <p class="text-muted-foreground">Agent's default still works.</p>

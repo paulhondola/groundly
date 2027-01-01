@@ -11,7 +11,7 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from groundly_contracts.rag import (
     MAX_HEADING_PATH,
@@ -23,7 +23,7 @@ from groundly_contracts.rag import (
     RagTransferExport,
     RagTransferExportRequest,
 )
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from groundly_rag.chunking import SourceSpan
 from groundly_rag.document import InvalidDocument, Locator
@@ -47,8 +47,24 @@ class TransferRefused(Exception):
     """A folder or data this service will not work with; the message names the cause."""
 
 
+class _Stopped(Exception):
+    """An export was told to stop between two passages."""
+
+
+_UNKNOWN = "<unknown>"  # stands in for a line's unknown fields
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _known_fields(cls, data: Any) -> Any:
+        """All unknown fields become one: pydantic keeps an error for each in memory, and
+        reports the known fields' faults first."""
+        if isinstance(data, dict) and not data.keys() <= cls.model_fields.keys():
+            return {k: v for k, v in data.items() if k in cls.model_fields} | {_UNKNOWN: None}
+        return data
 
 
 class _Locator(_Strict):
@@ -75,9 +91,16 @@ class _Line(_Strict):
     heading_path: Annotated[str, Field(max_length=MAX_HEADING_PATH)] | None
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
     ranking_text: str
-    source_spans: list[_Span]
+    # Without `fail_fast` each wrong item of a list becomes an error kept in memory.
+    source_spans: list[_Span] = Field(fail_fast=True)
     token_count: _Count
-    sparse: list[tuple[_Count, Annotated[float, Field(ge=0, allow_inf_nan=False)]]]
+    # After `_known_fields` pydantic checks Python values, and a strict tuple refuses a list.
+    sparse: list[
+        Annotated[
+            tuple[_Count, Annotated[float, Field(ge=0, allow_inf_nan=False)]],
+            Field(strict=False),
+        ]
+    ] = Field(fail_fast=True)
 
 
 @dataclass
@@ -130,23 +153,37 @@ def named_failures(doing: str) -> Iterator[None]:
 
 
 def export_passages(
-    store: IndexStore, folder: Path, req: RagTransferExportRequest
+    store: IndexStore,
+    folder: Path,
+    req: RagTransferExportRequest,
+    stop: threading.Event | None = None,
 ) -> RagTransferExport:
     """Write the listed files' passages under `folder`, from one read of the index. A listed
-    file the index holds at another revision, or not at all, is stale: nothing is written."""
+    file the index holds at another revision, or not at all, is stale: nothing is written.
+    Setting `stop` ends it between two passages or inside a query."""
+    stop = stop or threading.Event()
     conn = store.conn
     conn.execute("BEGIN")  # sqlite3 opens no transaction for a SELECT by itself
+    conn.set_progress_handler(stop.is_set, 1000)  # a true return interrupts the query
+    stale: list[RagIndexedFile] = []
+    passages, cancelled = 0, False
     try:
         held = {
             (source, path): sha
             for source, path, sha in conn.execute("SELECT source, relative_path, sha256 FROM files")
         }
         stale = [file for file in req.files if held.get(_key(file)) != file.sha256]
-        passages = 0 if stale else _write(conn, folder / "index", req.files)
+        passages = 0 if stale else _write(conn, folder / "index", req.files, stop)
+    except (_Stopped, sqlite3.OperationalError):
+        if not stop.is_set():
+            raise
+        stale, cancelled = [], True
     finally:
+        conn.set_progress_handler(None, 0)  # before the rollback, which it would interrupt
         conn.rollback()
     return RagTransferExport(
         passages=passages,
+        cancelled=cancelled,
         stale=stale,
         model=EMBEDDING_MODEL,
         revision=HF_REVISION,
@@ -156,7 +193,9 @@ def export_passages(
     )
 
 
-def _write(conn: sqlite3.Connection, index: Path, files: list[RagIndexedFile]) -> int:
+def _write(
+    conn: sqlite3.Connection, index: Path, files: list[RagIndexedFile], stop: threading.Event
+) -> int:
     if is_link(index):
         raise TransferRefused("the folder under transfers holds a link")
     index.mkdir(mode=0o700, exist_ok=True)
@@ -173,6 +212,8 @@ def _write(conn: sqlite3.Connection, index: Path, files: list[RagIndexedFile]) -
                 key,
             )
             for position, (chunk, page, heading, text, ranking, spans, tokens) in enumerate(rows):
+                if stop.is_set():
+                    raise _Stopped
                 (blob,) = conn.execute(
                     "SELECT embedding FROM vectors WHERE chunk_id = ?", (chunk,)
                 ).fetchone()

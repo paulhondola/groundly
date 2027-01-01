@@ -2,10 +2,12 @@
 No test starts the real one."""
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
 import os
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -17,8 +19,8 @@ from pathlib import Path
 import httpx
 import psutil
 import pytest
-from groundly_bridge.profiles import SWITCHES, SignIn
-from groundly_bridge.signin import Checks
+from groundly_bridge.profiles import SignIn
+from groundly_bridge.signin import Checks, NotSignedIn
 from groundly_contracts.acp import Address, BridgeRunRequest
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
@@ -42,20 +44,32 @@ OK = json.dumps({"loggedIn": True, "authMethod": "claude.ai", "email": EMAIL})
 class StandIn:
     """A `claude` that appends its start and end to a record, sleeps and answers as told."""
 
-    def __init__(self, folder: Path, answer: str = OK, code: int = 0, sleep: float = 0) -> None:
+    def __init__(
+        self,
+        folder: Path,
+        answer: str = OK,
+        code: int = 0,
+        sleep: float = 0,
+        orphan: bool = False,
+    ) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         self.path = folder / "claude"
         self.record = folder / "record.jsonl"
         self.path.write_text(f"""#!{sys.executable}
-import json, os, sys, time
+import json, os, subprocess, sys, time
 
 def note(**entry):
     with open({str(self.record)!r}, "a") as record:
         record.write(json.dumps(entry) + "\\n")
 
+orphan = None
+if {orphan!r}:  # in a session of its own, so no kill reaches it, and holding the output
+    brief = "import time; time.sleep(60)"
+    quiet = dict(stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    orphan = subprocess.Popen([sys.executable, "-c", brief], **quiet).pid
 config = os.environ["CLAUDE_CONFIG_DIR"]
 note(at="start", time=time.monotonic(), pid=os.getpid(), argv=sys.argv[1:],
-     env=dict(os.environ), cwd=os.getcwd(), listing=os.listdir(config))
+     env=dict(os.environ), cwd=os.getcwd(), listing=os.listdir(config), orphan=orphan)
 time.sleep({sleep})
 note(at="end", time=time.monotonic())
 print({answer!r}, flush=True)
@@ -108,6 +122,14 @@ async def test_what_the_check_gives_the_program(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-canary")
     monkeypatch.setenv("HTTPS_PROXY", "http://canary:1")
     monkeypatch.setenv("GROUNDLY_CANARY", "canary")
+    monkeypatch.setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+    switches = {
+        "DISABLE_TELEMETRY": "1",
+        "DISABLE_ERROR_REPORTING": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+        "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+    }
     claude = StandIn(tmp_path / "claude")
     async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
         assert end(await b.run()).outcome == "completed"
@@ -119,9 +141,10 @@ async def test_what_the_check_gives_the_program(tmp_path, monkeypatch):
     assert os.path.realpath(given["cwd"]) == os.path.realpath(folder)
     assert given["listing"] == []
     assert env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] == claude.sign_in.folder
-    assert SWITCHES.items() <= env.items()
+    assert switches.items() <= env.items()
+    assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in env
     allowed = {"HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "PATH", "TMPDIR"}
-    allowed |= {"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", *SWITCHES}
+    allowed |= {"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", *switches}
     assert set(env) - allowed <= {"__CF_USER_TEXT_ENCODING"}  # macOS adds it itself
 
 
@@ -165,6 +188,29 @@ async def test_each_answer_ends_or_starts_the_run(tmp_path, monkeypatch, answer,
     expected = ("completed", None, 1) if cause is None else ("failed", cause, 0)
     assert (ended.outcome, ended.cause, launched) == expected
     assert len(made) == 1 and not os.path.exists(made[0])
+
+
+async def test_a_check_that_gives_up_leaves_the_next_one_free(tmp_path, monkeypatch):
+    made = check_folders(monkeypatch)
+    bad = StandIn(tmp_path / "bad", sleep=30, orphan=True)
+    good = StandIn(tmp_path / "good")
+    checks = Checks(answer=8, limit=0.5)
+    try:
+        await Checks().check(good.sign_in)  # so that the loop has its own descriptors
+        fds = psutil.Process().num_fds()
+        asked = time.monotonic()
+        with pytest.raises(NotSignedIn, match=UNCHECKED):
+            await checks.check(bad.sign_in)
+        assert time.monotonic() - asked < 5
+        async with asyncio.timeout(2):
+            while psutil.Process().num_fds() > fds:  # our end of its output is let go
+                await asyncio.sleep(0.02)
+        await checks.check(good.sign_in)
+        assert len(made) == 3 and not [folder for folder in made if os.path.exists(folder)]
+    finally:
+        for started in bad.entries():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(started["orphan"], signal.SIGKILL)
 
 
 @pytest.mark.parametrize("how", ["stop", "killed", "service-stop"])
@@ -230,6 +276,66 @@ async def test_two_runs_check_one_after_the_other(tmp_path):
     assert ends[0] <= starts[1]
 
 
+async def test_a_run_shares_the_check_of_a_reading(tmp_path):
+    # Two checks in turn would outlast the run's own limit.
+    claude = StandIn(tmp_path / "claude", sleep=3)
+    fake = checked(Fake(tmp_path / "fake", steps=[]), claude)
+    async with bridge(fake, checks=Checks(answer=5)) as b:
+        reading = asyncio.create_task(b.usage())
+        await claude.until("start")
+        ended = end(await b.run())
+        assert (await reading).status_code == 200
+    assert ended.outcome == "completed", ended.cause
+    assert len(claude.entries("start")) == 1
+
+
+async def test_only_one_run_shares_the_check_of_a_reading(tmp_path):
+    claude = StandIn(tmp_path / "claude", sleep=1)
+    checks = Checks()
+    reading = asyncio.create_task(checks.check(claude.sign_in, reading=True))
+    await claude.until("start")
+    await asyncio.gather(reading, checks.check(claude.sign_in), checks.check(claude.sign_in))
+    starts = [e["time"] for e in claude.entries("start")]
+    ends = [e["time"] for e in claude.entries("end")]
+    assert len(starts) == len(ends) == 2
+    assert ends[0] <= starts[1]
+
+
+async def test_a_run_after_a_readings_check_makes_its_own(tmp_path):
+    folder = tmp_path / "claude"
+    claude = StandIn(folder)
+    checks = Checks()
+    await checks.check(claude.sign_in, reading=True)
+    StandIn(folder, answer=json.dumps({"loggedIn": False}))  # the student signs out
+    with pytest.raises(NotSignedIn, match="signed in"):
+        await checks.check(claude.sign_in)
+    assert len(claude.entries("start")) == 2
+
+
+async def test_a_run_takes_no_pass_of_another_sign_in(tmp_path):
+    one = StandIn(tmp_path / "one", sleep=1)
+    two = StandIn(tmp_path / "two", answer=json.dumps({"loggedIn": False}))
+    checks = Checks()
+    reading = asyncio.create_task(checks.check(one.sign_in, reading=True))
+    await one.until("start")
+    with pytest.raises(NotSignedIn, match="signed in"):
+        await checks.check(two.sign_in)
+    await reading
+
+
+async def test_a_run_checks_again_when_a_readings_check_fails(tmp_path):
+    folder = tmp_path / "claude"
+    claude = StandIn(folder, answer=json.dumps({"loggedIn": False}), sleep=2)
+    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
+        reading = asyncio.create_task(b.usage())
+        await claude.until("start")
+        StandIn(folder)  # the same sign-in, which passes from the next check on
+        ended = end(await b.run())
+        assert (await reading).status_code == 503
+    assert ended.outcome == "completed", ended.cause
+    assert len(claude.entries("start")) == 2
+
+
 async def test_a_stop_during_the_check(tmp_path):
     claude = StandIn(tmp_path / "claude", sleep=2)
     async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
@@ -263,18 +369,82 @@ _SERVICE = """
 import functools, sys
 from groundly_bridge import __main__ as entry
 from groundly_bridge.app import create_app
-from groundly_bridge.profiles import Launch, Profile, SignIn
+from groundly_bridge.profiles import CodexSignIn, Launch, Profile, SignIn
 
 def profile(id, sign_in):
     launch = Launch((sys.executable,), {{}}, (), (), sign_in=sign_in)
     return Profile(id, id, True, {{}}, lambda path: launch)
 
 checked = SignIn({claude!r}, {folder!r})
+renewed = {renewed!r}
 entry.create_app = functools.partial(
-    create_app, profiles=[profile("checked", checked), profile("plain", None)]
+    create_app,
+    profiles=[
+        profile("checked", checked),
+        profile("plain", None),
+        profile("renewed", renewed and CodexSignIn(*renewed)),
+    ],
 )
 entry.main()
 """
+
+
+@contextlib.asynccontextmanager
+async def service(
+    tmp_path: Path, claude: StandIn, renewed: tuple | None = None, *, hanging_launch: bool = False
+):
+    """The bridge as its own process, with a sandbox service that is out of reach, or with
+    `hanging_launch` reached and silent. Gives its client, a run's request for an agent and a
+    stop, which returns the exit code and how long it took."""
+    script = tmp_path / "service.py"
+    script.write_text(
+        _SERVICE.format(claude=claude.sign_in.claude, folder=claude.sign_in.folder, renewed=renewed)
+    )
+    env = {**os.environ, "GROUNDLY_HOME": str(tmp_path / "home"), "GROUNDLY_BRIDGE_TOKEN": "b"}
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    sandbox_url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+    if not hanging_launch:
+        listener.close()  # that address leads nowhere; no launch gets that far
+    process = subprocess.Popen(  # noqa: ASYNC220 - started before anything waits on it
+        [sys.executable, str(script)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    )
+
+    def request(run_id: int, agent: str) -> dict:
+        return BridgeRunRequest(
+            run_id=run_id,
+            agent=agent,
+            skill="groundly-questions",
+            prompt="do it",
+            tools=[],
+            core=Address(url="http://127.0.0.1:1/mcp", token="t"),
+            sandbox=Address(url=sandbox_url, token="s"),
+            deny=[],
+        ).model_dump()
+
+    try:
+        assert process.stdin and process.stdout
+        port = int(await asyncio.to_thread(process.stdout.readline))
+        async with httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{port}",
+            headers={"Authorization": "Bearer b"},
+            trust_env=False,
+            timeout=30,
+        ) as client:
+
+            async def stop() -> tuple[int, float]:
+                stopped = time.monotonic()
+                process.stdin.close()
+                code = await asyncio.to_thread(process.wait, 15)
+                return code, time.monotonic() - stopped
+
+            yield client, request, stop
+    finally:
+        listener.close()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
 
 
 @pytest.mark.parametrize(
@@ -284,60 +454,19 @@ entry.main()
 )
 async def test_the_check_finishes_when_the_service_stops(tmp_path, sleep, hanging_launch):
     claude = StandIn(tmp_path / "claude", sleep=sleep)
-    script = tmp_path / "service.py"
-    script.write_text(_SERVICE.format(claude=claude.sign_in.claude, folder=claude.sign_in.folder))
-    env = {**os.environ, "GROUNDLY_HOME": str(tmp_path / "home"), "GROUNDLY_BRIDGE_TOKEN": "b"}
-    listener = socket.socket()  # a sandbox service that is reached and never answers
-    listener.bind(("127.0.0.1", 0))
-    listener.listen()
-    sandbox_url = f"http://127.0.0.1:{listener.getsockname()[1]}"
-    if not hanging_launch:
-        listener.close()  # that address leads nowhere; no launch gets that far
-    service = subprocess.Popen(  # noqa: ASYNC220 - started before anything waits on it
-        [sys.executable, str(script)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
-    )
-    try:
-        assert service.stdin and service.stdout
-        port = int(await asyncio.to_thread(service.stdout.readline))
-
-        def request(run_id: int, agent: str) -> dict:
-            return BridgeRunRequest(
-                run_id=run_id,
-                agent=agent,
-                skill="groundly-questions",
-                prompt="do it",
-                tools=[],
-                core=Address(url="http://127.0.0.1:1/mcp", token="t"),
-                sandbox=Address(url=sandbox_url, token="s"),
-                deny=[],
-            ).model_dump()
-
-        async with httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{port}",
-            headers={"Authorization": "Bearer b"},
-            trust_env=False,
-            timeout=30,
-        ) as client:
-            if hanging_launch:
-                r = await client.post("/runs", json=request(2, "plain"))
-                assert r.status_code == 202, r.text
-                await asyncio.sleep(0.5)
-            r = await client.post("/runs", json=request(1, "checked"))
+    async with service(tmp_path, claude, hanging_launch=hanging_launch) as (client, request, stop):
+        if hanging_launch:
+            r = await client.post("/runs", json=request(2, "plain"))
             assert r.status_code == 202, r.text
-            (given,) = await claude.until("start")
-            held = asyncio.create_task(client.get("/runs/1/events"))
-            await asyncio.sleep(0.2)
-            assert not held.done()
-            stopped = time.monotonic()
-            service.stdin.close()
-            code = await asyncio.to_thread(service.wait, 15)
-            took = time.monotonic() - stopped
-            await asyncio.gather(held, return_exceptions=True)
-    finally:
-        listener.close()
-        if service.poll() is None:
-            service.kill()
-            service.wait()
+            await asyncio.sleep(0.5)
+        r = await client.post("/runs", json=request(1, "checked"))
+        assert r.status_code == 202, r.text
+        (given,) = await claude.until("start")
+        held = asyncio.create_task(client.get("/runs/1/events"))
+        await asyncio.sleep(0.2)
+        assert not held.done()
+        code, took = await stop()
+        await asyncio.gather(held, return_exceptions=True)
     # A clean end: the lifeline's own kill at 5 s would end with 1 and leave the folder.
     assert (code, took < 5) == (0, True), took
     assert not folders_left([given])

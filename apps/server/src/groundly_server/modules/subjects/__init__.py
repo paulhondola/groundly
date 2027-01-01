@@ -11,6 +11,7 @@ from groundly_server.modules.subjects.application import (
 )
 from groundly_server.modules.subjects.domain import (
     UNREADABLE,
+    AlreadyHere,
     CopyFromElsewhere,
     CourseFiles,
     CourseIndex,
@@ -30,6 +31,7 @@ from groundly_server.modules.subjects.domain import (
     Material,
     NotAFolder,
     NothingSearchable,
+    OutdatedId,
     ReplacedCopySetAside,
     ReplacedSubjectSetAside,
     Source,
@@ -52,13 +54,17 @@ from groundly_server.modules.subjects.domain import (
     coverage,
     index_kept,
     own_spelling,
+    refuse_other_course,
+    refuse_taken,
     short_name,
     unread_cause,
+    within,
 )
 from groundly_server.modules.subjects.ports import MaterialUnreadable
 
 __all__ = [
     "UNREADABLE",
+    "AlreadyHere",
     "CopyFromElsewhere",
     "CourseFiles",
     "CourseIndex",
@@ -84,6 +90,7 @@ __all__ = [
     "NotAFolder",
     "NothingSearchable",
     "OpenMaterial",
+    "OutdatedId",
     "Outline",
     "RemoveSubject",
     "ReplacedCopySetAside",
@@ -110,6 +117,9 @@ __all__ = [
     "coverage",
     "index_kept",
     "own_spelling",
+    "refuse_other_course",
+    "refuse_taken",
     "short_name",
     "unread_cause",
+    "within",
 ]

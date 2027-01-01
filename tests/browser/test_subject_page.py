@@ -1,6 +1,7 @@
-"""The subject page as a student sees it, in Chromium against the committed build. Pages are
+"""The subject page as a student sees it, in a browser against the committed build. Pages are
 reached by URL, so a reload shows what survives one."""
 
+import os
 import re
 import shutil
 
@@ -27,6 +28,7 @@ from tests.browser.course import (
 from tests.browser.test_status_group import lose
 
 
+@pytest.mark.critical
 async def test_the_files_are_on_material_with_their_number(site, page):
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n", "b.md": f"# B\n\n{BEACON}\n"})
     await page.goto(f"{site.url}/s/demo")
@@ -37,6 +39,41 @@ async def test_the_files_are_on_material_with_their_number(site, page):
     await expect(files.get_by_role("heading")).to_have_text("Files · 2 materials")
     await expect(files).to_contain_text("a.md")
     await expect(files).to_contain_text("b.md")
+
+
+@pytest.mark.critical
+async def test_the_chosen_browser_runs_the_page(site, page):
+    await page.goto(site.url)
+    agent = await page.evaluate("navigator.userAgent")
+    match os.environ.get("GROUNDLY_TEST_BROWSER", "chromium"):
+        case "firefox":
+            assert "Firefox/" in agent
+        case "webkit":
+            assert "AppleWebKit/" in agent and "Chrome" not in agent
+        case _:
+            assert "Chrome" in agent
+
+
+@pytest.mark.critical
+async def test_a_cited_page_opens_its_file(site, page):
+    await index(site, **{"slides.pdf": PDFS / "01-processes.pdf"})
+    found = await site.client.get("/api/subjects/demo/search", params={"q": "circular wait"})
+    words = found.json()["hits"][0]["text"]
+    await map_course(site, "demo", draft(words))
+    await page.goto(f"{site.url}/s/demo")
+    panel = await open_topic(page, " ".join(words.split()[:3]))
+    passage = panel.get_by_role("listitem").first
+    await expect(passage).to_contain_text(" ".join(words.split()[:8]))
+
+    def the_file(response):
+        return response.url.split("#")[0] == f"{site.url}/s/demo/materials/corpus/slides.pdf"
+
+    # The link opens a new tab, so the context hears its request and the page doesn't.
+    async with page.context.expect_event("response", the_file) as answered:
+        await passage.get_by_role("link").click()
+    response = await answered.value
+    assert response.status == 200
+    assert response.headers["content-type"].startswith("application/pdf")
 
 
 async def test_a_passage_links_only_where_the_file_is_reachable(site, page):

@@ -122,6 +122,15 @@ class SubjectRegistry(Protocol):
 
     def write_manifest(self, manifest: Manifest) -> None: ...
 
+    def backup_note(self, subject: str) -> str | None:
+        """The text of the course's `backups.json`, None without one."""
+        ...
+
+    def write_backup_note(self, subject: str, created_at: str, text: str) -> None:
+        """Replace `backups.json` whole and on the disk. Raises SubjectNotFound when the course
+        of that `created_at` is gone, and never makes its folder."""
+        ...
+
     def manifests(self) -> list[Manifest | SourcesFileInvalid | Unreadable]:
         """Sorted by folder; a subject whose files are broken or cannot be read comes back as
         its error, and so does one whose manifest names another folder."""
@@ -148,7 +157,7 @@ class SubjectRegistry(Protocol):
 
     def place_copy(self, subject: str, source: str, staged: Path) -> None:
         """Replace the source's copy with `staged`, which is gone on return. The present copy
-        waits in `transfers/replaced-copies/<subject>/<source>` until the new one is in place,
+        waits in a folder of its own under `transfers/` until the new one is in place,
         and comes back when that fails."""
         ...
 
@@ -170,13 +179,16 @@ class SubjectRegistry(Protocol):
     def place(self, staged_home: Path, subject: str, replace: bool) -> None:
         """Rename the staged home's subject into place. Raises SubjectExists without
         `replace`, LeftoverSubjectData for a folder there without a manifest. With `replace`
-        the present subject waits in `transfers/replaced/<subject>` until the new one is in
-        place, and comes back when that fails."""
+        the present subject waits in a folder of its own under `transfers/` until the new one
+        is in place, and comes back when that fails."""
         ...
 
     def recover(self) -> None:
         """At start: put back what a stopped server left set aside and clear the rest of
-        `transfers/`. Never raises and never follows a link."""
+        `transfers/`, keeping on purpose what may be a course's only copy: a set-aside folder
+        whose owner can't be read, a course whose name another one holds without recording that
+        it replaced it, and a copy whose course may still come back. Never raises and never
+        follows a link."""
         ...
 
 
@@ -205,6 +217,10 @@ class ActiveJobs(Protocol):
 
     async def refuse_busy(self, subject: str, kind: str) -> None:
         """Refuse beside a queued or running import, or another spelling of a busy subject."""
+        ...
+
+    async def end_backups(self, subject: str, cause: str) -> None:
+        """Fails the subject's backups with `cause`, waiting briefly for a working one."""
         ...
 
     def admission(self, subject: str) -> AbstractAsyncContextManager[object]:

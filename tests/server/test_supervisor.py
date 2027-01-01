@@ -691,3 +691,172 @@ async def test_service_supplies_start_and_runtime_health_and_failures(make):
     with pytest.raises(RuntimeError, match="^custom work$"):
         await sup.unload()
     assert len(probes) == 3
+
+
+needs_sigstop = pytest.mark.skipif(not hasattr(signal, "SIGSTOP"), reason="needs SIGSTOP")
+# Frozen workers also ignore SIGTERM: macOS ends a suspended process on it, Linux holds it back.
+
+
+async def _use_in_flight(sup: Supervisor) -> tuple[asyncio.Task[None], int]:
+    """A use waiting on a long request, and the PID of the worker that answers it."""
+    pids: list[int] = []
+
+    async def use() -> None:
+        async with sup.use("a search") as client:
+            pids.append((await client.get("/pid")).json())
+            await client.get("/sleep", params={"s": "30"}, timeout=None)
+
+    task = asyncio.create_task(use())
+    while not pids:
+        assert not task.done()
+        await asyncio.sleep(0.01)
+    return task, pids[0]
+
+
+@needs_sigstop
+async def test_stop_now_ends_a_working_worker_and_says_so(monkeypatch, make):
+    monkeypatch.setattr(supervisor_mod, "_STOP_TIMEOUT", 0.25)
+    sup = make(env={"STUB_IGNORE_TERM": "1", "STUB_SPAWN_CHILD": "1"})
+    use, pid = await _use_in_flight(sup)
+    child_pid = psutil.Process(pid).children(recursive=True)[0].pid
+    os.kill(pid, signal.SIGSTOP)
+
+    assert await sup.stop_now() is True
+    assert not psutil.pid_exists(pid)
+    assert not psutil.pid_exists(child_pid)
+    with pytest.raises(RagCrashed, match="SIGKILL"):
+        await use
+    assert sup.state == WorkerState("stopped", None, "did not stop in time", "failed")
+
+    async with sup.use("a search") as client:
+        assert (await client.get("/pid")).json() != pid
+    assert sup.state.cause is None
+
+
+@needs_sigstop
+async def test_a_use_during_stop_now_waits_for_a_new_process(monkeypatch, make):
+    monkeypatch.setattr(supervisor_mod, "_STOP_TIMEOUT", 0.25)
+    sup = make(env={"STUB_IGNORE_TERM": "1"})
+    async with sup.use("a search") as client:
+        pid1 = (await client.get("/pid")).json()
+    os.kill(pid1, signal.SIGSTOP)
+
+    stop = asyncio.create_task(sup.stop_now())
+    while sup.state.state != "stopped":
+        await asyncio.sleep(0.01)
+    assert not stop.done()
+    assert psutil.pid_exists(pid1)
+
+    async def next_pid() -> int:
+        async with sup.use("a search") as client:
+            return (await client.get("/pid")).json()
+
+    use = asyncio.create_task(next_pid())
+    await asyncio.sleep(0.02)
+    assert not use.done()
+
+    assert await stop is True
+    assert not psutil.pid_exists(pid1)
+    pid2 = await use
+    assert pid2 != pid1
+    assert sup.state == WorkerState("running", pid2, None)
+
+
+@needs_sigstop
+async def test_a_stop_goes_on_when_its_caller_is_cancelled(monkeypatch, make):
+    monkeypatch.setattr(supervisor_mod, "_STOP_TIMEOUT", 0.25)
+    sup = make(env={"STUB_IGNORE_TERM": "1"})
+    async with sup.use("a search") as client:
+        pid = (await client.get("/pid")).json()
+    os.kill(pid, signal.SIGSTOP)
+
+    stop = asyncio.create_task(sup.stop_now())
+    while sup.state.state != "stopped":
+        await asyncio.sleep(0.01)
+    assert psutil.pid_exists(pid)
+
+    stop.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stop
+    await sup.shutdown()
+    assert not psutil.pid_exists(pid)
+
+
+async def test_stop_now_leaves_a_starting_worker_alone(make):
+    sup = make(env={"STUB_START_DELAY": "0.3"})
+
+    async def call() -> int:
+        async with sup.use("a search") as client:
+            return (await client.get("/pid")).json()
+
+    use = asyncio.create_task(call())
+    while sup.state.pid is None:
+        await asyncio.sleep(0.01)
+    assert sup.state.state == "starting"
+    pid = sup.state.pid
+
+    assert await sup.stop_now() is False
+    assert await use == pid
+
+
+async def test_stop_now_without_a_process_does_nothing(make):
+    sup = make()
+    assert await sup.stop_now() is True
+    assert sup.state == WorkerState("stopped", None, None)
+
+
+async def test_stop_now_spares_a_process_that_took_its_place(make, monkeypatch):
+    sup = make()
+    async with sup.use("a search"):
+        pass
+    real = sup._proc
+    stopped: list[object] = []
+
+    async def record(proc: object, timeout: float) -> None:
+        stopped.append(proc)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(supervisor_mod, "_terminate_tree", record)
+        try:
+            async with sup._lock:
+                stop = asyncio.create_task(sup.stop_now())
+                await asyncio.sleep(0)  # the call has seen the process
+                sup._proc = object()  # type: ignore[assignment]
+            assert await stop is True
+        finally:
+            sup._proc = real
+    assert stopped == []
+
+
+async def test_idle_and_unload_still_refuse_a_working_worker(make):
+    sup = make()
+    use, pid = await _use_in_flight(sup)
+    assert await sup.stop_if_idle() is False
+    with pytest.raises(WorkerBusy, match="a search"):
+        await sup.unload()
+    assert pid_of(sup) == pid
+    use.cancel()
+    await asyncio.gather(use, return_exceptions=True)
+
+    async with sup.use("a search") as client:
+        await client.get("/work", params={"label": "indexing os"})
+    assert await sup.stop_if_idle() is False
+    with pytest.raises(WorkerBusy, match="indexing os"):
+        await sup.unload()
+    assert pid_of(sup) == pid
+
+
+async def test_a_crash_before_stop_now_keeps_its_cause(make):
+    sup = make()
+    async with sup.use("a search"):
+        pass
+    proc = sup._proc
+    assert proc is not None
+
+    async with sup._lock:
+        stop = asyncio.create_task(sup.stop_now())
+        await asyncio.sleep(0)  # the call has seen the process
+        proc.kill()
+        await asyncio.to_thread(proc.wait, 2)
+    assert await stop is True
+    assert sup.state == WorkerState("stopped", None, "SIGKILL", "failed")

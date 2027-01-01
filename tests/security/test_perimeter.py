@@ -233,3 +233,77 @@ async def test_the_index_routes_refuse_foreign_requests(core, tmp_path):
     assert used.status_code == 200 and used.json()["active"] is True
     deleted = await client.post("/api/subjects/demo/indexes/default/delete", json={})
     assert deleted.status_code == 200 and [i["name"] for i in deleted.json()["items"]] == ["fixed"]
+
+
+async def test_the_backup_routes_refuse_foreign_requests(core, tmp_path):
+    _app, client = core
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    (folder / "a.md").write_text("# A\n\nContent to back up.\n")
+    assert (await indexed(client, "demo", path=str(folder)))["state"] == "succeeded"
+    drive = tmp_path / "drive"
+    bodies = {
+        "/api/backup": {"folder": str(drive)},
+        "/api/restore/info": {"folder": str(drive)},
+        "/api/restore": {
+            "folder": str(drive),
+            "courses": [{"subject": "demo", "digest": "0" * 64}],
+        },
+    }
+    before = (await client.get("/api/jobs", params={"backups": "true"})).json()
+    for route, body in bodies.items():
+        r = await client.post(route, json=body, headers={"Host": "evil.example:8765"})
+        assert r.status_code == 400, route
+        for origin in ("http://evil.example", "null"):
+            r = await client.post(route, json=body, headers={"Origin": origin})
+            assert (r.status_code, r.json()["detail"]) == (403, "foreign origin")
+        for ctype in ("application/x-www-form-urlencoded", "multipart/form-data", "text/plain"):
+            r = await client.post(route, content=json.dumps(body), headers={"Content-Type": ctype})
+            assert r.status_code == 415, ctype
+    assert not drive.exists()
+    assert (await client.get("/api/jobs", params={"backups": "true"})).json() == before
+
+    # The CLI sends no Origin: the routes are there to be guarded.
+    made = await client.post("/api/backup", json=bodies["/api/backup"])
+    assert made.status_code == 200, made.text
+    await wait_job(client, made.json()["courses"][0]["job"]["id"])
+    assert (await client.post("/api/restore/info", json=bodies["/api/restore/info"])).is_success
+    assert (await client.post("/api/restore", json=bodies["/api/restore"])).status_code == 202
+
+
+async def test_preparing_an_export_needs_the_pages_origin(core, tmp_path):
+    from tests.integration.test_practice_http import ORIGIN, _course
+
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        path = "/api/subjects/demo/export"
+        for headers, detail in (
+            ({}, "this route is for the page"),
+            ({"Origin": "http://evil.example"}, "foreign origin"),
+            ({"Origin": "null"}, "foreign origin"),
+        ):
+            r = await client.post(path, json={}, headers=headers)
+            assert (r.status_code, r.json()["detail"]) == (403, detail)
+            assert not list((tmp_path / "home/transfers").glob("*"))
+        form = {"Content-Type": "application/x-www-form-urlencoded", **ORIGIN}
+        r = await client.post(path, content="parts=index", headers=form)
+        assert r.status_code == 415
+        assert not list((tmp_path / "home/transfers").glob("*"))
+        r = await client.post(path, json={}, headers=ORIGIN)
+        assert r.status_code == 200, r.text
+
+
+async def test_another_site_cannot_take_a_prepared_export(core, tmp_path):
+    from tests.integration.test_practice_http import ORIGIN, _course
+
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        r = await client.post("/api/subjects/demo/export", json={}, headers=ORIGIN)
+        assert r.status_code == 200, r.text
+        path = f"/api/exports/{r.json()['id']}"
+        for headers, status in (
+            ({"Sec-Fetch-Site": "cross-site"}, 403),
+            ({"Origin": "http://evil.example"}, 403),
+            ({"Host": "evil.example:8765"}, 400),
+        ):
+            assert (await client.get(path, headers=headers)).status_code == status
+        got = await client.get(path, headers={"Sec-Fetch-Site": "same-origin"})
+        assert got.status_code == 200 and len(got.content) == r.json()["size"]

@@ -10,6 +10,7 @@ from typing import cast
 from dishka import AnyOf, AsyncContainer, Provider, Scope, provide
 from groundly_contracts.acp import Flow, Option, ToolState
 from groundly_contracts.api import FileOutcome, JobEvent, RunEvent
+from groundly_contracts.ids import CourseId
 from groundly_telemetry import TraceReader
 from mediary import Mediator
 from mediary.ext.dishka import MediaryProvider
@@ -96,6 +97,7 @@ from groundly_server.modules.jobs.application import (
     RetryJobHandler,
 )
 from groundly_server.modules.jobs.ports import (
+    BackupExecutor,
     CopyCheck,
     ImportExecutor,
     IndexExecutor,
@@ -112,12 +114,13 @@ from groundly_server.modules.practice import (
     GetAttempt,
     GetProgress,
     GetStandings,
+    InvalidHistory,
     ListAttempts,
     ReviewAnswers,
     SubmitAttempt,
 )
 from groundly_server.modules.practice import ports as practice
-from groundly_server.modules.practice.adapters import SqlAttemptStore
+from groundly_server.modules.practice.adapters import SqlAttemptStore, SqlHistoryStore
 from groundly_server.modules.practice.application import (
     CheckAnswerHandler,
     DrawTestHandler,
@@ -130,6 +133,7 @@ from groundly_server.modules.practice.application import (
     SubmitAttemptHandler,
     awaiting_review,
 )
+from groundly_server.modules.practice.transfer import HistoryTransfer
 from groundly_server.modules.retrieval import GetHeadings, GetPage, Search
 from groundly_server.modules.retrieval.application import (
     GetHeadingsHandler,
@@ -139,6 +143,7 @@ from groundly_server.modules.retrieval.application import (
 from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
 from groundly_server.modules.runs import (
     GetAgentOptions,
+    GetAgentUsage,
     GetRunLog,
     GetRunScope,
     ListAgents,
@@ -148,6 +153,7 @@ from groundly_server.modules.runs import (
 )
 from groundly_server.modules.runs.application import (
     GetAgentOptionsHandler,
+    GetAgentUsageHandler,
     GetRunLogHandler,
     GetRunScopeHandler,
     ListAgentsHandler,
@@ -158,6 +164,7 @@ from groundly_server.modules.runs.application import (
     RunTokens,
     StartRun,
     StartRunHandler,
+    UsageReadings,
 )
 from groundly_server.modules.runs.domain import RunTopic
 from groundly_server.modules.runs.ports import (
@@ -168,24 +175,44 @@ from groundly_server.modules.runs.ports import (
     SubjectFacts,
 )
 from groundly_server.modules.sharing import (
+    BackUp,
+    BackupChanged,
+    BackupFolderFailed,
     BundleNotFound,
     EnqueueImport,
     ExportBundle,
     GetExportInfo,
     GetImportInfo,
     InvalidBundle,
+    PrepareExport,
+    TakeExport,
 )
 from groundly_server.modules.sharing import ports as sharing
-from groundly_server.modules.sharing.adapters import ZipBundles
+from groundly_server.modules.sharing.adapters import FolderBackups, FolderBundles, ZipBundles
 from groundly_server.modules.sharing.application import (
     EnqueueImportHandler,
     ExportBundleHandler,
     GetExportInfoHandler,
     GetImportInfoHandler,
+    PreparedExports,
+    PrepareExportHandler,
     RunImportJob,
     RunImportJobHandler,
+    TakeExportHandler,
+)
+from groundly_server.modules.sharing.backup import (
+    BACKUP_CAUSES,
+    BackUpHandler,
+    GetRestoreInfo,
+    GetRestoreInfoHandler,
+    Restore,
+    RestoreHandler,
+    RunBackupJob,
+    RunBackupJobHandler,
+    backup_cause,
 )
 from groundly_server.modules.subjects import (
+    AlreadyHere,
     DeleteIndex,
     LeftoverSubjectData,
     ListIndexes,
@@ -338,6 +365,8 @@ class PublishedJobEvents:
 
     async def changed(self, job: Job) -> None:
         assert job.id is not None
+        if job.kind == "backup":  # the page would take one for an import
+            return
         async with self._container() as scope:
             mediator = await scope.get(Mediator)
             await mediator.publish(JobChanged(job.id, job.kind, job.subject, job.state))
@@ -429,14 +458,17 @@ class CoreSubjectFacts:
         return bool(await self._maps.read(subject))
 
     async def topic(self, subject: str, topic_id: int) -> RunTopic | None:
-        for big in await self._maps.read(subject):
+        overview = await self._bank.overview(subject)
+        for big in overview.topics:
             for found in (big, *big.subtopics):
                 if found.id == topic_id:
+                    assert overview.marker is not None  # a stored topic is in a course
                     usable = tuple(
-                        leaf.question_count - leaf.changed_question_count
+                        sum(not q.source_changed for q in leaf.questions)
                         for leaf in found.subtopics or (found,)
                     )
-                    return RunTopic(bool(found.subtopics), usable)
+                    tagged = str(CourseId.of(topic_id, overview.marker))
+                    return RunTopic(tagged, bool(found.subtopics), usable)
         return None
 
     async def awaiting_review(self, subject: str) -> int:
@@ -454,6 +486,10 @@ _IMPORT_CAUSES = (
     InvalidMapData,
     BundleNotFound,
     SubjectExists,
+    AlreadyHere,
+    BackupChanged,
+    BackupFolderFailed,
+    InvalidHistory,
     LeftoverSubjectData,
     ReplacedSubjectSetAside,
     SourcesFileInvalid,
@@ -490,18 +526,52 @@ class DispatchingImporter:
         on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None,
         cancel: asyncio.Event,
         on_progress: Callable[[int, int], None],
+        digest: str | None = None,
     ) -> bool:
         try:
             async with self._container() as scope:
                 mediator = await scope.get(Mediator)
                 return await mediator.send(
-                    RunImportJob(subject, path, replace, on_outcomes, cancel, on_progress)
+                    RunImportJob(subject, path, replace, on_outcomes, cancel, on_progress, digest)
                 )
         except _IMPORT_CAUSES as error:
             raise JobFailed(str(error)) from None
         except Exception as error:  # noqa: BLE001 - its text must reach no log or job
             log.warning("an import failed: %s", type(error).__name__)
             raise JobFailed(_import_fault(error)) from None
+
+
+class DispatchingBackups:
+    """Runs backup jobs inside a request-scoped Mediary dispatch."""
+
+    def __init__(self, container: AsyncContainer) -> None:
+        self._container = container
+
+    async def run(
+        self,
+        job_id: int,
+        subject: str,
+        folder: str,
+        created_at: str,
+        confirmed: str | None,
+        on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]],
+        cancel: asyncio.Event,
+        on_progress: Callable[[int, int], None],
+    ) -> bool:
+        try:
+            async with self._container() as scope:
+                mediator = await scope.get(Mediator)
+                return await mediator.send(
+                    RunBackupJob(
+                        subject, folder, created_at, confirmed, on_outcomes, cancel, on_progress
+                    )
+                )
+        except JobFailed:
+            raise
+        except Exception as error:  # noqa: BLE001 - its text must reach no log or job
+            if not isinstance(error, BACKUP_CAUSES):
+                log.warning("a backup failed: %s", type(error).__name__)
+            raise JobFailed(backup_cause(error)) from None
 
 
 class CoreProvider(Provider):
@@ -553,6 +623,11 @@ class CoreProvider(Provider):
 
     question_bank = provide(BankReader, provides=practice.QuestionBank)
     bundles = provide(ZipBundles, provides=sharing.Bundles)
+    restores = provide(FolderBundles, provides=sharing.RestoreReader)
+
+    @provide
+    def prepared_exports(self) -> PreparedExports:
+        return PreparedExports()
 
     @provide
     def map_data(self, database: SubjectDatabase, bank: BankStore) -> sharing.MapData:
@@ -565,6 +640,12 @@ class CoreProvider(Provider):
     @provide
     def attempt_store(self, database: ProgressDatabase) -> practice.AttemptStore:
         return SqlAttemptStore(database)
+
+    @provide
+    def history_store(self, database: ProgressDatabase) -> practice.HistoryStore:
+        return SqlHistoryStore(database)
+
+    history_data = provide(HistoryTransfer, provides=sharing.HistoryData)
 
     material_files = provide(LocalMaterialFiles, provides=MaterialFiles)
 
@@ -590,6 +671,8 @@ class CoreProvider(Provider):
     source_indexer = provide(SourceIndexer, provides=AnyOf[SourceIndexer, CopyCheck])
     index_executor = provide(DispatchingExecutor, provides=IndexExecutor)
     import_executor = provide(DispatchingImporter, provides=ImportExecutor)
+    backup_executor = provide(DispatchingBackups, provides=BackupExecutor)
+    backup_folders = provide(FolderBackups, provides=sharing.BackupFolders)
 
     @provide
     def job_store(self) -> JobStore:
@@ -614,8 +697,9 @@ class CoreProvider(Provider):
         importer: ImportExecutor,
         runs: RunExecutor,
         events: JobEvents,
+        backups: BackupExecutor,
     ) -> JobRunner:
-        return JobRunner(store, executor, importer, runs=runs, events=events)
+        return JobRunner(store, executor, importer, runs=runs, events=events, backups=backups)
 
     run_executor = provide(DispatchingRunExecutor, provides=RunExecutor)
     subject_facts = provide(CoreSubjectFacts, provides=AnyOf[SubjectFacts, MapPresence])
@@ -669,6 +753,7 @@ class CoreProvider(Provider):
     process_memory = provide(SystemProcessMemory, provides=ProcessMemory)
     run_tokens = provide(RunTokens)
     option_lists = provide(OptionLists)
+    usage_readings = provide(UsageReadings)
 
 
 def _register(m: Mediator) -> None:
@@ -678,6 +763,7 @@ def _register(m: Mediator) -> None:
     m.register(StartRun, StartRunHandler)
     m.register(ListAgents, ListAgentsHandler)
     m.register(GetAgentOptions, GetAgentOptionsHandler)
+    m.register(GetAgentUsage, GetAgentUsageHandler)
     m.register(GetRunLog, GetRunLogHandler)
     m.register(ListSubjects, ListSubjectsHandler)
     m.register(ListIndexes, ListIndexesHandler)
@@ -728,9 +814,15 @@ def _register(m: Mediator) -> None:
     m.register(ClearCache, ClearCacheHandler)
     m.register(GetExportInfo, GetExportInfoHandler)
     m.register(ExportBundle, ExportBundleHandler)
+    m.register(PrepareExport, PrepareExportHandler)
+    m.register(TakeExport, TakeExportHandler)
     m.register(GetImportInfo, GetImportInfoHandler)
     m.register(EnqueueImport, EnqueueImportHandler)
     m.register(RunImportJob, RunImportJobHandler)
+    m.register(BackUp, BackUpHandler)
+    m.register(RunBackupJob, RunBackupJobHandler)
+    m.register(GetRestoreInfo, GetRestoreInfoHandler)
+    m.register(Restore, RestoreHandler)
 
 
 def providers(

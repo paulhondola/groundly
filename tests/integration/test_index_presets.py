@@ -24,6 +24,7 @@ from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
+from tests.ids import own_topic
 from tests.integration.test_import_http import _export, _hits, _imported, _post, _transfers, _tree
 from tests.presets import (
     BY_LINE,
@@ -199,7 +200,7 @@ async def test_a_third_engine_is_built_and_searched_through_core(tmp_path, cache
     for part in ("apps", "packages", "services/bridge", "services/sandbox"):
         for path in (repository / part).rglob("*.py"):
             text = path.read_text(encoding="utf-8").casefold()
-            assert "throwaway" not in text and "granite" not in text, path
+            assert not any(n in text for n in ("throwaway", "granite", "mineru")), path
 
 
 @pytest.mark.parametrize("asked", ["nope", "../x", "fixed size", ""])
@@ -425,6 +426,7 @@ async def test_a_course_with_another_index_round_trips(presets_core, tmp_path, r
         async def call(name, **args):
             return (await mcp.call_tool(name, {"subject": "copy", **args})).structured_content
 
+        topic_id = await own_topic(mcp, "copy")
         written = await call(
             "submit_questions",
             topic_id=topic_id,

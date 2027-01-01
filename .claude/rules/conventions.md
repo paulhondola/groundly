@@ -19,7 +19,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 
 - SvelteKit + Svelte 5 static SPA, feature-organized; TanStack Query for server state, runes for client state; Tailwind + shadcn-svelte. The build is committed into the server package: no Node at install or test time.
 - Add a specialized library only with the feature that needs it.
-- `web/` is the public website: a standalone, pre-rendered SvelteKit project on the same toolchain, with its own theme and lockfile. It shares no code with `apps/ui`, its build is not committed, and nothing from it ships in a Python package.
+- The public website is a repository of its own, [groundly-web](https://github.com/paulhondola/groundly-web). This one only forwards its old address, from `.github/moved-site`.
 
 ## Observability, enforcement, tests
 
@@ -28,7 +28,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - Risk-based tests: mandatory behavioral tests for verification, evidence, authorization, transactions, import/export and worker isolation. pytest with SQLite files and stub embedders; no service containers.
 - A security control is tested by its effect where it is received, never by the value we meant to send. A fake records what it is sent.
 - Agent runs are tested with a fake ACP agent; no test needs a real agent or a network. Tests that need a real sandbox run in the CI job of that platform.
-- Page behavior is tested in `tests/browser` (from 6b): Playwright for Python on the committed build, in Chromium. A fixed page bug gets a test there.
+- Page behavior is tested in `tests/browser` (from 6b): Playwright for Python on the committed build. Chromium runs all of `tests/browser` whenever a change can affect the page. The tests marked `critical` also run in Firefox and WebKit, on a PR that changes `apps/ui` or `tests/browser`, on `main` and before a publish. A fixed page bug gets a test there.
 
 ## Style
 

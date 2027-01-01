@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
@@ -34,9 +35,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - &setup-uv
+        uses: astral-sh/setup-uv@v6
         with:
           # Restoring 3 GB takes longer than downloading.
+          # Its caches would also push the models' cache out of the repository's limit.
           enable-cache: false
       - run: uv sync --locked
       - run: uv run --locked ruff check .
@@ -55,17 +58,14 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.py) }}
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          # Restoring 3 GB takes longer than downloading.
-          enable-cache: false
+      - *setup-uv
       - run: uv sync --locked
       # -c keeps the root config (the mlx.* ignore) when checking one member's files.
       - run: uv run --locked pyrefly check -c pyproject.toml ${{ matrix.src }}/src
       - uses: actions/cache@v4
         # Only the jobs that index. Another could save an old model under a new key.
         if: contains(fromJSON('["cli", "mcp", "server", "contracts", "rag"]'), matrix.name)
-        with:
+        with: &model-cache
           path: ~/.cache/groundly-tests
           key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
           restore-keys: |
@@ -78,19 +78,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          # Restoring 3 GB takes longer than downloading.
-          enable-cache: false
+      - *setup-uv
       - run: uv sync --locked
       - uses: actions/cache@v4
-        with:
-          path: ~/.cache/groundly-tests
-          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
-          restore-keys: |
-            models-${{ runner.os }}-
+        with: *model-cache
       # Before the workers start: each would download its own copy.
-      - run: >-
+      - &fetch-docling
+        run: >-
           uv run --locked python -c "from pathlib import Path;
           from groundly_rag.models.store import default_store;
           default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
@@ -102,24 +96,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          # Restoring 3 GB takes longer than downloading.
-          enable-cache: false
+      - *setup-uv
       - run: uv sync --locked
       - run: uv run --locked playwright install --with-deps --only-shell chromium
       - uses: actions/cache@v4
-        with:
-          path: ~/.cache/groundly-tests
-          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
-          restore-keys: |
-            models-${{ runner.os }}-
-      # Before the workers start: each would download its own copy.
-      - run: >-
-          uv run --locked python -c "from pathlib import Path;
-          from groundly_rag.models.store import default_store;
-          default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
+        with: *model-cache
+      - *fetch-docling
       - run: uv run --locked pytest tests/browser -q -n 4 --dist worksteal --durations=15
+
+  browsers:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'browsers')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    env:
+      GROUNDLY_TEST_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+      - *setup-uv
+      - run: uv sync --locked
+      - run: uv run --locked playwright install --with-deps ${{ matrix.browser }}
+      - uses: actions/cache@v4
+        with: *model-cache
+      - *fetch-docling
+      - run: uv run --locked pytest -m critical -q -n 4 --dist worksteal
 
   ui:
     needs: changes
@@ -150,61 +153,6 @@ jobs:
           git add -N ../server/src/groundly_server/static
           git diff --exit-code ../server/src/groundly_server/static
 
-  web:
-    needs: changes
-    if: contains(fromJSON(needs.changes.outputs.jobs), 'web')
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12.26.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vp lint
-      - run: pnpm exec vp fmt --check
-      - run: pnpm run check
-      - run: pnpm run test
-      - run: pnpm run build:test
-      - uses: astral-sh/setup-uv@v6
-        with:
-          # Restoring 3 GB takes longer than downloading.
-          enable-cache: false
-      - run: uv sync --locked
-        working-directory: .
-      - run: uv run --locked playwright install --with-deps --only-shell chromium
-        working-directory: .
-      - run: uv run --locked pytest tests/web -q -n 4 --dist worksteal --durations=15
-        working-directory: .
-
-  factory:
-    needs: changes
-    if: contains(fromJSON(needs.changes.outputs.jobs), 'factory')
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: factory
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: factory/package.json
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-          cache: pnpm
-          cache-dependency-path: factory/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
-      - run: pnpm test
-
   macos:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'macos')
@@ -212,14 +160,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --locked
+      - run: uv sync --locked --extra research
+      # The student's own layout; the version is the one the profile accepts.
+      - run: |
+          mkdir -p "$RUNNER_TEMP/codex/lib"
+          npm_config_prefix="$RUNNER_TEMP/codex" $(uv run --locked --extra research python -c "from groundly_bridge.codex import INSTALL; print(INSTALL)")
+          echo "$RUNNER_TEMP/codex/bin" >> "$GITHUB_PATH"
+          echo "GROUNDLY_REAL_CODEX=1" >> "$GITHUB_ENV"
       - uses: actions/cache@v4
         with:
           path: ~/.cache/groundly-tests
           key: docling-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
           restore-keys: |
             docling-${{ runner.os }}-
-      - run: uv run --locked pytest -m "slow and not models" -q --durations=20
+      - run: uv run --locked --extra research pytest -m "slow and not models" -q --durations=20
 
   macos-models:
     needs: changes
@@ -230,12 +184,45 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
       - uses: actions/cache@v4
-        with:
-          path: ~/.cache/groundly-tests
-          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
-          restore-keys: |
-            models-${{ runner.os }}-
+        with: *model-cache
       - run: uv run --locked pytest -m models -q --durations=20
+
+  install:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'install')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - *setup-uv
+      - run: uv sync --locked
+      - run: uv run --locked pytest tests/packaging -q
+      - run: uv run --locked python tooling/build_wheel.py dist
+      # Never saves: an incomplete set of models under that key would hurt the other jobs.
+      - if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with: *model-cache
+      # Outside the repository, so nothing of the workspace can answer for the wheel.
+      - run: |
+          mkdir "$RUNNER_TEMP/clean"
+          cp -r tooling/clean_install.py tests/fixtures/corpus dist/*.whl "$RUNNER_TEMP/clean/"
+      - name: Install the wheel and use it
+        working-directory: ${{ runner.temp }}/clean
+        run: |
+          version=$(ls *.whl | cut -d- -f2)
+          uv run --no-project --python 3.14 python -I clean_install.py *.whl --version "$version" \
+            --corpus corpus --models "$HOME/.cache/groundly-tests/models"
+      - name: Install and start it on the oldest Python
+        working-directory: ${{ runner.temp }}/clean
+        run: |
+          version=$(ls *.whl | cut -d- -f2)
+          uv run --no-project --python 3.14 python -I clean_install.py *.whl --version "$version" \
+            --python 3.11 --start-only
+      # Last, so only a wheel that passed is there.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: ${{ runner.temp }}/clean/*.whl
+          if-no-files-found: error
 
   windows:
     needs: changes
@@ -248,11 +235,7 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - uses: actions/cache@v4
-        with:
-          path: ~/.cache/groundly-tests
-          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
-          restore-keys: |
-            models-${{ runner.os }}-
+        with: *model-cache
       - name: Test staging, the cache, drives and export
         run: >-
           uv run --locked pytest -q
@@ -285,17 +268,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          # Its caches would push the other jobs' model cache out of the repository's limit.
-          enable-cache: false
+      - *setup-uv
       - run: uv sync --locked
+      # The student's own layout; the version is the one the profile accepts.
+      - run: |
+          mkdir -p "$RUNNER_TEMP/codex/lib"
+          npm_config_prefix="$RUNNER_TEMP/codex" $(uv run --locked python -c "from groundly_bridge.codex import INSTALL; print(INSTALL)")
+          echo "$RUNNER_TEMP/codex/bin" >> "$GITHUB_PATH"
+          echo "GROUNDLY_REAL_CODEX=1" >> "$GITHUB_ENV"
+          sudo install -d -o "$USER" /opt/groundly-test-node
       - uses: actions/cache@v4
-        with:
-          path: ~/.cache/groundly-tests
-          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
-          restore-keys: |
-            models-${{ runner.os }}-
+        with: *model-cache
       # The crash test needs this crash handler, and is skipped without it.
       - run: grep systemd-coredump /proc/sys/kernel/core_pattern
       - run: |
@@ -309,3 +292,4 @@ jobs:
           tests/sandbox/test_egress.py
           tests/sandbox/test_support.py
           tests/e2e/test_linux_run.py
+          tests/bridge/test_real_codex.py

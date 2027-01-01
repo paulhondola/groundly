@@ -6,7 +6,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from groundly_rag.chunking import Chunker, FixedChunker, StructuralChunker, Tokenizer
+from groundly_rag.chunking import (
+    Chunker,
+    FixedChunker,
+    SemanticChunker,
+    StructuralChunker,
+    Tokenizer,
+)
 from groundly_rag.embedder import Embedder
 
 
@@ -50,6 +56,23 @@ PRESETS: tuple[Preset, ...] = (
         "Granite",
         BuiltWith("structural", 1, {"size": 512, "overlap": 64}, engine="granite"),
         lambda tokenizer, _embedder: StructuralChunker(tokenizer, size=512, overlap=64),
+        offered=False,
+    ),
+    Preset(
+        "mineru",
+        "MinerU",
+        BuiltWith("structural", 1, {"size": 512, "overlap": 64}, engine="mineru"),
+        lambda tokenizer, _embedder: StructuralChunker(tokenizer, size=512, overlap=64),
+        offered=False,
+    ),
+    # Only benchmarks use it.
+    Preset(
+        "semantic",
+        "Semantic",
+        BuiltWith("semantic", 1, {"size": 512, "overlap": 0, "minimum": 64, "cutoff_percent": 43}),
+        lambda tokenizer, embedder: SemanticChunker(
+            tokenizer, embedder, size=512, minimum=64, cutoff_percent=43
+        ),
         offered=False,
     ),
 )

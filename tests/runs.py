@@ -1,5 +1,5 @@
 """A Core that can run agents: served on a real loopback port, with RAG, the bridge and the
-sandbox in its process and the fake agent as `claude`.
+sandbox in its process and the fake agent as `claude`, and as `codex` when asked.
 
 Unconfined unless asked: the sandbox then starts the agent as it is. The sandbox double and the
 fake profile are handed over here; nothing else can select either.
@@ -13,12 +13,13 @@ import socket
 import sys
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
 from groundly_bridge.app import create_app as create_bridge
+from groundly_bridge.codex import TALK as CODEX_TALK
 from groundly_bridge.profiles import Launch, Profile, Unavailable, _relay_reads
 from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
 from groundly_rag.app import create_app as create_rag
@@ -32,11 +33,13 @@ from groundly_server.settings import Settings
 from uvicorn import Config, Server
 
 from tests.conftest import indexed, wait_job
+from tests.ids import number
 from tests.worker import FixedService, FixedWorker
 
 __all__ = ["RunCore", "run_core", "wait_job"]
 
 TESTS = Path(__file__).parent
+_SCRIPTS = {"claude": "script.json", "codex": "codex.json"}
 NOTES = """# Deadlock
 
 A circular wait is the last of the four conditions for deadlock: each process in the chain holds
@@ -56,10 +59,12 @@ class RunCore:
     sandbox: FixedService
     launches: list[LaunchRequest]  # what the unconfined sandbox was asked to start
 
-    def script(self, *steps: dict, **change: object) -> None:
-        """What the next agent to start does."""
+    def script(self, *steps: dict, agent: str = "claude", **change: object) -> None:
+        """What the next agent of this name to start does."""
         script = {"protocol_version": 2, "summary": "Done.", "steps": list(steps), **change}
-        (self.agent / "script.json").write_text(json.dumps(script))
+        if agent == "codex":
+            script["form"] = "codex"
+        (self.agent / _SCRIPTS[agent]).write_text(json.dumps(script))
 
     @property
     def results(self) -> list:
@@ -83,6 +88,9 @@ class RunCore:
     async def request(
         self, flow: str = "map", subject: str = "demo", **body: object
     ) -> httpx.Response:
+        """`topic_id` may be the text a tool gave: the page sends the number."""
+        if isinstance(topic := body.get("topic_id"), str):
+            body = body | {"topic_id": number(topic)}
         return await self.client.post(
             f"/api/subjects/{subject}/runs",
             json={"flow": flow, **body},
@@ -117,10 +125,11 @@ async def run_core(
     read: Sequence[str] = (),
     no_sandbox: SandboxSupport | None = None,
     missing: Unavailable | None = None,
+    codex: dict | None = None,
 ) -> AsyncIterator[RunCore]:
     home, courses, agent = tmp_path / "home", tmp_path / "courses", tmp_path / "agent"
     agent.mkdir(exist_ok=True)
-    env = {"FAKE_AGENT_SCRIPT": str(agent / "script.json")}
+    env = {"FAKE_AGENT_SCRIPT": str(agent / _SCRIPTS["claude"])}
     reads, writes = [*_relay_reads(), str(TESTS), *read], []
     if confined and sys.platform == "linux":
         reads.append(str(agent))
@@ -137,6 +146,14 @@ async def run_core(
             raise missing
         return launch
 
+    update = "npm install -g the-adapter"
+    profiles = [Profile("claude", "Fake Claude", True, {}, resolve, update_command=update)]
+    if codex is not None:
+        script_file = str(agent / _SCRIPTS["codex"])
+        second = replace(launch, env=env | {"FAKE_AGENT_SCRIPT": script_file})
+        profiles.append(
+            Profile("codex", "Fake Codex", True, {}, lambda _path: second, talk=CODEX_TALK)
+        )
     launches: list[LaunchRequest] = []
 
     def confine(request: LaunchRequest, _folder: object) -> list[str]:
@@ -150,7 +167,7 @@ async def run_core(
         box = create_sandbox(token="s", confine=confine, supported=support)
     bridge_app = create_bridge(
         token="b",
-        profiles=[Profile("claude", "Fake Claude", True, {}, resolve)],
+        profiles=profiles,
         sandbox=lambda address: _client(box, address.url, address.token),
     )
     rag_app = create_rag(
@@ -185,6 +202,8 @@ async def run_core(
             async with httpx.AsyncClient(base_url=url, timeout=60) as client:
                 found = RunCore(app, client, url, home, courses, agent, bridge, sandbox, launches)
                 found.script(**(script or {}))
+                if codex is not None:
+                    found.script(agent="codex", **codex)
                 yield found
         finally:
             server.should_exit = True

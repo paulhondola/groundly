@@ -17,6 +17,8 @@ from groundly_rag.pins import (
     GRANITE_MODEL,
     GRANITE_REVISION,
     HF_REVISION,
+    MINERU_MODEL,
+    MINERU_REVISION,
     RERANKER_HF_REVISION,
     RERANKER_MODEL,
 )
@@ -444,6 +446,87 @@ _GRANITE_TORCH_FILES: tuple[ModelFile, ...] = (
 )
 
 
+_MINERU_FILES: tuple[ModelFile, ...] = (
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "added_tokens.json",
+        800,
+        "14155f41a9e51bee8ee7e5ff1b458418928d9ea86822ea5e98ae7bbdf1912ec8",
+    ),
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "chat_template.jinja",
+        1017,
+        "a0bc6f6fc7a29a80017a433e8f03a1cc1236e838a944a2d034295a60c4f2fddb",
+    ),
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "config.json",
+        2871,
+        "f91cad3c52a3d8f1d420b51459455b27d792db28bf5d1d08097ae96bf1c44730",
+    ),
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "generation_config.json",
+        215,
+        "405a603af8aed51b82ef71a5e16e7c053d11576fdc2db3c168d32bac2fd75f0d",
+    ),
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "merges.txt",
+        1671853,
+        "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+    ),
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "model.safetensors",
+        2312126640,
+        "abf8681ca63b8dec7b67de257af47b821f179442f72998d0696ae2ed9232a5f0",
+    ),
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "preprocessor_config.json",
+        316,
+        "7070ae84a684ce2eb8d239c2cb38ff848085075784b213ea28a5ef5b3cdb445f",
+    ),
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "special_tokens_map.json",
+        919,
+        "badbadb9452d98337219d280879a65eafe224d661a0216114c7cbd3e40ff4984",
+    ),
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "tokenizer.json",
+        11423550,
+        "dceac5fc54a795ee7570d17902b47bd05412dc2afa62bdf325c3f97fcb5b87fe",
+    ),
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "tokenizer_config.json",
+        6596,
+        "d762430b9c668b5c3ad95e26626e3982d5b2a59c18ff214d621d1de4318ff376",
+    ),
+    _hf_file(
+        MINERU_MODEL,
+        MINERU_REVISION,
+        "vocab.json",
+        2776833,
+        "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+    ),
+)
+
+
 def _move_files(files: tuple[ModelFile, ...], source: Path, out: Path) -> None:
     for f in files:
         dst = out / f.dest
@@ -487,7 +570,8 @@ def _finish_docling(source: Path, out: Path) -> None:
 
 def catalog(*, mlx: bool) -> dict[str, ModelSpec]:
     """Return the pinned model specs in installation order: bge-m3, bge-reranker-v2-m3, docling,
-    then the optional granite."""
+    then the optional granite and
+    mineru."""
     bge_m3 = ModelSpec(
         name="bge-m3",
         files=_BGE_M3_MLX_FILES if mlx else _BGE_M3_TORCH_FILES,
@@ -517,9 +601,16 @@ def catalog(*, mlx: bool) -> dict[str, ModelSpec]:
         form="mlx" if mlx else "torch",
         engine_title="Granite",
     )
+    mineru = ModelSpec(
+        name="mineru",
+        files=_MINERU_FILES,
+        finish=partial(_move_files, _MINERU_FILES),
+        engine_title="MinerU",
+    )
     return {
         "bge-m3": bge_m3,
         "bge-reranker-v2-m3": reranker,
         "docling": docling,
         "granite": granite,
+        "mineru": mineru,
     }

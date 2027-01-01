@@ -20,6 +20,8 @@ __all__ = [
     "GRANITE_MODEL",
     "GRANITE_REVISION",
     "HF_REVISION",
+    "MINERU_MODEL",
+    "MINERU_REVISION",
     "RERANKER_HF_REVISION",
     "RERANKER_MODEL",
     "IngestionSettings",
@@ -43,6 +45,9 @@ GRANITE_MLX_MODEL = "ibm-granite/granite-docling-258M-mlx"
 GRANITE_MLX_REVISION = "e9939db25d2f296c8678d0491c4609a8c596c50a"
 GRANITE_MODEL = "ibm-granite/granite-docling-258M"
 GRANITE_REVISION = "cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a"
+# MinerU2.5: one set of weights for both runtimes.
+MINERU_MODEL = "opendatalab/MinerU2.5-Pro-2605-1.2B"
+MINERU_REVISION = "08aaea840498d49ce16247b6263196cf02814885"
 
 _OCR_LANG = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 

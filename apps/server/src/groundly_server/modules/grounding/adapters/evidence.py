@@ -19,6 +19,7 @@ from groundly_server.infra.subject_db import (
     topic_evidence_table,
 )
 from groundly_server.modules.grounding.domain import (
+    NOT_FOUND,
     Evidence,
     Files,
     MaterialChanged,
@@ -111,8 +112,10 @@ def check_files(conn: Connection, subject: str, index: str, passages: list[Passa
 def store_evidence(
     conn: Connection, passages: list[Passage], profile: str, index: str
 ) -> dict[str, int]:
-    """Each passage's row id by handle. A snapshot already stored is reused as it is. Its handle
-    in `index` is recorded unless the file was indexed again since the passage was read."""
+    """Each passage's row id by handle. The caller accepted every one at its file's present
+    revision. A snapshot already stored is reused as it is, less a `NOT_FOUND` mark: the gate has
+    just proved its text is there. Its handle in `index` is recorded unless the file was indexed
+    again since the passage was read."""
     now = datetime.now(UTC).isoformat()
     for p in passages:
         conn.execute(
@@ -158,7 +161,13 @@ def store_evidence(
         )
     handles = [p.handle for p in passages]
     query = select(_evidence.handle, _evidence.id).where(_evidence.handle.in_(handles))
-    return {row.handle: row.id for row in conn.execute(query)}
+    ids = {row.handle: row.id for row in conn.execute(query)}
+    conn.execute(
+        delete(evidence_confirmations_table).where(
+            _confirmed.evidence_id.in_(ids.values()), _confirmed.sha256 == NOT_FOUND
+        )
+    )
+    return ids
 
 
 def drop_unused_evidence(conn: Connection) -> None:

@@ -1,12 +1,15 @@
+import logging
 import sqlite3
 import zipfile
 
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from groundly_server.modules.sharing.adapters import FolderBackups, FolderBundles
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.conftest import indexed, until_jobs_traced, wait_job
+from tests.ids import number
 
 
 async def test_a_failed_mcp_call_leaves_no_query_or_message_in_traces(core, tmp_path):
@@ -137,6 +140,13 @@ async def test_no_map_or_outline_path_reaches_a_trace(core, tmp_path):
             assert not (await call("submit_tree", tree=[absent]))["accepted"]
             with pytest.raises(ToolError):
                 await call("outline", path="SECRET_nowhere")
+            for name, arguments in (
+                ("topic", {"topic_id": "SECRET_id"}),
+                ("submit_tree", {"tree": [{**topic, "id": "SECRET_id"}]}),
+                ("submit_questions", {"topic_id": "SECRET_id", "questions": []}),
+            ):
+                with pytest.raises(ToolError, match="SECRET_id"):
+                    await call(name, **arguments)
     finally:
         shutdown_tracing()
 
@@ -250,9 +260,9 @@ async def test_no_answer_or_review_reaches_a_trace(core, tmp_path, caplog):
                 },
             ]
             added = await call("submit_questions", topic_id=topic_id, questions=questions)
-            single, open_ = (a["id"] for a in added["accepted"])
+            single, open_ = (number(a["id"]) for a in added["accepted"])
 
-            drawn = (await client.get(f"{base}/test", params={"topic": topic_id})).json()
+            drawn = (await client.get(f"{base}/test", params={"topic": number(topic_id)})).json()
             checked = await client.post(
                 f"{base}/questions/{single}/check",
                 json={"bank": drawn["bank"], "selected": [0]},
@@ -397,3 +407,101 @@ async def test_export_and_import_spans_carry_no_path_name_or_text(core, tmp_path
     dump = repr(rows)
     assert "SECRET" not in dump
     assert str(tmp_path) not in dump
+
+
+async def test_a_backup_leaves_no_private_text(core, tmp_path, caplog, monkeypatch):
+    app, client = core
+    db = tmp_path / "traces-backup.db"
+    folder = tmp_path / "SECRET_folder"
+    folder.mkdir()
+    (folder / "SECRET_notes.md").write_text(
+        "# SECRET_heading\n\nzebrafish quorum ledger SECRET_title harmonica lantern\n"
+    )
+    drive = tmp_path / "SECRET_drive"
+    caplog.set_level(logging.INFO)
+
+    async def back_up():
+        r = await client.post("/api/backup", json={"folder": str(drive)})
+        assert r.status_code == 200, r.text
+        return await wait_job(client, r.json()["courses"][0]["job"]["id"])
+
+    async def restore(digest):
+        chosen = {"subject": "course", "digest": digest, "replace": True}
+        r = await client.post("/api/restore", json={"folder": str(drive), "courses": [chosen]})
+        assert r.status_code == 202, r.text
+        return r.json()["courses"][0]
+
+    def broken(*args, **kwargs):
+        raise OSError(5, "SECRET_message", str(folder))
+
+    setup_tracing("groundly-server", db)
+    try:
+        job = await indexed(client, "course", path=str(folder))
+        await until_jobs_traced(db, job["id"])
+        async with Client(app.state.mcp) as mcp:
+
+            async def call(tool, **arguments):
+                result = await mcp.call_tool(tool, {"subject": "course", **arguments})
+                return result.structured_content
+
+            words = "zebrafish quorum ledger SECRET_title harmonica lantern"
+            tree = [{"title": words, "summary": words}]
+            topic = (await call("submit_tree", tree=tree))["topics"][0]["id"]
+            handle = (await call("topic", topic_id=topic))["sources"][0]["handle"]
+            question = {
+                "kind": "open",
+                "stem": f"SECRET_stem {words}",
+                "reference_answer": "SECRET_reference",
+                "handles": [handle],
+            }
+            added = await call("submit_questions", topic_id=topic, questions=[question])
+            assert added["accepted"], added
+            answered = number(added["accepted"][0]["id"])
+            drawn = await client.get("/api/subjects/course/test", params={"topic": number(topic)})
+            attempt = {
+                "token": "t",
+                "bank": drawn.json()["bank"],
+                "answers": [{"question_id": answered, "text": "SECRET_written"}],
+            }
+            origin = {"Origin": "http://127.0.0.1:8765"}
+            made = await client.post("/api/subjects/course/attempts", json=attempt, headers=origin)
+            assert made.status_code == 200, made.text
+            (waiting,) = (await call("answers_to_review"))["answers"]
+            review = {"answer_id": waiting["answer_id"], "correct": True}
+            await call("review_answers", reviews=[review | {"comment": "SECRET_comment"}])
+
+        caplog.clear()
+        done = await back_up()
+        assert done["state"] == "succeeded", done
+        assert (
+            await client.post("/api/subjects/course/title", json={"title": "SECRET_new"})
+        ).is_success
+        with monkeypatch.context() as patch:
+            patch.setattr(FolderBackups, "replace_list", broken)
+            failed = await back_up()
+        assert failed["state"] == "failed", failed
+        info = await client.post("/api/restore/info", json={"folder": str(drive)})
+        assert info.json()["courses"][0]["tests"] == 1
+        digest = info.json()["courses"][0]["digest"]
+        restored = await wait_job(client, (await restore(digest))["job"]["id"])
+        assert restored["state"] == "succeeded", restored
+        assert (await restore("0" * 64))["cause"]
+        with monkeypatch.context() as patch:
+            patch.setattr(FolderBundles, "extract", broken)
+            unrestored = await wait_job(client, (await restore(digest))["job"]["id"])
+        assert unrestored["state"] == "failed", unrestored
+        gone = await client.post("/api/restore/info", json={"folder": str(folder)})
+        assert gone.status_code == 422
+        ids = [done["id"], failed["id"], restored["id"], unrestored["id"]]
+        await until_jobs_traced(db, *ids)
+    finally:
+        shutdown_tracing()
+
+    with sqlite3.connect(db) as c:
+        rows = c.execute("select * from spans").fetchall()
+    assert {"BackUp", "RunBackupJob", "GetRestoreInfo", "Restore", "RunImportJob"} <= {
+        row[3] for row in rows
+    }
+    assert "a backup failed" in caplog.text and "an import failed" in caplog.text
+    for text in (repr(rows), caplog.text):
+        assert "SECRET" not in text and str(tmp_path) not in text

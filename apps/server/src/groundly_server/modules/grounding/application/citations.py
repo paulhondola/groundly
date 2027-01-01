@@ -1,13 +1,14 @@
 """Looks each citation without a handle that counts up by its text, after a run and in an
 import."""
 
+import asyncio
 import logging
 from collections.abc import Callable
 from pathlib import Path
 
 from groundly_contracts.rag import RagCitation, RagCitationsRequest, RagIndexedFile
 
-from groundly_server.infra.workers import IndexNotBuilt, IndexRefused, RagFailed
+from groundly_server.infra.workers import IndexNotBuilt, IndexRefused, RagFailed, RagTimedOut
 from groundly_server.modules.grounding.domain import Found, LookupFile
 from groundly_server.modules.grounding.ports import CitationSearch, CitationStore
 
@@ -29,14 +30,19 @@ class CitationLookup:
         self._store = store
         self._rag = rag
 
-    async def revalidate(self, subject: str, index: str) -> None:
-        """After a run of `index`. A file RAG fails on waits for the next run."""
+    async def revalidate(
+        self, subject: str, index: str, cancel: asyncio.Event | None = None
+    ) -> None:
+        """After a run of `index`. A file RAG fails on waits for the next run. Once `cancel` is
+        set, the first lookup that runs out of time ends the recheck and is raised."""
         for file in await self._store.files(subject, index):
             try:
                 await self._look_up(self._store, subject, index, file)
             except RagFailed as exc:
                 # The type only: the message can name the file.
                 log.warning("could not recheck evidence in %s: %s", subject, type(exc).__name__)
+                if isinstance(exc, RagTimedOut) and cancel is not None and cancel.is_set():
+                    raise
 
     async def before_switch(self, subject: str, index: str, file: RagIndexedFile) -> None:
         """Probes `index` even without citations, then looks up citations without a handle that
@@ -54,13 +60,19 @@ class CitationLookup:
             log.warning("could not recheck evidence in %s: %s", subject, type(exc).__name__)
 
     async def check_import(
-        self, staged_home: Path, subject: str, index: str, check: Callable[[], None]
+        self,
+        staged_home: Path,
+        subject: str,
+        index: str,
+        check: Callable[[], None],
+        mark_missing: bool = False,
     ) -> None:
         """In a staged home, where every current citation must be found on the page it names.
+        With `mark_missing`, a restore's, one that isn't is marked instead of refused.
         `check` is called before each request, and stops the lookup by raising."""
         store = self._store.at(staged_home)
         for file in await store.files(subject, index):
-            await self._look_up(store, subject, index, file, str(staged_home), check)
+            await self._look_up(store, subject, index, file, str(staged_home), check, mark_missing)
 
     async def _look_up(
         self,
@@ -70,6 +82,7 @@ class CitationLookup:
         file: LookupFile,
         home: str | None = None,
         check: Callable[[], None] | None = None,
+        mark_missing: bool = False,
     ) -> None:
         after = 0
         while wanted := await store.wanted(subject, index, file, after, _BATCH):
@@ -94,9 +107,10 @@ class CitationLookup:
             answers = []
             for citation, place in zip(wanted, places, strict=True):
                 if place is None:
-                    if home is not None and citation.current:
+                    required = home is not None and citation.current
+                    if required and not mark_missing:
                         raise CitationNotFound(file.source, file.relative_path)
-                    answers.append(Found(citation.key, False, None, None))
+                    answers.append(Found(citation.key, False, None, None, required))
                 else:
                     handle = None if place.passage is None else place.passage.handle
                     answers.append(Found(citation.key, True, place.page, handle))
