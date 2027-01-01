@@ -12,7 +12,7 @@
 
 **Card:** engine-choice, #112
 
-**Rule files changed:** `.claude/rules/grounding-and-privacy.md`
+**Rule files changed:** `.claude/rules/architecture.md`, `.claude/rules/grounding-and-privacy.md`
 
 **Shared code:** with `backup-restore` (#122): `modules/sharing/` (`application.py`, `domain.py`, `ports.py`, `backup.py`), `modules/grounding/application/transfer.py` (its line helpers move to `infra/data_lines.py`), `container.py`, `hosts/api.py`, `services/rag/.../app.py`, `packages/contracts` (`api.py`, `rag.py`), the client, the CLI and the generated OpenAPI files. With PR 203 (`fix/quote-file-names`): `modules/grounding/domain/evidence.py`. With PR 225: the export's file code. No open branch raises the version of `subject.db`.
 
@@ -28,9 +28,9 @@
 - **The page doesn't show the count of marked citations,** because its build must not change. Today: a bundle made on the page says nothing about citations. After this change: the same, and only `groundly export` names the count. Spec: doesn't say, but item 32 fixes the build.
 - **An older Groundly refuses a bundle or backup that holds a mark,** because it refuses unknown fields. Today: it refuses such a bundle because of the citation itself. After this change: it refuses it because of the field. A bundle without marks is still readable. Spec: doesn't say.
 - **An export takes longer.** Today: an export asks RAG once. After this change: it also asks once for each file that has current citations without a handle, 500 citations at a time, while the course is held. Spec: orders it, in Saved citations.
-- **Files an engine failed on.** Today: a bundle leaves failed files out, and their citations read "removed" after an import. After this change: the same, but an engine fails on more files (in the baseline 13 of 200 for Granite, 3 for MinerU). Spec: accepts it, in Risks accepted, for files missing from the index; it doesn't name the bundle.
-- **An engine that isn't offered.** Today: a bundle whose index has such a preset is refused. After this change: the same for an engine that fails a gate or gets Paul's no. Spec: accepts it, in What holds between the cards.
-- **The test that no code outside RAG names an engine.** Today: `test_a_third_engine_is_built_and_searched_through_core` refuses "granite" or "mineru" in any Python file of `apps` and `packages`. After this change: one file, which holds only the help of `--index`, is exempt. Spec: orders it, in item 31 and The claim.
+- **Files an engine failed on.** The spec accepts that such a file is missing from the index, but doesn't name the bundle. Today: a bundle leaves failed files out, and their citations read "removed" after an import. After this change: the same, but an engine fails on more files (in the baseline 13 of 200 for Granite, 3 for MinerU). Spec: doesn't say.
+- **An engine that isn't offered.** Today: a bundle whose index has such a preset is refused. After this change: the same for an engine that fails a gate or gets Paul's no. Spec: doesn't say.
+- **The test that no code outside RAG names an engine.** Item 31 orders help that names them, but not a narrower test. Today: `test_a_third_engine_is_built_and_searched_through_core` refuses "granite" or "mineru" in any Python file of `apps` and `packages`. After this change: one file, which holds only the help of `--index`, is exempt. Spec: doesn't say.
 - **MinerU's accuracy figures** were measured on adapter `+groundly.2`, and the code is at `+groundly.3`, which changed how wrong tables are handled. Today: the baseline says so. After this change: the help shows those figures too. It is unknown whether they are better or worse now. Spec: doesn't say.
 - **Cancelling, failed files and removing one model.** Today: no student can use an engine. After this change: a cancel waits for the current file, a run reads a failed file again, and uninstall removes every model. Spec: accepts it, in items 35 to 37 (Later).
 
@@ -40,7 +40,7 @@
 
 - Work from the repository root on `feat/engine-choice`. `cd` is aliased on this computer: use absolute paths or `builtin cd`.
 - Shorthands: `S/` is `apps/server/src/groundly_server/`, `R/` is `services/rag/src/groundly_rag/`, `C/` is `packages/contracts/src/groundly_contracts/`.
-- "Item N" is the spec's numbered acceptance item. Edit no spec. Of the protected files, only Task 11 edits `.claude/rules/grounding-and-privacy.md`.
+- "Item N" is the spec's numbered acceptance item. Edit no spec. Of the protected files, only `.claude/rules/architecture.md` and `.claude/rules/grounding-and-privacy.md` change, both in Task 11.
 - `backup-restore` must be on `main` and in this branch before Task 1. It moves code that this plan names, so look each name up again.
 - Don't change `R/extraction/extract_worker.py`, `R/extraction/formats.py`, `R/extraction/failures.py`, `R/extraction/granite.py`, `R/extraction/mineru.py`, `R/document.py` or `R/document_io.py`. A change there makes the prepared homes useless and costs another 3.5 hours.
 - No limit of a gate changes, whatever a run says.
@@ -93,7 +93,7 @@ The engines may fail a gate. This finds out before anything is built. The same r
   - One fails: go on with the other. Keep the failed one's numbers for Task 11, and skip it in Tasks 9 and 10.
   - Neither passes: **stop** and tell Paul through the coordinator, with the numbers. Build nothing.
 
-**Done when:** three saved homes exist, and each engine has two gate results.
+**Done when:** three saved homes exist, and each engine has two gate results. No other task starts before that: an edit to RAG's code during a reading would change what is measured.
 
 ---
 
@@ -173,7 +173,7 @@ A table of its own, because evidence rows are written once and never updated. `S
 
 ### Task 4: An export marks what its index doesn't hold, and says how many
 
-**Files:** modify `S/modules/grounding/application/citations.py`, `S/modules/sharing/{ports,domain,application}.py`, `S/container.py`, `S/hosts/api.py`, `packages/client/src/groundly_client/` (the client's `export`), `apps/cli/src/groundly_cli/app.py`. Test in `tests/server/test_citation_lookup.py`, `test_export.py`, `tests/integration/test_export_http.py`, `test_import_http.py`, `tests/client/test_client.py`, `tests/cli/test_cli.py`.
+**Files:** modify `S/modules/grounding/application/citations.py`, `S/modules/grounding/application/transfer.py`, `S/modules/sharing/{ports,domain,application}.py`, `S/container.py`, `S/hosts/api.py`, `packages/client/src/groundly_client/__init__.py` (`export`), `apps/cli/src/groundly_cli/app.py`. Test in `tests/server/test_citation_lookup.py`, `test_bank_transfer.py`, `test_export.py`, `tests/integration/test_export_http.py`, `test_import_http.py`, `tests/client/test_client.py`, `tests/cli/test_cli.py`.
 
 **Given by Tasks 2 and 3:** `Wanted` has `key`, `current` and `own_page`. `MapData.dump(subject, folder, parts, marks)` takes `marks`, from a citation's key to the revision at which its text wasn't found.
 
@@ -181,7 +181,7 @@ A table of its own, because evidence rows are written once and never updated. `S
 
 **Export.** In `ExportBundleHandler._gather`, under the course's admission, after `_export_passages` and before `dump`: if both `index` and `map` are in `parts`, call `missing` and pass the result to `dump`. Otherwise pass nothing: stored marks still travel. If the lookup fails, the error goes up as it is. The existing `except BaseException` removes the staging folder, and the API already maps those errors.
 
-**Count.** `Exported` gets `marked: int`, the number of citations marked by this export. Stored marks don't count, because their citations weren't current. `GET /api/subjects/{subject}/export` answers with the header `X-Groundly-Marked: <n>`, and `client.export` returns that number, 0 without the header. `PreparedExport` doesn't change: only the page reads it, and the page's build must not change.
+**Count.** `MapCounts` gets `marked: int = 0`: how many rows `dump` wrote with a mark from `marks`. Counting what `missing` returned would be too high, because `--parts index,map` leaves out evidence that only questions cite. Stored marks don't count, because their citations weren't current. `Exported` gets `marked: int` from it. `GET /api/subjects/{subject}/export` answers with the header `X-Groundly-Marked: <n>`, and `client.export` returns that number, 0 without the header. `PreparedExport` doesn't change: only the page reads it, and the page's build must not change.
 
 **CLI.** After "wrote …", if the count isn't 0:
 
@@ -192,6 +192,7 @@ With 1: `1 citation is marked as changed: this index doesn't hold its text. Afte
 - [ ] **Step 1: Write the failing tests.**
   - `test_citation_lookup.py::test_missing_names_only_current_citations_not_found`: of a found, a not found, an already changed and a marked citation, only the second is returned. More than 500 citations take two requests. The store gets no write.
   - `test_export.py::test_an_export_marks_citations_its_index_does_not_hold`: `marked` is 1, and the exported course's rows are unchanged.
+  - `test_bank_transfer.py::test_only_written_marks_are_counted`: with the parts `index,map` and one marked citation of a topic and one that only a question cites, `marked` is 1.
   - `test_export.py::test_an_export_without_index_or_map_asks_nothing`.
   - `test_export.py::test_a_failed_lookup_fails_the_export_and_leaves_no_file`, for `RagFailed`, `RagUnavailable` and `IndexNotBuilt`: the error's cause is kept and no staging folder is left.
   - `test_export_http.py::test_the_count_is_in_the_header`, and `test_client.py`: the client returns it, and 0 without the header.
@@ -200,7 +201,7 @@ With 1: `1 citation is marked as changed: this index doesn't hold its text. Afte
   - `test_import_http.py::test_a_bundle_from_before_marks_imports`.
 - [ ] **Step 2:** Run them and see them fail.
 - [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the six files and the checks. If the OpenAPI drift test fails, regenerate with `uv run --locked python tooling/export_openapi.py` and, in `apps/ui`, `bun run gen:api`.
+- [ ] **Step 4:** Run the seven files and the checks. If the OpenAPI drift test fails, regenerate with `uv run --locked python tooling/export_openapi.py` and, in `apps/ui`, `bun run gen:api`.
 - [ ] **Step 5: Commit** `feat(sharing): mark citations an exported index does not hold`.
 
 ---
@@ -209,7 +210,7 @@ With 1: `1 citation is marked as changed: this index doesn't hold its text. Afte
 
 Without this, a course switched to another engine could be backed up but not restored: a restore runs the same citation check as an import.
 
-**Files:** modify `S/modules/sharing/backup.py`, `S/modules/sharing/domain.py` (`Indexed`, the note's text), `S/container.py`. Test in the backup tests that `backup-restore` added under `tests/server` and `tests/integration`.
+**Files:** modify `S/modules/sharing/backup.py`, `S/modules/sharing/domain.py` (`Indexed`, the note's text), `S/container.py`. Test in `tests/server/test_backup.py`, `tests/server/test_backup_format.py` (the note) and `tests/integration/test_backup_core.py`, all from `backup-restore`.
 
 `backup.py` came with `backup-restore`. The names below are from its branch: read the file first.
 
@@ -228,14 +229,14 @@ Without this, a course switched to another engine could be backed up but not res
   - `test_a_note_without_marks_is_read`.
 - [ ] **Step 2:** Run them and see them fail.
 - [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run every backup and restore test file and the checks.
+- [ ] **Step 4:** Run `tests/server/test_backup.py`, `test_backup_format.py`, `test_backup_folder.py`, `test_backup_lane.py`, `test_restore.py`, `tests/integration/test_backup_core.py`, `test_backup_http.py`, `tests/security/test_backup_folder.py`, `test_backup_restore.py` and the checks.
 - [ ] **Step 5: Commit** `feat(sharing): carry citation marks in a backup`.
 
 ---
 
 ### Task 6: Install one model by name
 
-**Files:** modify `C/rag.py`, `C/api.py`, `R/app.py`, `R/models/store.py`, `S/infra/rag.py`, `S/infra/workers.py`, `S/modules/system/{application,ports}.py`, `S/hosts/api.py`, the client, `apps/cli/src/groundly_cli/app.py`, `apps/ui/openapi.json` and `apps/ui/src/lib/api/schema.d.ts` (generated). Test in `tests/rag/test_store.py`, `tests/rag/test_granite.py`, `tests/rag/test_mineru.py`, `tests/integration/test_models.py`, `tests/integration/test_index_presets.py`, `tests/server/test_system.py`, `tests/client/test_client.py`, `tests/cli/test_cli.py`, `tests/contracts/test_dtos.py`, `tests/bench/test_prepared.py`.
+**Files:** modify `C/rag.py`, `C/api.py`, `R/app.py`, `R/models/store.py`, `S/infra/rag.py`, `S/infra/workers.py`, `S/modules/system/{application,ports}.py`, `S/hosts/api.py`, `packages/client/src/groundly_client/__init__.py` (`install_models`), `apps/cli/src/groundly_cli/app.py`, `apps/ui/openapi.json` and `apps/ui/src/lib/api/schema.d.ts` (generated). Test in `tests/rag/test_store.py`, `tests/rag/test_granite.py`, `tests/rag/test_mineru.py`, `tests/integration/test_models.py`, `tests/integration/test_index_presets.py`, `tests/server/test_system.py`, `tests/client/test_client.py`, `tests/cli/test_cli.py`, `tests/contracts/test_dtos.py`, `tests/bench/test_prepared.py`.
 
 **Names.** A name is that of an engine with a model: `granite`, `mineru`. Only RAG knows them. `bge-m3`, the reranker and `docling` aren't names here, because installing without a name installs them.
 
@@ -295,8 +296,7 @@ Items 24 to 28 on the real RAG application with stub models. `tests/presets.py` 
   - `test_a_second_round_trip_keeps_the_marks`.
   - `test_a_bundle_of_an_engine_that_cannot_run_here`: import into a second RAG whose engine's `cannot_run` gives a cause. The import, a search and both gates work. An index job fails with the cause, and the index's files, outcomes and material rows are unchanged.
 - [ ] **Step 2:** Run `uv run --locked pytest tests/integration/test_engine_choice.py tests/integration/test_index_switch.py tests/integration/test_citations_by_text.py`. Fix what fails in the code of Tasks 2 to 5, in a commit of its own.
-- [ ] **Step 3:** Run the integration suite once: `uv run --locked pytest tests/integration -q`.
-- [ ] **Step 4: Commit** `test: engines that read one file differently, from index to import`.
+- [ ] **Step 3: Commit** `test: engines that read one file differently, from index to import`.
 
 ---
 
@@ -320,10 +320,11 @@ Item 30. It has no limit.
 
 **Files:** none in the repository.
 
-- [ ] **Step 1:** The tree is clean and holds Tasks 2 to 8. Take `origin/main` in if it moved. If `bench.prepared._check` then refuses a home because the reading code changed, read that engine again as in Task 1.
+- [ ] **Step 1:** Run `uv sync --locked --all-packages --extra research` again, because a plain sync in an earlier task removes MinerU. The tree is clean and holds Tasks 2 to 8. Take `origin/main` in if it moved. If `bench.prepared._check` then refuses a home because the reading code changed, read that engine again as in Task 1.
 - [ ] **Step 2:** For each engine that passed in Task 1, run `bench.topic_gate` and `bench.question_gate` with `--preset <engine> --home /Users/paulhondola/Developer/groundly/bench/results/homes/<engine>-engine-choice`. Run both on `default` too, with its home. Note the counts, the longest wait and the commit. An engine that fails isn't offered. If none is left, **stop** and tell Paul through the coordinator.
 - [ ] **Step 3:** Prepare the pages. For each engine left, write a script outside the repository that:
-  - takes every PDF or image page of `apd` that both saved indexes hold, and joins each index's passages of that page;
+  - works on copies of the two `index.db` files in a temporary folder;
+  - takes every PDF or image file of `apd` that both indexes hold, and each page that either index has text for. It joins each index's passages of that page; a page that one index lacks counts as empty text there, so that a page the engine read as nothing isn't hidden;
   - ranks the pages by `difflib.SequenceMatcher` over the two lists of words, lowest first, and takes the first ten;
   - writes one HTML file under the main checkout's `bench/results/engine-choice/`: for each page its picture, Docling's text and the engine's text side by side. Every text is escaped. No network address and no script is in the file.
 - [ ] **Step 4:** Open the file once and check that all pictures and texts show. It stays on this Mac.
@@ -335,7 +336,7 @@ Item 30. It has no limit.
 
 ### Task 10: Offer each engine that passed
 
-Only for an engine that passed both gates in Task 9 **and** got Paul's yes. If there is none, skip this task and tell the coordinator.
+Only for an engine that passed both gates in Task 9 **and** got Paul's yes. If there is none, do only Step 4 and tell the coordinator.
 
 **Files:** create `apps/cli/src/groundly_cli/index_help.py`. Modify `apps/cli/src/groundly_cli/app.py` and `R/presets.py`. Test in `tests/cli/test_cli.py`, `tests/rag/test_presets.py`, `tests/rag/test_granite.py`, `tests/rag/test_mineru.py`, `tests/integration/test_index_presets.py`.
 
@@ -355,15 +356,16 @@ Only for an engine that passed both gates in Task 9 **and** got Paul's yes. If t
   - `test_granite.py`: `test_granites_preset_is_not_offered` and `test_a_job_on_granite_is_refused_as_not_offered` become tests that it is offered and that a job without the model fails with the command. The same in `test_mineru.py` for MinerU. An engine that isn't offered keeps its tests.
   - `test_index_presets.py` line 557: the list of offered presets.
 - [ ] **Step 3:** Run the five files (MinerU's with `--extra research`), `tests/architecture/test_openapi_drift.py`, the test that pins the MCP tools, and the checks. Check that `S/static/` is unchanged.
-- [ ] **Step 4: Commit** `feat(rag): offer granite`, and `feat(rag): offer mineru`.
+  The commits are `feat(rag): offer granite` and `feat(rag): offer mineru`.
+- [ ] **Step 4:** This is the last code task: run the integration suite once, `uv run --locked pytest tests/integration -q`. Fix what fails in a commit of its own.
 
 ---
 
 ### Task 11: Rule, baseline and documents
 
-**Files:** modify `.claude/rules/grounding-and-privacy.md`, `docs/v2/baseline.md`, `docs/v2/engine-costs.md`, `docs/v2/architecture-map.md`, `docs/development.md`, `docs/v2/parity.md`, `README.md`. No spec.
+**Files:** modify `.claude/rules/grounding-and-privacy.md`, `.claude/rules/architecture.md`, `docs/v2/baseline.md`, `docs/v2/engine-costs.md`, `docs/v2/architecture-map.md`, `docs/development.md`, `docs/v2/parity.md`, `README.md`. No spec.
 
-- [ ] **Step 1: The rule** (item 34). Under Evidence in `grounding-and-privacy.md`, add: a citation stays valid at the revision it was taken from, also when another engine reads the file differently; an export and a backup mark a current citation whose text the included index doesn't hold, and after an import it isn't current until a completed run finds the text. Change nothing else there.
+- [ ] **Step 1: The rules** (item 34). Under Evidence in `grounding-and-privacy.md`, add: a citation stays valid at the revision it was taken from, also when another engine reads the file differently; an export and a backup mark a current citation whose text the included index doesn't hold, and after an import it isn't current until a completed run finds the text. In `architecture.md`, "never by `groundly models install` or an index job" becomes "never by `groundly models install` without a name or by an index job". Only if MinerU is offered, "adds research-only adapters (MinerU)" becomes "adds MinerU". Change nothing else in either file.
 - [ ] **Step 2: The baseline.** A section `engine-choice`: machine, commit, both gates for each engine and for `default` beside their limits, the first readings' times, item 30's counts, and for an engine that isn't offered, why. Correct "The gates on `mineru` belong to `engine-choice` and were not run."
 - [ ] **Step 3: `engine-costs.md`.** Fill the three rows from `git show --numstat`: citations (Tasks 2 to 5), installing by name (Task 6), and offering, for each engine (Task 10). Add their tests to the last row, and remove the sentence that says rows are open.
 - [ ] **Step 4: The rest.** `architecture-map.md`: the row and the card that describe offering engines. `parity.md`: the rows of `groundly models` and `models install`. `docs/development.md` line 75: which engines are offered. `README.md`: for each offered engine, how to install its model and build an index, next to the line about `--index fixed`.
