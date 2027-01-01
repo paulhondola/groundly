@@ -8,7 +8,7 @@ dependencies = [
     "groundly-contracts==2.0.0rc1",
     "groundly-mcp==2.0.0rc1",
     "groundly-telemetry==2.0.0rc1",
-    "agent-client-protocol==1.2.0rc1",
+    "agent-client-protocol==1.2.0",
     "fastapi>=0.165",
     "httpx>=0.28",
     "uvicorn>=0.54",

@@ -133,9 +133,9 @@ Times are in the time zone of this computer, on which Core and the bridge run.
 
 The spec expected a release candidate. The final 1.2.0 came out on 27 December and has the messages.
 
-- [ ] **Step 1:** Pin `agent-client-protocol==1.2.0` in `services/bridge/pyproject.toml`. Run `uv lock --upgrade-package agent-client-protocol` and `uv sync --locked --all-packages`. *Look for:* `git diff uv.lock` changes that package alone.
-- [ ] **Step 2:** Run `uv run --locked pytest tests/bridge tests/relay -q` and, beside it, `uv run --locked pytest tests/packaging -q`. If a test fails, adapt the code to the new SDK and keep what the test expects. A test whose expectation would have to change is a reason to stop and report.
-- [ ] **Step 3:** Run the checks and commit: `build(bridge): pin the ACP SDK that can read an agent's limit`.
+- [x] **Step 1:** Pin `agent-client-protocol==1.2.0` in `services/bridge/pyproject.toml`. Run `uv lock --upgrade-package agent-client-protocol` and `uv sync --locked --all-packages`. *Look for:* `git diff uv.lock` changes that package alone.
+- [x] **Step 2:** Run `uv run --locked pytest tests/bridge tests/relay -q` and, beside it, `uv run --locked pytest tests/packaging -q`. If a test fails, adapt the code to the new SDK and keep what the test expects. A test whose expectation would have to change is a reason to stop and report.
+- [x] **Step 3:** Run the checks and commit: `build(bridge): pin the ACP SDK that can read an agent's limit`.
 
 ### Task 2: The shape of a limit, and when it refuses a run
 
