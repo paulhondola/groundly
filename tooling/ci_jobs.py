@@ -58,7 +58,7 @@ JOBS = {
     "py (mcp)": (
         "mcp server rag contracts telemetry",
         (
-            "tests/relay tests/fixtures tests/fake_agent.py tests/server/stub_service.py"
+            "tests/relay tests/fixtures tests/server/stub_service.py"
             " tests/integration/test_agent_calls.py tests/integration/test_run_scope.py"
             " tests/integration/test_topic_map.py"
         ),
