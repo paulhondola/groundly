@@ -91,6 +91,7 @@ class _Rig:
         self.lock = asyncio.Lock()
         self.job: tuple[str, int, str] | None = None
         self.enqueued: list[tuple] = []
+        self.ended: list[tuple[str, str]] = []
         self.held = MapCounts(2, 1)
         self.existing_questions = 0
         # what the lookup asks about, and whether the built index holds a text there
@@ -189,6 +190,10 @@ class _Rig:
 
     def active(self, subject):
         return self.job
+
+    async def end_backups(self, subject, cause):
+        self._step("end_backups")
+        self.ended.append((subject, cause))
 
     async def enqueue_import(self, subject, path, replace):
         self.enqueued.append((subject, path, replace))
@@ -322,6 +327,21 @@ def _other_case(rig: _Rig) -> Path:
     path = folder / "manifest.json"
     path.write_text('{"name": "apd", "title": "Mine", "created_at": "t"}', encoding="utf-8")
     return path
+
+
+async def test_a_replacing_import_ends_a_backup_before_it_places(tmp_path):
+    rig = _Rig(tmp_path)
+    rig.make_subject()
+    assert await _run(rig, sound_bundle(tmp_path), replace=True) is False
+    assert rig.ended == [("apd", "apd was replaced during its backup")]
+    held = rig.log[len(rig.log) - rig.log[::-1].index("lock") :]  # under the second admission
+    assert held.index("end_backups") < held.index("place")
+
+
+async def test_an_import_into_a_new_name_ends_no_backup(tmp_path):
+    rig = _Rig(tmp_path)
+    assert await _run(rig, sound_bundle(tmp_path), "fresh") is False
+    assert rig.ended == []
 
 
 @pytest.mark.parametrize("replace", [False, True])

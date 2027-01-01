@@ -66,7 +66,8 @@ def material(source, path, pages=None, available=True, status="indexed"):
 
 
 class FakeRag:
-    def __init__(self, fail=None, on_drop_index=None):
+    def __init__(self, fail=None, on_drop_index=None, events=None):
+        self.events = [] if events is None else events
         self.dropped = []
         self.dropped_indexes = []
         self.fail = fail
@@ -75,6 +76,7 @@ class FakeRag:
     async def drop(self, subject):
         if self.fail is not None:
             raise self.fail
+        self.events.append("drop")
         self.dropped.append(subject)
 
     async def drop_index(self, subject, index):
@@ -86,7 +88,8 @@ class FakeRag:
 
 
 class FakeJobs:
-    def __init__(self, active=None):
+    def __init__(self, active=None, events=None):
+        self.events = [] if events is None else events
         self._active = active
         self._lock = asyncio.Lock()
 
@@ -98,6 +101,9 @@ class FakeJobs:
 
     def admission(self, subject):
         return self._lock
+
+    async def end_backups(self, subject, cause):
+        self.events.append(cause)
 
 
 def subject(registry, tmp_path, name="demo", folder="corpus"):
@@ -238,6 +244,14 @@ async def test_remove_drops_the_index_then_the_subject(tmp_path):
     removed = await RemoveSubjectHandler(registry, rag, FakeJobs()).handle(RemoveSubject("demo"))
     assert removed.subject == "demo" and rag.dropped == ["demo"]
     assert registry.manifest("demo") is None and (tmp_path / "corpus").is_dir()
+
+
+async def test_remove_ends_a_backup_before_it_drops_the_index(tmp_path):
+    registry, events = FileRegistry(tmp_path / "home"), []
+    subject(registry, tmp_path)
+    handler = RemoveSubjectHandler(registry, FakeRag(events=events), FakeJobs(events=events))
+    await handler.handle(RemoveSubject("demo"))
+    assert events == ["demo was removed during its backup", "drop"]
 
 
 @pytest.mark.parametrize("fail", [SubjectBeingIndexed("demo"), RagUnavailable()])

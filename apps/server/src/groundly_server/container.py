@@ -340,6 +340,8 @@ class PublishedJobEvents:
 
     async def changed(self, job: Job) -> None:
         assert job.id is not None
+        if job.kind == "backup":  # the page would take one for an import
+            return
         async with self._container() as scope:
             mediator = await scope.get(Mediator)
             await mediator.publish(JobChanged(job.id, job.kind, job.subject, job.state))

@@ -495,6 +495,7 @@ class RemoveSubjectHandler:
                 raise SubjectBusy(*active)
             if not await asyncio.to_thread(self._exists, subject):
                 raise SubjectNotFound(subject)
+            await self._jobs.end_backups(subject, f"{subject} was removed during its backup")
             await self._rag.drop(subject)
             await asyncio.to_thread(self._remove, subject)
         return Removed(subject=subject)

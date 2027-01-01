@@ -210,6 +210,10 @@ class ActiveJobs(Protocol):
         """Refuse beside a queued or running import, or another spelling of a busy subject."""
         ...
 
+    async def end_backups(self, subject: str, cause: str) -> None:
+        """Fails the subject's backups with `cause`, waiting briefly for a working one."""
+        ...
+
     def admission(self, subject: str) -> AbstractAsyncContextManager[object]:
         """Held while a job for the subject is admitted (linked, queued or retried) and while
         the subject is removed, so the two never interleave."""

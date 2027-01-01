@@ -463,6 +463,10 @@ class RunImportJobHandler:
             await self._build(cmd, home, manifest)
             async with self._admissions.admission(cmd.subject):
                 _check(cmd.cancel)
+                if cmd.replace:
+                    cause = f"{cmd.subject} was replaced during its backup"
+                    await self._admissions.end_backups(cmd.subject, cause)
+                    _check(cmd.cancel)  # a cancel may have come during that wait
                 placing = True
                 await self._subjects.place(home, cmd.subject, cmd.replace)
             _record_import(manifest, "succeeded")

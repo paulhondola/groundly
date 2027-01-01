@@ -250,10 +250,10 @@
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests** with a fake executor that waits on an event. `test_backups_run_one_at_a_time_beside_everything`: an index job and a run of the same course start meanwhile. `test_asking_again_returns_the_job`, and with another folder it is a new job. `test_a_yes_reaches_a_waiting_backup`. `test_ending_a_backup_waits_half_a_second_at_most`: with an executor that ignores the cancel, the call returns in under 0.8 s, the next backup doesn't start, and the job ends `failed` with the cause once the executor returns. `test_ending_takes_waiting_backups_and_other_folders`. `test_a_cancelled_backup_is_cancelled`. `test_a_stop_leaves_backups_interrupted`. `test_a_backup_is_not_retried`. `test_jobs_store.py`: `test_backups_never_fill_the_newest_jobs`, with 60 backups after 50 other jobs. `test_the_page_never_sees_a_backup`: no event is published, and the counts stay 0. `test_handlers.py`: `remove` ends a backup before it drops the index. `test_import.py`: a replacing import ends it before `place`; an import into a new name doesn't call it.
-- [ ] **Step 2:** Run them. They fail.
-- [ ] **Step 3:** Build it.
-- [ ] **Step 4:** Run the named files and `tests/server/test_job_runner.py`, `test_run_lane.py`, `test_system.py`, `tests/integration/test_jobs_http.py`, `test_events.py`, and the checks. Commit: `feat(jobs): a lane of its own for backups`.
+- [x] **Step 1: Write the failing tests** with a fake executor that waits on an event. `test_backups_run_one_at_a_time_beside_everything`: an index job and a run of the same course start meanwhile. `test_asking_again_returns_the_job`, and with another folder it is a new job. `test_a_yes_reaches_a_waiting_backup`. `test_ending_a_backup_waits_half_a_second_at_most`: with an executor that ignores the cancel, the call returns in under 0.8 s, the next backup doesn't start, and the job ends `failed` with the cause once the executor returns. `test_ending_takes_waiting_backups_and_other_folders`. `test_a_cancelled_backup_is_cancelled`. `test_a_stop_leaves_backups_interrupted`. `test_a_backup_is_not_retried`. `test_jobs_store.py`: `test_backups_never_fill_the_newest_jobs`, with 60 backups after 50 other jobs. `test_the_page_never_sees_a_backup`: no event is published, and the counts stay 0. `test_handlers.py`: `remove` ends a backup before it drops the index. `test_import.py`: a replacing import ends it before `place`; an import into a new name doesn't call it.
+- [x] **Step 2:** Run them. They fail.
+- [x] **Step 3:** Build it.
+- [x] **Step 4:** Run the named files and `tests/server/test_job_runner.py`, `test_run_lane.py`, `test_system.py`, `tests/integration/test_jobs_http.py`, `test_events.py`, and the checks. Commit: `feat(jobs): a lane of its own for backups`.
 
 ### Task 4: A backup's export gives way
 

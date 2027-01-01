@@ -91,6 +91,12 @@ class DuplicateRun(RuntimeError):
         self.job_id = job_id
 
 
+class BackupNotRetryable(RuntimeError):
+    def __init__(self, job_id: int) -> None:
+        # `<folder>` stands there literally: no reply returns a path its request didn't name.
+        super().__init__(f"job {job_id} was a backup — run `groundly backup --to <folder>` again")
+
+
 class RunNotRetryable(RuntimeError):
     def __init__(self, job_id: int) -> None:
         super().__init__(f"job {job_id} is an agent run — start it again from the page")
@@ -106,7 +112,7 @@ class RunOutcome:
 
 @dataclass
 class Job:
-    kind: Literal["index", "import", "run"]
+    kind: Literal["index", "import", "run", "backup"]
     subject: str
     sources: list[str] | None  # None means every source
     state: JobState = "queued"
@@ -130,6 +136,7 @@ class Job:
     gate_writes: dict[str, int] | None = None
     isolation: str | None = None
     # index: {"mirror": {source: folder}} or None; import: {"path": str, "replace": bool}.
+    # backup: {"folder": str, "created_at": str, "confirmed": str | None}.
     # Assign a new dict, never mutate: a retry shares it.
     params: dict[str, Any] | None = None
     id: int | None = None
@@ -169,7 +176,9 @@ class Job:
         self.cache_warnings = list(cache_warnings) if cache_warnings else None
 
     def fail(self, now: str, error: str) -> None:
-        self._require("fail", "running", "cancelling")
+        # A waiting backup fails when its course goes; no other queued job does.
+        waiting = ("queued",) if self.kind == "backup" else ()
+        self._require("fail", "running", "cancelling", *waiting)
         self.state, self.finished_at, self.error = "failed", now, error
         self.progress = None
 
