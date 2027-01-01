@@ -22,71 +22,87 @@ def test_the_contracts_hold():
     assert r.returncode == 0, r.stdout
 
 
-def test_a_host_importing_a_repository_breaks_the_contract(tmp_path):
-    shutil.copytree(ROOT / "apps/server/src/groundly_server", tmp_path / "groundly_server")
-    (tmp_path / "groundly_server/hosts/_probe.py").write_text(
-        "from groundly_server.modules.subjects.adapters import SqlSubjectStore\n"
-    )
-    r = _lint(tmp_path)
-    assert r.returncode != 0
-    assert "Hosts reach only the mediator and contracts" in r.stdout
+SOURCES = {
+    "groundly_server": "apps/server/src/groundly_server",
+    "groundly_mcp": "apps/mcp/src/groundly_mcp",
+    "groundly_bridge": "services/bridge/src/groundly_bridge",
+    "groundly_sandbox": "services/sandbox/src/groundly_sandbox",
+}
+S = "groundly_server"
+M = f"{S}.modules"
+MODULES = sorted(p.parent.name for p in (ROOT / SOURCES[S] / "modules").glob("*/__init__.py"))
 
 
-def test_a_host_importing_a_handler_breaks_the_contract(tmp_path):
-    shutil.copytree(ROOT / "apps/server/src/groundly_server", tmp_path / "groundly_server")
-    (tmp_path / "groundly_server/hosts/_probe.py").write_text(
-        "from groundly_server.modules.subjects.application import RemoveSubjectHandler\n"
+def test_every_module_is_probed():
+    assert "runs" in MODULES
+    assert len(MODULES) >= 9
+
+
+def _lint_with(tmp_path: Path, planted: list[tuple[str, str]]) -> subprocess.CompletedProcess:
+    """Lint a copy of the importers' packages with each `importer` importing `imported`."""
+    for importer, imported in planted:
+        package = importer.partition(".")[0]
+        if not (tmp_path / package).exists():
+            shutil.copytree(ROOT / SOURCES[package], tmp_path / package)
+        with (tmp_path / f"{importer.replace('.', '/')}.py").open("a") as file:
+            file.write(f"\nimport {imported}\n")
+    path = f"{tmp_path}{os.pathsep}{os.environ.get('PYTHONPATH', '')}"
+    # A narrow output wraps in the middle of the lines the test reads.
+    env = {**os.environ, "PYTHONPATH": path, "COLUMNS": "200"}
+    return subprocess.run(
+        ["lint-imports", "--no-cache"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    r = _lint(tmp_path)
-    assert r.returncode != 0
-    assert "Hosts reach only the mediator and contracts" in r.stdout
 
 
 @pytest.mark.parametrize(
-    "module",
+    ("contract", "planted"),
     [
-        "subjects",
-        "retrieval",
-        "indexing",
-        "jobs",
-        "system",
-        "grounding",
-        "practice",
-        "sharing",
+        pytest.param(
+            "Hosts reach only the mediator and contracts",
+            [
+                (f"{S}.hosts._repository", f"{M}.subjects.adapters"),
+                (f"{S}.hosts._handler", f"{M}.subjects.application"),
+            ],
+            id="hosts",
+        ),
+        pytest.param(
+            "Modules reach each other only through their package API",
+            [
+                (f"{M}.{m}._probe", f"{M}.{'jobs' if m == 'subjects' else 'subjects'}.ports")
+                for m in MODULES
+            ],
+            id="package-api",
+        ),
+        pytest.param(
+            "Core module layers",
+            [(f"{M}.{m}.ports", f"{M}.{m}.application") for m in MODULES],
+            id="layers",
+        ),
+        pytest.param(
+            "Only the CLI imports the public HTTP client",
+            [
+                (f"{package}._probe", "groundly_client")
+                for package in ("groundly_mcp", "groundly_bridge", "groundly_sandbox")
+            ],
+            id="client",
+        ),
+        pytest.param(
+            "Adapters and infrastructure are wired only by the composition root",
+            [(f"{M}.runs._probe", f"{S}.infra.events")],
+            id="composition-root",
+        ),
     ],
 )
-def test_a_module_cannot_reach_another_modules_internals(tmp_path, module):
-    shutil.copytree(ROOT / "apps/server/src/groundly_server", tmp_path / "groundly_server")
-    other = "jobs" if module == "subjects" else "subjects"
-    probe = tmp_path / "groundly_server/modules" / module / "_probe.py"
-    probe.write_text(f"import groundly_server.modules.{other}.ports\n")
-    result = _lint(tmp_path)
+def test_a_planted_import_breaks_its_contract(tmp_path, contract, planted):
+    result = _lint_with(tmp_path, planted)
     assert result.returncode != 0
-    assert f"{module} reaches other modules only through their package API BROKEN" in result.stdout
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "apps/mcp/src/groundly_mcp",
-        "services/bridge/src/groundly_bridge",
-        "services/sandbox/src/groundly_sandbox",
-    ],
-)
-def test_only_the_cli_may_import_the_client(tmp_path, source):
-    package = Path(source).name
-    shutil.copytree(ROOT / source, tmp_path / package)
-    (tmp_path / package / "_probe.py").write_text("import groundly_client\n")
-    result = _lint(tmp_path)
-    assert result.returncode != 0
-    assert "Only the CLI imports the public HTTP client BROKEN" in result.stdout
-
-
-def test_a_module_importing_the_event_hub_breaks_the_contract(tmp_path):
-    shutil.copytree(ROOT / "apps/server/src/groundly_server", tmp_path / "groundly_server")
-    probe = tmp_path / "groundly_server/modules/runs/_probe.py"
-    probe.write_text("import groundly_server.infra.events\n")
-    result = _lint(tmp_path)
-    assert result.returncode != 0
-    contract = "Adapters and infrastructure are wired only by the composition root"
     assert f"{contract} BROKEN" in result.stdout
+    # Each broken contract's details stand under its name, between two rules.
+    details = result.stdout.partition(f"\n{contract}\n-----")[2].partition("\n-----")[0]
+    missing = [f"{a} -> {b}" for a, b in planted if f"{a} -> {b} (l." not in details]
+    assert missing == [], result.stdout
