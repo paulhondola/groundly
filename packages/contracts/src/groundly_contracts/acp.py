@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 Flow = Literal["map", "write", "grade"]
 ToolState = Literal["started", "finished", "failed"]
@@ -55,8 +55,42 @@ class AgentOptions(_Strict):
 
 
 class OptionsRequest(_Strict):
+    """The body of a reading, of an agent's options and of its limit."""
+
     sandbox: Address
     deny: list[str]
+
+
+# The ISO 8601 length of a limit's window: days, weeks, months, hours or minutes.
+WINDOW_PATTERN = r"^P(\d{1,4}[DWM]|T\d{1,4}[HM])$"
+
+
+class Meter(_Strict):
+    """`used` is the share of the limit, from 0 to 100."""
+
+    label: _Name
+    used: Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)] | None
+    window: Annotated[str, Field(pattern=WINDOW_PATTERN)] | None
+    resets_at: AwareDatetime | None
+
+
+class Pool(_Strict):
+    """`models` are the IDs of the offered models it covers: None is a pool that isn't for one
+    model, an empty list is one that matched none."""
+
+    label: _Name
+    paid: bool
+    models: Annotated[list[_Name], Field(max_length=50)] | None
+    state: Literal["available", "exhausted", "unknown"]
+    meters: Annotated[list[Meter], Field(max_length=10)]
+
+
+class AgentUsage(_Strict):
+    """The limit can't be read when no unpaid pool is exhausted and no unpaid meter has a share.
+    `update_command` is there only for an adapter that is too old."""
+
+    pools: Annotated[list[Pool], Field(max_length=20)] = []
+    update_command: str | None = None
 
 
 class BridgeRunRequest(_Strict):

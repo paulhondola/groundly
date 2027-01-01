@@ -156,7 +156,7 @@ The spec expected a release candidate. The final 1.2.0 came out on 27 December a
   - `window_words(window: str | None) -> str | None`
   - `reached(usage: AgentUsage, agent: str, model: Option | None, now: datetime | None = None) -> str | None`: the sentence, or None when the run may start. `agent` is the agent's label.
 
-- [ ] **Step 1: Write the failing tests** in `tests/contracts/test_usage_rules.py`. Set `TZ` to `Europe/Bucharest` with `time.tzset()` in a fixture that puts it back.
+- [x] **Step 1: Write the failing tests** in `tests/contracts/test_usage_rules.py`. Set `TZ` to `Europe/Bucharest` with `time.tzset()` in a fixture that puts it back.
   - `test_each_window_has_its_words`: every pair in Decisions, and None for None, `P1Y` and `soon`.
   - `test_the_sentence_gives_the_reset`: every row of the sentence table, word for word. Add a weekly reset after the change to summer time, which names the local hour of that day.
   - `test_what_refuses_a_run`, parametrized: general pool exhausted → refused; meter at 100 in an `available` or `unknown` pool → refused; 99.9 → not; paid pool exhausted → not; general pool exhausted with a paid pool available → refused; no pools → not.
@@ -164,9 +164,9 @@ The spec expected a release candidate. The final 1.2.0 came out on 27 December a
   - `test_the_latest_reset_is_named`: 5-hour and weekly both full → weekly. One full meter without a time beside one with → the one with.
   - `test_an_exhausted_pool_without_a_full_meter`: one meter at 97 → named with its reset; two → "usage limit" and "Try again later."
   - `test_a_usage_out_of_bounds_is_refused_by_the_contract`: `used` of 101 or NaN, 21 pools and a naive time each raise `ValidationError`.
-- [ ] **Step 2:** Run `uv run --locked pytest tests/contracts/test_usage_rules.py -q`. Expected: an import error.
-- [ ] **Step 3:** Write the models and the two functions. Month names come from a tuple in the file or `strftime("%B")`; the process sets no locale.
-- [ ] **Step 4:** Run `uv run --locked pytest tests/contracts -q` and the checks. Commit: `feat(contracts): say when an agent's limit refuses a run`.
+- [x] **Step 2:** Run `uv run --locked pytest tests/contracts/test_usage_rules.py -q`. Expected: an import error.
+- [x] **Step 3:** Write the models and the two functions. Month names come from a tuple in the file or `strftime("%B")`; the process sets no locale.
+- [x] **Step 4:** Run `uv run --locked pytest tests/contracts -q` and the checks. Commit: `feat(contracts): say when an agent's limit refuses a run`.
 
 ### Task 3: The bridge reads the limit
 
