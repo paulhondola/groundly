@@ -21,7 +21,7 @@ One large PR would bury the cost of each adapter in the pipeline refactor. A sep
 | 5d | Install and use Granite-Docling or optional MinerU2.5 for OCR alongside standard Docling. | Real extraction with each engine, independent adapter diffs, offline and resource checks |
 | 5e | Split passages at topic changes with the existing local BGE-M3 embedder as an experimental option. | Same cached extraction, boundary and citation tests, cost and retrieval comparison, extension diff |
 
-5a and 5b1 are merged. The rest starts on 1 March 2027 at the latest ([reason](2026-12-09-v2-architecture-design.md#7-phases)). 5d and 5e depend on 5b2. 5c doesn't: it works on whichever index is active. All three can be evaluated independently. Consolidate measurements after the last PR. The core thesis comparisons remain OCR and fusion. Semantic chunking is a separate experiment that can be deferred by an explicit scope decision if the timetable changes. This overview records cross-phase decisions. The later phase specs settle their remaining implementation choices.
+5a and 5b1 are merged. The rest starts on 1 March 2027 at the latest ([reason](2026-12-09-v2-architecture-design.md#7-phases)). 5d and 5e depend on 5b2. 5c doesn't: it works on whichever index is active. All three can be evaluated independently. Consolidate measurements after the last PR. The core thesis comparisons remain OCR and fusion. Semantic chunking is a separate experiment, which Paul decided on 1 January 2027 to build. This overview records cross-phase decisions. The later phase specs settle their remaining implementation choices.
 
 ## What was settled before 5b
 
@@ -46,7 +46,7 @@ We chose persistent subject-local indexes over rebuilding a single index or keep
 
 The [5b2 design](2026-12-22-v2-phase-5b2-several-indexes-design.md) defines the presets, building, switching and deleting, and how a saved citation is found in another index. In short: a subject has at most one index per preset, `default` (structural) and `fixed` (fixed-size); one is active and serves searches, both gates and exports; plain indexing updates only that one; and a citation is valid while its exact text is still in its file, whichever way an index splits it.
 
-A preset is offered to students only after both gate benchmarks pass on it. Until then only the benchmarks can use it. This also holds for the engines of 5d and the chunker of 5e.
+A preset is offered to students only after both gate benchmarks pass on it. Until then only the benchmarks can use it. This also holds for the engines of 5d. The chunker of 5e [stays for benchmarks only](2027-01-01-semantic-chunking-design.md#decisions).
 
 ## Files left out of search, from 5b1
 
@@ -58,7 +58,7 @@ A source folder can hold ignore rules in `.groundly/ignore`, and nothing else. A
 
 - **5c.** Establish the fusion interface with RRF first. Compare the second strategy against RRF using identical channels, query set, index and reranker settings. Preserve meaningful explanations. The [5c design](2026-12-25-v2-search-fusion-design.md) chooses the algorithm and what channels hand over.
 - **5d.** Keep Docling + RapidOCR as the standard. Ship Granite-Docling support with the student install. MinerU2.5 belongs to `groundly[research]`. Recheck backend licenses and model distribution before shipment per [architecture group 4](2026-12-09-v2-architecture-design.md#group-4--knowledge-and-retrieval). Retain the private model store, pinned assets, fetch-only network access, offline execution and Apple Silicon process constraints. Settle optional download selection and platform support in 5d.
-- **5e.** Boundaries may use neighboring units' embedding similarity within a page. Measure the additional embedding work separately from embedding final chunks. No new remote model, duplicate BGE-M3 instance or semantic default. Settle segmentation and tuning in 5e.
+- **5e.** Boundaries may use neighboring units' embedding similarity within a page. Measure the additional embedding work separately from embedding final chunks. No new remote model, duplicate BGE-M3 instance or semantic default. The [semantic-chunking design](2027-01-01-semantic-chunking-design.md) settles segmentation and its fixed settings, and keeps it for benchmarks only, whatever the gates say.
 
 For each extension, record the base and extension commits, changed files, registration and adapter diff, and tests. Count packaging, model pins, fixtures and benchmark changes separately and report them. A change to Core or shared pipeline logic needed to add the next strategy fails the extension claim. Resolve the missing abstraction explicitly before claiming success. Do not hide supporting changes in the adapter count.
 

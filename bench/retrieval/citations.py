@@ -1,4 +1,5 @@
-"""How many citations of one index of `apd` the other one holds, found by their text."""
+"""How many citations of one index of `apd` another one holds, found by their text, and what the
+extra embedding of `semantic` costs."""
 
 import contextlib
 import json
@@ -9,13 +10,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from groundly_contracts.rag import RagIndexRequest
+from groundly_contracts.rag import RagFileOutcome, RagIndexRequest
 from groundly_rag import citations
 from groundly_rag.chunking import load_tokenizer
-from groundly_rag.embedder import HashEmbedder
+from groundly_rag.embedder import BgeM3, Embedder, Encoded, HashEmbedder
 from groundly_rag.index_store import IndexStore
 from groundly_rag.models.store import default_store
-from groundly_rag.presets import PRESETS
+from groundly_rag.presets import PRESETS, Preset
 
 from bench.retrieval.rebuild import rebuild
 from bench.retrieval.run import (
@@ -70,8 +71,39 @@ def survival(held: Path, other: Path) -> dict[str, int]:
     return counts
 
 
-def _build_both(corpus: Path) -> dict[str, object]:
-    """`default` through Core, then `fixed` beside it in RAG, both in a temporary home."""
+class _Timed:
+    """An embedder that counts what another one is given and how long it takes."""
+
+    def __init__(self, inner: Embedder) -> None:
+        self._inner = inner
+        self.calls = self.texts = 0
+        self.seconds = 0.0
+
+    def encode(self, texts: list[str]) -> list[Encoded]:
+        start = time.perf_counter()
+        rows = self._inner.encode(texts)
+        self.seconds += time.perf_counter() - start
+        self.calls += 1
+        self.texts += len(texts)
+        return rows
+
+
+def holds(report: dict[str, object]) -> bool:
+    """Whether every text is found, and `fixed` also keeps enough of `default`'s handles."""
+    rows = ("default_in_fixed", "default_in_semantic", "semantic_in_default")
+    for name in rows:
+        counts = report[name]
+        assert isinstance(counts, dict)
+        if not counts["passages"] or counts["found"] != counts["passages"]:
+            return False
+    fixed = report["default_in_fixed"]
+    assert isinstance(fixed, dict)
+    return fixed["with_handle"] / fixed["passages"] >= MIN_WITH_HANDLE
+
+
+def _build_all(corpus: Path) -> dict[str, object]:
+    """`default` through Core, then `fixed` and `semantic` beside it in RAG, all in a temporary
+    home."""
     groundly_bin = _groundly_executable()
     with _temporary_groundly_home() as (home, env, port):
         _prepare_models(home)
@@ -86,25 +118,44 @@ def _build_both(corpus: Path) -> dict[str, object]:
             _stop_server(groundly_bin, env)
 
         files = _read_indexed_files(home / "subjects" / SUBJECT / "subject.db", corpus)
-        fixed = next(p for p in PRESETS if p.name == "fixed")
-        embedder = HashEmbedder()  # vectors play no part in a lookup by text
-        outcomes = rebuild(
-            home,
-            RagIndexRequest(
-                subject=SUBJECT,
-                representation=fixed.name,
-                operation=f"bench-citations-{int(time.time() * 1000)}",
-                files=files,
-            ),
-            fixed.build(load_tokenizer(default_store(home).path("docling")), embedder),
-            built_with=fixed.built_with,
-            embedder=embedder,
-        )
-        if len(outcomes) != len(files) or any(o.status != "indexed" for o in outcomes):
+        presets = {p.name: p for p in PRESETS}
+        tokenizer = load_tokenizer(default_store(home).path("docling"))
+
+        def build(preset: Preset, splits: Embedder, passages: Embedder) -> list[RagFileOutcome]:
+            return rebuild(
+                home,
+                RagIndexRequest(
+                    subject=SUBJECT,
+                    representation=preset.name,
+                    operation=f"bench-citations-{int(time.time() * 1000)}",
+                    files=files,
+                ),
+                preset.build(tokenizer, splits),
+                built_with=preset.built_with,
+                embedder=passages,
+            )
+
+        def complete(outcomes: list[RagFileOutcome]) -> bool:
+            return len(outcomes) == len(files) and all(o.status == "indexed" for o in outcomes)
+
+        stub = HashEmbedder()  # vectors play no part in a lookup by text
+        outcomes = build(presets["fixed"], stub, stub)
+        if not complete(outcomes):
             raise SystemExit("the fixed index does not hold every file of the default one")
 
+        # `semantic` cuts by its vectors, so it needs the real model.
+        model = BgeM3(default_store(home))
+        splitting, passages = _Timed(model), _Timed(model)
+        try:
+            model.encode(["A short made-up sentence."])  # loading the model isn't timed
+            semantic = build(presets["semantic"], splitting, passages)
+        finally:
+            model.unload()
+        if not complete(semantic) or any(o.cache.misses for o in semantic):
+            raise SystemExit("the semantic index does not hold every file of the default one")
+
         folder = home / "subjects" / SUBJECT / "representations"
-        paths = {name: folder / name / "index.db" for name in ("default", "fixed")}
+        paths = {name: folder / name / "index.db" for name in ("default", "fixed", "semantic")}
         return {
             "files": len(files),
             "cache_hits": sum(o.cache.hits for o in outcomes),
@@ -112,6 +163,20 @@ def _build_both(corpus: Path) -> dict[str, object]:
             "built_with": {name: _index_facts(home, SUBJECT, name)[0] for name in paths},
             "default_in_fixed": survival(paths["default"], paths["fixed"]),
             "fixed_in_default": survival(paths["fixed"], paths["default"]),
+            "default_in_semantic": survival(paths["default"], paths["semantic"]),
+            "semantic_in_default": survival(paths["semantic"], paths["default"]),
+            "embedding": {
+                "splitting": {
+                    "units": splitting.texts,
+                    "calls": splitting.calls,
+                    "seconds": splitting.seconds,
+                },
+                "passages": {
+                    "passages": passages.texts,
+                    "calls": passages.calls,
+                    "seconds": passages.seconds,
+                },
+            },
         }
 
 
@@ -120,21 +185,14 @@ def main() -> None:
     report = {
         "corpus_digest": digest,
         "platform": platform.platform(),
-        **_build_both(DEFAULT_CORPUS),
+        **_build_all(DEFAULT_CORPUS),
     }
     text = json.dumps(report, indent=2)
     print(text)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     (RESULTS_DIR / f"{stamp}-citations.json").write_text(text + "\n")
-    counts = report["default_in_fixed"]
-    assert isinstance(counts, dict)
-    passages = counts["passages"]
-    if not (
-        passages
-        and counts["found"] == passages
-        and counts["with_handle"] / passages >= MIN_WITH_HANDLE
-    ):
+    if not holds(report):
         raise SystemExit(1)
 
 
