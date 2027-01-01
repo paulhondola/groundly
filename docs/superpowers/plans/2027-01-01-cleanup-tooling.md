@@ -31,7 +31,7 @@
 - Guard: import-linter stops with an error when a module named in the layers or package API contract doesn't exist, Task 1. Today: a renamed module makes `lint-imports` fail. After this change: a wildcard that matches nothing is reported as kept, and the planted violations in `test_import_contracts.py` fail instead. Spec: orders the wildcards, in finding SJ-1; it doesn't name this effect.
 - Guard: the Copilot hook `.github/hooks/impeccable.json`, Task 3. Today: an edit made with Copilot runs the Impeccable check, if it is installed in the home folder. After this change: it doesn't. Spec: orders it, in finding TL-5.
 - Guard: the line `logs/` in `.gitignore`, Task 3. Today: Git ignores every folder of that name. After this change: a new one outside the ignored folders shows up as untracked and could be committed. On 1 January 2027 no checkout held a file that only this line ignores. Spec: orders it, in finding TL-6, after that check.
-- Limit: whether GitHub accepts an anchor on a step or on a `with` block, Task 2. GitHub's docs show anchors for `env` and for a whole job only. Today: there are no anchors. After this change: if GitHub refuses the file, no job runs, and that commit is reverted before the merge. Spec: accepts it, in finding TL-4: it can only be proved by a CI run.
+- Limit: whether GitHub accepts an anchor on a step or on a `with` block, Task 2. GitHub's docs show anchors for `env` and for a whole job only. Today: there are no anchors. After this change: if GitHub refuses the file, no job runs, and that commit is reverted before the review starts. Spec: accepts it, in finding TL-4: it can only be proved by a CI run.
 - Limit: the anchors land before #231, which pins the actions that build the wheel, Task 2. Today: the `install` job uses tags that can move. After this change: the same. Pinning `setup-uv` then takes one change for seven jobs. Spec: doesn't say which rule wins: its table lets this card wait for nothing, and finding TL-4 says "Land after #231 or with it". #231 has no branch yet, and its full fix needs `publish.yml`, which this component may not change.
 
 **Paul's part:** none.
@@ -177,10 +177,11 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
   Expected: nothing. If a line shows a file outside `.venv`, leave `logs/` in `.gitignore` and report it as dropped, without the file's name. Only read in the other checkouts.
 - [ ] **Step 3: TL-6.** Search again for `groundlyignore`: only files in `docs/` may name it. Delete `.groundlyignore` and `tooling/.gitkeep`. In `.gitignore`, remove the line `logs/` with its comment. Keep `/data/` and `results-*.json`. The comment of `results-*.json` names a command of v1, so it becomes `# Evaluation results: they can hold course text.` Run `git status --short` in this checkout: no new untracked file. Commit: `chore: remove leftovers of v1 (TL-6)`.
 
-### Task 4: No Python line over 100 characters (item D)
+### Task 4: Line lengths and comments (item D)
 
 **Files:**
 - Modify: `tooling/ci_jobs.py:42`, `tooling/real_run.py:6-7`, `tests/architecture/test_agent_instructions.py:35,69`, `tests/architecture/test_core_imports.py:37,53,57`, `tests/architecture/test_parity_matrix.py:118,125,126`
+- Modify, only where a comment tells history: `pyproject.toml`, `.gitignore`, `.github/workflows/ci.yml`, `tooling/`, `tests/architecture/`, `tests/packaging/`, `tests/conftest.py` and `src/`
 
 - [ ] **Step 1: Find them.** `uv run --locked ruff check --select E501 tooling tests/architecture tests/packaging tests/conftest.py src`. Expected: the 11 reports above, and nothing in the files of Tasks 1 and 3 that is new.
 - [ ] **Step 2: Shorten them** without changing a value:
@@ -188,21 +189,28 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
   - Strings are split into adjacent literals inside parentheses. In `ci_jobs.py` the space between the two parts stays.
   - In `test_core_imports.py` the lines are inside a generated script: split the response's first literal, and name the home and the course folder in variables of the script's `main` before they are used.
   - Switch no rule on and add no `noqa`: `cleanup-cli` switches the rule on.
-- [ ] **Step 3: Run** Step 1 again, expecting no report, then the checks, `uv run --locked python tooling/real_run.py --help`, which starts nothing, and `uv run --locked pytest tests/architecture/test_agent_instructions.py tests/architecture/test_core_imports.py tests/architecture/test_parity_matrix.py tests/architecture/test_ci_jobs.py tests/architecture/test_ci_table.py -q`. Commit: `style: keep the tooling's lines within 100 characters`.
+- [ ] **Step 3: Read the comments and docstrings** of `pyproject.toml`, `.gitignore`, `.github/workflows/ci.yml`, `tooling/`, `tests/architecture/`, `tests/packaging/`, `tests/conftest.py` and `src/`. Reword one that tells what the code used to be or what changed, so that it states the intent or the invariant. Leave one that gives a reason or a dated fact the code still depends on. Expect little or nothing: a search found none outside `.gitignore`, which Task 3 rewords. Change no code here. If something changed in `ci.yml`, run Task 2's Step 2 again. Commit a rewording on its own: `docs: state intent in the tooling's comments`.
+- [ ] **Step 4: Run** Step 1 again, expecting no report, then the checks, `uv run --locked python tooling/real_run.py --help`, which starts nothing, and `uv run --locked pytest tests/architecture/test_agent_instructions.py tests/architecture/test_core_imports.py tests/architecture/test_parity_matrix.py tests/architecture/test_ci_jobs.py tests/architecture/test_ci_table.py -q`. Commit: `style: keep the tooling's lines within 100 characters`.
 
 ### Task 5: Check it for real
 
 **Files:** none
 
 - [ ] **Step 1: The linter as CI runs it.** Run `uv run --locked lint-imports` on the finished branch: every contract is kept. In the output, "Core module layers", "Modules reach each other only through their package API" and the two new contracts each stand once.
-- [ ] **Step 2: What didn't change (item B).** `git diff --name-only "$(git merge-base HEAD origin/main)" HEAD` lists nothing in `apps/`, `packages/`, `services/` or `bench/`, no `uv.lock`, and under `.github` only the two files of this plan. Run Task 2's Step 2 again.
+- [ ] **Step 2: What didn't change (item B).** `git diff --name-only "$(git merge-base HEAD origin/main)" HEAD` lists nothing in `apps/`, `packages/`, `services/` or `bench/`, no `uv.lock`, and under `.github` only the two files of this plan. Run Task 2's Step 2 again. For item D, read the comments and docstrings of `pyproject.toml`, `.gitignore`, `.github/workflows/ci.yml`, `tooling/`, `tests/architecture/`, `tests/packaging/`, `tests/conftest.py` and `src/` once more, and write down for the PR which ones Task 4 reworded, or that none told history. If one still does, report it: it is fixed in Task 4, not here.
 - [ ] **Step 3: Write down for the PR** the table under "Findings checked again" with what really happened, each break with what failed (item A), and that no test that `docs/v2/parity.md` names went (item C).
 
-**Before the merge, once the PR is open (item 3), by the agent that delivers it:** changing `ci.yml` makes the PR run every job. When the run has ended, compare it with the last run on `main` that ran every job:
+## After the last task (item 3)
+
+The agent that delivers the PR does both checks, not an implementer.
+
+**Right after the draft PR is opened, before the review starts:** check that GitHub accepted `ci.yml` and started its jobs. `gh run list --workflow ci.yml --branch feat/cleanup-tooling --limit 1` names the run, and `gh run view <run>` must list its jobs, without an error about the workflow file. If GitHub refused the file because of an anchor, revert Task 2's commit at once, push, and check again, so that the reviewers read the final diff. Report TL-4 as dropped, with GitHub's message.
+
+**When the run has ended, before the merge:** changing `ci.yml` makes the PR run every job. Compare the run with the last one on `main` that ran every job:
 
 ```sh
 steps() { gh run view "$1" --json jobs --jq '.jobs[] | .name as $job | .steps[] | "\($job): \(.name)"' | sort; }
 diff <(steps <run on main>) <(steps <run on the PR>)
 ```
 
-Expected: no difference, and every job passed. The run on `main` of 1 January 2027 for PR 242, `53166241452`, is one that ran them all. A difference that `main` brought is named in the PR. Put both run links in the PR. If GitHub refuses the workflow because of an anchor, revert Task 2's commit, report TL-4 as dropped with GitHub's message, and run the comparison again.
+Expected: no difference, and every job passed. The run on `main` of 1 January 2027 for PR 242, `53166241452`, is one that ran them all. A difference that `main` brought is named in the PR. Put both run links in the PR.
