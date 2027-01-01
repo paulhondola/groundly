@@ -799,6 +799,8 @@ def backup(
     jobs = {s: c.job.id for s, c in courses.items() if c.state == "job" and c.job is not None}
     done = _wait(client, jobs, "copied")
     failed = False
+    if not courses:
+        _echo("nothing to back up")
     for subject, course in courses.items():
         missing = [(m.file, m.reason) for m in course.missing]
         match course.state:
@@ -886,8 +888,12 @@ def restore(
             if not replace:
                 skipped[course.subject] = "it is already here; add --replace to restore it"
                 continue
+            count = course.existing_questions
+            questions = (
+                "questions (they can't be counted)" if count is None else f"{count} questions"
+            )
             question = (
-                f"replace {course.subject}? Its {course.existing_questions} questions, its test "
+                f"replace {course.subject}? Its {questions}, its test "
                 "history and any copied files on this computer are deleted"
             )
             if yes or typer.confirm(_inert(question)):

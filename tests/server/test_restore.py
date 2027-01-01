@@ -525,7 +525,9 @@ async def test_no_cause_of_a_restore_names_as(pair, here):
     assert (await new.failure()) == said
     del new.folders.hooks["open_file"]
 
-    assert (await new.failure()) == said
+    # A list shown before the course was here: `restore/info` would now give the cause itself.
+    shown = Chosen("apd", list_digest(old.raw()), False)
+    assert (await new.request(shown))["apd"].cause == said
 
     with pytest.raises(Exception) as refused:
         await RetryJobHandler(new.runner, new.jobs, new.catalog).handle(RetryJob(plain.id))
@@ -806,3 +808,47 @@ async def test_a_restore_without_rag_fails_and_marks_nothing(pair):
 
     assert "can't be reached" in await new.failure()
     assert new.registry.manifest("apd") is None
+
+
+# What the list of a backup's courses says
+
+
+@pytest.mark.parametrize("database", ["progress.db", "subject.db"])
+async def test_a_damaged_course_here_can_still_be_replaced(machines, database):
+    old = await machines("old")
+    await _full(old)
+    await old.succeeds()
+    new = await machines("new", old.drive)
+    new.registry.write_manifest(Manifest("apd", "Mine", "2027-01-01T00:00:00+00:00"))
+    (new.home / "subjects" / "apd" / database).write_bytes(b"not a database, not at all" * 100)
+
+    info = (await new.info())["apd"]
+
+    assert (info.cause, info.exists, info.digest) == (None, True, list_digest(old.raw()))
+    questions, tests = info.existing_questions, info.existing_tests
+    assert (questions, tests) == ((0, None) if database == "progress.db" else (None, 0))
+    await new.restore(replace=True)
+    assert (await new.info())["apd"].existing_questions == 1
+
+
+async def test_a_course_here_in_another_spelling_is_the_cause(pair):
+    old, new = pair
+    await old.course(files=FILES)
+    await old.succeeds()
+    await new.course("APD", files={"mine.pdf": b"%PDF mine"})
+
+    info = (await new.info())["apd"]
+
+    assert info.cause == (
+        "APD is already here and differs from apd only in case, so apd can't be restored beside it"
+    )
+
+
+async def test_a_drives_own_folder_is_not_listed_as_a_course(pair):
+    old, new = pair
+    await old.course(files=FILES)
+    await old.succeeds()
+    (old.drive / "@eaDir").mkdir()
+    (old.drive / "@eaDir" / "thumbnail").write_bytes(b"x")
+
+    assert list(await new.info()) == ["apd"]

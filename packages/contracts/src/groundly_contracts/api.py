@@ -1031,8 +1031,8 @@ class RestorableCourse(_Strict):
     tests: int
     missing: list[FileReason]
     exists: bool
-    existing_questions: int
-    existing_tests: int
+    existing_questions: int | None  # null when the course here can't be read
+    existing_tests: int | None
 
 
 class RestoreInfo(_Strict):

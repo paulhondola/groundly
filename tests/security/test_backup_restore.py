@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -29,6 +30,8 @@ from tests.server.test_history_transfer import HOSTILE, SECRET, _good
 
 BUNDLE_ONLY = {"escaping entry"}  # a folder has no entry names of its own
 EXPECTED = {"wrong digest": "missing or incomplete"}  # a backup counts such a file
+# An import refuses these; a restore brings the course back and marks the citation changed.
+MARKED = {"citation differs", "citation on another page", "confirmed on another page"}
 HISTORY = "progress/tests.jsonl"
 
 
@@ -187,7 +190,7 @@ async def test_a_hostile_backup_changes_nothing(core, tmp_path):
     assert ends["apd"] == ("succeeded", None), ends
     before = _files(course)
 
-    cases = [f for f in FAULTS if f not in BUNDLE_ONLY]
+    cases = [f for f in FAULTS if f not in BUNDLE_ONLY | MARKED]
     cases += list(HOSTILE) + PIPES + [_link_as_course]
     for case in cases:
         shutil.rmtree(drive)
@@ -213,6 +216,18 @@ async def test_a_hostile_backup_changes_nothing(core, tmp_path):
         assert sorted(p.name for p in course.parent.iterdir()) == ["apd", "other"]
         with contextlib.suppress(FileNotFoundError):
             assert not list((tmp_path / "home" / "transfers").glob("import-*/*")), case
+
+    for case in sorted(MARKED):
+        shutil.rmtree(drive)
+        shutil.copytree(sound, drive, symlinks=True)
+        _as_bundle_fault(case, drive, tmp_path)
+        async with asyncio.timeout(60):
+            ends = await _restored(app, drive, "apd")
+
+        assert ends["apd"] == ("succeeded", None), (case, ends["apd"])
+        with contextlib.closing(sqlite3.connect(course / "subject.db")) as db:
+            marked = db.execute("SELECT count(*) FROM evidence_confirmations WHERE sha256 = ''")
+            assert marked.fetchone()[0] > 0, case
 
 
 async def test_a_file_swapped_for_a_link_after_the_list_was_shown_is_not_followed(core, tmp_path):

@@ -523,3 +523,15 @@ def test_jobs_shows_backups(fake):
 def test_import_of_a_backup_shows_cores_message(fake):
     r = run("import", "bk")
     assert r.exit_code == 1 and "only `groundly restore` takes it" in r.output
+
+
+def test_backup_with_no_course_says_so(fake, tmp_path):
+    fake.replies = [BackupReply(courses=[], left=[])]
+    r = CliRunner().invoke(app, ["backup", "--to", str(tmp_path)])
+    assert r.exit_code == 0 and "nothing to back up" in r.output
+
+
+def test_replace_says_when_the_questions_cannot_be_counted(fake):
+    fake.info = [_listed("apd", exists=True, existing_questions=None, existing_tests=None)]
+    r = CliRunner().invoke(app, ["restore", "/drive", "--replace"], input="n\n")
+    assert "replace apd? Its questions (they can't be counted), its test history" in r.output

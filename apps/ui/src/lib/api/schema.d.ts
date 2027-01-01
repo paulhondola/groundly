@@ -1700,9 +1700,9 @@ export interface components {
       /** Digest */
       digest: string | null;
       /** Existing Questions */
-      existing_questions: number;
+      existing_questions: number | null;
       /** Existing Tests */
-      existing_tests: number;
+      existing_tests: number | null;
       /** Exists */
       exists: boolean;
       /** Files */

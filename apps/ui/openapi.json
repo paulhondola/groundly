@@ -2675,12 +2675,26 @@
             "title": "Digest"
           },
           "existing_questions": {
-            "title": "Existing Questions",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Questions"
           },
           "existing_tests": {
-            "title": "Existing Tests",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Tests"
           },
           "exists": {
             "title": "Exists",

@@ -785,15 +785,17 @@ class FolderBackups:
                 for name in sorted(root.names()):
                     if name.startswith(".") or (entry := root.lookup(name)) is None:
                         continue
+                    # Replies are JSON: a name that isn't UTF-8 is listed with escapes.
+                    shown = name.encode("utf-8", "backslashreplace").decode()
                     if _is_link(entry):
-                        found.append(Found(name, link=True, listed=False))
+                        found.append(Found(shown, link=True, listed=False))
                     elif stat.S_ISDIR(entry.st_mode):
                         try:
                             with root.child(name) as course:
                                 listed = course.lookup("bundle.json") is not None
                         except OSError:  # it may hold one: its cause is `held`'s to name
                             listed = True
-                        found.append(Found(name, link=False, listed=listed))
+                        found.append(Found(shown, link=False, listed=listed))
                 return found
         except (_Link, NotADirectoryError):
             raise NotABackup(f"{folder} is not a Groundly backup") from None

@@ -87,7 +87,6 @@ from groundly_server.modules.subjects import (
     SubjectBusy,
     SubjectName,
     SubjectNotFound,
-    own_spelling,
 )
 
 _T = TypeVar("_T")
@@ -458,8 +457,8 @@ class RestorableCourse:
     tests: int = 0
     missing: tuple[tuple[str, str], ...] = ()  # files the backup lacks, each with its reason
     exists: bool = False
-    existing_questions: int = 0
-    existing_tests: int = 0
+    existing_questions: int | None = 0  # of the course here; None if they can't be read
+    existing_tests: int | None = 0
 
 
 @dataclass(frozen=True)
@@ -499,6 +498,24 @@ def _course_name(name: str) -> str:
         raise BackupFailed(f"{quoted(name)} is not a course's name") from None
 
 
+def _is_course_name(name: str) -> bool:
+    try:
+        SubjectName.parse(name)
+    except ValueError:
+        return False
+    return True
+
+
+async def _readable(count: Awaitable[int]) -> int | None:
+    """A damaged course here is the one to replace, so not reading it refuses nothing."""
+    try:
+        return await count
+    except CoreStopping:
+        raise
+    except Exception:  # noqa: BLE001 - the question before replacing says it can't be read
+        return None
+
+
 class GetRestoreInfoHandler:
     def __init__(
         self,
@@ -516,6 +533,9 @@ class GetRestoreInfoHandler:
         folder, found = await run_to_end(self._folders.locate, Path(q.folder))
         courses = []
         for entry in found:
+            # A drive's own folder, such as Synology's '@eaDir', is no course of the backup.
+            if not (entry.link or entry.listed or _is_course_name(entry.name)):
+                continue
             try:
                 if entry.link:
                     raise BackupFailed(
@@ -536,13 +556,14 @@ class GetRestoreInfoHandler:
         if held.digest is None and not held.names:
             return None  # nothing of a backup but what a cut left
         listed = await run_to_end(readable_list, held, subject)
-        manifest = self._subjects.manifest(subject)
-        # As `refuse_taken` reads it: a damaged recorded name is still this course, and replaced.
-        here = manifest is not None and own_spelling(subject, manifest.name) == subject
-        questions = tests = 0
+        # What no yes could restore over is the course's cause, and nothing is asked about it.
+        refuse_restore(self._subjects, subject, replace=True)
+        here = self._subjects.manifest(subject) is not None
+        questions: int | None = 0
+        tests: int | None = 0
         if here:
-            questions = (await self._map.counts(subject)).questions
-            tests = await self._history.count(subject)
+            questions = await _readable(self._question_count(subject))
+            tests = await _readable(self._history.count(subject))
         return RestorableCourse(
             subject,
             digest=held.digest,
@@ -554,10 +575,13 @@ class GetRestoreInfoHandler:
             missing=tuple(
                 (f"{f.source}/{f.relative_path}", f.missing) for f in listed.files if f.missing
             ),
-            exists=manifest is not None or self._subjects.other_case(subject) is not None,
+            exists=here,
             existing_questions=questions,
             existing_tests=tests,
         )
+
+    async def _question_count(self, subject: str) -> int:
+        return (await self._map.counts(subject)).questions
 
 
 class RestoreHandler:

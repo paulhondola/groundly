@@ -16,7 +16,7 @@ from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
-from groundly_server.modules.sharing import BackupFolderFailed
+from groundly_server.modules.sharing import BackupFolderFailed, adapters
 from groundly_server.modules.sharing.adapters import FolderBackups, FolderBundles
 from groundly_server.modules.sharing.application import RunImportJobHandler
 from groundly_server.modules.sharing.backup import RunBackupJobHandler
@@ -523,3 +523,38 @@ async def test_no_cause_of_a_course_holds_a_path(core, tmp_path, monkeypatch):
             chosen["digest"] = shown[name]["digest"]
         body = {"folder": str(drive), "courses": [chosen]}
         await clean(await client.post("/api/restore", json=body))
+
+
+async def test_a_folder_name_that_is_not_utf_8_stops_neither_route(core, tmp_path, monkeypatch):
+    _, client = core
+    drive = tmp_path / "drive"
+    assert (await indexed(client, "demo", path=str(_folder(tmp_path, "notes"))))["state"] == (
+        "succeeded"
+    )
+    await _backed_up(client, drive)
+    # As Python reads a Latin-1 "café" on Linux. macOS disks take no such name, so the listing
+    # of the backup is given it.
+    odd = "caf\udce9"
+    names, lookup = adapters._Folder.names, adapters._Folder.lookup
+
+    def with_odd(self):
+        found = list(names(self))
+        return [*found, odd] if "demo" in found else found
+
+    def as_a_folder(self, name):
+        return lookup(self, "demo" if name == odd else name)
+
+    monkeypatch.setattr(adapters._Folder, "names", with_odd)
+    monkeypatch.setattr(adapters._Folder, "lookup", as_a_folder)
+    # It holds a list, so the backup names it as left.
+    child = adapters._Folder.child
+    monkeypatch.setattr(
+        adapters._Folder, "child", lambda self, n: child(self, "demo" if n == odd else n)
+    )
+
+    shown = await _info(client, drive)
+    reply = await _back_up(client, drive)
+
+    assert set(shown) == {"demo", "caf\\udce9"}
+    assert shown["demo"]["cause"] is None
+    assert reply["left"] == ["caf\\udce9"]
