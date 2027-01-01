@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import subprocess
 import sys
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from itertools import pairwise
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from groundly_rag.chunking import (
     load_tokenizer,
 )
 from groundly_rag.document import Block, Locator, Page, SplitBoundary
+from groundly_rag.pipeline import OfflineTokenizer
 
 
 class StubTokenizer:
@@ -760,3 +763,103 @@ def test_a_window_takes_the_heading_of_its_first_text(
     # Ten tokens: two special, and seven words beside a one-word heading.
     passages = FixedChunker(StubTokenizer(), size=10, overlap=0).chunks(page)
     assert [(p.text, p.heading_path) for p in passages] == expected
+
+
+def _pinned_block(page: int, index: int, physical: int | None, headings: list[str]) -> Block:
+    """One block of the pinned pages, chosen by index arithmetic with coprime moduli."""
+    seed = page * 31 + index * 7
+    kinds = ("paragraph", "list_item", "text", "table", "code", "equation", "heading", "title")
+    kind = kinds[(page + index * 3) % len(kinds)]
+    length = (1, 3, 9, 27, 61, 140, 2, 650, 5, 17, 33)[seed % 11]
+    if kind in ("heading", "title"):
+        length = 1 + seed % 5
+    words = [f"p{page}b{index}w{i}" for i in range(length)]
+    splits: list[SplitBoundary] = []
+    if kind in ("paragraph", "list_item", "text"):
+        text = " ".join(w + "." if i % (3 + seed % 7) == 2 else w for i, w in enumerate(words))
+        splits = list(_sentence_boundaries(text))
+    elif kind in ("table", "code"):
+        width = 2 + seed % 4
+        lines = [" ".join(words[i : i + width]) for i in range(0, length, width)]
+        text = "\n".join(lines)
+        start = 0
+        for number, line in enumerate(lines):
+            if kind == "code":
+                splits.append(SplitBoundary(kind="line", start=start, end=start + len(line)))
+            else:
+                row = "header_row" if number == 0 else "row"
+                splits.append(SplitBoundary(kind=row, start=start, end=start + len(line)))
+                cell = start
+                for word in line.split(" "):
+                    splits.append(SplitBoundary(kind="cell", start=cell, end=cell + len(word)))
+                    cell += len(word) + 1
+            start += len(line) + 1
+    else:
+        text = " ".join(words)
+    locator = Locator(page=physical) if physical else Locator(char_start=0, char_end=len(text))
+    return Block(
+        kind=kind,
+        text=text,
+        heading_path=tuple(headings),
+        order=index,
+        locator=locator,
+        split_boundaries=tuple(splits),
+    )
+
+
+def _pinned_pages() -> list[Page]:
+    pages: list[Page] = []
+    for number in range(120):
+        physical = None if number % 7 == 3 else number + 1
+        headings: list[str] = []
+        blocks: list[Block] = []
+        for index in range(1 + number % 13):
+            block = _pinned_block(number, index, physical, headings)
+            # Pages that end in headings, and runs of headings longer than a small window.
+            if number % 9 == 4 and index >= number % 13 // 2:
+                block = replace(
+                    block,
+                    kind="heading",
+                    text=f"h{number} " * (1 + index % 6) + "end",
+                    split_boundaries=(),
+                    locator=Locator(page=physical)
+                    if physical
+                    else Locator(
+                        char_start=0, char_end=len(f"h{number} " * (1 + index % 6) + "end")
+                    ),
+                )
+            if number % 11 == 5 and index % 3 == 1 or number == 66:
+                block = replace(block, text="", split_boundaries=())
+            blocks.append(block)
+            if block.kind in ("heading", "title") and block.text:
+                headings = [*headings[: (number + index) % 3], block.text]
+        pages.append(Page(ordinal=number, physical_page=physical, blocks=tuple(blocks)))
+    return pages
+
+
+@pytest.mark.parametrize(
+    ("chunker", "expected"),
+    [
+        (StructuralChunker, "eb039ef1227906f7f5009d3aed7f52569216ab060e264870f7209941ddd6cc4c"),
+        (FixedChunker, "ad20e51058bc2721b8c714b9f0f7323146a6df29abc87dc8ff67813f5dba6d8a"),
+    ],
+)
+def test_the_passages_of_default_and_fixed_are_pinned(
+    chunker: type[StructuralChunker | FixedChunker], expected: str
+) -> None:
+    digest = hashlib.sha256()
+    for size, overlap in ((512, 64), (30, 5), (12, 2), (12, 0)):
+        split = chunker(OfflineTokenizer(), size=size, overlap=overlap)
+        for page in _pinned_pages():
+            for passage in split.chunks(page):
+                spans = [[s.block_order, s.start, s.end] for s in passage.source_spans]
+                row = [
+                    passage.text,
+                    passage.ranking_text,
+                    passage.page,
+                    passage.heading_path,
+                    spans,
+                    passage.token_count,
+                ]
+                digest.update(json.dumps(row).encode() + b"\n")
+    assert digest.hexdigest() == expected
