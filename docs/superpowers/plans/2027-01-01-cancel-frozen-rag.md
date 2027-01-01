@@ -167,7 +167,7 @@ The approved spec's own commits on this branch already hold that edit, with thos
   - `test_a_starting_rag_is_left_alone_and_gets_no_build`: a real `Supervisor` on `stub_service.py` with `STUB_START_DELAY=1.5`, wrapped in `HttpRag`, whose `build_index`, `cancel` and `stop_now` replace the rig's. Cancel while it is starting. True before the start is over, and staging is gone. Once the state is `running` its PID is the one seen during the start, and the log holds no `posted /transfer/build`. As a control, a direct `build_index` call then fails with `RagFailed` and the log holds that line. Shut the supervisor down in a `finally`.
   - `test_a_core_that_stops_during_the_stop_keeps_the_staging`: `stop_now` waits on an event. Cancel the task during it. `CancelledError`, staging is kept, and no cancel was sent after the stop began.
 - [ ] **Step 3: See them fail.** Run `uv run --locked pytest tests/server/test_frozen_import.py -q`.
-- [ ] **Step 4: Write it.** `Passages.stop_now` has the docstring "Stop RAG although it is working, and return once its process has ended. False when it is still starting, which is left alone." Next to `_CANCEL_AGAIN_SECONDS`, add `_CANCELLED_SECONDS = 30.0` with the comment "How long a cancelled import waits for RAG. Its result is thrown away, so RAG is then stopped." Replace `_cancellable`:
+- [ ] **Step 4: Write it.** `Passages.stop_now` has the docstring "Stop RAG although it is working, and return once its process has ended. False when it is still starting, which is left alone." Next to `_CANCEL_AGAIN_SECONDS`, add `_CANCELLED_SECONDS = 30.0` with the comment "How long a cancelled import waits for RAG. Its result is thrown away, so RAG is then stopped." Add `_T = TypeVar("_T")`, as `infra/threads.py` has it. Replace `_cancellable`:
 
 ```python
     async def _cancellable(
@@ -300,8 +300,7 @@ class _SilenceWatch:
     async def ended(self, error: Exception) -> bool:
         """Whether `error` ended a request because the run was cancelled: RAG was stopped for it,
         or the request ran out of its own time, and then RAG is stopped unless it has answered."""
-        if self._stop is not None:
-            await asyncio.wait([self._stop])
+        if self._stop is not None and await asyncio.shield(self._stop):
             return True
         if self._cancel is None or not self._cancel.is_set() or not isinstance(error, RagTimedOut):
             return False
@@ -349,8 +348,8 @@ class _SilenceWatch:
 - [ ] **Step 1: Set up.** A new temporary folder holds the home and a course of six files `slowpages-<n>.txt`. Pick a free port. Put `GROUNDLY_HOME=<home> GROUNDLY_PORT=<port> GROUNDLY_RAG_EMBEDDER=hash GROUNDLY_RAG_EXTRACTOR=<repo>/tests/rag/stub_worker.py` in front of every `uv run --locked groundly` command itself. Run `start`, then `status`: it must show your port. If it doesn't, run no further `groundly` command and report it. Find RAG only as a child of the PID in `<home>`'s `start.json` whose command line holds `groundly_rag`.
 - [ ] **Step 2: Index, with the real limits.** Start `groundly index demo <course>` in the background. After the first file is done, suspend RAG with `kill -STOP`, cancel with `groundly jobs cancel <id>`, and time it. Expected: `cancelled` after 30 to 40 s, the process gone, and `groundly status` shows "did not stop in time". Index again: it succeeds and reads only the rest.
 - [ ] **Step 3: A healthy cancel.** Edit all six files, index again and cancel during the second file. Expected: it ends after that file, and RAG keeps its PID.
-- [ ] **Step 4: Import, with the real limits.** Finish the index, export `demo` to the temporary folder, suspend the running RAG, start `groundly import <file> --as copy` in the background and cancel it once `<home>/transfers/import-*` exists and the job works on the build. Expected: `cancelled` after 30 to 40 s, no `import-*` left, no course `copy`. The same import then succeeds.
-- [ ] **Step 5: Stop during the stop.** Suspend RAG, import as `copy2`, cancel, wait until `groundly status` shows RAG as stopped while its process still exists, and run `groundly stop` at once. Expected: Groundly stops, and no process with this `GROUNDLY_HOME` is left.
+- [ ] **Step 4: Import, with the real limits.** Finish the index, export `demo` to the temporary folder, suspend the running RAG, start `groundly import <file> --as copy -y` in the background and cancel it once `<home>/transfers/import-*` exists and the job works on the build. Expected: `cancelled` after 30 to 40 s, no `import-*` left, no course `copy`. The same import then succeeds.
+- [ ] **Step 5: Stop during the stop.** Run a search so that RAG runs, suspend it, import as `copy2`, cancel, wait until `groundly status` shows RAG as stopped while its process still exists, and run `groundly stop` at once. Expected: Groundly stops, and no process with this `GROUNDLY_HOME` is left.
 - [ ] **Step 6: Clean up.** If Core still runs, check `groundly status` for your port and stop it. Send `SIGKILL` only to processes with this `GROUNDLY_HOME`. Delete the temporary folder.
 - [ ] **Step 7: Compare the words.** Read what the spec's commits say in `.claude/rules/architecture.md`, `docs/v2/architecture-map.md` and the architecture spec against what was built. Edit none of them: report a difference to the coordinator.
 - [ ] **Step 8: Report** the measured times and each result for the PR.
