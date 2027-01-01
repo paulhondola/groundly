@@ -244,7 +244,7 @@
 - The lane starts its next job only when the executor has returned, so a hung thread never has a second one beside it.
 - The same course and folder, waiting or working: `enqueue_backup` and `backup_of` return that job. If `confirmed` is given and the job still waits, the job takes it over. If it already works without it, the job goes on and ends with its own cause.
 - `end_backups` ends every backup of the course, to any folder. A waiting one is recorded `failed` with the cause at once. A working one gets its cancel event and is recorded `failed` with the cause when it returns. The call waits for that at most 0.5 s and then returns, whatever the thread does. RAG's drop may wait another 0.5 s (Task 4), so both together stay within the spec's second. It is called while the caller holds the admission, so the executor must never wait for an admission without also watching the cancel.
-- `RemoveSubjectHandler` calls it after its refusal of active jobs and before `rag.drop`: "the backup of apd was stopped so that apd could be removed". The import calls it under its second admission, right before `place`, when it replaces: "the backup of apd was stopped so that apd could be replaced".
+- `RemoveSubjectHandler` calls it after its refusal of active jobs and before `rag.drop`: "apd was removed during its backup". The import calls it under its second admission, right before `place`, when it replaces: "apd was replaced during its backup".
 - A cancel by the student ends as `cancelled`. A stop or crash leaves `interrupted`, like other jobs. Nothing restarts.
 - Backups never count among the 50 newest jobs, nor as the last to have ended.
 
