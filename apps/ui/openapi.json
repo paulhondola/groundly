@@ -2361,7 +2361,7 @@
       },
       "Pool": {
         "additionalProperties": false,
-        "description": "`models` are the IDs of the offered models it covers: None is a pool that isn't for one\nmodel, an empty list is one that matched none.",
+        "description": "`models` are the IDs of the offered models it covers: None is a pool that isn't for one\nmodel, an empty list is one that matched none. `own_allowance` says that those models use it\nin place of the general pool, not beside it.",
         "properties": {
           "label": {
             "maxLength": 100,
@@ -2393,6 +2393,11 @@
               }
             ],
             "title": "Models"
+          },
+          "own_allowance": {
+            "default": false,
+            "title": "Own Allowance",
+            "type": "boolean"
           },
           "paid": {
             "title": "Paid",

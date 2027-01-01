@@ -118,6 +118,7 @@ class Talk:
     capabilities: dict[str, object] | None = None  # sent with `initialize`
     startup: str | None = None  # the title of the report that Groundly's tools didn't start
     advice: str = ""  # follows the skill in a run's system prompt
+    own_allowance: bool = False  # a model's pool stands in place of the general one
 
 
 def _claude_name(call: Any) -> str | None:

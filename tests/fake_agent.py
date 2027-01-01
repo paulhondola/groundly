@@ -29,7 +29,8 @@ puts the models in one group. Without "models" only the mode is offered.
 
 "quota" makes it announce `capabilities.quota` and answer `quota/status`; without it the agent is
 an older adapter. It is `{"pools": [...]}` in ACP's wire form, `{"error": {"code", "data"}}`,
-which refuses the request, or `{"silent": true}`, which never answers. FAKE_AGENT_SEEN counts the
+which refuses the request, `{"silent": true}`, which never answers, or `{"raw": ...}`, sent as the
+answer unchecked. FAKE_AGENT_SEEN counts the
 questions as "quota_asked" and holds, from `new_session` on, the environment variables whose name
 contains `DISABLE_` or `ENABLE_` as "switches". No file is written before a session.
 
@@ -250,6 +251,9 @@ class FakeAgent:
         self._refuse(quota.get("error"))
         if quota.get("silent"):
             await asyncio.Event().wait()
+        if "raw" in quota:
+            # Built unchecked, so that what is sent can be no valid answer.
+            return schema.QuotaStatusResponse.model_construct(**quota["raw"])
         return schema.QuotaStatusResponse.model_validate({"pools": quota["pools"]})
 
     async def set_config_option(self, config_id, session_id, value, **kwargs):

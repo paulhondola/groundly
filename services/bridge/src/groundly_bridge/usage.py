@@ -89,7 +89,7 @@ def pools_of(
     pools: list[Pool] = []
     for pool in answer.pools:
         paid = pool.pool_id == talk.paid_pool
-        models = None
+        models, own = None, False
         if pool.pool_id == talk.general_pool:
             label = "Plan"
         elif paid:
@@ -97,10 +97,20 @@ def pools_of(
         elif pool.pool_id.startswith(talk.model_pool):
             covered = _covered(pool, offered)
             models = [model.id for model in covered]
+            own = talk.own_allowance
             label = ", ".join(model.label for model in covered)[:_LABEL] or _NO_MODEL
         else:
             continue  # its label could name a plan or an organization
         state = pool.state if pool.state in ("available", "exhausted") else "unknown"
         meters = _meters(pool.meters, now)
-        pools.append(Pool(label=label, paid=paid, models=models, state=state, meters=meters))
+        pools.append(
+            Pool(
+                label=label,
+                paid=paid,
+                models=models,
+                own_allowance=own,
+                state=state,
+                meters=meters,
+            )
+        )
     return pools[:_POOLS]

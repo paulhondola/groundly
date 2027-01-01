@@ -76,11 +76,13 @@ class Meter(_Strict):
 
 class Pool(_Strict):
     """`models` are the IDs of the offered models it covers: None is a pool that isn't for one
-    model, an empty list is one that matched none."""
+    model, an empty list is one that matched none. `own_allowance` says that those models use it
+    in place of the general pool, not beside it."""
 
     label: _Name
     paid: bool
     models: Annotated[list[_Name], Field(max_length=50)] | None
+    own_allowance: bool = False
     state: Literal["available", "exhausted", "unknown"]
     meters: Annotated[list[Meter], Field(max_length=10)]
 

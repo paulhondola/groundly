@@ -1573,7 +1573,8 @@ export interface components {
     /**
      * Pool
      * @description `models` are the IDs of the offered models it covers: None is a pool that isn't for one
-     *     model, an empty list is one that matched none.
+     *     model, an empty list is one that matched none. `own_allowance` says that those models use it
+     *     in place of the general pool, not beside it.
      */
     Pool: {
       /** Label */
@@ -1582,6 +1583,11 @@ export interface components {
       meters: components["schemas"]["Meter"][];
       /** Models */
       models: string[] | null;
+      /**
+       * Own Allowance
+       * @default false
+       */
+      own_allowance: boolean;
       /** Paid */
       paid: boolean;
       /**

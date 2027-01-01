@@ -34,9 +34,12 @@ def reached(
 ) -> str | None:
     """The sentence that refuses a run on `model` (None: the default), or None if it may start."""
     found: list[tuple[Meter | None, bool]] = []  # the meter to name, if its pool is one model's
+    chosen = model.id if model else None
+    own = any(p.own_allowance and not p.paid and chosen in (p.models or []) for p in usage.pools)
     for pool in usage.pools:
         one_model = pool.models is not None
-        covered = pool.models is None or (model is not None and model.id in pool.models)
+        # A model with an allowance of its own doesn't use the general pool.
+        covered = chosen in pool.models if pool.models is not None else not own
         if pool.paid or not covered:
             continue
         full = [meter for meter in pool.meters if meter.used is not None and meter.used >= 100]

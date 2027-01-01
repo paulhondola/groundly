@@ -29,8 +29,15 @@ def meter(used=100, window="PT5H", resets_at=TODAY):
     return Meter(label="Limit", used=used, window=window, resets_at=resets_at)
 
 
-def pool(*meters, paid=False, models=None, state="available", label="Plan"):
-    return Pool(label=label, paid=paid, models=models, state=state, meters=list(meters))
+def pool(*meters, paid=False, models=None, state="available", label="Plan", own=False):
+    return Pool(
+        label=label,
+        paid=paid,
+        models=models,
+        own_allowance=own,
+        state=state,
+        meters=list(meters),
+    )
 
 
 def sentence(*pools, model=None, now=NOW):
@@ -146,6 +153,48 @@ def test_a_models_pool_refuses_only_that_model():
 
     other = pool(meter(), label="Another model", models=[], state="exhausted")
     assert sentence(other, model=OPUS) is None
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        pool(meter(used=1), models=["opus"], own=True),
+        pool(meter(used=None), models=["opus"], own=True, state="unknown"),
+        pool(models=["opus"], own=True, state="unknown"),
+    ],
+    ids=["something left", "no share", "no meter"],
+)
+def test_a_model_with_an_allowance_of_its_own_ignores_the_general_one(own):
+    spent = pool(meter(window="P7D", resets_at=LATER), state="exhausted")
+    refused = "Claude's weekly limit is reached. It resets on 7 January at 14:00."
+
+    assert sentence(spent, own, model=OPUS) is None
+    # Every other choice is still held to the general pool.
+    assert sentence(spent, own, model=SONNET) == refused
+    assert sentence(spent, own) == refused
+
+
+def test_a_used_up_allowance_of_its_own_is_the_one_named():
+    spent = pool(meter(window="P7D", resets_at=LATER), state="exhausted")
+    own = pool(meter(), models=["opus"], own=True, state="exhausted")
+
+    assert sentence(spent, own, model=OPUS) == (
+        "Claude's 5-hour limit for Opus 5 is reached. It resets at 14:00."
+    )
+
+
+def test_a_pool_beside_the_plan_does_not_replace_it():
+    """Claude's: a used-up plan refuses also a model whose own pool has something left."""
+    spent = pool(meter(), state="exhausted")
+
+    assert sentence(spent, pool(meter(used=1), models=["opus"]), model=OPUS) is not None
+
+
+def test_an_unmatched_allowance_replaces_nothing():
+    spent = pool(meter(), state="exhausted")
+    other = pool(meter(used=1), label="Another model", models=[], own=True)
+
+    assert sentence(spent, other, model=OPUS) is not None
 
 
 def test_the_latest_reset_is_named():

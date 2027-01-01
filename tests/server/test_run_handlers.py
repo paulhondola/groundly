@@ -727,6 +727,17 @@ async def test_a_models_limit_refuses_that_model_only():
     assert len(w.jobs.queued) == 3
 
 
+async def test_a_model_with_an_allowance_of_its_own_starts_past_the_general_limit():
+    w = World()
+    own = _pool(1, "Opus 5", ["opus"]).model_copy(update={"own_allowance": True})
+    w.agents.limit = AgentUsage(pools=[_pool(100), own])
+    await w.request(model="opus")
+    for choice in ({"model": "haiku"}, {}):
+        with pytest.raises(LimitReached):
+            await w.request(**choice)
+    assert len(w.jobs.queued) == 1
+
+
 async def test_an_unread_limit_queues_the_run():
     w = World()
     await w.request()

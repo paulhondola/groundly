@@ -96,6 +96,7 @@ async def test_claudes_answer_becomes_pools(tmp_path):
                 "label": "Plan",
                 "paid": False,
                 "models": None,
+                "own_allowance": False,
                 "state": "available",
                 "meters": [
                     shown("5-hour limit", 42.5, "PT5H", resets),
@@ -106,6 +107,7 @@ async def test_claudes_answer_becomes_pools(tmp_path):
                 "label": "Opus 5",
                 "paid": False,
                 "models": ["opus"],
+                "own_allowance": False,
                 "state": "exhausted",
                 "meters": [shown("Weekly limit", 100, "P7D")],
             },
@@ -113,6 +115,7 @@ async def test_claudes_answer_becomes_pools(tmp_path):
                 "label": "Paid usage",
                 "paid": True,
                 "models": None,
+                "own_allowance": False,
                 "state": "available",
                 "meters": [shown("Limit", 5, None)],
             },
@@ -131,6 +134,17 @@ def test_codexs_answer_becomes_pools():
     assert [m.label for m in general.meters] == ["30-day limit"]
     assert (paid.label, paid.paid, paid.models) == ("Paid usage", True, None)
     assert (one.label, one.paid, one.models) == ("GPT X", False, ["gpt-x"])
+
+
+@pytest.mark.parametrize(
+    ("talk", "one_id", "own"),
+    [(codex.TALK, "limit:gpt-x", True), (CLAUDE_TALK, "seven_day_gpt-x", False)],
+    ids=["codex", "claude"],
+)
+def test_only_codexs_pool_for_a_model_is_an_allowance_of_its_own(talk, one_id, own):
+    sent = [pool(talk.general_pool), pool(talk.paid_pool), pool(one_id)]
+    found = pools(sent, talk, offered(("gpt-x", "GPT X")))
+    assert [p.own_allowance for p in found] == [False, False, own]
 
 
 @pytest.mark.parametrize(
@@ -315,6 +329,22 @@ async def test_a_models_limit_stops_only_that_model(tmp_path, chosen):
         assert (ended.outcome, fake.seen()["prompts"]) == ("completed", ["do it"])
 
 
+@pytest.mark.parametrize("talk", [codex.TALK, CLAUDE_TALK], ids=["codex", "claude"])
+async def test_a_used_up_general_pool_and_a_model_with_its_own(tmp_path, talk):
+    one_id = "limit:gpt-x" if talk is codex.TALK else "seven_day_gpt-x"
+    sent = [
+        pool(talk.general_pool, [meter(100, "PT5H")], state="exhausted"),
+        pool(one_id, [meter(1, "PT5H")]),
+    ]
+    fake = Fake(tmp_path, talk=talk, models=[model("gpt-x", name="GPT X")], quota={"pools": sent})
+    async with bridge(fake) as b:
+        ended = end(await b.run(model=Option(id="gpt-x", label="GPT X")))
+    if talk is codex.TALK:
+        assert (ended.outcome, fake.seen()["prompts"]) == ("completed", ["do it"]), ended.cause
+    else:
+        assert (ended.outcome, fake.seen()["prompts"]) == ("failed", [])
+
+
 @pytest.mark.parametrize(
     "script",
     [
@@ -322,10 +352,12 @@ async def test_a_models_limit_stops_only_that_model(tmp_path, chosen):
         {"quota": FULL},
         {"quota": {"error": {"code": -32603, "data": "SECRET-DATA"}}},
         {"quota": {"silent": True}},
+        {"quota": {"raw": {"pools": "SECRET-POOLS"}}},
     ],
-    ids=["no-capability", "no-pools", "error", "silent"],
+    ids=["no-capability", "no-pools", "error", "silent", "invalid"],
 )
 async def test_a_run_starts_when_its_limit_is_not_known(tmp_path, caplog, script):
+    caplog.set_level(logging.DEBUG)
     fake = Fake(tmp_path, **script)
     # Here the limit covers the question alone.
     async with bridge(fake, usage_limit=0.5) as b:
@@ -334,6 +366,8 @@ async def test_a_run_starts_when_its_limit_is_not_known(tmp_path, caplog, script
     assert fake.seen()["prompts"] == ["do it"]
     assert "SECRET" not in caplog.text
     assert fake.seen().get("quota_asked", 0) == ("quota" in script)
+    # The answer itself was invalid, not the request refused.
+    assert ("limit not read: ValidationError" in caplog.text) == ("raw" in script.get("quota", {}))
 
 
 async def test_a_stop_during_the_question_stops_the_run(tmp_path):

@@ -138,6 +138,7 @@ TALK = Talk(
     capabilities=_CAPABILITIES,
     startup="mcp__groundly__startup",
     advice=_LARGE_REPLIES,
+    own_allowance=True,
 )
 
 
