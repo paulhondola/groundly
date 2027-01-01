@@ -234,6 +234,62 @@ async def test_a_backup_beside_an_agent_run(tmp_path, cached_models):
         assert (await rc.finished(run))["state"] == "cancelled"
 
 
+async def test_a_slow_folder_holds_nothing_up(tmp_path, cached_models, monkeypatch):
+    async with run_core(tmp_path, cached_models, script={"steps": [{"sleep": 60}]}) as rc:
+        folder = await rc.course()
+        for n in range(30):
+            (folder / f"slow-{n}.md").write_text(NOTES.format(n))
+        await indexed(rc.client, "demo", path=str(folder))
+        # `_studied` sends the Origin of the other tests' Core.
+        monkeypatch.setitem(ORIGIN, "Origin", rc.url)
+        await _studied(rc.app, rc.client, "demo")
+        base = "/api/subjects/demo"
+        topic = (await _json(rc.client, f"{base}/tree"))["topics"][0]["id"]
+        drawn = await _json(rc.client, f"{base}/test", topic=topic)
+        (single,) = [q for q in drawn["questions"] if q["kind"] == "single"]
+
+        copying = threading.Event()
+        store = FolderBackups.store
+
+        def slowly(self, folder, subject, sha256, size, source, stop, wrote):
+            def slow(count):
+                copying.set()
+                time.sleep(0.5)  # writing a chunk takes that long
+                wrote(count)
+
+            return store(self, folder, subject, sha256, size, source, stop, slow)
+
+        monkeypatch.setattr(FolderBackups, "store", slowly)
+        (course,) = (await _back_up(rc.client, tmp_path / "drive"))["courses"]
+        assert await asyncio.to_thread(copying.wait, 60)
+        backup = f"/api/jobs/{course['job']['id']}"
+
+        other = await indexed(rc.client, "os", path=str(_folder(tmp_path, "other")))
+        assert other["state"] == "succeeded", other
+        run = await rc.start("write", topic_id=topic)
+        async with asyncio.timeout(30):
+            while (await rc.client.get(f"/api/jobs/{run}")).json()["state"] != "running":
+                await asyncio.sleep(0.02)
+
+        answer = {"question_id": single["id"], "selected": [0]}
+        posts = [
+            (f"{base}/questions/{single['id']}/check", {"bank": drawn["bank"], "selected": [0]}),
+            (f"{base}/attempts", {"token": "slow", "bank": drawn["bank"], "answers": [answer]}),
+        ]
+        for route, body in posts:
+            began = time.monotonic()
+            r = await rc.client.post(route, json=body, headers=ORIGIN)
+            assert r.status_code == 200, r.text
+            assert time.monotonic() - began < 1, route
+
+        # Still copying: nothing above waited for the backup to end.
+        assert (await rc.client.get(backup)).json()["state"] == "running"
+        await rc.client.post(f"{backup}/cancel", json={})
+        assert (await wait_job(rc.client, course["job"]["id"]))["state"] == "cancelled"
+        await rc.client.post(f"/api/jobs/{run}/cancel", json={})
+        assert (await rc.finished(run))["state"] == "cancelled"
+
+
 def _big() -> str:
     words = " ".join(f"word{n}" for n in range(300))
     return "".join(f"# Section {n}\n\n{QUERY} {n} {words}\n\n" for n in range(120))

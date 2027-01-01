@@ -516,10 +516,10 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 
 **Steps:**
 
-- [ ] **Step 1:** Write the tests. They should pass against Tasks 5 to 7. Show that the kill test can fail: with what the new list doesn't name deleted before the list is replaced, and the old list's digest as `listed`, it fails because a course in the folder is neither its earlier nor its new state. Undo the change, and say so in the report.
-- [ ] **Step 2:** Run `uv run --locked pytest tests/integration/test_backup_kills.py -q -m slow --durations=5`. Report the seconds of each. If one takes over 5 minutes on this Mac, make each round cheaper, never the number of kills smaller.
-- [ ] **Step 3:** Fix what they find, each with a fast test in the file of the task it belongs to.
-- [ ] **Step 4:** Run the other slow tests that this card touches, once: `uv run --locked pytest tests/integration/test_core_process.py tests/cli/test_cli.py -q -m "slow and not models"`. Then the checks. Commit: `test(sharing): kill a backup 200 times on APFS and exFAT`.
+- [x] **Step 1:** Write the tests. They should pass against Tasks 5 to 7. Show that the kill test can fail: with what the new list doesn't name deleted before the list is replaced, and the old list's digest as `listed`, it fails because a course in the folder is neither its earlier nor its new state. Undo the change, and say so in the report.
+- [x] **Step 2:** Run `uv run --locked pytest tests/integration/test_backup_kills.py -q -m slow --durations=5`. Report the seconds of each. If one takes over 5 minutes on this Mac, make each round cheaper, never the number of kills smaller.
+- [x] **Step 3:** Fix what they find, each with a fast test in the file of the task it belongs to.
+- [x] **Step 4:** Run the other slow tests that this card touches, once: `uv run --locked pytest tests/integration/test_core_process.py tests/cli/test_cli.py -q -m "slow and not models"`. Then the checks. Commit: `test(sharing): kill a backup 200 times on APFS and exFAT`.
 
 ### Task 11: Parity and the map
 
