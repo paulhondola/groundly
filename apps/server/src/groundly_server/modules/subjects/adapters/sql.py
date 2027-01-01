@@ -81,11 +81,13 @@ class SqlSubjectStore:
             return await run_unit_of_work(work)
         except OperationalError as error:
             code = getattr(error.orig, "sqlite_errorcode", 0)
-            if code & 0xFF != sqlite3.SQLITE_CANTOPEN:
+            if code & 0xFF not in (sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY):
                 raise
             # Asked of the file system, never by opening the file: closing a second handle
             # drops SQLite's locks. Neither error names the path.
-            if not os.access(self._database._path(subject), os.R_OK):
+            if (code & 0xFF) == sqlite3.SQLITE_READONLY or not os.access(
+                self._database._path(subject), os.R_OK
+            ):
                 raise PermissionError(errno.EACCES, os.strerror(errno.EACCES)) from None
             raise OSError("subject.db cannot be opened") from None
 

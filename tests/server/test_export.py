@@ -640,3 +640,45 @@ async def test_a_taken_bundle_outlives_its_time(tmp_path, monkeypatch):
     assert taken.path.exists()
     taken.close()
     assert not taken.path.exists()
+
+
+async def test_export_info_refuses_readonly_course_folder_without_path(tmp_path):
+    from groundly_server.modules.subjects.adapters.sql import SqlSubjectStore
+
+    subject_dir = tmp_path / "subjects" / "apd"
+    subject_dir.mkdir(parents=True, exist_ok=True)
+    (subject_dir / "manifest.json").write_text('{"name": "apd"}', encoding="utf-8")
+    SubjectDatabase(tmp_path).engine("apd").dispose()
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
+    subject_dir.chmod(0o500)
+    try:
+        course_with_sql = _Course(tmp_path)
+        course_with_sql.course = store.course  # type: ignore[method-assign]
+        with pytest.raises(NotExportable) as refused:
+            await GetExportInfoHandler(
+                course_with_sql, course_with_sql, course_with_sql
+            ).handle(GetExportInfo("apd", None))
+        assert "EACCES" in str(refused.value)
+        assert str(subject_dir) not in str(refused.value)
+    finally:
+        subject_dir.chmod(0o755)
+
+
+async def test_export_refuses_readonly_course_folder_without_path(tmp_path):
+    from groundly_server.modules.subjects.adapters.sql import SqlSubjectStore
+
+    subject_dir = tmp_path / "subjects" / "apd"
+    subject_dir.mkdir(parents=True, exist_ok=True)
+    (subject_dir / "manifest.json").write_text('{"name": "apd"}', encoding="utf-8")
+    SubjectDatabase(tmp_path).engine("apd").dispose()
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
+    subject_dir.chmod(0o500)
+    try:
+        course_with_sql = _Course(tmp_path)
+        course_with_sql.course = store.course  # type: ignore[method-assign]
+        with pytest.raises(NotExportable) as refused:
+            await _export(course_with_sql)
+        assert "EACCES" in str(refused.value)
+        assert str(subject_dir) not in str(refused.value)
+    finally:
+        subject_dir.chmod(0o755)

@@ -258,7 +258,10 @@ class ExportBundleHandler:
         """A new staging folder holding the data entries, the manifest and each source's folder,
         all read under the subject's admission. A refusal leaves no folder."""
         async with self._admissions.admission(subject):
-            course = await _course(self._subjects, self._admissions, subject)
+            try:
+                course = await _course(self._subjects, self._admissions, subject)
+            except OSError as e:
+                raise NotExportable(subject, f"the course could not be read: {_kind(e)}") from None
             subject, files = course.subject, course.files
             roots = {s.name: s.path for s in self._subjects.sources(subject)}
             folder = self._subjects.transfer("export")
