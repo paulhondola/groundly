@@ -921,7 +921,7 @@ class FolderBackups:
         folder: Path,
         subject: str,
         names: Collection[str],
-        listed: str,
+        listed: str | None,
         stop: Callable[[], bool],
     ) -> None:
         for name in names:

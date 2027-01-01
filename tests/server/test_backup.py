@@ -3,6 +3,7 @@ RAG that records what it is asked."""
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -1563,3 +1564,68 @@ async def test_no_hash_or_note_is_worked_on_the_event_loop(world, monkeypatch):
     await world.unchanged()
 
     assert on_loop == []
+
+
+# What a cut left, and what goes missing while a job runs
+
+
+def _leftover(world: World) -> Path:
+    """The partial copy a cut leaves of a file."""
+    files = world.drive / "apd" / "files"
+    left = files / f".{sha(b'%PDF c')}.{'0' * 32}.part"
+    left.write_bytes(b"half")
+    return left
+
+
+async def _with_a_new_file(world: World) -> None:
+    await world.course()
+    await world.succeeds()
+    world.write("apd", "c.pdf", b"%PDF c")
+    await world.scanned("apd", world.row("c.pdf", b"%PDF c"))
+
+
+async def test_what_a_cut_left_is_deleted_before_anything_is_copied(world):
+    await _with_a_new_file(world)
+    left = _leftover(world)
+
+    def full(*args):
+        raise OSError(errno.ENOSPC, "no room")
+
+    world.folders.hooks["store"] = full
+
+    assert await world.failed() == "the disk is full"
+    assert not left.exists()
+
+
+async def test_a_list_of_another_copy_keeps_the_temporary_files(world):
+    await _with_a_new_file(world)
+    left = _leftover(world)
+    reads: list[int] = []
+
+    def arrive(*args):
+        reads.append(1)
+        if len(reads) == 2:  # the job's first look, after the request's
+            world.another_list()
+
+    world.folders.hooks["held"] = arrive
+
+    assert "another copy of apd appeared" in await world.failed()
+    assert left.exists()
+
+
+async def test_a_file_gone_before_the_list_is_written_fails_and_keeps_the_earlier_list(world):
+    await world.course()
+    await world.succeeds()
+    before = world.raw()
+    await world.add_test()
+    reads: list[int] = []
+
+    def gone(*args):
+        reads.append(1)
+        if len(reads) == 3:  # the job's last look before the list
+            (world.drive / "apd" / "files" / sha(b"%PDF a")).unlink()
+
+    world.folders.hooks["held"] = gone
+
+    assert "went missing from the folder" in await world.failed()
+    assert world.raw() == before

@@ -283,7 +283,7 @@ class BackupFolders(Protocol):
         folder: Path,
         subject: str,
         names: Collection[str],
-        listed: str,
+        listed: str | None,
         stop: Callable[[], bool],
     ) -> None:
         """`listed` is the digest the course's list must have, or OtherList is raised and nothing

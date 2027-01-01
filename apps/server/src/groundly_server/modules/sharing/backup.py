@@ -845,6 +845,7 @@ class RunBackupJobHandler:
         await run_to_end(
             lambda: refuse_unimportable(subject, _listed_files(course, lambda m: None))
         )
+        await self._clear_leftovers(cmd, held, note)
         # The marks count as they stood when the job began.
         marks, index = await run_to_end(_as_it_began, course, note, held)
         if course.searchable and index is None:
@@ -878,6 +879,22 @@ class RunBackupJobHandler:
             span.set_attribute("groundly.count", len(new.files))
             span.set_attribute("groundly.bytes", written)
             span.set_attribute("groundly.outcome", "succeeded")
+
+    async def _clear_leftovers(self, cmd: RunBackupJob, held: Held, note: Note) -> None:
+        """What a cut left goes before anything is written: on a full disk it would stand in
+        the way of the very backup that cleans it up. Another copy's list keeps its own."""
+        digest = held.digest
+        if not held.temporary or not (
+            digest is None or note.owns(digest) or digest == cmd.confirmed
+        ):
+            return
+        delete = partial(
+            self._folders.delete, Path(cmd.folder), cmd.subject, held.temporary, digest
+        )
+        try:
+            await self._threaded(cmd, delete)
+        except OtherList:
+            raise BackupFailed(_again(cmd.subject)) from None
 
     async def _export(self, cmd: RunBackupJob, course: _Course, staging: Path) -> Indexed:
         """RAG writes the passages of the searchable files into `staging`."""
