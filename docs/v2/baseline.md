@@ -232,7 +232,7 @@ These 100 pages are rendered pictures, so this compares Docling's OCR with Grani
 
 ## v2: a third engine (`mineru-engine`)
 
-Measured on 31 December 2026 and 1 January 2027 on the same machine as Granite (MacBook Pro, Apple M1 Pro, 16 GB, macOS 27.3, Python 3.14.6), on commit `8e484c33`, on AC power. Each measurement ran with no other Groundly or benchmark process of its own; other sessions on the machine ran test suites at times, which is named below where it happened. Docling was measured again in the same session. Granite's figures above come from an earlier session, so its times are not compared with these. Not comparable with the v1 rows.
+Measured on 1 January 2027 on the same machine as Granite (MacBook Pro, Apple M1 Pro, 16 GB, macOS 27.3, Python 3.14.6), on commit `2f36b7e6`, on AC power. Docling was measured again in the same session. Granite's figures above come from an earlier session, so its times are not compared with these. Not comparable with the v1 rows. An earlier version was measured before the review's fixes; since then MinerU's English F1 moved from 0.9276 to 0.9277 (one page of 100 changed), its Romanian F1 and hit rates didn't move, and its `mrr_within1@8` went from 0.847 to 0.837.
 
 **Packages (`uv.lock`, `--extra research`):** `docling` 2.115.0, `docling-core` 2.110.0, `mlx` 0.32.4, `mlx-vlm` 0.7.12, `mineru-vl-utils` 2.1.2, `pypdfium2` 5.14.0, `transformers` 5.24.1, `torch` 2.15.0, `sentence-transformers` 6.3.0, `huggingface-hub` 1.33.0, `onnxruntime` 1.32.0, `pillow` 12.3.0.
 
@@ -241,9 +241,7 @@ Measured on 31 December 2026 and 1 January 2027 on the same machine as Granite (
 | Preset | Settings in `manifest.json` | Engine version and settings |
 |---|---|---|
 | `default` | chunker `structural`, version 1, size 512, overlap 64, engine `docling` | `2.115.0+groundly.2`; `max_image_pixels=100000000`, `max_pages=2000`, `ocr_lang=null` |
-| `mineru` | chunker `structural`, version 1, size 512, overlap 64, engine `mineru` (`offered=false`) | `2.115.0+2.1.2+0.7.12+groundly.1`; `runtime=mlx`, `output_limit=8192`, `render_scale=2.0`, `max_image_pixels=100000000`, `max_pages=2000` |
-
-The figures below were measured with `+groundly.1`. `+groundly.2` keeps formulas as the model writes them and fails a page whose table has text the stored rows would lose; it hasn't been measured.
+| `mineru` | chunker `structural`, version 1, size 512, overlap 64, engine `mineru` (`offered=false`) | `2.115.0+2.1.2+0.7.12+groundly.2`; `runtime=mlx`, `output_limit=8192`, `render_scale=2.0`, `max_image_pixels=100000000`, `max_pages=2000` |
 
 **Model revisions:** `opendatalab/MinerU2.5-Pro-2605-1.2B` `08aaea840498d49ce16247b6263196cf02814885`; `bge-m3`, the reranker and Docling's two models as in the section above.
 
@@ -253,36 +251,43 @@ The figures below were measured with `+groundly.1`. `+groundly.2` keeps formulas
 
 | Engine | Language | Pages | F1 | Precision | Recall | Pair F1 | Romanian-letter words right | Failed pages | Pages at limit | Empty (`no text`) pages | Median s/page | Peak footprint (MB) | Mean F1 diff vs `docling` (95% CI) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `docling` | `en` | 50 | 0.9693 | 0.9737 | 0.9696 | 0.9334 | 1 / 1 | 0 | 0 | 0 | 1.111 | 5,672 | — |
-| `docling` | `ro` | 50 | 0.9448 | 0.9728 | 0.9221 | 0.9031 | 2,373 / 2,561 (92.7%) | 0 | 0 | 0 | 1.930 | 5,709 | — |
-| `mineru` | `en` | 50 | 0.9276 | 0.9645 | 0.9174 | 0.9015 | 0 / 1 | 0 | 0 | 0 | 12.065 | 7,372 | −0.0418 [−0.0857, −0.0094] |
-| `mineru` | `ro` | 50 | 0.9569 | 0.9622 | 0.9582 | 0.9346 | 2,444 / 2,561 (95.4%) | 0 | 0 | 0 | 17.661 | 7,845 | +0.0121 [−0.0117, +0.0367] |
+| `docling` | `en` | 50 | 0.9693 | 0.9737 | 0.9696 | 0.9334 | 1 / 1 | 0 | 0 | 0 | 1.822 | 4,924 | — |
+| `docling` | `ro` | 50 | 0.9448 | 0.9728 | 0.9221 | 0.9031 | 2,373 / 2,561 (92.7%) | 0 | 0 | 0 | 1.791 | 5,425 | — |
+| `mineru` | `en` | 50 | 0.9277 | 0.9649 | 0.9174 | 0.9018 | 0 / 1 | 0 | 0 | 0 | 9.916 | 7,506 | −0.0416 [−0.0855, −0.0093] |
+| `mineru` | `ro` | 50 | 0.9569 | 0.9622 | 0.9582 | 0.9346 | 2,444 / 2,561 (95.4%) | 0 | 0 | 0 | 15.298 | 8,027 | +0.0121 [−0.0117, +0.0367] |
 
-On English the interval excludes 0: MinerU scored below Docling. On Romanian the two are not distinguishable on 50 pages.
-
-The times are loaded times: other sessions' work was seen in 34 of this run's 60 half-minute samples. An earlier run of the same command, also loaded, gave identical scores for `docling` and for `mineru` on Romanian, `mineru`'s English scores differing by at most 0.0005, with median seconds per page of 1.479 / 3.159 (`docling`) and 10.376 / 16.251 (`mineru`), English / Romanian. No quiet run was obtained.
+On English the interval excludes 0: MinerU scored below Docling. On Romanian the two are not distinguishable on 50 pages. Other sessions' work was seen in 5 of this run's 53 half-minute samples.
 
 These 100 pages are clean rendered pictures, so this compares Docling's OCR with MinerU rather than Docling's copying of digital text. Nothing here says anything about scans, photos or handwriting.
 
+**Where MinerU loses on English.** 14 of the 50 pages lie more than 0.02 below Docling and hold 2.517 of the 2.539 F1 points MinerU loses on single pages (2.080 after what it gains elsewhere). Of those 2.517, measured on this version by placing the PDF's words in the model's layout boxes, and split on a page with several causes in proportion to its missing and extra words:
+
+- 62%: pictures and charts aren't read;
+- 23%: the names of LaTeX commands in formulas count as words the page doesn't hold;
+- 11%: headers, footers and page numbers are left out;
+- 4%: blocks the model misreads or doesn't list, and other extra words.
+
+All shares come from the same 100 pages, and nothing was changed because of them.
+
 ### 50 queries on apd, first reading and reuse
 
-`bench.retrieval.run --label mineru-engine --preset <preset> --home <home>`, `k=8`, reranked, from an empty home.
+`bench.retrieval.run --label mineru-engine-g2 --preset <preset> --home <home>`, `k=8`, reranked, from an empty home.
 
 | Metric | `default` | `mineru` |
 |---|---|---|
 | `hit_exact@8` | 0.960 | 0.940 |
 | `hit_within1@8` | 1.000 | 0.980 |
-| `mrr_within1@8` | 0.840 | 0.847 |
-| `search` p50 / p95 (ms) | 550.7 / 808.3 | 511.0 / 788.3 |
-| Model load before first search (s) | 1.16 | 0.75 |
-| Size of `index.db` on apd (bytes) | 19,763,200 | 19,697,664 |
-| First reading, apd (200 files): time (s) / peak footprint (MB) | 249.3 / 9,004 | 6,633.0 / 10,216 |
-| First reading, passc (15 files): time (s) / peak footprint (MB) | 95.3 / 7,553 | 3,944.8 / 9,845 |
+| `mrr_within1@8` | 0.840 | 0.837 |
+| `search` p50 / p95 (ms) | 541.0 / 805.1 | 504.3 / 781.0 |
+| Model load before first search (s) | 0.64 | 0.76 |
+| Size of `index.db` on apd (bytes) | 19,763,200 | 19,685,376 |
+| First reading, apd (200 files): time (s) / peak footprint (MB) | 280.4 / 8,472 | 6,143.4 / 10,036 |
+| First reading, passc (15 files): time (s) / peak footprint (MB) | 114.8 / 7,337 | 3,207.0 / 9,769 |
 | Failed files, apd | 0 | 3 (`no text`: 3, all PNG; `timeout`: 0, `output limit`: 0) |
 | Failed files, passc | 0 | 0 |
 
-`mineru`'s search latencies and model load come from a second run on the saved home, on a quiet machine, which read only the 3 failed files again and reused 197 (`apd`) and 15 (`passc`), with the same retrieval scores. `default`'s come from its first run, which was not monitored, so the two columns' latencies are not evidence that one is faster. The first run's search (p50 / p95 1,031.8 / 2,417.6 ms) ran while other test suites did and is not used.
+The search latencies and model load come from a second run of each preset on its saved home, with no other work seen, and with the same retrieval scores; `mineru`'s second run read only the 3 failed files again.
 
-The first readings were not monitored for other work; the trace of the `mineru` run shows `apd`'s long PDFs read at a steady 7–10 s per page. Other sessions' test suites also overlapped the end of `passc`'s first reading. A second reading of `passc` alone took 3,800.8 s / 9,820 MB with no failed file; other work was seen in 98 of its 30-second samples, so it is not a quiet figure either. The two readings differ by under 4%.
+The first readings are loaded times: other sessions' test suites were seen in 11 of the 15 half-minute samples of the `default` run and in 29 of the 313 of the `mineru` run. A first attempt at the `mineru` reading was discarded: macOS's nightly cleanup deleted a model file from the benchmark's temporary home. The run reported here, and the accuracy run, kept that home outside the system's temporary folder.
 
 The gates on `mineru` belong to `engine-choice` and were not run.
