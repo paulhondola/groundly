@@ -39,7 +39,7 @@ Paul's check-in answer: "Nothing".
 
 ## What Worked
 
-- **The plan checks.** They found seven defects and one gap in the spec before any code was written. One was a late reply that could close the wrong dialog.
+- **The plan checks.** They found eight defects and one gap in the spec before any code was written. One was a late reply that could close the wrong dialog.
 - **Small tasks with real tests.** No task was redone. The live check in Task 5 found no fault that needed code.
 - **The first review.** It found three bugs and a missing security test. One bug hid the running preparation in the Share dialog.
 - **Merges lost nothing.** Two of the three conflicts were only in the built page. The third also had one row of a document.
@@ -53,16 +53,20 @@ Paul's check-in answer: "Nothing".
 - The reviewer had marked it as a bug this PR adds. Servo forbids deferring those, so Paul could only say "fix it" or waive it.
 - `mineru-engine` stopped for the same reason this morning, for 2 h 2 min. Its two open blockers were added bugs too.
 
-**2. That bug was in the code since Task 3.** Origin: `implementer`, missed by `plan` and `reviewer`.
+**2. Both later fix rounds were for bugs in the code since Task 3.** Origin: `implementer`, missed by `plan` and `reviewer`.
 
-- The import form stands in a dialog, on the empty page and in the phone's empty list. Only the dialog wraps long text. `28a8bcaf` added the form without its own wrapping.
-- The plan asks for "never wider than 375 px" in the dialog, but not for the form in the phone's list.
-- The first usability review tried a path of 180 characters and wrote that it wraps. It names the import dialog, not the list. The second looked at the phone's list and reported no sideways scrolling.
+- **Refusal out of view (round 2):** after a refused import, the cause can appear below the visible part of the dialog. The first usability review looked at a refused dialog and didn't report it.
+- **Long path (round 3):** the import form stands in a dialog, on the empty page and in the phone's empty list. Only the dialog wraps long text, and `28a8bcaf` added the form without its own wrapping.
+  - The plan asks for "never wider than 375 px" in the dialog, but not for the form in the phone's list.
+  - The first usability review tried a path of 180 characters and wrote that it wraps. It names the import dialog, not the list. The second looked at the phone's list and reported no sideways scrolling.
+- Had the first review found both, one round of fixes could have been enough.
 
 **3. The finished PR waited 2 h 27 min for two limits that the plan already listed.** Origin: the coordinator.
 
 - These are the names that differ only in case, and the refusals that name terminal options. Both were in the plan at 18:19 and were saved as known gaps only at 08:34.
-- Servo PR 22 now asks about limits right after the plan is bound. PR 23 asks only about what is worse than today. Neither was in place when this plan was bound.
+- The requirements reviewer pointed out both in time: at 03:13 that no decision of Paul's on the names was recorded, and at 03:45 that the other limit was recorded nowhere. Both went to #198 instead of to Paul.
+- At 03:45 the card was parked with a question about the third round only. Asked together, the two limits would probably have cost no extra wait.
+- Servo PR 22 now asks about limits right after the plan is bound, and PR 23 asks only about what is worse than today. Neither was in place when this plan was bound. Neither says what to do when a reviewer finds a limit without a decision.
 
 **4. Two waits for a slot took 4 h 47 min.** Origin: parking, as in `replace-safety`.
 
@@ -110,7 +114,7 @@ It read a merge in which only built page files conflicted. The review before it 
 
 Two of the ten roles would have run after any change. The other eight cost tokens, but hardly any time, because they run side by side. The second full review paid for itself and the third didn't. One case isn't enough to change the rule, so this goes on the watch list.
 
-Before landing, `servo update` always asks for all ten again, even after a merge without conflicts. During landing, a resolved conflict needs only three.
+Before landing, `servo update` always asks for all ten again, even after a merge without conflicts. During landing, a resolved conflict needs only three. The Phase 6b and 7 retros had already asked for fewer reviewers after a fix round. Servo does that now, but not after a merge.
 
 ## Reviewer Scorecard
 
@@ -127,7 +131,7 @@ Counted once per problem and role, over all five reviews. Later reports carry ea
 | `performance` | 1 | 0 | 0 | 0 | A prepared bundle takes more disk than the run note said |
 | `requirements` | 3 | 0 | 0 | 0 | One deferred blocker, already known from Task 1 |
 | `grounding` | 2 | 0 | 0 | 0 | Led to the sentence about quoted passages that Paul asked for |
-| `usability` | 10 | 0 | 1 | 0 | Four blockers. Missed the long path in two reviews |
+| `usability` | 10 | 0 | 2 | 0 | Four blockers. The first review missed the refusal out of view, and the first two missed the long path |
 
 ## Layer 3 Skill Audit
 
@@ -159,7 +163,7 @@ The audit covers 34 dispatches: 70 verified, 4 `not_applicable_claimed`, 0 unver
 
 ## Proposed Two-Tier Changes
 
-Nothing here has been applied. Each needs Paul's approval, and none may land during a delivery. No earlier retro proposed any of these.
+Nothing here has been applied. Each needs Paul's approval, and none may land during a delivery. I searched the earlier retros, and none proposed any of these.
 
 **Tier 1 (`~/Developer/servo`)**
 
@@ -181,6 +185,7 @@ Both issues carry the `bug` label, so Servo's small fixes can pick them up witho
 ## Watch / Check Next Time
 
 - `servo watch add "After a review without open blockers, a merge of main in which only generated files conflict starts all ten reviewers again" --repo servo --area src/core/land.ts`
+- `servo watch add "A reviewer said that a limit has no owner decision, and it was filed for later instead of asked with the open question" --repo servo --area skills/servo-deliver`
 - `servo watch add "A component is used in several places, but the plan asks for the phone-width check in only one of them" --repo servo --area prompts/planner.md`
 - `servo watch add "A test that fails by chance was filed again while an open issue already described it" --repo servo --area prompts/merge-resolver.md`
 - `servo watch remove w-21ffe73f`: Servo PR 23 covers it.
