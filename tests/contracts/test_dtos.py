@@ -3,7 +3,10 @@ from groundly_contracts.api import (
     FusedPlace,
     HitExplain,
     JobDetail,
+    JobEvent,
     JobInfo,
+    RestoreBody,
+    RestoreChoice,
     SearchHit,
     SearchResult,
     SearchSettings,
@@ -172,6 +175,18 @@ def test_a_job_is_an_index_an_import_or_a_run():
     assert JobDetail(kind="index", index="fixed", items=[], **job).index == "fixed"
     with pytest.raises(ValidationError):
         JobInfo(kind="search", **job)
+    assert JobInfo(kind="backup", **job).kind == "backup"
+    with pytest.raises(ValidationError):  # the page would take a backup's event for an import's
+        JobEvent(id=1, kind="backup", subject="os", state="queued")
+
+
+def test_a_restore_names_at_least_one_course_and_each_once():
+    chosen = RestoreChoice(subject="os", digest="d")
+    assert chosen.replace is False
+    assert RestoreBody(folder="/d", courses=[chosen]).courses == [chosen]
+    for courses in ([], [chosen, chosen]):
+        with pytest.raises(ValidationError):
+            RestoreBody(folder="/d", courses=courses)
 
 
 def test_the_progress_twins_differ_only_in_their_ids():

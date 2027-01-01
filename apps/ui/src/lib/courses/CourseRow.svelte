@@ -37,7 +37,7 @@
     const job = line?.job;
     if (!job || (job.state !== "queued" && job.state !== "running")) return null;
     const word = job.state === "queued" ? "Cancel" : "Stop";
-    const what = { index: "reading files", run: "your agent", import: "importing" }[job.kind];
+    const what = { index: "reading files", run: "your agent", import: "importing", backup: "the backup" }[job.kind];
     return { id: job.id, word, name: `${word} ${what} in ${label}` };
   });
 

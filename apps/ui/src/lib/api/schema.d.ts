@@ -41,6 +41,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/backup": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Back Up
+     * @description Queue a backup of every course that changed since the folder was last written.
+     */
+    post: operations["back_up_api_backup_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/cache": {
     parameters: {
       query?: never;
@@ -142,7 +162,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Jobs */
+    /**
+     * Jobs
+     * @description Backups, made every hour once scheduled, are listed only when asked for.
+     */
     get: operations["jobs_api_jobs_get"];
     put?: never;
     post?: never;
@@ -322,6 +345,46 @@ export interface paths {
     get: operations["standings_api_progress_get"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/restore": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Restore
+     * @description Queue the restore of the chosen courses of a backup folder, one job each.
+     */
+    post: operations["restore_api_restore_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/restore/info": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Restore Info
+     * @description What a backup folder holds; only its lists are read.
+     */
+    post: operations["restore_info_api_restore_info_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -895,6 +958,47 @@ export interface components {
       submitted_at: string;
     };
     /**
+     * BackupBody
+     * @description `confirmed`: course -> digest of the list in the folder that may be overwritten.
+     */
+    BackupBody: {
+      /** Confirmed */
+      confirmed?: {
+        [key: string]: string;
+      };
+      /** Folder */
+      folder: string;
+    };
+    /** BackupCourse */
+    BackupCourse: {
+      /** Cause */
+      cause: string | null;
+      job: components["schemas"]["JobInfo"] | null;
+      /** Key Files */
+      key_files: string[];
+      /** Missing */
+      missing: components["schemas"]["FileReason"][];
+      other: components["schemas"]["OtherCopy"] | null;
+      /** Skipped */
+      skipped: components["schemas"]["FileReason"][];
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "job" | "unchanged" | "busy" | "other" | "failed";
+      /** Subject */
+      subject: string;
+      /** Unread */
+      unread: string[];
+    };
+    /** BackupReply */
+    BackupReply: {
+      /** Courses */
+      courses: components["schemas"]["BackupCourse"][];
+      /** Left */
+      left: string[];
+    };
+    /**
      * BrokenSubject
      * @description A subject that cannot be read. `error` names a known fault, and says only that the data
      *     can't be read for any other.
@@ -984,6 +1088,14 @@ export interface components {
     CoreStatus: {
       /** Memory Mb */
       memory_mb: number | null;
+    };
+    /** CourseRestore */
+    CourseRestore: {
+      /** Cause */
+      cause: string | null;
+      job: components["schemas"]["JobInfo"] | null;
+      /** Subject */
+      subject: string;
     };
     /** DrawnOption */
     DrawnOption: {
@@ -1095,6 +1207,16 @@ export interface components {
        * @enum {string}
        */
       status: "indexed" | "failed" | "skipped" | "unchanged" | "missing" | "returned" | "ignored";
+    };
+    /**
+     * FileReason
+     * @description A file that a backup lacks, and why; null where indexing recorded no reason.
+     */
+    FileReason: {
+      /** File */
+      file: string;
+      /** Reason */
+      reason: string | null;
     };
     /**
      * FusedPlace
@@ -1278,7 +1400,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "index" | "import" | "run";
+      kind: "index" | "import" | "run" | "backup";
       /** Linked */
       linked?: string | null;
       /** @description How far a working import is with its files; null while that isn't known and once the job has ended. */
@@ -1357,7 +1479,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "index" | "import" | "run";
+      kind: "index" | "import" | "run" | "backup";
       /** Linked */
       linked?: string | null;
       /** @description How far a working import is with its files; null while that isn't known and once the job has ended. */
@@ -1450,6 +1572,20 @@ export interface components {
       /** Label */
       label: string;
     };
+    /**
+     * OtherCopy
+     * @description The list another copy of a course wrote. Null where it can't be read.
+     */
+    OtherCopy: {
+      /** Digest */
+      digest: string;
+      /** Questions */
+      questions: number | null;
+      /** Tests */
+      tests: number | null;
+      /** Written At */
+      written_at: string | null;
+    };
     /** OutlineNode */
     OutlineNode: {
       /** Available */
@@ -1518,6 +1654,73 @@ export interface components {
     Removed: {
       /** Subject */
       subject: string;
+    };
+    /**
+     * RestorableCourse
+     * @description A course in a backup, or why it can't be restored.
+     */
+    RestorableCourse: {
+      /** Cause */
+      cause: string | null;
+      /** Digest */
+      digest: string | null;
+      /** Existing Questions */
+      existing_questions: number;
+      /** Existing Tests */
+      existing_tests: number;
+      /** Exists */
+      exists: boolean;
+      /** Files */
+      files: number;
+      /** Missing */
+      missing: components["schemas"]["FileReason"][];
+      /** Questions */
+      questions: number;
+      /** Size */
+      size: number;
+      /** Subject */
+      subject: string;
+      /** Tests */
+      tests: number;
+      /** Written At */
+      written_at: string | null;
+    };
+    /** RestoreBody */
+    RestoreBody: {
+      /** Courses */
+      courses: components["schemas"]["RestoreChoice"][];
+      /** Folder */
+      folder: string;
+    };
+    /**
+     * RestoreChoice
+     * @description A course to restore: the digest of the list that was shown, and the yes to replace.
+     */
+    RestoreChoice: {
+      /** Digest */
+      digest: string;
+      /**
+       * Replace
+       * @default false
+       */
+      replace: boolean;
+      /** Subject */
+      subject: string;
+    };
+    /** RestoreInfo */
+    RestoreInfo: {
+      /** Courses */
+      courses: components["schemas"]["RestorableCourse"][];
+    };
+    /** RestoreInfoBody */
+    RestoreInfoBody: {
+      /** Folder */
+      folder: string;
+    };
+    /** RestoreReply */
+    RestoreReply: {
+      /** Courses */
+      courses: components["schemas"]["CourseRestore"][];
     };
     /** ResultOption */
     ResultOption: {
@@ -2026,6 +2229,39 @@ export interface operations {
       };
     };
   };
+  back_up_api_backup_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BackupBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BackupReply"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   cache_api_cache_get: {
     parameters: {
       query?: {
@@ -2181,7 +2417,9 @@ export interface operations {
   };
   jobs_api_jobs_get: {
     parameters: {
-      query?: never;
+      query?: {
+        backups?: boolean;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -2195,6 +2433,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["JobList"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -2497,6 +2744,72 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Standings"];
+        };
+      };
+    };
+  };
+  restore_api_restore_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RestoreBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RestoreReply"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  restore_info_api_restore_info_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RestoreInfoBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RestoreInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

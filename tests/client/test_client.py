@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 from groundly_client import SEARCH_TIMEOUT, Client, GroundlyError, NotRunning
+from groundly_contracts.api import RestoreChoice
 from groundly_contracts.runtime import NOT_RUNNING
 
 
@@ -610,3 +611,38 @@ def test_index_use_and_delete_use_their_routes_and_timeouts():
             {"connect": 180, "pool": 180, "read": 180, "write": 180},
         ),
     ]
+
+
+def test_backup_and_restore_use_their_routes_and_wait_for_many_courses(tmp_path):
+    sent = []
+    replies = {
+        "/api/backup": {"courses": [], "left": ["old"]},
+        "/api/restore/info": {"courses": []},
+        "/api/restore": {"courses": [{"subject": "os", "job": None, "cause": "no"}]},
+        "/api/jobs": {"jobs": []},
+    }
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        timeout = request.extensions["timeout"]["read"]
+        sent.append((request.url.path, body, str(request.url.query, "ascii"), timeout))
+        status = 202 if request.url.path == "/api/restore" else 200
+        return httpx.Response(status, json=replies[request.url.path])
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    chosen = RestoreChoice(subject="os", digest="d", replace=True)
+    folder = str(tmp_path.resolve() / "drive")
+    assert client.back_up(tmp_path / "drive", {"os": "d"}).left == ["old"]
+    assert client.restore_info(tmp_path / "drive").courses == []
+    assert client.restore(tmp_path / "drive", [chosen]).courses[0].cause == "no"
+    client.jobs()
+    client.jobs(backups=True)
+    assert sent == [
+        ("/api/backup", {"folder": folder, "confirmed": {"os": "d"}}, "", None),
+        ("/api/restore/info", {"folder": folder}, "", None),
+        ("/api/restore", {"folder": folder, "courses": [chosen.model_dump()]}, "", None),
+        ("/api/jobs", None, "", 60),
+        ("/api/jobs", None, "backups=true", 60),
+    ]
+    with pytest.raises(GroundlyError, match="each once"):
+        client.restore(tmp_path, [chosen, chosen])

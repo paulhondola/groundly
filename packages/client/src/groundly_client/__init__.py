@@ -9,6 +9,8 @@ from uuid import uuid4
 
 import httpx
 from groundly_contracts.api import (
+    BackupBody,
+    BackupReply,
     CacheClearBody,
     CacheClearResult,
     CacheListing,
@@ -26,6 +28,11 @@ from groundly_contracts.api import (
     ModelList,
     PageResult,
     Removed,
+    RestoreBody,
+    RestoreChoice,
+    RestoreInfo,
+    RestoreInfoBody,
+    RestoreReply,
     SearchResult,
     Status,
     SubjectInfo,
@@ -122,8 +129,26 @@ class Client:
         route = f"/api/subjects/{subject}/index"
         return self._call(JobInfo, "POST", route, json=body, timeout=timeout)
 
-    def jobs(self) -> JobList:
-        return self._call(JobList, "GET", "/api/jobs")
+    def jobs(self, backups: bool = False) -> JobList:
+        params = {"backups": "true"} if backups else None
+        return self._call(JobList, "GET", "/api/jobs", params=params)
+
+    # The three below wait as long as it takes: Core reads many courses and a slow drive, and
+    # queues jobs whether or not the reply is still awaited.
+    def back_up(self, folder: Path, confirmed: dict[str, str] | None = None) -> BackupReply:
+        body = BackupBody(folder=str(folder.resolve()), confirmed=confirmed or {}).model_dump()
+        return self._call(BackupReply, "POST", "/api/backup", json=body, timeout=None)
+
+    def restore_info(self, folder: Path) -> RestoreInfo:
+        body = RestoreInfoBody(folder=str(folder.resolve())).model_dump()
+        return self._call(RestoreInfo, "POST", "/api/restore/info", json=body, timeout=None)
+
+    def restore(self, folder: Path, courses: list[RestoreChoice]) -> RestoreReply:
+        try:
+            body = RestoreBody(folder=str(folder.resolve()), courses=courses).model_dump()
+        except ValidationError as exc:
+            raise GroundlyError("choose at least one course, each once") from exc
+        return self._call(RestoreReply, "POST", "/api/restore", json=body, timeout=None)
 
     def job(self, job_id: int) -> JobDetail:
         return self._call(JobDetail, "GET", f"/api/jobs/{job_id}")

@@ -457,16 +457,16 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.** `test_backup_http.py`, with the fixture `core`: `test_a_restored_course_is_the_course_that_was_backed_up` (item 20): two courses with a map, questions, reviewed and waiting answers, a linked, a copied and an unplugged source; restored into a second home. The same map, questions, tests, results, comments, mastery and Study next, `search` returns the same passages and a citation opens its page, while the embedder and the extractor of the second home fail on any use except the one query. `test_a_backup_beside_an_agent_run`, with the fake agent. `test_remove_and_replace_end_a_backup_within_a_second`, with the real RAG app, in each phase, an export of many passages included: the whole `remove` takes at most 1 s longer than without a backup. `test_backups_are_listed_only_when_asked_for`. `test_a_refused_retry_names_its_command`: a retry of a backup, of a replacing restore and of a restore whose course was made meanwhile: 409 and the message. `test_each_refusal_has_its_status`: one case for each other exception above, with its status and message. `test_perimeter.py`: `test_the_backup_routes_refuse_foreign_requests`; nothing is written. `test_trace_privacy.py`: `test_a_backup_leaves_no_private_text`: folder, course files' names, title, question and answer texts are in no span and not in `server.log`, after a backup, a failed one, a restore and a refused one; wait for the job spans with `until_jobs_traced`.
-- [ ] **Step 2:** Run them. They fail.
-- [ ] **Step 3:** Build it. Then regenerate:
+- [x] **Step 1: Write the failing tests.** `test_backup_http.py`, with the fixture `core`: `test_a_restored_course_is_the_course_that_was_backed_up` (item 20): two courses with a map, questions, reviewed and waiting answers, a linked, a copied and an unplugged source; restored into a second home. The same map, questions, tests, results, comments, mastery and Study next, `search` returns the same passages and a citation opens its page, while the embedder and the extractor of the second home fail on any use except the one query. `test_a_backup_beside_an_agent_run`, with the fake agent. `test_remove_and_replace_end_a_backup_within_a_second`, with the real RAG app, in each phase, an export of many passages included: the whole `remove` takes at most 1 s longer than without a backup. `test_backups_are_listed_only_when_asked_for`. `test_a_refused_retry_names_its_command`: a retry of a backup, of a replacing restore and of a restore whose course was made meanwhile: 409 and the message. `test_each_refusal_has_its_status`: one case for each other exception above, with its status and message. `test_perimeter.py`: `test_the_backup_routes_refuse_foreign_requests`; nothing is written. `test_trace_privacy.py`: `test_a_backup_leaves_no_private_text`: folder, course files' names, title, question and answer texts are in no span and not in `server.log`, after a backup, a failed one, a restore and a refused one; wait for the job spans with `until_jobs_traced`.
+- [x] **Step 2:** Run them. They fail.
+- [x] **Step 3:** Build it. Then regenerate:
 
   ```sh
   uv run --locked python -m tooling.export_openapi
   (cd apps/ui && pnpm run gen:api && pnpm exec vp lint && pnpm run check && pnpm run build)
   ```
 
-- [ ] **Step 4:** Run the named files, `tests/integration/test_import_http.py`, `test_export_http.py`, `test_events.py`, `uv run --locked pytest tests/browser/test_sidebar.py -q`, and the checks. Commit: `feat(api): routes for backup and restore`.
+- [x] **Step 4:** Run the named files, `tests/integration/test_import_http.py`, `test_export_http.py`, `test_events.py`, `uv run --locked pytest tests/browser/test_sidebar.py -q`, and the checks. Commit: `feat(api): routes for backup and restore`.
 
 ### Task 9: The commands
 

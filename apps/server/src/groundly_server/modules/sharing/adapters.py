@@ -677,8 +677,10 @@ class FolderBackups:
                     or target.is_relative_to(resolved)
                     or resolved.is_relative_to(target)
                 ):
+                    # The folder it meets isn't named: a reply holds no path but the request's.
                     raise BackupFolderRefused(
-                        f"{folder} is inside {other}, or holds it — choose a folder outside it"
+                        f"{folder} is inside Groundly's own folder or a linked course folder, "
+                        "or holds one — choose a folder outside it"
                     )
             if found is None:
                 return resolved
