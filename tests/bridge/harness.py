@@ -2,7 +2,9 @@
 agent, the real relay and a stand-in Core that records what each request carried."""
 
 import asyncio
+import dataclasses
 import json
+import sqlite3
 import sys
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -14,6 +16,7 @@ from fastmcp import FastMCP
 from groundly_bridge import codex
 from groundly_bridge.app import create_app
 from groundly_bridge.profiles import CLAUDE_TALK, Launch, Profile, Talk
+from groundly_bridge.signin import Checks
 from groundly_contracts.acp import (
     Address,
     BridgeEvent,
@@ -29,6 +32,10 @@ SEARCH = {"call": "search", "arguments": {"subject": "apd", "query": "q"}}
 TOKEN = "run-token-SECRET"
 UPDATE = "npm install -g fake-adapter"
 SANDBOX_TOKEN = "sandbox-token-SECRET"
+ADAPTER_UNTESTED = "Groundly was tested with codex-acp 2.18.0, and another version is installed"
+CODEX_UNTESTED = (
+    "Groundly was tested with Codex 0.180.0 inside codex-acp, and another version is installed"
+)
 
 
 def failed_turn(code: int, data: object = None) -> dict:
@@ -127,6 +134,48 @@ class Fake:
 
     def seen(self) -> dict:
         return json.loads(self.seen_file.read_text())
+
+
+def launching(found: Fake, **change) -> Fake:
+    """The same agent, with these fields of its launch replaced."""
+    launch = dataclasses.replace(found.profile.resolve(""), **change)
+    found.profile = dataclasses.replace(found.profile, resolve=lambda path: launch)
+    return found
+
+
+class Passes(Checks):
+    """A check that lets every sign-in through."""
+
+    async def check(self, sign_in, *, reading: bool = False) -> None:
+        pass
+
+
+class Recorded:
+    """The record a stand-in program appends to, one JSON object a line."""
+
+    record: Path
+
+    def entries(self, at: str = "start") -> list[dict]:
+        if not self.record.exists():
+            return []
+        lines = self.record.read_text().splitlines()
+        return [e for line in lines if (e := json.loads(line))["at"] == at]
+
+    async def until(self, at: str = "start", count: int = 1) -> list[dict]:
+        async with asyncio.timeout(15):
+            while len(found := self.entries(at)) < count:
+                await asyncio.sleep(0.02)
+        return found
+
+
+def span_rows(db: Path) -> list[str]:
+    """Every row of every table, as text."""
+    with sqlite3.connect(db) as conn:
+        return [
+            str(row)
+            for (table,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            for row in conn.execute(f'SELECT * FROM "{table}"')
+        ]
 
 
 class Gate:
