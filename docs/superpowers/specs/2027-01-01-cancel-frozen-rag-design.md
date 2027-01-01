@@ -64,12 +64,15 @@ It reaches the `sharing` and `indexing` modules through their own narrow ports, 
 3. It deletes the staging folder.
 4. The job ends as `cancelled`, without an error.
 
+Some requests, such as the citation lookup, have a limit of 60 s of their own, which can run out first when the cancel came late. After a cancel that counts as the 30 s being up, and the same four steps follow.
+
 With the 5 s for the stop, RAG holds a cancelled import for about 35 s at most.
 
 **A cancelled index job.** From the cancel until the job's last request to RAG ends, the cleanup of removed files included, Core asks RAG's existing health route once a second. That route starts nothing and doesn't keep RAG awake.
 
 - Any answer starts the 30 s again. While RAG is starting, they don't run.
 - After 30 s without an answer Core stops RAG.
+- A request that runs into its own 60 s limit after the cancel, such as the question which files the index holds, ends the wait early. Core stops RAG then too, unless the health route has answered since the cancel. The job ends as `cancelled` either way.
 - Files committed before stay indexed. The file in progress and those not reached stay waiting. The job ends as `cancelled`, without an error.
 - When every file was already done and only the cleanup was running, the job ends as a finished one with the existing `prune_failed` warning. A late cancel already counts as finished today.
 
@@ -79,7 +82,7 @@ A RAG that crashes by itself after a cancel of an index job still fails the job,
 
 ## Decisions this changes elsewhere
 
-The architecture spec said that nothing stops a service that is working. It now names this exception, in the same commit, as does `.claude/rules/architecture.md`.
+The architecture spec said that nothing stops a service that is working. It now names this exception, in the same commit, as do `.claude/rules/architecture.md` and the [architecture map](../../v2/architecture-map.md).
 
 ## Acceptance
 
@@ -89,8 +92,8 @@ The architecture spec said that nothing stops a service that is working. It now 
 2. After item 1 and without a restart of Core, the next import of the same bundle under the same name succeeds, with a new RAG process.
 3. The staging folder is deleted only after the RAG process has ended.
 4. An import whose build still answers cancels but doesn't end is stopped at the same limit. One that ends within the limit is not: its RAG process keeps running.
-5. A cancel while RAG is frozen in an import's citation lookup follows items 1 and 3.
-6. With a real RAG process suspended while it indexes, a cancel ends the index job as `cancelled`, without an error. Files committed before stay searchable, the others are waiting, and the next index job finishes them with a new RAG process.
+5. A cancel while RAG is frozen in an import's citation lookup follows items 1 and 3, also when the cancel comes so late that the lookup's own 60 s limit runs out first.
+6. With a real RAG process suspended while it indexes, a cancel ends the index job as `cancelled`, without an error. Files committed before stay searchable, the others are waiting, and the next index job finishes them with a new RAG process. A cancel while RAG is frozen before the first file is sent also ends the job as `cancelled` and RAG's process, also when that request's own 60 s limit runs out first.
 7. A cancelled index job whose RAG keeps answering is never stopped, however long its current file takes. A single missed answer doesn't stop it either.
 8. A cancel that finds RAG frozen in the cleanup after the last file ends the job as finished, with the `prune_failed` warning.
 9. When Core stops while it is stopping a frozen RAG, no RAG process is left.
