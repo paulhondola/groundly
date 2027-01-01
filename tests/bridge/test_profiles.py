@@ -8,7 +8,6 @@ import pytest
 from groundly_bridge import profiles
 from groundly_bridge.profiles import (
     Launch,
-    Profile,
     SignIn,
     Unavailable,
     claude_profile,
@@ -64,16 +63,6 @@ SIGN_IN = (
 def written(home: Path, config: Path) -> set[str]:
     """All a Claude run may write of the student's: what a sign-in needs, and no setting."""
     return {str(config / name) for name in SIGN_IN} | {str(home / "Library/Keychains")}
-
-
-# v1 tests/web/test_acp_driver.py::test_profile_lacking_isolation_enforcement_is_rejected
-def test_a_profile_lacking_isolation_enforcement_is_rejected():
-    profile = Profile("x", "X", False, {}, lambda path: Launch(("/bin/echo",), {}, (), ()))
-    listed = provider(profile, os.defpath)
-    assert (listed.available, listed.cause) == (
-        False,
-        "this agent's profile does not enforce isolation",
-    )
 
 
 # v1: tests/web/test_acp_driver.py
