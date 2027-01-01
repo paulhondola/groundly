@@ -7,6 +7,7 @@ import dataclasses
 import json
 import logging
 import os
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -19,7 +20,7 @@ import httpx
 import psutil
 import pytest
 from groundly_bridge.profiles import SWITCHES, SignIn
-from groundly_bridge.signin import Checks
+from groundly_bridge.signin import Checks, NotSignedIn
 from groundly_contracts.acp import Address, BridgeRunRequest
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
@@ -43,20 +44,32 @@ OK = json.dumps({"loggedIn": True, "authMethod": "claude.ai", "email": EMAIL})
 class StandIn:
     """A `claude` that appends its start and end to a record, sleeps and answers as told."""
 
-    def __init__(self, folder: Path, answer: str = OK, code: int = 0, sleep: float = 0) -> None:
+    def __init__(
+        self,
+        folder: Path,
+        answer: str = OK,
+        code: int = 0,
+        sleep: float = 0,
+        orphan: bool = False,
+    ) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         self.path = folder / "claude"
         self.record = folder / "record.jsonl"
         self.path.write_text(f"""#!{sys.executable}
-import json, os, sys, time
+import json, os, subprocess, sys, time
 
 def note(**entry):
     with open({str(self.record)!r}, "a") as record:
         record.write(json.dumps(entry) + "\\n")
 
+orphan = None
+if {orphan!r}:  # in a session of its own, so no kill reaches it, and holding the output
+    brief = "import time; time.sleep(60)"
+    quiet = dict(stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    orphan = subprocess.Popen([sys.executable, "-c", brief], **quiet).pid
 config = os.environ["CLAUDE_CONFIG_DIR"]
 note(at="start", time=time.monotonic(), pid=os.getpid(), argv=sys.argv[1:],
-     env=dict(os.environ), cwd=os.getcwd(), listing=os.listdir(config))
+     env=dict(os.environ), cwd=os.getcwd(), listing=os.listdir(config), orphan=orphan)
 time.sleep({sleep})
 note(at="end", time=time.monotonic())
 print({answer!r}, flush=True)
@@ -166,6 +179,29 @@ async def test_each_answer_ends_or_starts_the_run(tmp_path, monkeypatch, answer,
     expected = ("completed", None, 1) if cause is None else ("failed", cause, 0)
     assert (ended.outcome, ended.cause, launched) == expected
     assert len(made) == 1 and not os.path.exists(made[0])
+
+
+async def test_a_check_that_gives_up_leaves_the_next_one_free(tmp_path, monkeypatch):
+    made = check_folders(monkeypatch)
+    bad = StandIn(tmp_path / "bad", sleep=30, orphan=True)
+    good = StandIn(tmp_path / "good")
+    checks = Checks(answer=8, limit=0.5)
+    try:
+        await Checks().check(good.sign_in)  # so that the loop has its own descriptors
+        fds = psutil.Process().num_fds()
+        asked = time.monotonic()
+        with pytest.raises(NotSignedIn, match=UNCHECKED):
+            await checks.check(bad.sign_in)
+        assert time.monotonic() - asked < 5
+        async with asyncio.timeout(2):
+            while psutil.Process().num_fds() > fds:  # our end of its output is let go
+                await asyncio.sleep(0.02)
+        await checks.check(good.sign_in)
+        assert len(made) == 3 and not [folder for folder in made if os.path.exists(folder)]
+    finally:
+        for started in bad.entries():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(started["orphan"], signal.SIGKILL)
 
 
 @pytest.mark.parametrize("how", ["stop", "killed", "service-stop"])

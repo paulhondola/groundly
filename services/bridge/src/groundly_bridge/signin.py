@@ -14,7 +14,7 @@ import tempfile
 import time
 
 from groundly_bridge.codex import UNCHECKED as CODEX_UNCHECKED
-from groundly_bridge.codex import renew
+from groundly_bridge.codex import exited, renew
 from groundly_bridge.profiles import (
     SIGNED_OUT,
     SWITCHES,
@@ -79,7 +79,9 @@ async def _ask(sign_in: SignIn, folder: str, limit: float) -> str | None:
         if process.returncode is None:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
+            await exited(process)
+        # Our end of its output, which a process of another group may still hold.
+        process._transport.close()  # pyrefly: ignore[missing-attribute]
     return _verdict(bytes(answer))
 
 
