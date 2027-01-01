@@ -59,10 +59,12 @@ async def test_an_unknown_agent_is_refused(tmp_path):
 async def test_an_agent_that_answered_another_version_is_listed_unavailable(tmp_path):
     async with bridge(Fake(tmp_path, protocol_version=1)) as b:
         assert (await providers(b))[0].available
-        await b.run()
+        events = await b.run()
         (listed,) = await providers(b)
         r = await b.start(2)
     cause = "the agent speaks ACP v1 — update claude-agent-acp"
+    assert [e.type for e in events] == ["ended"]
+    assert (end(events).outcome, end(events).cause) == ("failed", cause)
     assert (listed.available, listed.cause) == (False, cause)
     assert (r.status_code, r.json()["detail"]) == (503, cause)
 

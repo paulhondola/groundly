@@ -87,14 +87,6 @@ async def test_the_launch_names_the_profiles_hosts_and_links(tmp_path):
     assert [launch.links for launch in b.launched] == [{"a": str(tmp_path / "opened")}]
 
 
-async def test_another_protocol_version_fails_with_the_cause(tmp_path):
-    async with bridge(Fake(tmp_path, protocol_version=1)) as b:
-        events = await b.run()
-    assert [e.type for e in events] == ["ended"]
-    assert end(events).outcome == "failed"
-    assert end(events).cause == "the agent speaks ACP v1 — update claude-agent-acp"
-
-
 async def test_no_prompt_is_sent_when_the_mode_does_not_take(tmp_path):
     fake = Fake(tmp_path, mode_takes=False, steps=[SEARCH])
     async with bridge(fake) as b:
