@@ -1,7 +1,7 @@
 """A run with Codex, on the fake agent's Codex form: how its calls are named, what ends a run,
 and its sentences."""
 
-# `versions` is a fixture of the profile tests, named again by each test that takes it.
+# `home` and `versions` are fixtures of the profile tests, named again by each test that takes them.
 # ruff: noqa: F811
 
 import dataclasses
@@ -30,7 +30,7 @@ from tests.bridge.harness import (
     launching,
     of,
 )
-from tests.bridge.test_profiles import native, program, versions  # noqa: F401
+from tests.bridge.test_profiles import adapter_in, home, native, program, versions  # noqa: F401
 from tests.sandbox.test_seatbelt import finish, launch, sandbox, status
 
 SECRET = "SECRET-AGENT-TEXT"
@@ -212,31 +212,14 @@ PACKAGE = "@agentclientprotocol/codex-acp"
 
 def install(prefix: Path, adapter: str = "2.18.0", nested: str | None = "0.180.0") -> str:
     """An npm prefix holding the adapter with its Codex, and a node; returns its PATH."""
-    package = prefix / "lib" / "node_modules" / PACKAGE
-    entry = program(package / "dist" / "index.js", "#!/usr/bin/env node\n")
-    (package / "package.json").write_text(
-        json.dumps({"name": PACKAGE, "version": adapter, "bin": {"codex-acp": "dist/index.js"}})
-    )
-    (entry.parent / "package.json").write_text('{"type": "module"}')
+    package = adapter_in(prefix, PACKAGE, adapter)
     if nested:
         inner = package / "node_modules" / "@openai" / "codex"
         program(inner / "bin" / "codex.js", "#!/usr/bin/env node\n")
         (inner / "package.json").write_text(
             json.dumps({"name": "@openai/codex", "version": nested})
         )
-    (prefix / "bin").mkdir(parents=True, exist_ok=True)
-    (prefix / "bin" / "codex-acp").symlink_to(entry)
-    program(prefix / "bin" / "node")
     return str(prefix / "bin")
-
-
-@pytest.fixture
-def home(tmp_path, monkeypatch) -> Path:
-    home = Path(os.path.realpath(tmp_path)) / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.delenv("CODEX_HOME", raising=False)
-    return home
 
 
 def sign_in_at(folder: Path, settings: str | None = None) -> Path:

@@ -1,7 +1,7 @@
 """Codex's sign-in renewal, with a stand-in for `codex app-server` that records what it was given.
 No test starts the real one."""
 
-# `home` is a fixture of the Codex tests, named again by each test that takes it.
+# `home` is a fixture of the profile tests, named again by each test that takes it.
 # ruff: noqa: F811
 
 import asyncio
@@ -32,7 +32,8 @@ from tests.bridge.harness import (
     launching,
     span_rows,
 )
-from tests.bridge.test_codex import fake, home, install, sign_in_at  # noqa: F401
+from tests.bridge.test_codex import fake, install, sign_in_at
+from tests.bridge.test_profiles import home  # noqa: F401
 from tests.bridge.test_signin import StandIn, check_folders, folders_left, service
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a script")
