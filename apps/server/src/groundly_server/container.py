@@ -118,7 +118,7 @@ from groundly_server.modules.practice import (
     SubmitAttempt,
 )
 from groundly_server.modules.practice import ports as practice
-from groundly_server.modules.practice.adapters import SqlAttemptStore
+from groundly_server.modules.practice.adapters import SqlAttemptStore, SqlHistoryStore
 from groundly_server.modules.practice.application import (
     CheckAnswerHandler,
     DrawTestHandler,
@@ -131,6 +131,7 @@ from groundly_server.modules.practice.application import (
     SubmitAttemptHandler,
     awaiting_review,
 )
+from groundly_server.modules.practice.transfer import HistoryTransfer
 from groundly_server.modules.retrieval import GetHeadings, GetPage, Search
 from groundly_server.modules.retrieval.application import (
     GetHeadingsHandler,
@@ -569,6 +570,12 @@ class CoreProvider(Provider):
     @provide
     def attempt_store(self, database: ProgressDatabase) -> practice.AttemptStore:
         return SqlAttemptStore(database)
+
+    @provide
+    def history_store(self, database: ProgressDatabase) -> practice.HistoryStore:
+        return SqlHistoryStore(database)
+
+    history_data = provide(HistoryTransfer, provides=sharing.HistoryData)
 
     material_files = provide(LocalMaterialFiles, provides=MaterialFiles)
 

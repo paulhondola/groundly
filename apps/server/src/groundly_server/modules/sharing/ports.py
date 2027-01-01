@@ -70,6 +70,23 @@ class MapData(Protocol):
         ...
 
 
+class HistoryData(Protocol):
+    async def dump(self, subject: str, folder: Path) -> int:
+        """The number of tests written. Nothing is created for a course without any."""
+        ...
+
+    async def load(
+        self,
+        staged_home: Path,
+        subject: str,
+        folder: Path,
+        highest_question: int,
+        highest_topic: int,
+    ) -> int: ...
+
+    async def count(self, subject: str) -> int: ...
+
+
 class Passages(Protocol):
     async def export_passages(self, request: RagTransferExportRequest) -> RagTransferExport: ...
 

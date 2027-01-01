@@ -215,10 +215,10 @@
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.** `test_a_history_comes_back_row_for_row`: reviewed and waiting answers, each kind, ids with gaps; all rows and both sequences are equal, and a second `dump` gives the same bytes. `test_an_empty_history_creates_no_database`. `test_a_hostile_history_is_refused`: one case for each check above, a `scope_topic_id` of 0, of 2**63 and above the bank's highest, and a header of 2**63-1 included; nothing is stored. `test_a_test_that_lost_a_question_loads`: `drawn` 3 with 2 answers, one of a question that is gone. `test_ids_go_on_after_a_load`: a new test and a new answer get ids above the header's. `test_no_message_quotes_a_line`.
-- [ ] **Step 2:** Run them. They fail.
-- [ ] **Step 3:** Move the shared reader first. `tests/server/test_bank_transfer.py` passes unchanged. Then build the rest.
-- [ ] **Step 4:** Run `tests/server/test_history_transfer.py`, `test_bank_transfer.py`, `test_progress_db.py`, `test_import.py`, `test_export.py` and the checks. Commit: `feat(practice): write and read the test history as rows`.
+- [x] **Step 1: Write the failing tests.** `test_a_history_comes_back_row_for_row`: reviewed and waiting answers, each kind, ids with gaps; all rows and both sequences are equal, and a second `dump` gives the same bytes. `test_an_empty_history_creates_no_database`. `test_a_hostile_history_is_refused`: one case for each check above, a `scope_topic_id` of 0, of 2**63 and above the bank's highest, and a header of 2**63-1 included; nothing is stored. `test_a_test_that_lost_a_question_loads`: `drawn` 3 with 2 answers, one of a question that is gone. `test_ids_go_on_after_a_load`: a new test and a new answer get ids above the header's. `test_no_message_quotes_a_line`.
+- [x] **Step 2:** Run them. They fail.
+- [x] **Step 3:** Move the shared reader first. `tests/server/test_bank_transfer.py` passes unchanged. Then build the rest.
+- [x] **Step 4:** Run `tests/server/test_history_transfer.py`, `test_bank_transfer.py`, `test_progress_db.py`, `test_import.py`, `test_export.py` and the checks. Commit: `feat(practice): write and read the test history as rows`.
 
 ### Task 3: A lane for backups
 
