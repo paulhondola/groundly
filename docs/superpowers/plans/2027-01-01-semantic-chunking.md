@@ -265,7 +265,7 @@ Use a fresh temporary home and a free port, and put `GROUNDLY_HOME=<home> GROUND
 
 ### Task 7: Measure, and write it down
 
-**Files:** modify `docs/v2/baseline.md`, `docs/v2/architecture-map.md`.
+**Files:** modify `docs/v2/baseline.md`, `docs/v2/architecture-map.md`. Only in the exception of Step 3 also `bench/question_gate.py` and `tests/bench/test_question_gate.py`.
 
 - [ ] **Step 1: Prepare.** Everything is committed and `git status` is clean. Take `origin/main` in first if it changed `services/rag/` or `bench/`. Check with `pmset -g batt` that the Mac is on AC power and that no other Groundly, benchmark or GPU work runs. Note the commit.
 - [ ] **Step 2: Run these one after another, in one session,** each detached with `nohup caffeinate -i uv run --locked python -m …` and its output in `bench/results/`, because a foreground command ends after 10 minutes. Don't pass `--home`: each run makes a home of its own.
@@ -278,7 +278,13 @@ Use a fresh temporary home and a free port, and put `GROUNDLY_HOME=<home> GROUND
 - [ ] **Step 3: Judge them.**
   - `default` must score 0.960, 1.000 and 0.840 and have 2,186 passages; `fixed` 0.940, 0.980 and 0.852 and 1,212. Anything else means that Task 1 changed them: stop and find out why.
   - A gate that exits 1 and wrote a result with `failures` missed a limit. Record the counts and go on. Change and tune nothing. A gate that wrote no result crashed, which is a bug, with one exception.
-  - The exception: if the question gate also refuses the map of `apd` without its rejected topics, no map is stored, `_wrong` finds no topic to submit to, and the run ends with `LookupError: every leaf holds questions` and no result. That is a missed limit. The same error can also come from a stored map whose every leaf holds questions, so confirm it: with a throwaway script outside the repository, submit that map to a `semantic` index of `apd` in a temporary home, drop the rejected topics and submit it again. If `accepted` is false, record that, and that the question counts couldn't be taken, and go on. For `passc` the same refusal is written into `failures`.
+  - The exception: if the question gate also refuses the map of `apd` without its rejected topics, no map is stored, `_wrong` finds no topic to submit to, and the run ends with `LookupError: every leaf holds questions`. It writes no result, and `passc`, which comes second, is never measured. The same error can also come from a stored map whose every leaf holds questions, so confirm it: with a throwaway script outside the repository, submit that map to a `semantic` index of `apd` in a temporary home, drop the rejected topics and submit it again. If `accepted` is true, treat the error as any other crash.
+    If it is false, the refused map is a missed limit and stays one, but ending without a result is a bug of the benchmark. Fix it before going on, in `bench/question_gate.py` and a commit of its own, `bench: the question gate finishes when a map is refused`:
+    - First write `test_a_refused_apd_map_is_recorded_and_passc_is_still_measured` in `tests/bench/test_question_gate.py` and watch it fail with the `LookupError`. Its fake refuses the map of `apd` both times and accepts that of `passc`. The result then holds the counts of `passc`, `failures` holds "apd: the map without its rejected topics was refused", and `main` prints its summary, writes the result file and exits 1.
+    - When the second map of `apd` is refused, the gate skips the wrong citations, which need a topic, and records them as 0 submitted and not timed. The real and new questions of `apd` count as not accepted, with the reason `no topic`, as they already do. Then it goes on to `passc`. `_judge` already writes a refused map of either course into `failures`; only `apd` never got that far.
+    - Change no limit and no product code. Then run the question gate again and record its counts for both courses.
+
+    If this doesn't happen, change nothing in the gate.
   - `bench.retrieval.citations` must exit 0. A text that isn't found, or a hit without a citation, is a bug.
   - After fixing a bug, run again every benchmark whose code it touches, and use only the last results.
 - [ ] **Step 4:** Copy the result files to `bench/results/` of the main checkout, which git ignores, because this worktree is removed later. Overwrite nothing there.
