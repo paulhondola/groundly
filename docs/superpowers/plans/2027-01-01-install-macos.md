@@ -333,16 +333,6 @@ Item 13. **Surfaces:** `browser`
   - **The test is at fault**, for example a wait that only suits Chromium: fix the test so that it still proves the same, and repeat the trial.
   - **The page is at fault:** don't change the page. Report the fault to the coordinator, who files the card. That browser stays out of the job, and Task 6 names it and the card in the README.
 
-  **Trial results** (2027-01-01, Mac with Apple Silicon, `CI=1`, no test skipped, 8 critical tests per run):
-
-  | Browser | Run 1 | Run 2 | Run 3 |
-  | --- | --- | --- | --- |
-  | Chromium | 8 passed, 35 s | 8 passed, 29 s | 8 passed, 28 s |
-  | Firefox | 8 passed, 43 s | 8 passed, 42 s | 8 passed, 39 s |
-  | WebKit | 8 passed, 37 s | 8 passed, 32 s | 8 passed, 30 s |
-
-  Firefox and WebKit both go into the job. No test needed a change for them.
-
   This trial runs on a Mac and the job on Ubuntu, so the job's first run on the PR completes it. A failure there goes through the same three cases; never loosen a test to get it green. If a browser drops out then, change the job's matrix, the README's line on browsers and `conventions.md` together.
 - [x] **Step 6: Add the job `browsers`** to `ci.yml`, a copy of `browser` with a matrix over those of Firefox and WebKit that passed, `fail-fast: false`, `playwright install --with-deps ${{ matrix.browser }}`, `GROUNDLY_TEST_BROWSER` from the matrix, and `uv run --locked pytest -m critical -q -n 4 --dist worksteal`. Don't write the folder's name there: a test allows it once.
   - Its row in `JOBS`: no packages, and the paths `apps/ui tests/browser`. Add it to `PUBLISH`.
