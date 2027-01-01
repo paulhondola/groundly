@@ -16,9 +16,9 @@
 
 **Shared code:** `backup-restore` (#122, branch `feat/backup-restore`): `apps/server/src/groundly_server/container.py` (providers, `_register`), and by its plan `apps/server/src/groundly_server/hosts/api.py` (routes, `_STATUS`), `docs/v2/architecture-map.md` and `docs/v2/parity.md`, in other rows. `mineru-engine` (PR 215): `docs/v2/architecture-map.md`, in other rows. No function is changed by two branches. Whichever lands second regenerates `uv.lock`, `apps/ui/openapi.json`, `apps/ui/src/lib/api/schema.d.ts` and the built page, and never merges them by hand. PRs 203 and 225 and `fix/old-address-leftovers` share nothing.
 
-**Lands after:** none. `agent-choice` and `codex-runs` are merged, so this card also adds Codex's reader.
+**Lands after:** none
 
-**Approved runs:** the budget this plan asks for. Task 7: Create topic map with the real Claude on macOS, 1 run (item 20). If it fails, stop and ask the coordinator before another. Tasks 4 and 7 also read the real Claude's limit and models. A reading sends no prompt and uses no tokens. No task uses a real Codex sign-in.
+**Approved runs:** Task 7: Create topic map with the real Claude on macOS, 1 run (item 20). If it fails, stop and ask the coordinator before another. Tasks 4 and 7 also read the real Claude's limit and models. A reading sends no prompt and uses no tokens. No task uses a real Codex sign-in.
 
 **Removed guards and accepted limits:**
 
@@ -70,9 +70,10 @@ Read in the published packages on 1 January 2027, without running them.
 
 **Too old** means that `capabilities.quota` is missing. The bridge then opens no session for a reading, and a run doesn't ask. Only this case gives the update command.
 
-**What the bridge passes on.** Everything below is written by the bridge, except a pool's model and a meter's label when its window is unknown.
+**What the bridge passes on.** Everything below is written by the bridge, except the name of a pool's model, and a meter's label where Decisions say so.
 
 - A pool is *paid* if its ID is the profile's paid one. It covers every model if it is the general one. Any other pool covers one model, whose name is the pool's label, else its ID without a leading `limit:`, in both cases without a trailing " weekly", cut to 100 characters.
+- A pool's label is "Plan" for the general one, "Paid usage" for the paid one and the model's name for any other. The agent's own label of the first two is dropped, because it can name the student's plan.
 - `state`: `available` and `exhausted` stay. Everything else, missing ones included, is `unknown`.
 - `used`: a number from 0 to 100. Above 100 is 100, below 0 is 0, not finite is none. A meter whose own status is `exceeded` is at 100.
 - `window`: the ISO 8601 text if it matches `^P(\d{1,4}[DWM]|T\d{1,4}[HM])$`, else none.
@@ -96,6 +97,8 @@ Times are in the time zone of this computer, on which Core and the bridge run.
 **Words for a window:** `PT5H` "5-hour", `PT30M` "30-minute", `P1D` "daily", `P7D` and `P1W` "weekly", `P30D` "30-day", `P2W` "2-week", `P1M` "monthly", `P3M` "3-month". A meter's label is these words and "limit" with a capital first letter, such as "Weekly limit". If that label is already taken in its pool, or the window is unknown, it is the agent's own label, cut to 100 characters, else "Limit".
 
 **Time limits.** A reading has 10 seconds from when it gets its turn, because a reading of the models may be ahead of it. A click waits at most 10 seconds in total, then starts the run while the reading goes on. The check in the run's session has 10 seconds.
+
+**Codex's reader.** `codex-runs` is merged, so this card lands second and adds it, as the spec says.
 
 **Names.** `S/` is `apps/server/src/groundly_server/`, `B/` is `services/bridge/src/groundly_bridge/`, `C/` is `packages/contracts/src/groundly_contracts/`, `W/` is `apps/ui/src/`.
 
@@ -206,7 +209,7 @@ The spec expected a release candidate. The final 1.2.0 came out on 27 December a
   - `test_a_stop_during_the_question_stops_the_run`: a silent agent; the outcome is `stopped` within the grace.
   - `test_a_quota_error_keeps_todays_sentence`: a prompt refused with code -32003 and `data.errorKind` `rate_limit` gives `_ERROR_KINDS["rate_limit"]` for Claude, and -32003 gives `codex.LIMIT` for Codex.
   - `test_the_linux_switches_reach_the_agent`: take the environment of `claude_profile(platform="linux")` on the stand-in install of `test_profiles.py`, without its `PATH` and folder values, as the fake's launch. For a run, a models' reading and a usage reading, `switches` holds the three names by their literal spelling with `"1"`, and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is absent, also when the test's own process has it set.
-  - `test_nothing_private_leaves_the_bridge`: a canary name, email, plan name and link in `description`, `url`, `_meta`, `poolId` of no pool but in `meterId`, in the labels of the general and the paid pool, and in an error's message and data. None is in the usage reply, a run's events, the log or the spans.
+  - `test_nothing_private_leaves_the_bridge`: a canary name, email, plan name and link in `description`, `url`, `_meta` and `meterId`, in the labels of the general and the paid pool, and in an error's message and data. None is in the usage reply, a run's events, the log or the spans.
 - [ ] **Step 3: Change the tests that pin the old switch.** In `test_profiles.py` the `SWITCHES` table names the new set. In `test_signin.py::test_what_the_check_gives_the_program` name the three switches literally and assert that the old one isn't in what the program received, with the old one set in the test's environment. It must not import its expectation from `profiles.py`.
 - [ ] **Step 4:** Run `uv run --locked pytest tests/bridge/test_usage.py tests/bridge/test_signin.py tests/bridge/test_profiles.py -q`. Expected: the new ones fail for the missing route, field or switch.
 - [ ] **Step 5: Build it**, as decided above.
