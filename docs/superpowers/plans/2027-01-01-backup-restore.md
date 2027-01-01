@@ -494,10 +494,10 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests** in `tests/cli/test_backup.py`: `test_backup_names_every_outcome`, a key file, a skipped file with and without a reason, an unreadable file and an unread source included, also for an unchanged course. `test_backup_asks_before_it_overwrites`: no, yes and `-y`; the second request holds only the digests that were agreed to. `test_a_course_backed_up_before_the_question_is_not_called_unchanged`. `test_a_key_file_is_named_after_a_second_request`: the first job still works when the student says yes for another course. `test_replace_asks_for_each_course`. `test_yes_never_replaces_without_replace`. `test_restore_takes_only_the_named_courses`. `test_restore_names_missing_and_waiting_files`. `test_text_from_a_backup_is_printed_inert`: control characters in a title, a file name and a cause. `test_jobs_shows_backups`. `test_backup_needs_a_folder`.
-- [ ] **Step 2:** Run them. They fail.
-- [ ] **Step 3:** Build it.
-- [ ] **Step 4:** Run `tests/cli/test_backup.py`, `tests/cli/test_cli.py` and the checks. Commit: `feat(cli): groundly backup and groundly restore`.
+- [x] **Step 1: Write the failing tests** in `tests/cli/test_backup.py`: `test_backup_names_every_outcome`, a key file, a skipped file with and without a reason, an unreadable file and an unread source included, also for an unchanged course. `test_backup_asks_before_it_overwrites`: no, yes and `-y`; the second request holds only the digests that were agreed to. `test_a_course_backed_up_before_the_question_is_not_called_unchanged`. `test_a_key_file_is_named_after_a_second_request`: the first job still works when the student says yes for another course. `test_replace_asks_for_each_course`. `test_yes_never_replaces_without_replace`. `test_restore_takes_only_the_named_courses`. `test_restore_names_missing_and_waiting_files`. `test_text_from_a_backup_is_printed_inert`: control characters in a title, a file name and a cause. `test_jobs_shows_backups`. `test_backup_needs_a_folder`.
+- [x] **Step 2:** Run them. They fail.
+- [x] **Step 3:** Build it.
+- [x] **Step 4:** Run `tests/cli/test_backup.py`, `tests/cli/test_cli.py` and the checks. Commit: `feat(cli): groundly backup and groundly restore`.
 
 ### Task 10: Killed, and slow
 
