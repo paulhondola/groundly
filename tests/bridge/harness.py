@@ -11,7 +11,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-import uvicorn
 from fastmcp import FastMCP
 from groundly_bridge import codex
 from groundly_bridge.app import create_app
@@ -26,6 +25,8 @@ from groundly_contracts.acp import (
 )
 from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
 from groundly_sandbox.app import create_app as create_sandbox
+
+from tests.serving import port_of, serving
 
 FAKE_AGENT = Path(__file__).parents[1] / "fake_agent.py"
 SEARCH = {"call": "search", "arguments": {"subject": "apd", "query": "q"}}
@@ -83,19 +84,9 @@ async def core(more: Callable[[FastMCP], object] | None = None):
             found.headers.append(dict(scope["headers"]).get(b"authorization", b"").decode())
         await app(scope, receive, send)
 
-    server = uvicorn.Server(uvicorn.Config(recording, port=0, log_level="warning"))
-    task = asyncio.create_task(server.serve())
-    while not server.started:
-        assert not task.done(), "the server did not start"
-        await asyncio.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    found.url = f"http://127.0.0.1:{port}/mcp"
-    try:
+    async with serving(recording, port=0, force_exit=True) as server:
+        found.url = f"http://127.0.0.1:{port_of(server)}/mcp"
         yield found
-    finally:
-        server.should_exit = True
-        server.force_exit = True
-        await task
 
 
 class Fake:
