@@ -101,6 +101,8 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
 
   The rows, with `S` for `groundly_server` and `M` for `groundly_server.modules`:
 
+  Two old host probes were written `from … import <class>`. The linter records the same import of the module for both forms, so no case is lost.
+
   | Contract | Planted |
   | --- | --- |
   | `Hosts reach only the mediator and contracts` | `S.hosts._repository` → `M.subjects.adapters`; `S.hosts._handler` → `M.subjects.application` |
@@ -113,7 +115,7 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
 - [ ] **Step 3: Merge the contracts (SJ-1).** In `pyproject.toml`:
   - "Core module layers": `containers = ["groundly_server.modules.*"]`. Leave `layers` and `exhaustive` as they are on the branch.
   - Replace the nine contracts "<module> reaches other modules only through their package API" with one, named `Modules reach each other only through their package API`: `type = "forbidden"`, `source_modules = ["groundly_server.modules.*"]`, the same four `forbidden_modules`, `allow_indirect_imports = true`. import-linter skips a module's own parts by itself.
-  - If #122 is on the branch, add its two names as **Shared code** says.
+  - If `sharing/backup.py` or `practice/transfer.py` exists in `apps/server/src/groundly_server/modules` on the branch, #122 has landed: add `groundly_server.modules.*.backup` and `groundly_server.modules.*.transfer` to these `forbidden_modules`.
 
   In `docs/v2/architecture-map.md:112`, `one import-linter contract per module` becomes `import contracts that hold for every module`.
 - [ ] **Step 4: Run** the test again and the checks. Expected: all pass. **Break:** set `source_modules` of the new contract to `["groundly_server.modules.jobs"]`; the package API row must fail and list the other eight modules. Then set `containers` to `["groundly_server.modules.jobs"]`; the layers row must do the same. Commit: `test(architecture): one import contract for every module (SJ-1, SJ-23, CC-20)`.
@@ -126,12 +128,12 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
 
   Run the test. Expected: these three rows fail.
 - [ ] **Step 6: Add the contracts.** Both are `forbidden` with `allow_indirect_imports = true`, and stand after "Domain is framework-free", which stays as it is:
-  - `Only a module's adapters reach a database`: `source_modules` are `groundly_server.modules.*.domain`, `.application` and `.ports`; `forbidden_modules` are `sqlalchemy`, `sqlite3`, `groundly_server.infra.db`, `groundly_server.infra.subject_db` and `groundly_server.infra.progress_db`.
+  - `Only a module's adapters reach a database`: `source_modules` are `groundly_server.modules.*.domain`, `.application` and `.ports`; `forbidden_modules` are `sqlalchemy`, `sqlite3`, `groundly_server.infra.db`, `groundly_server.infra.subject_db` and `groundly_server.infra.progress_db`. If `sharing/backup.py` or `practice/transfer.py` exists on the branch, add `groundly_server.modules.*.backup` and `groundly_server.modules.*.transfer` to the `source_modules`.
   - `No module imports Dishka or a web framework`: `source_modules = ["groundly_server.modules"]`; `forbidden_modules` are `dishka`, `fastapi`, `fastmcp`, `starlette` and `httpx`.
   - Add `groundly_server.infra.mediation` to the `forbidden_modules` of "Adapters and infrastructure are wired only by the composition root".
 
   Run the test and the checks. Expected: all pass, and `lint-imports` reports every contract as kept with no change to the code. If one is broken by code that came to `main` since, stop and report it. Commit: `test(architecture): keep databases and frameworks out of the modules (SJ-1)`.
-- [ ] **Step 7: Delete `test_the_contracts_hold` (CC-20)**, with what only it uses. **Break:** append `import groundly_server.modules.subjects.ports` to `apps/server/src/groundly_server/modules/jobs/domain.py` and run `uv run --locked lint-imports`, the command of CI's `quick` job. It must exit with an error and name that import. Undo it. Run the test and the checks. Commit: `test(architecture): leave the contracts' own run to CI (CC-20)`.
+- [ ] **Step 7: Delete `test_the_contracts_hold` (CC-20)**, with what only it uses. **Break:** append `import groundly_server.modules.subjects.ports  # noqa: F401` to `apps/server/src/groundly_server/modules/jobs/domain.py`, check with `git diff` that the edit hook left it there, and run `uv run --locked lint-imports`, the command of CI's `quick` job. It must exit with an error and name that import. Undo it. Run the test and the checks. Commit: `test(architecture): leave the contracts' own run to CI (CC-20)`.
 
 ### Task 2: Share the equal blocks of `ci.yml` (TL-4)
 
@@ -147,7 +149,7 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
   | `with: &model-cache`, only the mapping with the `models-` key | the cache step of `py` | the cache steps of `workspace`, `browser`, `browsers`, `macos-models`, `windows` and `linux-sandbox`, and the `actions/cache/restore` step of `install` |
   | `- &fetch-docling`, the whole step that fetches docling | `workspace` | `browser`, `browsers` |
 
-  An alias of a step is a line `- *setup-uv`; one of a mapping is `with: *model-cache`. At `&setup-uv`, one comment gives both of today's reasons: restoring 3 GB takes longer than downloading, and these caches would push the models' cache out of the repository's limit. The comment "Before the workers start: each would download its own copy." stays at `&fetch-docling` only.
+  `- &setup-uv` and `- &fetch-docling` stand on a line of their own, with the step's keys below: in `- &setup-uv uses: …` the anchor would belong to the key `uses`. An alias of a step is a line `- *setup-uv`; one of a mapping is `with: *model-cache`. At `&setup-uv`, one comment gives both of today's reasons: restoring 3 GB takes longer than downloading, and these caches would push the models' cache out of the repository's limit. The comment "Before the workers start: each would download its own copy." stays at `&fetch-docling` only.
 
   These look alike but differ, so leave them: `macos` has a `docling-` cache key; `macos` and `macos-models` set up uv without `with`; `windows` has `enable-cache: true`. Leave every `needs`, `if`, `strategy`, `name`, one-line `checkout` and `pytest` line as it is, because tests read them as text. If #231 is on the branch, keep its pinned SHAs.
 - [ ] **Step 2: Prove that nothing changed.**
@@ -173,7 +175,7 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
   done
   ```
   Expected: nothing. If a line shows a file outside `.venv`, leave `logs/` in `.gitignore` and report it as dropped, without the file's name. Only read in the other checkouts.
-- [ ] **Step 3: TL-6.** Search again for `groundlyignore`: only files in `docs/` may name it. Delete `.groundlyignore` and `tooling/.gitkeep`. In `.gitignore`, remove the line `logs/` with its comment. Keep `/data/` and `results-*.json`. The comment of `results-*.json` names a command of v1, so it becomes `# Benchmark results: they can hold course text.` Run `git status --short` in this checkout: no new untracked file. Commit: `chore: remove leftovers of v1 (TL-6)`.
+- [ ] **Step 3: TL-6.** Search again for `groundlyignore`: only files in `docs/` may name it. Delete `.groundlyignore` and `tooling/.gitkeep`. In `.gitignore`, remove the line `logs/` with its comment. Keep `/data/` and `results-*.json`. The comment of `results-*.json` names a command of v1, so it becomes `# Evaluation results: they can hold course text.` Run `git status --short` in this checkout: no new untracked file. Commit: `chore: remove leftovers of v1 (TL-6)`.
 
 ### Task 4: No Python line over 100 characters (item D)
 
