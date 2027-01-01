@@ -76,6 +76,29 @@ def test_a_manifest_is_written_in_utf8_with_sorted_keys():
     assert list(json.loads(raw)) == sorted(json.loads(raw))
 
 
+def test_a_bundles_manifest_keeps_its_keys():
+    d = json.loads(sharing.manifest_bytes(manifest()))
+    assert set(d) == {
+        "entries",
+        "files",
+        "format",
+        "groundly_version",
+        "parts",
+        "passages",
+        "pin",
+        "questions",
+        "representation",
+        "representation_kind",
+        "subject",
+        "title",
+        "topics",
+        "written_at",
+    }
+    assert set(d["files"][0]) == {"pages", "relative_path", "sha256", "size", "source"}
+    assert set(d["entries"][0]) == {"path", "sha256", "size"}
+    assert set(d["pin"]) == {"dimensions", "model", "revision"}
+
+
 def put(*path_and_value):
     *path, key, value = path_and_value
 
@@ -161,7 +184,7 @@ FAULTS = {
     "questions-type": (put("questions", None), "questions"),
     "written-type": (put("written_at", 1), "written_at"),
     "version-type": (put("groundly_version", 1), "groundly_version"),
-    "unknown-part": (put("parts", ["materials", "progress"]), "progress"),
+    "unknown-part": (put("parts", ["materials", "notes"]), "notes"),
     "joined-part": (put("parts", ["materials", "index,map"]), "index,map"),
     "part-twice": (put("parts", ["materials", "materials"]), "twice"),
     "no-parts": (put("parts", []), "part"),

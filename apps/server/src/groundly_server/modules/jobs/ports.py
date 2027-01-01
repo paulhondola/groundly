@@ -25,9 +25,14 @@ class JobStore(Protocol):
         ...
 
     async def listed(self, limit: int) -> list[Job]:
-        """Newest first, each once: the newest `limit` jobs, every unfinished job, and the job
+        """Newest first, each once, backups left out: the newest `limit` jobs, every unfinished job, and the job
         that finished last without being cancelled of each subject, kind, flow and set of
         sources."""
+        ...
+
+    async def backups(self, limit: int) -> list[Job]:
+        """Newest first: the newest `limit` backups and every unfinished one. `listed` leaves
+        backups out."""
         ...
 
     async def file_counts(self, job_ids: Sequence[int]) -> dict[int, tuple[int, int]]:
@@ -82,9 +87,29 @@ class ImportExecutor(Protocol):
         on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None,
         cancel: asyncio.Event,
         on_progress: Callable[[int, int], None],
+        digest: str | None = None,
     ) -> bool:
-        """True when it stopped on the cancel. Raises JobFailed with the cause. `on_progress`
+        """With a `digest` the job restores the course folder at `path`, whose list must still
+        have it. True when it stopped on the cancel. Raises JobFailed with the cause. `on_progress`
         takes the bytes extracted and in all, and is called from another thread."""
+        ...
+
+
+class BackupExecutor(Protocol):
+    async def run(
+        self,
+        job_id: int,
+        subject: str,
+        folder: str,
+        created_at: str,
+        confirmed: str | None,
+        on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]],
+        cancel: asyncio.Event,
+        on_progress: Callable[[int, int], None],
+    ) -> bool:
+        """True when it stopped on the cancel. Raises JobFailed with the cause. It never waits
+        for a course's admission without also watching `cancel`: `end_backups` is called while
+        that admission is held."""
         ...
 
 
@@ -104,6 +129,8 @@ class JobEvents(Protocol):
 
 class SubjectGate(Protocol):
     def exists(self, subject: str) -> bool: ...
+
+    def other_case(self, subject: str) -> str | None: ...
 
     def manifest(self, subject: str) -> Manifest | None: ...
 

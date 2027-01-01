@@ -11,20 +11,23 @@ import contextlib
 import json
 import logging
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import httpx
 from acp.exceptions import RequestError
 from acp.experimental import v2
 from acp.experimental.v2 import schema
-from groundly_contracts.acp import BridgeEvent, BridgeRunRequest
+from groundly_contracts.acp import AgentUsage, BridgeEvent, BridgeRunRequest, Option
 from groundly_contracts.sandbox import Launched, LaunchRequest, Output
 from groundly_contracts.skills import skill_text
+from groundly_contracts.usage import reached
 from groundly_telemetry import inject_headers, traced
 
 from groundly_bridge.forward import SocketFailed, forwarding
 from groundly_bridge.profiles import AnySignIn, Failure, Launch, Profile, Talk
 from groundly_bridge.signin import Checks, NotSignedIn
+from groundly_bridge.usage import has_limit, pools_of
 
 _log = logging.getLogger(__name__)
 # The SDK logs a failed handler with its input, which is the agent's text.
@@ -34,6 +37,8 @@ _MAX_LINE = 1 << 20
 _PREFIX = "mcp__groundly__"
 _SUMMARY = 2000
 _CAUSE = 200
+_MODELS = 50  # offered models that are read
+_NAME = 100
 _STOPPED = "the agent stopped unexpectedly"
 _NOT_ACP = "the agent sent something that is not ACP"
 _NO_SANDBOX = "the sandbox did not answer"
@@ -91,6 +96,20 @@ def select_option(options, category: str) -> schema.SelectSessionConfigOption | 
         ),
         None,
     )
+
+
+def _listed(option: schema.SelectSessionConfigOption | None, limit: int) -> list[Option]:
+    """An option's choices, groups flattened. `default` sets nothing, so it is not one."""
+    found: dict[str, Option] = {}
+    for entry in option.options if option else []:
+        for choice in getattr(entry, "options", [entry]):
+            value = choice.value
+            # An id is sent back to the agent as it is, so one that can't be is left out.
+            if value == "default" or not 0 < len(value) <= _NAME or _whole(value) != value:
+                continue
+            label = _whole(choice.name)[:_NAME]
+            found.setdefault(value, Option(id=value, label=label if label.strip() else value))
+    return list(found.values())[:limit]
 
 
 def _holds(options, category: str, value: str) -> bool:
@@ -258,6 +277,7 @@ class Run:
         stop_grace: float,
         refuse: Callable[[str], None],
         checks: Checks,
+        usage_limit: float,
     ) -> None:
         self.request = request
         self.profile = profile
@@ -267,6 +287,7 @@ class Run:
         self.stop_grace = stop_grace
         self.refuse = refuse  # makes the agent unavailable, with a cause
         self.checks = checks
+        self.usage_limit = usage_limit  # how long the question about the limit may take
         self.checked = launch.sign_in is not None
         self.events: list[BridgeEvent] = []
         self.changed = asyncio.Event()
@@ -385,7 +406,7 @@ class Run:
 
     async def _talk(self, connection, transport: AgentTransport, launched: Launched) -> None:
         try:
-            await connection.initialize(**greeting(self.profile.talk))
+            greeted = await connection.initialize(**greeting(self.profile.talk))
             prompt = skill_text(self.request.skill)
             if advice := self.profile.talk.advice:
                 prompt = f"{prompt}\n\n{advice}"
@@ -407,6 +428,9 @@ class Run:
                 **self.profile.session_meta,
             )
             self._session = session.session_id
+            # Before the choice is confirmed: nothing is awaited between that and the prompt.
+            if has_limit(greeted):
+                await self._refuse_at_limit(connection, session.config_options)
             await self._settle(connection, session.session_id, session.config_options)
             self._emit("started")
             # Set first: updates may arrive before the reply to the prompt.
@@ -422,6 +446,21 @@ class Run:
         except Exception as exc:  # noqa: BLE001 - the SDK's errors have no common base
             cause = cause_of(transport, exc, self.checked, self.refuse, self.profile.talk)
             self._decide("failed", cause)
+
+    async def _refuse_at_limit(self, connection, options) -> None:
+        """Fail a run whose limit is reached. A limit that can't be read stops nothing."""
+        try:
+            async with asyncio.timeout(self.usage_limit):
+                answer = await connection.quota_status()
+            offered = _listed(select_option(options, "model"), _MODELS)
+            pools = pools_of(answer, self.profile.talk, offered, datetime.now(UTC))
+            usage = AgentUsage(pools=pools)
+            refusal = reached(usage, self.profile.label, self.request.model)
+        except Exception as exc:  # noqa: BLE001 - its text quotes the agent
+            _log.warning("run %s: limit not read: %s", self.request.run_id, type(exc).__name__)
+            return
+        if refusal:
+            raise _Fault(refusal)
 
     async def _settle(self, connection, session: str, options) -> None:
         """Set the model and the effort the run asks for, then the permission mode, last because

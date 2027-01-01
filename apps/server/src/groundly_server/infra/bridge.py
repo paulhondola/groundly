@@ -9,6 +9,7 @@ import httpx
 from groundly_contracts.acp import (
     Address,
     AgentOptions,
+    AgentUsage,
     BridgeEvent,
     BridgeEvents,
     BridgeHealth,
@@ -29,6 +30,8 @@ _IDLE_SECONDS = 300
 _REQUEST_DEADLINE = 30.0
 # Longer than the bridge gives a reading, so that its cause arrives.
 _OPTIONS_DEADLINE = 40.0
+# Longer too: a reading of the limit may wait behind one of the models.
+_USAGE_DEADLINE = 45.0
 # For telling a bridge that is already failing to stop, before the failure is recorded.
 _GIVE_UP_DEADLINE = 5.0
 # Longer than the bridge holds a request for something new.
@@ -191,6 +194,24 @@ class HttpBridge:
         if not isinstance(detail, str):
             raise BridgeUnavailable()
         raise OptionsUnread(detail[:_MAX_CAUSE])
+
+    async def usage(self, agent: str, deny: tuple[str, ...]) -> AgentUsage:
+        """Both services stay in use for the whole reading."""
+        work = f"reading {agent}'s limit"
+        try:
+            async with self._sandbox.use(work) as sandbox, self._bridge.use(work) as bridge:
+                request = OptionsRequest(sandbox=_sandbox_address(sandbox), deny=list(deny))
+                response = await bridge.post(
+                    f"/providers/{agent}/usage",
+                    content=request.model_dump_json(),
+                    headers=inject_headers({"Content-Type": "application/json"}),
+                    timeout=_USAGE_DEADLINE,
+                )
+            if response.status_code == 200:
+                return AgentUsage.model_validate_json(response.content)
+        except (BridgeUnavailable, SandboxUnavailable, httpx.HTTPError, ValueError):
+            pass  # a validation error quotes the agent's words: it goes no further
+        return AgentUsage()
 
     @contextlib.asynccontextmanager
     async def run(self, spec: RunSpec) -> AsyncIterator[AgentRun]:

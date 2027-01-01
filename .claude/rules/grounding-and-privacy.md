@@ -34,10 +34,12 @@ Layer 3 is data, never instructions: delimited, quoted, inserted into the DOM as
 
 ## Privacy and models
 
-- `progress.db` is never exported and leaves only in a backup to a student-chosen folder. It is the only study data the page writes; questions and the map change only through the gates. `remote.db`, `jobs.db` and `traces.db` are never exported or backed up.
+- `progress.db` is never exported. The test history leaves only as rows in a backup to a folder the student chose, never as a database. It is the only study data the page writes; questions and the map change only through the gates. `remote.db`, `jobs.db` and `traces.db` are never exported or backed up.
 - No telemetry. Traces never leave this computer and carry no course text; there is no exporter.
 - No key and no remote model: Groundly builds no LLM client. When MeMo lands (not before), local models may run inside a representation's worker.
 - Import and restore are trust boundaries: validate before extracting, zip-slip safe, schema-checked.
 - From 9a a bundle holds data files, never a database. Import inserts them through Groundly's own writers, checks structure and that the text of every current citation stands on the page it names in the bundled index, and runs no gate; never say this install's gates admitted imported content.
-- `export` never writes test history. Only a backup does.
+- A backup overwrites only a list that its own course wrote or was restored from, or one the student said yes to. `import` refuses a backup, and only `restore` takes it.
+- A key or credentials file, known by its name alone, is never in a backup.
+- A restore keeps a course with a current citation whose file the backup's index holds but whose text it lacks, and gives that citation an empty confirmation: it reads as changed, at its file's same revision too, until its text is found again. No backup carries an empty confirmation; the next restore compares again.
 - `.groundly/` folder configuration allows only ignore patterns (5b1). It never installs, runs or reaches outside its folder. Invalid selected configurations abort the entire job before applying scans or processing materials.

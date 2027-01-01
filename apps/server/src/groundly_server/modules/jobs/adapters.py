@@ -185,19 +185,29 @@ class SqlJobStore:
                 )
                 .label("place"),
             )
-            .where(c.state.in_(("succeeded", "failed", "interrupted")))
+            .where(c.state.in_(("succeeded", "failed", "interrupted")), c.kind != "backup")
             .subquery()
         )
-        newest = select(c.id).order_by(c.id.desc()).limit(limit)
+        newest = select(c.id).where(c.kind != "backup").order_by(c.id.desc()).limit(limit)
         return await self._select(
             select(Job)
             .where(
+                c.kind != "backup",
                 or_(
                     c.id.in_(newest),
                     c.state.not_in(FINISHED),
                     c.id.in_(select(ended.c.id).where(ended.c.place == 1)),
-                )
+                ),
             )
+            .order_by(c.id.desc())
+        )
+
+    async def backups(self, limit: int) -> list[Job]:
+        c = jobs_table.c
+        newest = select(c.id).where(c.kind == "backup").order_by(c.id.desc()).limit(limit)
+        return await self._select(
+            select(Job)
+            .where(c.kind == "backup", or_(c.id.in_(newest), c.state.not_in(FINISHED)))
             .order_by(c.id.desc())
         )
 

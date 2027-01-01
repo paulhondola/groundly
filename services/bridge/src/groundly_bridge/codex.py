@@ -132,9 +132,13 @@ TALK = Talk(
     CODEX_TOOLS,
     _call_name,
     _cause,
+    general_pool="codex",
+    paid_pool="credits",
+    model_pool="",
     capabilities=_CAPABILITIES,
     startup="mcp__groundly__startup",
     advice=_LARGE_REPLIES,
+    own_allowance=True,
 )
 
 

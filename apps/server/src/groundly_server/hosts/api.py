@@ -8,7 +8,7 @@ from typing import Annotated
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
-from groundly_contracts.acp import AgentOptions
+from groundly_contracts.acp import AgentOptions, AgentUsage
 from groundly_contracts.api import (
     Activity,
     AgentInfo,
@@ -17,17 +17,22 @@ from groundly_contracts.api import (
     AttemptCreated,
     AttemptList,
     AttemptResult,
+    BackupBody,
+    BackupCourse,
+    BackupReply,
     CacheClearBody,
     CacheClearResult,
     CacheListing,
     CacheStats,
     CheckBody,
     CheckResult,
+    CourseRestore,
     DrawnTest,
     Empty,
     ExportBody,
     ExportInfo,
     FileCounts,
+    FileReason,
     ImportBody,
     ImportInfo,
     ImportInfoBody,
@@ -39,9 +44,15 @@ from groundly_contracts.api import (
     JobInfo,
     JobList,
     ModelList,
+    OtherCopy,
     PageResult,
     PreparedExport,
     Removed,
+    RestorableCourse,
+    RestoreBody,
+    RestoreInfo,
+    RestoreInfoBody,
+    RestoreReply,
     RunEvent,
     RunRequest,
     SearchResult,
@@ -74,6 +85,7 @@ from groundly_server.infra.workers import (
 from groundly_server.modules.grounding import GetTree, MapChanged, MaterialChanged
 from groundly_server.modules.indexing import CopyFailed, UnknownSource
 from groundly_server.modules.jobs import (
+    BackupNotRetryable,
     CancelJob,
     CoreStopping,
     DuplicateRun,
@@ -85,6 +97,7 @@ from groundly_server.modules.jobs import (
     NotRetryable,
     OtherIndexQueued,
     ReplaceRetryRefused,
+    RestoreRetryRefused,
     RetryJob,
     RetryRefused,
     RunNotRetryable,
@@ -120,8 +133,10 @@ from groundly_server.modules.retrieval import (
 from groundly_server.modules.runs import (
     ChoiceNotOffered,
     GetAgentOptions,
+    GetAgentUsage,
     GetRunLog,
     InvalidRunRequest,
+    LimitReached,
     ListAgents,
     NoAgent,
     NotEligible,
@@ -130,22 +145,30 @@ from groundly_server.modules.runs import (
     UnknownRunTopic,
 )
 from groundly_server.modules.sharing import (
+    BackUp,
+    BackupFolderFailed,
+    BackupFolderRefused,
     BundleNotFound,
+    Chosen,
     EnqueueImport,
     ExportBundle,
     Exported,
     ExportGone,
     GetExportInfo,
     GetImportInfo,
+    GetRestoreInfo,
     InvalidBundle,
     InvalidParts,
     MaterialsUnavailable,
+    NotABackup,
     NotExportable,
     PrepareExport,
+    Restore,
     SubjectStale,
     TakeExport,
 )
 from groundly_server.modules.subjects import (
+    AlreadyHere,
     CopyFromElsewhere,
     DeleteIndex,
     FolderNotAbsolute,
@@ -337,6 +360,12 @@ async def agent_options(
     return await mediator.send(GetAgentOptions(agent, refresh))
 
 
+@router.get("/runs/agents/{agent}/usage")
+async def agent_usage(agent: str, mediator: FromDishka[Mediator]) -> AgentUsage:
+    """How much of the agent's limit is used; no pools if it can't be read."""
+    return await mediator.send(GetAgentUsage(agent))
+
+
 @router.get("/events", response_class=_EventStream, responses={200: {"model": JobEvent | RunEvent}})
 async def events(mediator: FromDishka[Mediator]) -> _EventStream:
     """What changes from now on; read the state each time this opens. Nothing is replayed."""
@@ -403,8 +432,9 @@ async def index(subject: str, body: IndexBody, mediator: FromDishka[Mediator]) -
 
 
 @router.get("/jobs")
-async def jobs(mediator: FromDishka[Mediator]) -> JobList:
-    listed = await mediator.send(ListJobs())
+async def jobs(mediator: FromDishka[Mediator], backups: bool = False) -> JobList:
+    """Backups, made every hour once scheduled, are listed only when asked for."""
+    listed = await mediator.send(ListJobs(backups=backups))
     return JobList(jobs=[_job_info(j.job, files=j.files) for j in listed])
 
 
@@ -584,6 +614,60 @@ async def import_bundle(body: ImportBody, mediator: FromDishka[Mediator]) -> Job
     return _job_info(await mediator.send(EnqueueImport(body.path, body.name, body.replace)))
 
 
+def _reasons(files: tuple[tuple[str, str | None], ...]) -> list[FileReason]:
+    return [FileReason(file=file, reason=reason) for file, reason in files]
+
+
+@router.post("/backup")
+async def back_up(body: BackupBody, mediator: FromDishka[Mediator]) -> BackupReply:
+    """Queue a backup of every course that changed since the folder was last written."""
+    report = await mediator.send(BackUp(body.folder, body.confirmed))
+    courses = [
+        BackupCourse(
+            subject=c.subject,
+            state=c.state,
+            job=None if c.job is None else _job_info(c.job),
+            cause=c.cause,
+            other=None if c.other is None else OtherCopy(**asdict(c.other)),
+            missing=_reasons(c.missing),
+            key_files=list(c.key_files),
+            skipped=_reasons(c.skipped),
+            unread=list(c.unread),
+        )
+        for c in report.courses
+    ]
+    return BackupReply(courses=courses, left=list(report.left))
+
+
+@router.post("/restore/info")
+async def restore_info(body: RestoreInfoBody, mediator: FromDishka[Mediator]) -> RestoreInfo:
+    """What a backup folder holds; only its lists are read."""
+    found = await mediator.send(GetRestoreInfo(body.folder))
+    return RestoreInfo(
+        courses=[
+            RestorableCourse.model_validate({**asdict(c), "missing": _reasons(c.missing)})
+            for c in found.courses
+        ]
+    )
+
+
+@router.post("/restore", status_code=202)
+async def restore(body: RestoreBody, mediator: FromDishka[Mediator]) -> RestoreReply:
+    """Queue the restore of the chosen courses of a backup folder, one job each."""
+    chosen = [Chosen(c.subject, c.digest, c.replace) for c in body.courses]
+    report = await mediator.send(Restore(body.folder, chosen))
+    return RestoreReply(
+        courses=[
+            CourseRestore(
+                subject=c.subject,
+                job=None if c.job is None else _job_info(c.job),
+                cause=c.cause,
+            )
+            for c in report.courses
+        ]
+    )
+
+
 @router.api_route(
     "/{rest:path}",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -633,6 +717,7 @@ _STATUS: dict[type[Exception], int] = {
     UnknownRunTopic: 404,
     NoAgent: 503,
     ChoiceNotOffered: 409,
+    LimitReached: 409,
     OptionsUnread: 503,
     BridgeUnavailable: 503,
     SandboxUnavailable: 503,
@@ -667,6 +752,12 @@ _STATUS: dict[type[Exception], int] = {
     InvalidBundle: 422,
     UnknownCall: 404,
     TracesUnreadable: 409,
+    BackupFolderRefused: 422,
+    NotABackup: 422,
+    BackupFolderFailed: 409,
+    BackupNotRetryable: 409,
+    RestoreRetryRefused: 409,
+    AlreadyHere: 409,
 }
 
 
@@ -674,7 +765,7 @@ def add_error_handlers(app: FastAPI) -> None:
     async def handler(_request: Request, exc: Exception) -> JSONResponse:
         status = next(code for t, code in _STATUS.items() if isinstance(exc, t))
         body = {"detail": str(exc)}
-        if isinstance(exc, BankReplaced | NothingLeft | ChoiceNotOffered):
+        if isinstance(exc, BankReplaced | NothingLeft | ChoiceNotOffered | LimitReached):
             body["code"] = exc.code
         if isinstance(exc, NoAgent) and exc.install_command:
             body["install_command"] = exc.install_command

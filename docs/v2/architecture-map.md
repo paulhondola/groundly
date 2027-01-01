@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here and the Planned labels on the [website](https://github.com/paulhondola/groundly-web); the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 8a, in 8c, in 8d, in 9a and by `activity`. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 8a, in 8c, in 8d, in 9a, by `activity` and by `backup-restore`. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -99,6 +99,10 @@ flowchart TB
     SHR --> PS[Passages]:::built
     SHR --> CC[CitationCheck]:::built
     SHR --> SA["Admissions (sharing)"]:::built
+    SHR --> HD[HistoryData]:::built
+    JOB --> BE[BackupExecutor]:::built
+    SHR -. implements .-> BE
+    PRA -. implements .-> HD
     SUB -. implements .-> SF
     GRD -. implements .-> MD
     GRD -. implements .-> CC
@@ -109,13 +113,15 @@ flowchart TB
 | Part | Phase |
 | --- | --- |
 | subjects, retrieval, indexing, jobs | 1–2 |
-| Narrow consumer-owned ports (`MaterialCatalog`, `SourceCatalog`, `SubjectGate`), one import-linter contract per module, worker error types moved to infra | 3, with `get_page` (increment 1), whose new catalog reads need them |
+| Narrow consumer-owned ports (`MaterialCatalog`, `SourceCatalog`, `SubjectGate`), import contracts that hold for every module, worker error types moved to infra | 3, with `get_page` (increment 1), whose new catalog reads need them |
 | `system` (status, model operations, idle stop) | 4 |
 | `grounding` (evidence, topic gate and map) | 6a |
 | `grounding` questions (question gate and bank) | 6b |
 | `grounding` citation lookup, after each completed run (for `indexing`), before a switch (for `subjects`) and in an import (for `sharing`) | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md), [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | `practice` (tests, attempts, mastery, reviews; reads the bank through `QuestionBank`, the subject's existence through `Subjects` and holds a subject's admission through `Admissions`) | 7 |
+| The test history written and read as rows, for `sharing` (`HistoryData`) | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | `sharing` (the bundle format, export and import; holds no SQL: `subjects`, `grounding` and RAG read and write their own rows as data files, and its own zip adapter reads and writes the file) | 9a |
+| `sharing` backups and restores: its own adapter writes and reads the backup folder; `jobs` runs a backup through `BackupExecutor` | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | runs | 8 |
 
 A module reaches another only through its `__init__` (messages, results, errors, domain values). What it needs from another module it declares as its own port; the provider implements it structurally and the composition root wires it.
@@ -149,6 +155,7 @@ sequenceDiagram
 | Endpoint dispatch, tracing behavior, isolated notifications | 1 |
 | `RunIndexJob` (internal command, linked spans), `StopIdleWorker`, `UnloadModels` | 4, where on-demand services need every call inside a dispatch |
 | `RunImportJob` (internal command of an import job) | 9a |
+| `RunBackupJob` (internal command of a backup job) | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | `StartRun` (internal), run-authorization behavior, notifications feeding SSE | 8a |
 
 Rule: Core contacts a service only from a handler Mediary dispatched. An endpoint starts a dispatch; Core's own triggers (job runner, idle timer) send internal commands that no host can send because they are not exported. Only Core's own process lifetime is outside Mediary; services die with Core.
@@ -172,7 +179,7 @@ stateDiagram-v2
 | Spawn with token, health wait, stop with Core | 1 (eager, at Core startup) |
 | On-demand `ensure()`, idle stop, unload, restart on next use | 4 |
 
-Core shutdown ends all services in every state. A worker crash fails affected calls without replay. Unload is refused while RAG is working. A use that arrives during a stop waits, then starts a new process. RAG owns the per-model timers. See [Phase 4](../superpowers/specs/2026-12-13-v2-phase-4-services-on-demand-design.md).
+Core shutdown ends all services in every state. A worker crash fails affected calls without replay. Unload is refused while RAG is working. From `cancel-frozen-rag` Core stops a RAG that holds up a cancelled import or index job, and from `backup-restore` a cancelled or ended backup ([design](../superpowers/specs/2027-01-01-cancel-frozen-rag-design.md)). A use that arrives during a stop waits, then starts a new process. RAG owns the per-model timers. See [Phase 4](../superpowers/specs/2026-12-13-v2-phase-4-services-on-demand-design.md).
 
 ## 5. Status
 
@@ -242,6 +249,7 @@ flowchart TB
 | Health with loaded models and work in progress, the fetch process, model list, install and uninstall | 4 |
 | Verified snapshots, RAG-owned chunking, cache and index orchestration outside `app.py` | 5a |
 | Passages and vectors as data files: export of the listed files, build of a staged index through the indexing writer; folders under `transfers/` only | 9a |
+| A backup's export of passages carries an operation id: it can be cancelled by it and gives way, so other work on the course stops it instead of being refused; an export for a bundle still refuses that work | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | Files left out of each channel before ranking | 5b1 |
 | Named presets and the active index | [`index-presets`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | `/citations`: a file's pages rebuilt from its stored passages, and each citation's text found in them, in the course's index or a staged one | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
@@ -284,14 +292,14 @@ sequenceDiagram
 | ACP bridge, speaking ACP v2 (Claude profile, binary checks, permission seam, the run's socket, neutral events) | 8a |
 | Each agent's models and efforts, set before the prompt | 8b |
 | Codex's profile (macOS), its sign-in renewal and the links in the run's folder | 8b |
-| The limit | `usage-limit` |
+| The limit | 8b |
 | Sandbox service on macOS (Seatbelt; home and temp folders closed) | 8a |
 | Sandbox service on Linux (bubblewrap, egress proxy): Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) |
 | Code runs through the sandbox (code questions stay refused until then) | future |
 | Runs on Windows | unavailable until a Windows sandbox exists |
 | Runs on WSL | refused with its cause |
 
-Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, `POST /providers/{id}/options`, and from `usage-limit` `POST /providers/{id}/usage`. Runs with Codex are on macOS, and need a sign-in with ChatGPT kept in a file. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
+Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, `POST /providers/{id}/options` and `POST /providers/{id}/usage`. Runs with Codex are on macOS, and need a sign-in with ChatGPT kept in a file. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
 
 ## 8. Jobs
 
@@ -319,6 +327,11 @@ flowchart LR
     EI[EnqueueIndex]:::built --> IL[Index lane]:::built
     EM[EnqueueImport]:::built --> IL
     IL --> IMP[sharing]:::built
+    EB[BackUp]:::built --> BL[Backup lane]:::built
+    RS[Restore]:::built --> IL
+    BL --> IMP
+    BL --> RAG
+    BL --> JDB
     SR[StartRun]:::built --> RL[Run lane]:::built
     IL --> RAG[RAG]:::built
     RL --> ACP[ACP bridge]:::built
@@ -331,8 +344,9 @@ flowchart LR
 | Kinds `index` and `import` share the index lane; parameters (the bundle's path and `replace`, or the folders to mirror) in `jobs.db`. An import never merges, and an index request for a subject with an import queued or running is refused. | 9a |
 | Model installation is a request, not a job. No shared memory permit. | 4 |
 | Run lane: kind `run`, 5 running, 10 waiting, a blocked head is skipped, 20-minute limit (v1 ran one at a time) | 8a |
-| The agent's limit checked at the click and before each start | `usage-limit` |
+| The agent's limit checked at the click and before each start | 8b |
 | One running job per subject across index and run lanes; a queued index job goes first | 8a |
+| Backup lane: kind `backup`, one at a time, oldest first, beside a course's other job; removing or replacing a course first ends its backup. A restore is an `import` job, with the digest of the list that was shown | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 
 A Core crash leaves unfinished jobs interrupted. A worker crash fails affected jobs. No attempt restarts automatically. A run records its outcome, gate writes and isolation result; streamed text goes to the page only, never to `jobs.db`.
 
@@ -356,12 +370,15 @@ flowchart TB
             IDB[(representations/id/index.db)]:::built
             CACHE[extraction-cache]:::built
             COPY[materials, the copies]:::built
+            NOTE[backups.json]:::built
         end
     end
     LINK[Linked folders]:::built
+    BK["Backup folder: groundly-backup.json, course/bundle.json, course/files/sha256"]:::built
 
     CORE[Core] --> RT & MAN & SDB & TR & COPY
     CORE --> CFG
+    CORE --> NOTE & BK
     RAGS[RAG] --> IDB & MOD
     RAGS -.-> CACHE
     RAGS -. reads .-> LINK
@@ -382,9 +399,10 @@ flowchart TB
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
 | Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/`, where a bundle prepared for the page waits until it is downloaded, 10 minutes at most (cleared at the next start; what a stopped replace set aside is put back first; a set-aside course whose name was taken again is deleted only when the course there records that it replaced it, and one an earlier Groundly set aside only when an import took it) | 9a |
 | General configuration commands | 9b |
+| A backup folder the student chose, outside the home: `groundly-backup.json` marks it, and each course has `bundle.json`, its list, and `files/<sha256>`. `backups.json` in a course's folder notes the lists the course wrote or was restored from; no export or backup holds it. Backup and restore stage under `transfers/` | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | `remote.db` | 9c |
 
-The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders. A source is linked or copied: a linked folder is indexed in place; `--copy` and import give the subject its own files under `materials/`, and never modify the folder they came from. v2 assumes a v2-only home (no users of v1 data).
+The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into a linked folder. A backup writes data files, never a database, into the folder the student chose for it. A source is linked or copied: a linked folder is indexed in place; `--copy` and import give the subject its own files under `materials/`, and never modify the folder they came from. v2 assumes a v2-only home (no users of v1 data).
 
 ```mermaid
 erDiagram
@@ -501,7 +519,7 @@ flowchart LR
     end
     SVC --> Sandbox
     IMP[Import]:::built --> CORE
-    RST[Restore]:::planned --> CORE
+    RST[Restore]:::built --> CORE
 ```
 
 | Part | Phase |
@@ -510,7 +528,7 @@ flowchart LR
 | Run token, permission seam, sandbox | 8a |
 | Linux sandbox and egress proxy | 8c |
 | Import trust boundary | 9a |
-| Restore trust boundary | 9b |
+| Restore trust boundary | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | Tailscale socket | 9c |
 
 Local processes running as the student are trusted. The sandbox is what keeps an agent out of that zone; the run token scopes it and attributes its writes.
@@ -564,7 +582,8 @@ The [board](https://github.com/users/paulhondola/projects/6) has the delivery st
 | [7](../superpowers/specs/2026-12-18-v2-phase-7-tests-and-mastery-design.md) | `practice` module and `progress.db`: tests on the page, attempts, mastery, `progress`, `answers_to_review` and `review_answers`, the `groundly-grade` skill. |
 | [8a](../superpowers/specs/2026-12-21-v2-phase-8a-agent-runs-design.md) | ACP bridge (ACP v2, Claude) and Sandbox service (macOS), with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Linux until 8c and on Windows, recorded as a deliberate parity change. |
 | [8d](../superpowers/specs/2026-12-22-v2-phase-8d-new-page-design.md) | Delivered: a sidebar of courses with a live line each, three tabs for a course, the topic to study next, Groundly's state on the page, Settings, dark and light; `GET /api/progress` for every course's mastery. |
-| [8b](../superpowers/specs/2026-12-27-v2-agents-design.md) | Delivered: the pick of agent, model and effort before a run, and Codex on macOS. Still to build: Codex on Linux, usage and the quota check; Antigravity when it speaks ACP v2. |
+| [8b](../superpowers/specs/2026-12-27-v2-agents-design.md) | Delivered: the pick of agent, model and effort before a run, Codex on macOS, and the agent's limit, shown in the picker and checked before a run. Still to build: Codex on Linux; Antigravity when it speaks ACP v2. |
 | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) | The Linux sandbox. |
 | [9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md) | Delivered: `sharing` module, bundles of data files in parts, export and import, import as a job, copied sources with `index --copy`. No page change. |
+| [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) | Delivered: `groundly backup` writes every course, its test history included, into a folder, and `groundly restore` brings the courses back; backups have a lane of their own. |
 | [safe-files](../superpowers/specs/2026-12-25-v2-phase-safe-files-design.md) | Delivered: a run compares each folder's drive before and after reading it; Core holds its port until its process is gone and ends hard, so whatever it writes survives a cut; `groundly remove` goes through `transfers/`. |

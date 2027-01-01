@@ -65,6 +65,9 @@ class BankReader:
         marker, topics = await self._bank.overview(subject)
         return BankOverview(marker, tuple(_topic(t) for t in topics))
 
+    async def highest_topic(self, subject: str) -> int:
+        return await self._bank.highest_topic(subject)
+
     def sources(self, subject: str) -> list[Source]:
         return self._files.sources(subject)
 

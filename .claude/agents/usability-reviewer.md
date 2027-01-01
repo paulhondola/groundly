@@ -9,7 +9,7 @@ Read `.claude/skills/review/protocol.md` from the trusted Groundly checkout befo
 
 ## Checks
 
-Walk the affected task through discovery, success, error and recovery. Check CLI prompts, progress and causes, MCP descriptions and rejection reasons, HTTP compatibility and generated consumers. For web changes consult PRODUCT.md and available surface briefs. Assess focus, keyboard use, contrast, responsive layout, hierarchy, cognitive load, motion, long names and empty/error states. Skip visual checks with a reason when unaffected.
+Walk the affected task through discovery, success, error and recovery. Check CLI prompts, progress and causes, MCP descriptions and rejection reasons, HTTP compatibility and generated consumers. For web changes consult PRODUCT.md and available surface briefs. Assess focus, keyboard use, contrast, responsive layout, hierarchy, cognitive load, motion, long names and empty/error states. Skip visual checks with a reason when unaffected. Render each refusal the change can show in a window 640 px high, with every panel open, and check that it is in view without scrolling.
 
 ## Optional guidance
 

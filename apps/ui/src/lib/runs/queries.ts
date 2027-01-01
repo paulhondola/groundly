@@ -58,6 +58,36 @@ export async function refreshOptions(client: QueryClient, agent: string): Promis
   client.setQueryData(optionsKey(agent), await readOptions(agent, true));
 }
 
+const USAGE = "agent-usage";
+
+/** Never throws: a limit that couldn't be read is one without pools. */
+async function readUsage(agent: string): Promise<Schemas["AgentUsage"]> {
+  try {
+    const { data } = await api.GET("/api/runs/agents/{agent}/usage", {
+      params: { path: { agent } },
+    });
+    return data ?? { pools: [] };
+  } catch {
+    return { pools: [] };
+  }
+}
+
+/** How much of the agent's limit is used. Reading it can start the agent, as the models can. */
+export const usageQuery = (agent: string, open: boolean) =>
+  queryOptions({
+    queryKey: [USAGE, { agent }],
+    queryFn: () => readUsage(agent),
+    enabled: open,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+/** Reads the limit again where it shows. Nothing waits for it. */
+export function rereadUsage(client: QueryClient): void {
+  void client.invalidateQueries({ queryKey: [USAGE] });
+}
+
 /** Queues a run. Its job is in the cached list at once, so the strip doesn't wait for an event. */
 export function startRun(
   client: QueryClient,
@@ -87,6 +117,7 @@ export function startRun(
     },
     // A refusal means the page is behind Core: read what decides the button again.
     onError: async () => {
+      rereadUsage(client);
       const stale = (key: readonly unknown[]) =>
         ["jobs", "agents", "subjects"].includes(key[0] as string) ||
         (key[0] !== "search" && key[1] === subject);

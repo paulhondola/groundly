@@ -3,6 +3,7 @@ entry is never read past what the manifest declares."""
 
 import dataclasses
 import hashlib
+import json
 import shutil
 import stat
 import struct
@@ -405,3 +406,47 @@ def test_a_long_entry_name_is_cut_and_the_cause_stays(tmp_path):
         _extract(path, tmp_path)
     message = str(refused.value)
     assert "is not in bundle.json" in message and len(message) < 600, message[:600]
+
+
+def _progress_zip(tmp_path: Path) -> Path:
+    """Without the index part, which only a backup's list may leave out beside a map."""
+    return sound_bundle(tmp_path, parts=("materials", "map", "questions", "progress"))
+
+
+def _missing_zip(tmp_path: Path) -> Path:
+    path = sound_bundle(tmp_path)
+    with zipfile.ZipFile(path) as bundle:
+        listed = json.loads(bundle.read("bundle.json"))
+    listed["files"][0] |= {"indexed": False, "missing": "gone"}
+    bad = tmp_path / "missing.groundly"
+    with zipfile.ZipFile(bad, "w") as bundle:
+        bundle.writestr("bundle.json", json.dumps(listed))
+    return bad
+
+
+def _folder(name: str):
+    def make(tmp_path: Path) -> Path:
+        folder = tmp_path / "backup"
+        folder.mkdir()
+        (folder / name).write_text("{}")
+        return folder
+
+    return make
+
+
+@pytest.mark.parametrize(
+    "backup",
+    [_progress_zip, _missing_zip, _folder("groundly-backup.json"), _folder("bundle.json")],
+    ids=["history part", "missing file", "backup folder", "course folder"],
+)
+def test_import_refuses_a_backup(tmp_path, backup):
+    with pytest.raises(InvalidBundle) as refused:
+        ZipBundles().manifest(backup(tmp_path))
+    assert str(refused.value) == (
+        "this is a backup, not a bundle — only `groundly restore <folder>` takes it"
+    )
+
+
+def test_another_folder_is_not_a_file(tmp_path):
+    with pytest.raises(InvalidBundle, match="is not a file"):
+        ZipBundles().manifest(tmp_path)

@@ -33,7 +33,10 @@ from groundly_server.modules.grounding.domain import LookupFile, Wanted
 from groundly_server.modules.jobs import JobFailed
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import JobRunner
+from groundly_server.modules.practice import InvalidHistory
 from groundly_server.modules.sharing import (
+    BackupChanged,
+    BackupFolderFailed,
     BundleFile,
     BundleNotFound,
     EnqueueImport,
@@ -50,6 +53,7 @@ from groundly_server.modules.sharing.application import (
     RunImportJobHandler,
 )
 from groundly_server.modules.subjects import (
+    AlreadyHere,
     Imported,
     InvalidSubjectName,
     LeftoverSubjectData,
@@ -91,6 +95,7 @@ class _Rig:
         self.lock = asyncio.Lock()
         self.job: tuple[str, int, str] | None = None
         self.enqueued: list[tuple] = []
+        self.ended: list[tuple[str, str]] = []
         self.held = MapCounts(2, 1)
         self.existing_questions = 0
         # what the lookup asks about, and whether the built index holds a text there
@@ -99,6 +104,7 @@ class _Rig:
         self.chunks = len(TEXTS)
         self.builds: list = []
         self.cancelled_operations: list[str] = []
+        self.stops = 0
         self.loaded: tuple | None = None
 
     def _step(self, name: str) -> None:
@@ -126,9 +132,9 @@ class _Rig:
     def transfer(self, prefix):
         return self.catalog.transfer(prefix)
 
-    def stage(self, staged_home, manifest, sources):
+    def stage(self, staged_home, manifest, sources, backup_note=None):
         self._step("stage")
-        return self.catalog.stage(staged_home, manifest, sources)
+        return self.catalog.stage(staged_home, manifest, sources, backup_note)
 
     async def stage_materials(self, staged_home, subject, index, title, materials, *, mapped):
         self._step("rows")
@@ -147,9 +153,9 @@ class _Rig:
         return self.held
 
     # CitationCheck: the real lookup over a store that wants one current citation of each file
-    async def check_import(self, staged_home, subject, index, check):
+    async def check_import(self, staged_home, subject, index, check, mark_missing=False):
         lookup = CitationLookup(_Citations(self), self)
-        await lookup.check_import(staged_home, subject, index, check)
+        await lookup.check_import(staged_home, subject, index, check, mark_missing)
 
     async def find_citations(self, request):
         self._step("citations")
@@ -177,6 +183,10 @@ class _Rig:
     async def cancel(self, operation):
         self.cancelled_operations.append(operation)
 
+    async def stop_now(self):
+        self.stops += 1
+        return True
+
     # Admissions
     @asynccontextmanager
     async def admission(self, subject):
@@ -189,6 +199,10 @@ class _Rig:
 
     def active(self, subject):
         return self.job
+
+    async def end_backups(self, subject, cause):
+        self._step("end_backups")
+        self.ended.append((subject, cause))
 
     async def enqueue_import(self, subject, path, replace):
         self.enqueued.append((subject, path, replace))
@@ -226,7 +240,7 @@ class _Bundles:
 
 
 def _job(rig: _Rig) -> RunImportJobHandler:
-    return RunImportJobHandler(rig, rig, rig, rig, _Bundles(rig), rig)
+    return RunImportJobHandler(rig, rig, rig, rig, _Bundles(rig), rig, rig, rig)
 
 
 async def _run(rig: _Rig, path: Path, subject="apd", replace=False, cancel=None, outcomes=None):
@@ -322,6 +336,21 @@ def _other_case(rig: _Rig) -> Path:
     path = folder / "manifest.json"
     path.write_text('{"name": "apd", "title": "Mine", "created_at": "t"}', encoding="utf-8")
     return path
+
+
+async def test_a_replacing_import_ends_a_backup_before_it_places(tmp_path):
+    rig = _Rig(tmp_path)
+    rig.make_subject()
+    assert await _run(rig, sound_bundle(tmp_path), replace=True) is False
+    assert rig.ended == [("apd", "the backup of apd was stopped so that apd could be replaced")]
+    held = rig.log[len(rig.log) - rig.log[::-1].index("lock") :]  # under the second admission
+    assert held.index("end_backups") < held.index("place")
+
+
+async def test_an_import_into_a_new_name_ends_no_backup(tmp_path):
+    rig = _Rig(tmp_path)
+    assert await _run(rig, sound_bundle(tmp_path), "fresh") is False
+    assert rig.ended == []
 
 
 @pytest.mark.parametrize("replace", [False, True])
@@ -982,6 +1011,10 @@ async def test_a_subject_that_could_not_be_put_back_is_said_to_be_set_aside(
         ReplacedSubjectSetAside("apd", OSError(13, "denied")),
         SourcesFileInvalid(Path("manifest.json"), "manifest", "not JSON"),
         SubjectBusy("apd", 7, "running"),
+        AlreadyHere("APD", "apd"),
+        BackupChanged("apd"),
+        BackupFolderFailed("the backup folder can't be reached"),
+        InvalidHistory("progress/tests.jsonl", 2, "a token twice"),
         RagFailed("built with bge-m3 at revision X; this Groundly uses revision Y"),
         RagUnavailable("the RAG service did not start"),
         JobFailed("the index build was stopped before it finished"),
@@ -1087,7 +1120,7 @@ async def test_a_map_whose_index_lists_no_file_is_active(tmp_path):
     real_map = BankTransfer(SqlTransferStore(database), SqlBankStore(database))
     parts = ("index", "map", "questions")
     path = sound_bundle(tmp_path, parts=parts, files=(), passages=0, representation="by-line")
-    job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig), rig)
+    job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig), rig, rig, rig)
     await job.handle(
         RunImportJob("apd", str(path), False, None, asyncio.Event(), lambda _done, _total: None)
     )

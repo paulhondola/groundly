@@ -6,7 +6,14 @@
   import { jobsOf } from "#lib/courses/line.js";
   import { FINISHED, jobsQuery } from "#lib/jobs/queries.js";
   import AgentPicker from "#lib/runs/AgentPicker.svelte";
-  import { chosen, forgetLost, lose, lostChoice, wordsOf } from "#lib/runs/choice.svelte.js";
+  import {
+    type Choice,
+    chosen,
+    forgetLost,
+    lose,
+    lostChoice,
+    wordsOf,
+  } from "#lib/runs/choice.svelte.js";
   import { agentsQuery, startRun } from "#lib/runs/queries.js";
   import RunStrip from "#lib/runs/RunStrip.svelte";
   import { stripOf } from "#lib/runs/visit.svelte.js";
@@ -70,10 +77,20 @@
   });
   const cause = $derived(unread ?? agent?.cause ?? (retrying ? "" : "No agent is available"));
   const reread = async () => (await agents.refetch()).data?.agents;
+  // Whether the place for a new run, with its picker, shows.
+  const choosing = $derived(
+    offering && ((!!agents.data && !without) || unread !== null || retrying),
+  );
 
   // A failed start belongs to the state it was asked in, and goes when the run moves on.
   const stamp = $derived(`${run?.id}:${live}`);
-  let failed = $state<{ text: string; stamp: string } | null>(null);
+  // A refusal also goes once the student chooses something else.
+  let failed = $state.raw<{ text: string; stamp: string; choice: Choice } | null>(null);
+  const refusal = $derived(
+    failed && failed.stamp === stamp && failed.choice === chosen() ? failed.text : null,
+  );
+  // The agent a click has been waiting on for a while: its limit is read before the run is queued.
+  let checking = $state<string | null>(null);
 
   const start = createMutation(() => startRun(client, subject));
 
@@ -85,6 +102,8 @@
     forgetLost();
     const sent = chosen();
     const label = agent.label;
+    // Not at once, so that a quick start doesn't flash it.
+    const slow = setTimeout(() => (checking = label), 1000);
     try {
       await start.mutateAsync({
         flow,
@@ -102,7 +121,11 @@
         named = lostChoice() !== null;
         void client.invalidateQueries({ queryKey: ["agent-options"] });
       }
-      if (!named) failed = { text: (error as Error).message, stamp };
+      // Against the choice as it is now: one made during the wait must not hide the answer.
+      if (!named) failed = { text: (error as Error).message, stamp, choice: chosen() };
+    } finally {
+      clearTimeout(slow);
+      checking = null;
     }
     starting = false;
   }
@@ -118,7 +141,7 @@
   });
 </script>
 
-{#if offer || run || failed?.stamp === stamp}
+{#if offer || run || refusal !== null}
   <div
     bind:this={host}
     tabindex="-1"
@@ -127,9 +150,10 @@
   >
     <div class="self-stretch has-[*]:mb-2" role="status" aria-live="polite" aria-label={`${NAMES[flow]} run for ${subject}`}>
       {#if run}<RunStrip {subject} {run} />{/if}
+      {#if checking}<p class="text-muted-foreground not-first:mt-2">Checking {checking}'s limit…</p>{/if}
     </div>
     <div class="flex flex-col items-start gap-2">
-      {#if offering && ((agents.data && !without) || unread !== null || retrying)}
+      {#if choosing}
         {#if available}
           <Button
             variant="outline"
@@ -163,15 +187,18 @@
             {/if}
           </p>
         {/if}
-        <AgentPicker agents={agents.data?.agents} {agent} {reread} />
-        {#if lostChoice() !== null}
-          <p class="text-destructive" role="alert">
-            {lostChoice()} is no longer offered. The agent's default is chosen.
-          </p>
-        {/if}
       {/if}
-      {#if failed && failed.stamp === stamp}
-        <p class="text-destructive" role="alert">{failed.text}</p>
+      {#if choosing && lostChoice() !== null}
+        <p class="text-destructive" role="alert">
+          {lostChoice()} is no longer offered. The agent's default is chosen.
+        </p>
+      {/if}
+      {#if refusal !== null}
+        <p class="text-destructive" role="alert">{refusal}</p>
+      {/if}
+      <!-- Last, so that what a click answers is not pushed below the open panel. -->
+      {#if choosing}
+        <AgentPicker agents={agents.data?.agents} {agent} {reread} />
       {/if}
     </div>
   </div>

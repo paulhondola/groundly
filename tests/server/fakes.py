@@ -129,7 +129,7 @@ class RecordingRevalidator:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
 
-    async def revalidate(self, subject: str, index: str) -> None:
+    async def revalidate(self, subject: str, index: str, cancel=None) -> None:
         self.calls.append((subject, index))
 
 
@@ -157,7 +157,7 @@ class InMemoryJobStore:
         return [replace(j) for j in sorted(self.jobs.values(), key=lambda j: -(j.id or 0))][:limit]
 
     async def listed(self, limit: int) -> list[Job]:
-        jobs = await self.recent(len(self.jobs))
+        jobs = [j for j in await self.recent(len(self.jobs)) if j.kind != "backup"]
         last: dict[tuple, Job] = {}
         for job in sorted(jobs, key=lambda j: (j.finished_at or "", j.id or 0)):
             if job.state in ("succeeded", "failed", "interrupted"):
@@ -165,6 +165,10 @@ class InMemoryJobStore:
                 last[job.subject, job.kind, job.flow, sources] = job
         kept = {j.id for j in [*jobs[:limit], *last.values()]}
         return [j for j in jobs if j.id in kept or j.state not in FINISHED]
+
+    async def backups(self, limit: int) -> list[Job]:
+        jobs = [j for j in await self.recent(len(self.jobs)) if j.kind == "backup"]
+        return [j for i, j in enumerate(jobs) if i < limit or j.state not in FINISHED]
 
     async def file_counts(self, job_ids: Sequence[int]) -> dict[int, tuple[int, int]]:
         counts = {}

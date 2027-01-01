@@ -68,6 +68,8 @@ class Provider:
         self.items = [message()]
         self.status: tuple[int, dict] | None = None  # refuses every model request
         self.renewal = "ok"
+        self.used = 42  # the share of the 30-day limit, in percent
+        self.resets_at = (int(time.time()) // 60 + 5 * 24 * 60) * 60
         self.await_tools = False  # hold `items` back until Codex lists Groundly's tools
         # Hold the closing message back until the title is asked for: a run that ends first
         # takes Codex with it, and the title is never asked.
@@ -153,6 +155,8 @@ class Provider:
             }
             accounts = {"acc": {"account": account}}
             _json(handler, 200, {"accounts": accounts, "account_ordering": ["acc"]})
+        elif path.endswith("/wham/usage"):
+            _json(handler, 200, self._limit())
         elif path == "/oauth/token" and self.renewal == "ok":
             tokens = {"id_token": _jwt(3600), "access_token": _jwt(3600)}
             _json(handler, 200, tokens | {"refresh_token": "NEW-REFRESH"})
@@ -160,6 +164,26 @@ class Provider:
             _json(handler, 401, {"error": {"code": "refresh_token_expired"}})
         else:
             _json(handler, 404, {"error": "not here"})
+
+    def _limit(self) -> dict:
+        """Codex's usage report: one 30-day window, and credits."""
+        window = {
+            "used_percent": self.used,
+            "limit_window_seconds": 30 * 24 * 3600,
+            "reset_after_seconds": self.resets_at - int(time.time()),
+            "reset_at": self.resets_at,
+        }
+        reached = self.used >= 100
+        return {
+            "plan_type": "free",
+            "rate_limit": {
+                "allowed": not reached,
+                "limit_reached": reached,
+                "primary_window": window,
+                "secondary_window": None,
+            },
+            "credits": {"has_credits": True, "unlimited": False, "balance": "12.5"},
+        }
 
     def _respond(self, handler: BaseHTTPRequestHandler, body: dict) -> None:
         if self.status:
