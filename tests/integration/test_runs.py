@@ -13,6 +13,8 @@ import httpx
 import psutil
 import pytest
 from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.exceptions import ToolError
 from groundly_bridge.profiles import Unavailable
 from groundly_contracts import sandbox as contracts
 from groundly_contracts.sandbox import SandboxSupport
@@ -59,7 +61,7 @@ def _submit_tree(topic: dict, subject: str = "demo") -> dict:
     return {"call": "submit_tree", "arguments": {"subject": subject, "tree": [topic]}}
 
 
-async def _mapped(rc: RunCore) -> tuple[int, dict]:
+async def _mapped(rc: RunCore) -> tuple[str, dict]:
     """An indexed, mapped course: the topic's id and a question the gate accepts for it."""
     await rc.course()
     stored = await _tool(rc, "submit_tree", subject="demo", tree=[await _topic(rc)])
@@ -74,15 +76,20 @@ async def _mapped(rc: RunCore) -> tuple[int, dict]:
     return topic_id, question
 
 
-def _submit_questions(topic_id: int, question: dict) -> dict:
+def _submit_questions(topic_id: str, question: dict) -> dict:
     arguments = {"subject": "demo", "topic_id": topic_id, "questions": [question]}
     return {"call": "submit_questions", "arguments": arguments}
 
 
-async def _answered(rc: RunCore) -> int:
+async def _answered(rc: RunCore) -> str:
     """A written answer awaiting review; its id."""
     topic_id, question = await _mapped(rc)
     await _tool(rc, "submit_questions", subject="demo", topic_id=topic_id, questions=[question])
+    return await _answer(rc)
+
+
+async def _answer(rc: RunCore) -> str:
+    """Take the course's test; the id of the written answer that now awaits review."""
     drawn = (await rc.client.get("/api/subjects/demo/test")).json()
     answers = [{"question_id": q["id"], "text": "my answer"} for q in drawn["questions"]]
     body = {
@@ -145,6 +152,8 @@ async def test_a_write_run_stores_questions_through_the_gate(served):
     rc.script(_submit_questions(topic_id, question))
     job = await rc.finished(await rc.start("write", topic_id=topic_id))
     _succeeded(job, questions=1)
+    # The prompt names the topic as the run's tools take it.
+    assert f"topic id {topic_id}:" in rc.seen["prompts"][0]
     topic = await _tool(rc, "topic", subject="demo", topic_id=topic_id)
     assert len(topic["questions"]) == 1
 
@@ -181,6 +190,31 @@ async def test_a_grade_run_records_reviews(served):
     rc.script({"call": "review_answers", "arguments": {"subject": "demo", "reviews": [review]}})
     _succeeded(await rc.finished(await rc.start("grade")), reviews=1)
     assert (await _tool(rc, "answers_to_review", subject="demo"))["answers"] == []
+
+
+async def test_each_chore_works_with_the_ids_of_its_prompt(served):
+    rc = served
+    await rc.course()
+    rc.script(_submit_tree(await _topic(rc)))
+    _succeeded(await rc.finished(await rc.start("map")), maps=1)
+    outline = await _tool(rc, "outline", subject="demo")
+    topic_id = outline["topics"][0]["id"]
+    passage = (await _tool(rc, "topic", subject="demo", topic_id=topic_id))["sources"][0]
+    question = {
+        "kind": "open",
+        "stem": " ".join(passage["text"].split()[:12]),
+        "reference_answer": "an answer",
+        "handles": [passage["handle"]],
+    }
+
+    named = {"from_prompt": "topic id ([^ :]+)"}
+    read = {"call": "topic", "arguments": {"subject": "demo", "topic_id": named}}
+    rc.script(read, _submit_questions(named, question))
+    _succeeded(await rc.finished(await rc.start("write", topic_id=topic_id)), questions=1)
+
+    review = {"answer_id": await _answer(rc), "correct": True, "comment": "yes"}
+    rc.script({"call": "review_answers", "arguments": {"subject": "demo", "reviews": [review]}})
+    _succeeded(await rc.finished(await rc.start("grade")), reviews=1)
 
 
 @pytest.mark.parametrize(
@@ -440,6 +474,92 @@ async def test_a_foreign_tool_ends_the_run_as_foreign_tool(served):
     rc.script({"tool_update": "Bash"}, {"sleep": 60})
     job = await rc.finished(await rc.start("map"))
     assert job["state"] == "failed" and job["run"]["isolation"] == "foreign_tool", job
+
+
+@pytest.fixture
+async def with_codex(tmp_path, cached_models):
+    async with run_core(tmp_path, cached_models, codex={}) as core:
+        yield core
+
+
+async def _codex_run(rc: RunCore, flow: str, **body: object) -> dict:
+    job = await rc.finished(await rc.start(flow, agent="codex", **body))
+    assert job["run"]["agent"] == "codex", job
+    return job
+
+
+async def test_each_flow_finishes_with_codex(with_codex):
+    rc = with_codex
+    await rc.course()
+
+    rc.script(_submit_tree(await _topic(rc)), agent="codex")
+    job = await _codex_run(rc, "map")
+    assert (job["state"], job["run"]["gate_writes"]) == ("succeeded", _writes(maps=1)), job
+    (topic,) = (await _tool(rc, "outline", subject="demo"))["topics"]
+
+    passage = (await _tool(rc, "topic", subject="demo", topic_id=topic["id"]))["sources"][0]
+    question = {
+        "kind": "open",
+        "stem": " ".join(passage["text"].split()[:12]),
+        "reference_answer": "an answer",
+        "handles": [passage["handle"]],
+    }
+    named = {"from_prompt": "topic id ([^ :]+)"}
+    rc.script(_submit_questions(named, question), agent="codex")
+    job = await _codex_run(rc, "write", topic_id=topic["id"])
+    assert (job["state"], job["run"]["gate_writes"]) == ("succeeded", _writes(questions=1)), job
+    stored = await _tool(rc, "topic", subject="demo", topic_id=topic["id"])
+    assert len(stored["questions"]) == 1
+
+    review = {"answer_id": await _answer(rc), "correct": True, "comment": "yes"}
+    rc.script(
+        {"call": "review_answers", "arguments": {"subject": "demo", "reviews": [review]}},
+        agent="codex",
+    )
+    job = await _codex_run(rc, "grade")
+    assert (job["state"], job["run"]["gate_writes"]) == ("succeeded", _writes(reviews=1)), job
+    assert (await _tool(rc, "answers_to_review", subject="demo"))["answers"] == []
+
+
+# What Codex can do outside a run: `None` is an edit, of a file the test names.
+FOREIGN = {
+    "edit": None,
+    "shell": {"shell": "echo hi"},
+    "other-server": {"foreign": ["other", "search"]},
+    "not-on-the-list": {"foreign": ["groundly", "review_answers"]},
+    "unnamed": {"tool_update": None, "status": "completed"},
+}
+
+
+@pytest.mark.parametrize("name", FOREIGN)
+async def test_a_foreign_call_of_codex_revokes_its_token(with_codex, tmp_path, monkeypatch, name):
+    issued: list[str] = []
+    issue = RunTokens.issue
+
+    def recording(self, scope):
+        issued.append(issue(self, scope))
+        return issued[-1]
+
+    monkeypatch.setattr(RunTokens, "issue", recording)
+    rc = with_codex
+    await rc.course()
+    target = tmp_path / "edited"
+    allowed = {"call": "outline", "arguments": {"subject": "demo"}}
+    step = FOREIGN[name] or {"edit": str(target)}
+    # A call without a name is judged when the turn ends; the others have to end it themselves.
+    then = [] if name == "unnamed" else [{"sleep": 60}]
+    rc.script(allowed, step, *then, agent="codex")
+
+    job = await _codex_run(rc, "map")
+
+    assert (job["state"], job["run"]["isolation"]) == ("failed", "foreign_tool"), job
+    assert not target.exists()
+    assert rc.results, "the token was never live"
+    (token,) = issued
+    headers = {"Authorization": f"Bearer {token}"}
+    async with Client(StreamableHttpTransport(f"{rc.url}/mcp", headers=headers)) as mcp:
+        with pytest.raises(ToolError, match="this run has ended"):
+            await mcp.call_tool("outline", {"subject": "demo"})
 
 
 async def test_retrying_a_run_answers_409_with_its_sentence(served):

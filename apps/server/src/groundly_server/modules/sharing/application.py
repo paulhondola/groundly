@@ -63,15 +63,14 @@ from groundly_server.modules.sharing.ports import (
 from groundly_server.modules.subjects import (
     Coverage,
     Imported,
-    LeftoverSubjectData,
     Manifest,
     Material,
     SubjectBusy,
-    SubjectExists,
     SubjectName,
     SubjectNotFound,
     coverage,
     own_spelling,
+    refuse_taken,
 )
 
 
@@ -94,12 +93,15 @@ def _remove(folder: Path) -> None:
     shutil.rmtree(folder, ignore_errors=True)
 
 
+def _kind(error: OSError) -> str:
+    """An error is named by its kind alone: its own text holds paths."""
+    return errno.errorcode.get(error.errno or 0, "an I/O error")
+
+
 def _write_failure(subject: str, error: OSError) -> NotExportable:
-    """By its kind alone: the error's own text holds paths."""
     if error.errno == errno.ENOSPC:
         return NotExportable(subject, "the disk is full")
-    kind = errno.errorcode.get(error.errno or 0, "an I/O error")
-    return NotExportable(subject, f"the bundle could not be written: {kind}")
+    return NotExportable(subject, f"the bundle could not be written: {_kind(error)}")
 
 
 def _entries(folder: Path, parts: Sequence[str]) -> tuple[Entry, ...]:
@@ -170,9 +172,14 @@ class GetExportInfoHandler:
 
     async def handle(self, q: GetExportInfo) -> ExportSummary:
         parts, subject = parse_parts(q.parts), SubjectName.parse(q.subject)
-        async with self._admissions.admission(subject):
-            course = await _course(self._subjects, self._admissions, subject)
-            bank = await self._map.counts(course.subject) if "map" in parts else MapCounts(0, 0)
+        try:
+            async with self._admissions.admission(subject):
+                course = await _course(self._subjects, self._admissions, subject)
+                mapped = "map" in parts
+                bank = await self._map.counts(course.subject) if mapped else MapCounts(0, 0)
+        except OSError as e:
+            cause = f"the course could not be read: {_kind(e)}"
+            raise NotExportable(subject, cause) from None
         size = sum(f.size for f in course.files)
         counts = {
             "materials": len(course.files),
@@ -334,19 +341,6 @@ def _target(manifest: BundleManifest, name: str | None) -> str:
     return SubjectName.parse(manifest.subject if name is None else name)
 
 
-def _refuse_taken(subjects: SubjectFiles, subject: str, replace: bool) -> None:
-    if (folder := subjects.leftover(subject)) is not None:
-        raise LeftoverSubjectData(folder)
-    if (other := subjects.other_case(subject)) is not None:
-        raise SubjectExists(other, subject)
-    manifest = subjects.manifest(subject)
-    if manifest is not None:
-        # A disk that ignores case finds another spelling's folder here: never replaced.
-        name = own_spelling(subject, manifest.name)
-        if not replace or name != subject:
-            raise SubjectExists(name, subject)
-
-
 class GetImportInfoHandler:
     def __init__(self, subjects: SubjectFiles, map_data: MapData, bundles: Bundles) -> None:
         self._subjects = subjects
@@ -384,7 +378,7 @@ class EnqueueImportHandler:
         bundle = await asyncio.to_thread(self._bundles.manifest, Path(cmd.path))
         target = _target(bundle, cmd.name)
         async with self._admissions.admission(target):
-            _refuse_taken(self._subjects, target, cmd.replace)
+            refuse_taken(self._subjects, target, cmd.replace)
             if (active := self._admissions.active(target)) is not None:
                 raise SubjectBusy(*active)
             return await self._admissions.enqueue_import(target, cmd.path, cmd.replace)
@@ -465,7 +459,7 @@ class RunImportJobHandler:
         try:
             async with self._admissions.admission(cmd.subject):
                 manifest = await run_to_end(self._bundles.manifest, Path(cmd.path))
-                _refuse_taken(self._subjects, cmd.subject, cmd.replace)
+                refuse_taken(self._subjects, cmd.subject, cmd.replace)
             await self._build(cmd, home, manifest)
             async with self._admissions.admission(cmd.subject):
                 _check(cmd.cancel)

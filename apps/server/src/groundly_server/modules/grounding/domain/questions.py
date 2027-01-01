@@ -7,6 +7,8 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from groundly_contracts.ids import CourseId
+
 from groundly_server.modules.grounding.domain.evidence import (
     Evidence,
     Files,
@@ -43,18 +45,15 @@ _OPTION_COUNTS = {"single": (2, 6), "multiple": (3, 8)}
 
 
 class TopicChanged(RuntimeError):
-    def __init__(self, topic_id: int, *, replaced: bool = False) -> None:
-        what = (
-            "the subject was replaced while these questions were being checked"
-            if replaced
-            else f"topic {topic_id} was removed or given subtopics while its questions were "
-            "being checked"
+    def __init__(self, topic_id: CourseId) -> None:
+        super().__init__(
+            f"topic {topic_id} was removed or given subtopics while its questions were being "
+            "checked — nothing was stored, call outline"
         )
-        super().__init__(f"{what} — nothing was stored, call outline")
 
 
 class UnknownQuestions(LookupError):
-    def __init__(self, subject: str, ids: Sequence[int]) -> None:
+    def __init__(self, subject: str, ids: Sequence[CourseId]) -> None:
         super().__init__(
             f"{subject} has no question {', '.join(map(str, ids))} — nothing was removed"
         )

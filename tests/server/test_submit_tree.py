@@ -6,9 +6,11 @@ import hashlib
 import shutil
 import sqlite3
 from collections import defaultdict
+from contextlib import asynccontextmanager
 
 import pytest
 from groundly_contracts.api import SubtopicRef, TopicRef
+from groundly_contracts.ids import CourseId
 from groundly_contracts.rag import RagBatchSearchResponse, RagHit, RelativeFile
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
@@ -24,7 +26,7 @@ from groundly_server.modules.grounding import (
     TopicDraft,
     UnknownTopic,
 )
-from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
+from groundly_server.modules.grounding.adapters import SqlBankStore, SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.application import (
     GetTopicHandler,
     GetTopicsHandler,
@@ -37,10 +39,17 @@ from groundly_server.modules.grounding.domain import (
     PlannedTopic,
     shape,
 )
-from groundly_server.modules.subjects import IndexChanged, Manifest, Material, SubjectNotFound
+from groundly_server.modules.subjects import (
+    IndexChanged,
+    Manifest,
+    Material,
+    OutdatedId,
+    SubjectNotFound,
+)
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 
+from tests.ids import present, present_tree
 from tests.server.material_rows import confirm, replace_by_line, use_by_line
 
 SHA, NEW = "a" * 64, "b" * 64
@@ -109,17 +118,30 @@ class Demo:
         await self.files.record_import("os", "default", "Standard", [material])
 
     async def submit(self, *tree, subject="os", first_map=False):
-        handler = SubmitTreeHandler(self.catalog, self.search, self.maps, self.admissions)
+        handler = SubmitTreeHandler(
+            self.catalog, self.search, self.maps, SqlBankStore(self.database), self.admissions
+        )
+        tree = tuple(present_tree(self.home, tree, subject))
         return await handler.handle(SubmitTree(subject, tree, first_map))
 
     async def tree(self, subject="os"):
         return await GetTreeHandler(self.catalog, self.maps).handle(GetTree(subject))
 
     async def topic(self, topic_id, subject="os"):
-        return await GetTopicHandler(self.catalog, self.maps).handle(GetTopic(subject, topic_id))
+        return await GetTopicHandler(self.catalog, SqlBankStore(self.database)).handle(
+            GetTopic(subject, self.shown(topic_id, subject))
+        )
+
+    def shown(self, topic_id, subject="os"):
+        """A topic's ID as the tools give it, from a stored number or from the ID itself."""
+        if isinstance(topic_id, str):
+            return CourseId.parse(topic_id)
+        return present(self.home, topic_id, subject)
 
     async def topics(self, subject="os"):
-        return await GetTopicsHandler(self.catalog, self.maps).handle(GetTopics(subject))
+        return await GetTopicsHandler(self.catalog, SqlBankStore(self.database)).handle(
+            GetTopics(subject)
+        )
 
     async def stored_elsewhere(self, title):
         """Another submission's map, committed without the gate."""
@@ -129,7 +151,8 @@ class Demo:
 
     async def store_map(self, *topics):
         """A map committed without the gate; every topic cites the one passage."""
-        await self.maps.replace("os", "default", list(topics), shape(await self.maps.read("os")))
+        planned = present_tree(self.home, topics)
+        await self.maps.replace("os", "default", planned, shape(await self.maps.read("os")))
         return await self.maps.read("os")
 
     async def ask(self, topic_id, stem="Why?"):
@@ -138,7 +161,10 @@ class Demo:
             "single", stem, None, (Option("yes", True), Option("no", False)), None, ("h",)
         )
         await self.questions.add(
-            "os", "default", topic_id, [Checked(0, question, (_PASSAGE,), None, True)]
+            "os",
+            "default",
+            present(self.home, topic_id),
+            [Checked(0, question, (_PASSAGE,), None, True)],
         )
 
 
@@ -172,7 +198,7 @@ async def test_an_accepted_map_is_returned_as_stored(demo):
     assert await demo.topics() == result.topics
     node = (await demo.tree()).topics[0]
     (source,) = node.sources
-    assert node.id == big.id and node.subtopics[0].title == "Threads"
+    assert str(demo.shown(node.id)) == big.id and node.subtopics[0].title == "Threads"
     assert source.uri == "groundly://os/course/a.pdf#page=1"
     assert (source.state, source.available) == ("current", True)
 
@@ -373,11 +399,14 @@ async def test_a_topic_is_read_with_its_family_its_handles_and_its_questions(dem
     detail = await demo.topic(small.id)
     assert (detail.subject, detail.id, detail.title, detail.summary) == (
         "os",
-        small.id,
+        str(demo.shown(small.id)),
         "Small",
         "about Small",
     )
-    assert detail.parent == TopicRef(id=big.id, title="Big") and detail.subtopics == []
+    assert (
+        detail.parent == TopicRef(id=str(demo.shown(big.id)), title="Big")
+        and detail.subtopics == []
+    )
     (passage,) = detail.sources
     assert (passage.handle, passage.state, passage.available) == (
         _handle("shared"),
@@ -393,8 +422,12 @@ async def test_a_topic_is_read_with_its_family_its_handles_and_its_questions(dem
     whole = await demo.topic(big.id)
     assert whole.parent is None and whole.questions == []
     assert whole.subtopics == [
-        SubtopicRef(id=small.id, title="Small", question_count=2, changed_question_count=0),
-        SubtopicRef(id=other.id, title="Other", question_count=0, changed_question_count=0),
+        SubtopicRef(
+            id=str(demo.shown(small.id)), title="Small", question_count=2, changed_question_count=0
+        ),
+        SubtopicRef(
+            id=str(demo.shown(other.id)), title="Other", question_count=0, changed_question_count=0
+        ),
     ]
     (node,) = (await demo.tree()).topics
     assert (node.question_count, node.changed_question_count) == (2, 0)
@@ -411,7 +444,9 @@ async def test_a_topic_is_read_with_its_family_its_handles_and_its_questions(dem
 async def test_an_unknown_topic_is_named(demo):
     with pytest.raises(UnknownTopic) as unknown:
         await demo.topic(12)
-    assert str(unknown.value) == "topic 12 is not in os's map — call outline for topic ids"
+    assert str(unknown.value) == (
+        f"topic {demo.shown(12)} is not in os's map — call outline for topic ids"
+    )
     assert isinstance(unknown.value, LookupError)
 
 
@@ -490,7 +525,9 @@ async def test_questions_stored_during_the_search_under_a_topic_it_removes_or_sp
         assert [t.title for t in await demo.topics()] == ["One", "Two"]
         stored = await demo.maps.read("os")
         assert [t.question_count for t in stored] == [1, 0]
-        await demo.questions.remove("os", [q.id for t in stored for q in t.questions])
+        await demo.questions.remove(
+            "os", [present(demo.home, q.id) for t in stored for q in t.questions]
+        )
 
 
 async def test_questions_stored_during_the_search_under_a_topic_it_keeps_do_not_matter(demo):
@@ -681,14 +718,86 @@ async def test_other_failures_keep_their_cause_in_topic_gate(demo, error):
     assert str(exc.value) == str(error)
 
 
-async def test_a_replaced_course_is_still_reported_as_replaced_in_tree(demo):
+@pytest.mark.parametrize("failure", [None, IndexNotBuilt("os")], ids=["answers", "no index"])
+async def test_a_replaced_course_is_still_reported_as_replaced_in_tree(demo, failure):
     async def replace_with_other_index():
         shutil.rmtree(demo.home / "subjects" / "os")
         demo.registry.write_manifest(Manifest("os", None, "a later time"))
         link_source(demo.registry, "os", demo.folder, None)
         m = Material("course", "a.pdf", SHA, 1, 1, "indexed", True, 1, 1, None, "now")
         await demo.files.record_import("os", "by-line", "By line", [m])
+        if failure is not None:
+            raise failure
 
     demo.search.during = replace_with_other_index
     with pytest.raises(MapChanged, match="the subject was replaced"):
         await demo.submit(_draft("Processes"))
+
+
+def _stale(number):
+    """An ID as another course showed it."""
+    return CourseId.of(number, "another course")
+
+
+def _outdated(topic_id):
+    return f"{topic_id} doesn't belong to the present os — read the course again"
+
+
+@pytest.mark.parametrize("deep", [False, True], ids=["a big topic", "a subtopic"])
+async def test_an_outdated_id_is_refused_before_anything_else(demo, deep):
+    (big,) = await demo.store_map(_planned(None, "Big", None, _planned(None, "Small")))
+    before = await demo.tree()
+    stale = _stale(big.subtopics[0].id if deep else big.id)
+    part = _draft("Small", id=stale if deep else None)
+    tree = _draft("Big", part, id=None if deep else stale)
+    with pytest.raises(OutdatedId) as refused:
+        await demo.submit(tree, TopicDraft(" ", "a structural fault"))
+    assert str(refused.value) == _outdated(stale)
+    assert demo.search.requests == []
+    assert await demo.tree() == before
+
+
+def _replace_course(demo, *, fail=None):
+    async def swap():
+        demo.search.during = None
+        shutil.rmtree(demo.home / "subjects" / "os")
+        demo.registry.write_manifest(Manifest("os", None, "a later time"))
+        link_source(demo.registry, "os", demo.folder, None)
+        await demo.file()
+        if fail is not None:
+            raise fail
+
+    demo.search.during = swap
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [None, IndexNotBuilt("os"), RagFailed("bad")],
+    ids=["the search answers", "no index", "the worker fails"],
+)
+async def test_a_course_replaced_during_the_search_names_the_outdated_id(demo, failure):
+    (kept,) = await demo.store_map(_planned(None, "Kept"))
+    old = present(demo.home, kept.id)
+    _replace_course(demo, fail=failure)
+    with pytest.raises(OutdatedId) as refused:
+        await demo.submit(_draft("Kept", id=old))
+    assert str(refused.value) == _outdated(old)
+    assert await demo.topics() == []
+
+
+async def test_a_course_replaced_before_the_admission_gets_no_map(demo):
+    """A tree without IDs carries no tag, so nothing but the gate can tell the courses apart."""
+    _replace_course(demo)
+    swap, demo.search.during = demo.search.during, None
+
+    class Replacing(Admissions):
+        @asynccontextmanager
+        async def admission(self, subject):
+            await swap()
+            async with super().admission(subject):
+                yield
+
+    demo.admissions = Replacing()
+    with pytest.raises(MapChanged, match="the subject was replaced"):
+        await demo.submit(_draft("Processes"))
+    assert await demo.topics() == []

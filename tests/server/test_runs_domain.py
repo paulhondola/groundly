@@ -22,13 +22,13 @@ _LEAVE_OUT = (
     " submit the rest, and tell the student what is missing."
 )
 _LEAF = (
-    'This is a page run. Follow the groundly-questions skill for subject "os-101", topic id 7:'
+    'This is a page run. Follow the groundly-questions skill for subject "os-101", topic id 7-k7f3:'
     " bring that topic to 10 usable questions. Usable questions are `question_count` minus"
     " `changed_question_count`." + _SCOPED + _LEAVE_OUT + _END
 )
 _BIG = (
     'This is a page run. Follow the groundly-questions skill for subject "os-101": for each'
-    " subtopic of topic id 7 that has fewer than 10 usable questions (see `progress`), bring it"
+    " subtopic of topic id 7-k7f3 that has fewer than 10 usable questions (see `progress`), bring it"
     " to 10 usable questions. Usable questions are `question_count` minus"
     " `changed_question_count`." + _SCOPED + _LEAVE_OUT + _END
 )
@@ -68,8 +68,8 @@ def test_no_flow_may_remove_questions_or_list_subjects():
 
 
 def test_each_prompt_is_fixed_text():
-    assert prompt("write", "os-101", 7, big=False) == _LEAF
-    assert prompt("write", "os-101", 7, big=True) == _BIG
+    assert prompt("write", "os-101", "7-k7f3", big=False) == _LEAF
+    assert prompt("write", "os-101", "7-k7f3", big=True) == _BIG
     assert prompt("grade", "os-101", None, big=False) == _GRADE
     assert prompt("map", "os-101", None, big=False) == _MAP
 
@@ -89,17 +89,17 @@ def test_every_tool_a_skill_checks_for_is_granted_or_waived(flow):
     required = set(re.findall(r"`(\w+)`", check))
     assert required
     assert required - set(TOOLS[flow]) == _WAIVED[flow]
-    said = prompt(flow, "os-101", 7 if flow == "write" else None, big=False)
+    said = prompt(flow, "os-101", "7-k7f3" if flow == "write" else None, big=False)
     assert "connection" in said and "subject checks" in said.replace("subject and map", "subject")
     assert "Use only the supplied tools" in said
 
 
 @pytest.mark.parametrize("big", [False, True], ids=["leaf", "big"])
 def test_a_write_run_is_told_what_to_use_for_outline(big):
-    said = prompt("write", "os-101", 7, big)
+    said = prompt("write", "os-101", "7-k7f3", big)
     assert "use `progress` where the skill or a tool says `outline`" in said
 
 
 def test_a_big_topic_gets_the_subtopic_prompt():
-    assert "for each subtopic of topic id 7" in prompt("write", "os-101", 7, big=True)
-    assert "for each subtopic" not in prompt("write", "os-101", 7, big=False)
+    assert "for each subtopic of topic id 7-k7f3" in prompt("write", "os-101", "7-k7f3", big=True)
+    assert "for each subtopic" not in prompt("write", "os-101", "7-k7f3", big=False)

@@ -86,6 +86,22 @@ def _kill_inside(folder: Path) -> None:
                 process.kill()
 
 
+def _make_links(folder: Path, links: dict[str, str]) -> None:
+    """Make the run's links. The disk may ignore case, so a name that `check` passed can still
+    lie behind another link, and making it would write where that one leads."""
+    for name, target in links.items():
+        path = folder / name
+        refused = policy.Refused(f"{name}: {policy.BEHIND}")
+        # Before anything is made: a parent behind a link would be made where the link leads.
+        if not Path(os.path.realpath(path.parent)).is_relative_to(folder):
+            raise refused
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(target)
+        except FileExistsError as exc:
+            raise refused from exc
+
+
 class _Sandbox:
     def __init__(
         self,
@@ -287,6 +303,7 @@ def create_app(
                     bubble.answer()
                     process = bubble.process
                 else:
+                    _make_links(folder, request.links)
                     process = await asyncio.create_subprocess_exec(
                         *built,
                         stdin=asyncio.subprocess.PIPE,

@@ -1,11 +1,12 @@
-"""Run the flows with the student's real Claude, on Linux. It uses their account: run it by
-hand, never from a test.
+"""Run the flows with the student's real Claude, on Linux, or with their real Codex. It uses
+their account: run it by hand, never from a test.
 
-    python tooling/real_run.py map write grade stop [--expired]
+    python tooling/real_run.py map write grade stop [--agent codex] [--expired]
 
 It starts a Core of its own in a temporary home on a free port, with no model to download, and
-stops it at the end. `--expired` first makes the stored login look expired, to see that the
-sign-in check renews it before the run starts. No value of the credentials file is printed."""
+stops it at the end. `--expired`, for Claude only, first makes the stored login look expired, to
+see that the sign-in check renews it before the run starts. With Codex it says before and after
+the flows whether Codex is signed in. No value of a sign-in file is printed."""
 
 import argparse
 import asyncio
@@ -23,6 +24,10 @@ from pathlib import Path
 import httpx
 import psutil
 from fastmcp import Client
+from groundly_bridge.codex import codex_profile
+from groundly_bridge.profiles import Unavailable
+from groundly_bridge.signin import Checks, NotSignedIn
+from groundly_contracts.ids import CourseId
 
 FLOWS = ("map", "write", "grade", "stop")
 STUB_WORKER = Path(__file__).resolve().parents[1] / "tests" / "rag" / "stub_worker.py"
@@ -32,7 +37,8 @@ A circular wait is the last of the four conditions for deadlock: each process in
 a resource that the next process wants, so none of them can continue. The other three are mutual
 exclusion, hold and wait, and no preemption.
 """
-RUN_FOLDERS = Path("/var/tmp")
+# Where the sandbox makes them: bubblewrap's lie outside the temporary folder.
+RUN_FOLDERS = Path("/var/tmp" if sys.platform == "linux" else tempfile.gettempdir())
 REFUSED = "a run asked for an address it may not reach"
 FINISHED = ("succeeded", "failed", "interrupted", "cancelled")
 
@@ -104,7 +110,7 @@ class Core:
         topic = {"title": " ".join(words[:3]), "summary": " ".join(words[:12])}
         topic_id = self.tool("submit_tree", subject=subject, tree=[topic])["topics"][0]["id"]
         if flow == "write":
-            return subject, {"flow": "write", "topic_id": topic_id}
+            return subject, {"flow": "write", "topic_id": CourseId.parse(topic_id).number}
 
         passage = self.tool("topic", subject=subject, topic_id=topic_id)["sources"][0]
         question = {
@@ -194,8 +200,33 @@ def _print_logs(core: Core) -> None:
             print(f"  {line}")
 
 
-def run(core: Core, flow: str, expired: bool) -> None:
+def _signed_in() -> str:
+    """ "yes", or the sentence a run would be refused with."""
+    try:
+        launch = codex_profile().resolve(os.environ.get("PATH", os.defpath))
+        assert launch.sign_in is not None
+        asyncio.run(Checks().check(launch.sign_in))
+    except (Unavailable, NotSignedIn) as refused:
+        return str(refused)
+    return "yes"
+
+
+def _codex_processes(core: Core) -> list[psutil.Process]:
+    """Those that run something of the installed adapter, under Core or cut loose from it."""
+    package = str(Path(shutil.which("codex-acp") or "").resolve().parents[1])
+    found = []
+    for process in psutil.process_iter():
+        try:
+            if any(part.startswith(package) for part in process.cmdline()):
+                found.append(process)
+        except psutil.Error:
+            pass
+    return found
+
+
+def run(core: Core, flow: str, expired: bool, agent: str = "claude") -> None:
     subject, request = core.prepare(flow)
+    request["agent"] = agent
     print(f"{flow}:")
     renewal = None
     if expired:
@@ -236,6 +267,10 @@ def run(core: Core, flow: str, expired: bool) -> None:
     print(f"  an address was refused: {'yes' if _refusals(core) > refused else 'no'}")
     if job["state"] != ("cancelled" if flow == "stop" else "succeeded"):
         _print_logs(core)
+    if agent == "codex" and flow != "stop":
+        _, alive = psutil.wait_procs(_codex_processes(core), timeout=10)
+        print(f"  a process is left: {'yes' if alive else 'no'}")
+        print(f"  a run folder is left: {'yes' if _run_folders() - folders else 'no'}")
     if flow == "stop":
         if not agents:
             print("  it ended before it could be cancelled with an agent running")
@@ -249,11 +284,15 @@ def run(core: Core, flow: str, expired: bool) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("flows", nargs="+", choices=FLOWS)
-    parser.add_argument("--expired", action="store_true", help="expire the stored login first")
+    parser.add_argument("--agent", choices=("claude", "codex"), default="claude")
+    parser.add_argument("--expired", action="store_true", help="expire Claude's stored login first")
     args = parser.parse_args()
-    if sys.platform != "linux":
-        sys.exit("real_run.py runs on Linux only")
-    if not shutil.which("claude"):
+    codex = args.agent == "codex"
+    if args.expired and codex:
+        sys.exit("--expired is for Claude only")
+    if sys.platform != "linux" and not (codex and sys.platform == "darwin"):
+        sys.exit("real_run.py runs on Linux only, and with --agent codex on macOS")
+    if not codex and not shutil.which("claude"):
         sys.exit("real_run.py needs Claude Code: there is no `claude` on the PATH")
 
     with tempfile.TemporaryDirectory(prefix="groundly-real-", ignore_cleanup_errors=True) as work:
@@ -261,8 +300,12 @@ def main() -> None:
         if core.groundly("start"):
             sys.exit("Groundly did not start")
         try:
+            if codex:
+                print(f"signed in: {_signed_in()}")
             for index, flow in enumerate(dict.fromkeys(args.flows)):
-                run(core, flow, args.expired and index == 0)
+                run(core, flow, args.expired and index == 0, args.agent)
+            if codex:
+                print(f"signed in: {_signed_in()}")
         finally:
             core.groundly("stop")
 

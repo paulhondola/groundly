@@ -9,6 +9,7 @@ from typing import get_args
 
 import pytest
 from groundly_contracts.api import QuestionReason as PublicReason
+from groundly_contracts.ids import CourseId
 from groundly_contracts.rag import (
     RagBatchSearchResponse,
     RagHit,
@@ -28,7 +29,7 @@ from groundly_server.modules.grounding import (
     TopicDraft,
     UnknownQuestions,
 )
-from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
+from groundly_server.modules.grounding.adapters import SqlBankStore, SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.application import (
     RemoveQuestionsHandler,
     SubmitQuestionsHandler,
@@ -47,6 +48,7 @@ from groundly_server.modules.subjects import (
     IndexChanged,
     Manifest,
     Material,
+    OutdatedId,
     RemoveSubject,
     SubjectNotFound,
 )
@@ -57,6 +59,7 @@ from groundly_server.modules.subjects.application import (
     link_source,
 )
 
+from tests.ids import present, present_tree
 from tests.server.fakes import InMemoryJobStore
 from tests.server.material_rows import replace_by_line, use_by_line
 
@@ -156,6 +159,7 @@ class Demo:
         self.home, self.folder = home, folder
         self.registry = FileRegistry(home)
         database = SubjectDatabase(home)
+        self.database = database
         self.files = SqlSubjectStore(database)
         self.catalog = SubjectCatalog(self.registry, self.files)
         self.maps = SqlMapStore(database)
@@ -177,7 +181,7 @@ class Demo:
     def handler(self, admissions=None, questions=None):
         return SubmitQuestionsHandler(
             self.catalog,
-            self.maps,
+            SqlBankStore(self.database),
             self.rag,
             self.rag,
             questions or self.questions,
@@ -185,10 +189,22 @@ class Demo:
         )
 
     async def submit(self, topic, *questions, subject="os"):
+        if isinstance(topic, int):
+            # A subject that isn't there has no marker to show.
+            known = (self.home / "subjects" / subject).exists()
+            topic = present(self.home, topic, subject) if known else CourseId.of(topic, "gone")
         return await self.handler().handle(SubmitQuestions(subject, topic, tuple(questions)))
 
     async def remove(self, *ids, subject="os"):
         handler = RemoveQuestionsHandler(self.catalog, self.questions, self.admissions)
+        known = (self.home / "subjects" / subject).exists()
+
+        def given(i):
+            if isinstance(i, str):
+                return CourseId.parse(i)
+            return present(self.home, i, subject) if known else CourseId.of(i, "gone")
+
+        ids = tuple(map(given, ids))
         return await handler.handle(RemoveQuestions(subject, ids))
 
     async def bank(self):
@@ -425,7 +441,7 @@ async def test_a_topic_removed_or_split_during_the_search_is_named(demo):
         await demo.maps.replace("os", "default", [other], shape(await demo.maps.read("os")))
 
     demo.rag.during = delete
-    with pytest.raises(TopicChanged, match=f"topic {topic} was removed"):
+    with pytest.raises(TopicChanged, match=f"topic {present(demo.home, topic)} was removed"):
         await demo.submit(topic, _q("one"))
 
     topic = await demo.leaf("Third")
@@ -433,7 +449,9 @@ async def test_a_topic_removed_or_split_during_the_search_is_named(demo):
     split = PlannedTopic(topic, "Third", "s", (), (child,))
 
     async def give_subtopic():
-        await demo.maps.replace("os", "default", [split], shape(await demo.maps.read("os")))
+        await demo.maps.replace(
+            "os", "default", present_tree(demo.home, [split]), shape(await demo.maps.read("os"))
+        )
 
     demo.rag.during = give_subtopic
     with pytest.raises(TopicChanged):
@@ -468,8 +486,10 @@ async def test_a_subject_replaced_during_the_search_gets_no_question(demo):
         assert await demo.leaf("Unrelated") == topic
 
     demo.rag.during = swap
-    with pytest.raises(TopicChanged, match="the subject was replaced"):
-        await demo.submit(topic, _q("for the old topic"))
+    old = present(demo.home, topic)
+    with pytest.raises(OutdatedId) as refused:
+        await demo.submit(old, _q("for the old topic"))
+    assert str(refused.value) == _outdated(old)
     assert await demo.bank() == []
     # The next submission is for the subject that is there now.
     assert len((await demo.submit(topic, _q("for the new topic"))).accepted) == 1
@@ -641,12 +661,14 @@ async def test_a_removal_waits_for_a_commit(demo, gate):
     events, entered, release = [], asyncio.Event(), asyncio.Event()
     if gate == "tree":
         holding = Holding(demo.maps, "replace", events, entered, release)
-        write = SubmitTreeHandler(demo.catalog, demo.rag, holding, runner).handle(
-            SubmitTree("os", (TopicDraft("New", "about it"),))
-        )
+        write = SubmitTreeHandler(
+            demo.catalog, demo.rag, holding, SqlBankStore(demo.database), runner
+        ).handle(SubmitTree("os", (TopicDraft("New", "about it"),)))
     else:
         holding = Holding(demo.questions, "add", events, entered, release)
-        write = demo.handler(runner, holding).handle(SubmitQuestions("os", topic, (_q("one"),)))
+        write = demo.handler(runner, holding).handle(
+            SubmitQuestions("os", present(demo.home, topic), (_q("one"),))
+        )
     writing = asyncio.create_task(write)
     await asyncio.wait_for(entered.wait(), 10)
     removal = asyncio.create_task(
@@ -779,7 +801,9 @@ async def test_question_gate_notices_deletion_before_write(demo, known):
 
         handler._check = check_then_delete
         with pytest.raises(IndexChanged):
-            await handler.handle(SubmitQuestions("os", topic, (_q("one", MISSING),)))
+            await handler.handle(
+                SubmitQuestions("os", present(demo.home, topic), (_q("one", MISSING),))
+            )
         assert await demo.bank() == []
         return
 
@@ -812,7 +836,8 @@ async def test_other_failures_keep_their_cause_in_question_gate(demo, error):
     assert str(exc.value) == str(error)
 
 
-async def test_a_replaced_course_is_still_reported_as_replaced_in_questions(demo):
+@pytest.mark.parametrize("failure", [None, IndexNotBuilt("os")], ids=["answers", "no index"])
+async def test_a_replaced_course_is_still_reported_as_replaced_in_questions(demo, failure):
     topic = await demo.leaf()
 
     async def replace_with_other_index():
@@ -821,10 +846,14 @@ async def test_a_replaced_course_is_still_reported_as_replaced_in_questions(demo
         link_source(demo.registry, "os", demo.folder, None)
         m = Material("course", "a.pdf", SHA, 1, 1, "indexed", True, 1, 1, None, "now")
         await demo.files.record_import("os", "by-line", "By line", [m])
+        if failure is not None:
+            raise failure
 
     demo.rag.during_lookup = replace_with_other_index
-    with pytest.raises(TopicChanged, match="replaced"):
-        await demo.submit(topic, _q("one", H2))
+    old = present(demo.home, topic)
+    with pytest.raises(OutdatedId) as refused:
+        await demo.submit(old, _q("one", H2))
+    assert str(refused.value) == _outdated(old)
 
 
 async def test_question_rejection_details_mention_index_change(demo):
@@ -837,3 +866,35 @@ async def test_question_rejection_details_mention_index_change(demo):
     (r2,) = (await demo.submit(topic, _q("two", MISSING))).rejected
     assert r2.reason == "index_incomplete"
     assert "course's index may have changed" in r2.detail and "call `topic` again" in r2.detail
+
+
+def _outdated(topic_id):
+    return f"{topic_id} doesn't belong to the present os — read the course again"
+
+
+async def test_an_outdated_topic_is_refused_before_rag_is_asked(demo):
+    topic = await demo.leaf()
+    stale = CourseId.of(topic, "another course")
+    with pytest.raises(OutdatedId) as refused:
+        await demo.submit(stale, _q("  "))
+    assert str(refused.value) == _outdated(stale)
+    assert demo.rag.calls == [] and await demo.bank() == []
+
+
+@pytest.mark.parametrize("failure", [IndexNotBuilt("os"), RagFailed("bad")])
+@pytest.mark.parametrize("stage", ["during_lookup", "during"], ids=["lookup", "search"])
+async def test_a_course_replaced_while_rag_fails_names_the_outdated_id(demo, stage, failure):
+    old = present(demo.home, await demo.leaf())
+
+    async def swap():
+        shutil.rmtree(demo.home / "subjects" / "os")
+        demo.registry.write_manifest(Manifest("os", None, "a later time"))
+        link_source(demo.registry, "os", demo.folder, None)
+        await demo.file("a.pdf")
+        raise failure
+
+    setattr(demo.rag, stage, swap)
+    with pytest.raises(OutdatedId) as refused:
+        await demo.submit(old, _q("one", H2))
+    assert str(refused.value) == _outdated(old)
+    assert await demo.bank() == []

@@ -20,6 +20,7 @@ import pytest
 from tests.bridge.test_profiles import ADAPTER
 from tests.e2e import test_confined_run as confined_run
 from tests.e2e.test_confined_run import Machine, _command, _family, _none_left, _only, _wait
+from tests.ids import tagged
 from tests.integration.test_runs import (
     _submit_questions,
     _submit_tree,
@@ -64,16 +65,19 @@ async def test_the_fake_agent_completes_each_flow(confined):
     _succeeded(await rc.finished(await rc.start("map")), maps=1)
     (topic,) = (await rc.client.get("/api/subjects/demo/tree")).json()["topics"]
 
-    passage = (await _tool(rc, "topic", subject="demo", topic_id=topic["id"]))["sources"][0]
+    # The page's topic has a number; the tools take the ID that carries the course's tag.
+    bank = (await rc.client.get("/api/subjects/demo/test")).json()["bank"]
+    shown = tagged(topic["id"], bank)
+    passage = (await _tool(rc, "topic", subject="demo", topic_id=shown))["sources"][0]
     question = {
         "kind": "open",
         "stem": " ".join(passage["text"].split()[:12]),
         "reference_answer": "an answer",
         "handles": [passage["handle"]],
     }
-    rc.script(_submit_questions(topic["id"], question))
-    _succeeded(await rc.finished(await rc.start("write", topic_id=topic["id"])), questions=1)
-    stored = await _tool(rc, "topic", subject="demo", topic_id=topic["id"])
+    rc.script(_submit_questions(shown, question))
+    _succeeded(await rc.finished(await rc.start("write", topic_id=shown)), questions=1)
+    stored = await _tool(rc, "topic", subject="demo", topic_id=shown)
     assert len(stored["questions"]) == 1
 
     drawn = (await rc.client.get("/api/subjects/demo/test")).json()

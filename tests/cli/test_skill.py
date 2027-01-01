@@ -407,6 +407,12 @@ def test_the_writing_skills_speak_of_waiting_files(skill):
     assert "stale" not in text.lower()
 
 
+def test_each_skill_says_to_copy_an_id_whole_and_what_an_earlier_one_means(name):
+    text = _text(name)
+    for needed in ("whole", "doesn't belong to the present"):
+        assert needed in text, needed
+
+
 def test_no_skill_mentions_stale(name):
     assert "stale" not in _text(name).lower()
 

@@ -1,6 +1,6 @@
 # v1 performance baseline
 
-The numbers v2 is compared against in Phase 10. Measured with v1's own `bench/` suite; raw results stay in the v1 checkout's `bench/results/` (gitignored).
+The numbers v2 is compared against in `release-2-0`. Measured with v1's own `bench/` suite; raw results stay in the v1 checkout's `bench/results/` (gitignored).
 
 | | |
 |---|---|
@@ -15,7 +15,7 @@ The numbers v2 is compared against in Phase 10. Measured with v1's own `bench/` 
 
 ## Commands
 
-Phase 10 indexes the same 200 files. Check the input first; the digest must match the one above:
+`release-2-0` indexes the same 200 files. Check the input first; the digest must match the one above:
 
 ```bash
 cd bench/reference/apd-materials && find . -type f | LC_ALL=C sort | xargs -I{} shasum -a 256 {} | shasum -a 256

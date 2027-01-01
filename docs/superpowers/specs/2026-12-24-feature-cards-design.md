@@ -97,7 +97,7 @@ A PR closes its card with `Closes #<number>`. A component is closed by hand when
 - **A component with one card:** `/phase <card>` writes spec and plan together on the card's branch, as today.
 - A card's plan is still checked by two `plan-checker` agents, and Paul starts its delivery.
 
-**Priority:** P0 is the thesis experiments and the factory card, P1 is everything else that 2.0 needs, and P2 is optional or parked. **Size** is a guess from reading.
+**Priority:** P0 is the thesis experiments and the factory card, P1 is everything else that 2.0 or a 2.x needs, and P2 is optional or parked. **Size** is a guess from reading.
 
 **Two rules for what may run together**
 
@@ -124,7 +124,7 @@ A PR closes its card with `Closes #<number>`. A component is closed by hand when
 | [`mineru-engine`](https://github.com/paulhondola/groundly/issues/111) | Extraction | 5d | `granite-engine` | | P0 | M |
 | [`engine-choice`](https://github.com/paulhondola/groundly/issues/112) | Extraction | 5d | `mineru-engine`, `index-switch` | | P0 | M |
 | [`semantic-chunking`](https://github.com/paulhondola/groundly/issues/113) | Chunking | 5e | `index-presets` | | P2 | M |
-| [`thesis-results`](https://github.com/paulhondola/groundly/issues/114) | Release | 5 | `search-fusion`, `mineru-engine` | | P0 | M |
+| [`thesis-results`](https://github.com/paulhondola/groundly/issues/114) | Release | 5 | `search-fusion`, `mineru-engine`, the decision where its data lives | | P0 | M |
 | [`agent-choice`](https://github.com/paulhondola/groundly/issues/115) | Agents | 8b | `factory-component-cards`, *8c, 8d* | yes | P1 | L |
 | [`codex-runs`](https://github.com/paulhondola/groundly/issues/116) | Agents | 8b | `agent-choice` | | P1 | L |
 | [`usage-limit`](https://github.com/paulhondola/groundly/issues/117) | Agents | 8b | `agent-choice` | yes | P1 | M |
@@ -137,8 +137,8 @@ A PR closes its card with `Closes #<number>`. A component is closed by hand when
 | [`backup-hourly-page`](https://github.com/paulhondola/groundly/issues/123) | Backup and sharing | 9b | `bundles-on-page`, `backup-restore` | yes | P1 | M |
 | [`remote-pairing`](https://github.com/paulhondola/groundly/issues/124) | Remote devices | 9c | `factory-component-cards`, *8d* | yes | P1 | L |
 | [`activity`](https://github.com/paulhondola/groundly/issues/125) | Activity | 9d | `factory-component-cards`, *8d* | yes | P1 | M |
-| [`install-any-platform`](https://github.com/paulhondola/groundly/issues/126) | Release | 10 | `factory-component-cards`, *8c, 8d* | | P1 | L |
-| [`release-2-0`](https://github.com/paulhondola/groundly/issues/127) | Release | 10 | every other card except `semantic-chunking`, linked to the last card of each chain | | P1 | L |
+| [`install-macos`](https://github.com/paulhondola/groundly/issues/126) | Release | 10 | `factory-component-cards`, *8c, 8d* | | P1 | L |
+| [`release-2-0`](https://github.com/paulhondola/groundly/issues/127) | Release | 10 | `install-macos`, `replace-safety`, `sandbox-leftovers`, bugs 182, 185 and 186 | | P1 | L |
 
 ### Factory
 
@@ -280,7 +280,7 @@ The [approved design](2026-12-26-v2-backup-and-sharing-design.md) replaces what 
 
 - Includes the body limit, the content security policy, the web manifest and a decision on the v1 `/connections` row. It never adopts a `remote.db` that v1 left behind.
 - **Better after:** every other page card, so each route is classified once. The code doesn't need that.
-- The review of the final routes moves to `release-2-0`.
+- It ships after 2.0, with a security review of its own routes. `release-2-0` reviews what 2.0 contains.
 - **Needs Paul:** what a paired device may do, and a check with a real phone and tablet.
 
 ### Activity
@@ -294,20 +294,19 @@ The [approved design](2026-12-26-v2-backup-and-sharing-design.md) replaces what 
 
 ### Release
 
-**`install-any-platform`: Install Groundly with one command on macOS, Linux and Windows.** CI installs the built packages in a clean environment on all three, then starts, indexes, searches and stops. The README becomes an install page.
+The [Release spec](2026-12-31-release-design.md) is the design of these three.
 
-- The page's critical tests also run in Firefox and WebKit, if a first trial passes. If the page needs fixes, that becomes a card of its own.
-- **Takes over:** issue 77's bundle tests on Windows.
-- **Better after:** `mineru-engine`, so the proof covers the final dependencies.
-- **Needs Paul:** publishing every package or one bundled wheel, and the PyPI setup.
+**`install-macos`: Install Groundly with one command on a Mac.** It was `install-any-platform`. One wheel, tested from a clean install in CI and published by a version tag, and the page's critical tests in Firefox and WebKit. The README becomes an install page.
 
-**`thesis-results`: One record of all thesis measurements and extension diffs.** It collects what the other cards measured, and the website's Research page shows the same numbers. `semantic-chunking` gets a row if it has landed.
+- **Needs Paul:** the first tag, `v2.0.0rc1`, and the PyPI setup if it refuses.
 
-- **Needs Paul:** which combinations the thesis needs, and machine time.
+**`thesis-results`: One record of all thesis measurements and extension diffs.** It measures chunkers, engines and fusion methods again in one session, and the website's Research page shows the same numbers.
 
-**`release-2-0`: Release Groundly 2.0.** No parity row is pending, the final routes and tools have had a security review, performance is compared with Phase 0, and version 2.0.0 is published.
+- **Needs Paul:** where the thesis data lives, before it starts, and a check of 10 questions for each course.
 
-- **Needs Paul:** fixing or dropping every item left in a `later` issue, and pushing the tag.
+**`release-2-0`: Release Groundly 2.0.** The security review, the comparison with Phase 0, the guide and the notes. It doesn't wait for full parity or for `thesis-results`.
+
+- **Needs Paul:** a look at the leftovers and at the checks in issue 193, and pushing the tag.
 
 ### Parked and dropped
 
@@ -316,6 +315,7 @@ The [approved design](2026-12-26-v2-backup-and-sharing-design.md) replaces what 
 | `antigravity-runs` | Issue under Agents, P2, Backlog, blocked by `agent-choice` | Waits until Antigravity speaks ACP v2 |
 | `research-lab` | Issue under Search, P2, Backlog, `page`, blocked by `index-switch` | "When time allows" (5f on 8d's branch), and its design isn't in the repository |
 | `material-reader` | Issue without a parent, P2, Backlog, `page` | "Later, not scheduled" in the architecture spec |
+| `install-linux-windows` | Issue under Release, P2, Backlog. It takes issue 142 and the bundle tests on Windows | 2.0 supports Apple Silicon only, and Paul has no such machines |
 | OCR language setting (5d) | Dropped | The bundled model reads the same file for Romanian, German and French |
 
 Parked issues say so in their first line. They don't block the release.
@@ -332,7 +332,7 @@ Parked issues say so in their first line. They don't block the release.
 
 ## Left for Paul, on no card
 
-`release-2-0` lists these, so none is lost silently.
+`release-2-0` lists these, so none is lost silently. 2.0 waits only for what breaks the main path, study data, citations, privacy or security on a Mac.
 
 | Item | Suggestion |
 | --- | --- |
@@ -354,7 +354,7 @@ Not a schedule. A free slot takes the next Ready card, highest priority first, a
 | 3 | `citations-by-text`, `granite-engine`, `agent-choice` |
 | 4 | `index-switch`, `mineru-engine`, `codex-runs` |
 | 5 | `engine-choice`, `thesis-results`, `bundle-fixes` |
-| 6 | `usage-limit`, `bundles-on-page`, `install-any-platform` |
+| 6 | `usage-limit`, `bundles-on-page`, `install-macos` |
 | 7 | `run-progress`, `replace-safety`, `sandbox-leftovers` |
 | 8 | `backup-restore`, then `backup-hourly-page`, `remote-pairing` and `release-2-0` |
 

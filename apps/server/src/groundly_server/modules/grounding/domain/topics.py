@@ -1,9 +1,11 @@
 """The topic gate's rules: what a map must look like and which passages support a topic. The gate
 shows that a topic is in the course, never that its summary is true."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, TypeAlias
+
+from groundly_contracts.ids import CourseId
 
 from groundly_server.modules.grounding.domain.evidence import (
     Evidence,
@@ -59,7 +61,7 @@ class MapExists(Exception):
 
 
 class UnknownTopic(LookupError):
-    def __init__(self, subject: str, topic_id: int) -> None:
+    def __init__(self, subject: str, topic_id: CourseId) -> None:
         super().__init__(f"topic {topic_id} is not in {subject}'s map — call outline for topic ids")
 
 
@@ -67,7 +69,7 @@ class UnknownTopic(LookupError):
 class TopicDraft:
     title: str
     summary: str
-    id: int | None = None
+    id: CourseId | None = None
     subtopics: tuple["TopicDraft", ...] = ()
 
 
@@ -82,7 +84,7 @@ class Rejection:
 
 @dataclass(frozen=True)
 class PlannedTopic:
-    id: int | None
+    id: CourseId | None
     title: str
     summary: str
     sources: tuple[Passage, ...]
@@ -132,6 +134,19 @@ def clean(tree: Sequence[TopicDraft]) -> tuple[TopicDraft, ...]:
     )
 
 
+def tree_ids(tree: Sequence[TopicDraft | PlannedTopic]) -> Iterator[CourseId]:
+    """Every ID the tree sends, at any depth, in reading order."""
+    for topic in tree:
+        if topic.id is not None:
+            yield topic.id
+        yield from tree_ids(topic.subtopics)
+
+
+def _number(topic: TopicDraft | PlannedTopic) -> int | None:
+    """The stored number a topic was sent with; its course was checked before."""
+    return None if topic.id is None else topic.id.number
+
+
 def _stored_by_id(stored: Sequence[Topic]) -> dict[int, tuple[Topic, tuple[str, ...]]]:
     found: dict[int, tuple[Topic, tuple[str, ...]]] = {}
 
@@ -149,8 +164,8 @@ def lost_questions(
 ) -> list[tuple[Topic, Literal["removed", "split"]]]:
     """Each stored topic with questions that the tree leaves out, or gives subtopics."""
     drafts = [t for big in tree for t in (big, *big.subtopics)]
-    kept = {t.id for t in drafts}
-    split = {t.id for t in drafts if t.subtopics}
+    kept = {_number(t) for t in drafts}
+    split = {_number(t) for t in drafts if t.subtopics}
     return [
         (topic, "split" if topic_id in split else "removed")
         for topic_id, (topic, _) in _stored_by_id(stored).items()
@@ -158,8 +173,11 @@ def lost_questions(
     ]
 
 
-def structural_rejections(tree: Sequence[TopicDraft], stored: Sequence[Topic]) -> list[Rejection]:
-    """Every fault that needs no search, over a cleaned tree and the map as stored."""
+def structural_rejections(
+    tree: Sequence[TopicDraft], stored: Sequence[Topic], marker: str | None
+) -> list[Rejection]:
+    """Every fault that needs no search, over a cleaned tree and the map as stored in the course
+    made at `marker`, whose IDs the tree's were checked against."""
     known = _stored_by_id(stored)
     if not tree:
         return [Rejection((), "empty_tree", "the map needs at least one big topic")]
@@ -186,17 +204,18 @@ def structural_rejections(tree: Sequence[TopicDraft], stored: Sequence[Topic]) -
                     detail = f"the {name} is {len(text)} characters; the limit is {limit}"
                     rejections.append(Rejection(path, "invalid_text", detail))
             if topic.id is not None:
-                if topic.id not in known:
+                stored_id = topic.id.number
+                if stored_id not in known:
                     detail = (
                         f"id {topic.id} is not in the current map — leave id out for a new topic"
                     )
                     rejections.append(Rejection(path, "unknown_topic_id", detail))
-                elif topic.id in seen:
+                elif stored_id in seen:
                     detail = f"id {topic.id} is used more than once"
                     rejections.append(Rejection(path, "duplicate_topic_id", detail))
-                seen.add(topic.id)
-                if topic.id in split and topic.subtopics:
-                    asked = len(known[topic.id][0].questions)
+                seen.add(stored_id)
+                if stored_id in split and topic.subtopics:
+                    asked = len(known[stored_id][0].questions)
                     detail = (
                         f"it has {_questions(asked)}, and a topic with subtopics can't hold any — "
                         "keep it without subtopics, or remove its questions first"
@@ -211,8 +230,9 @@ def structural_rejections(tree: Sequence[TopicDraft], stored: Sequence[Topic]) -
     check(tree, ())
     for topic, how in lost:
         if how == "removed":
+            assert marker is not None  # a stored topic is in a course
             detail = (
-                f"it has {_questions(len(topic.questions))} — keep it with id {topic.id}, or "
+                f"it has {_questions(len(topic.questions))} — keep it with id {CourseId.of(topic.id, marker)}, or "
                 "remove its questions first"
             )
             rejections.append(Rejection(known[topic.id][1], "topic_has_questions", detail))

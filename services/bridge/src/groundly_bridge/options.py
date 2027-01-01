@@ -21,12 +21,14 @@ from groundly_bridge.session import (
     _CAUSE,
     AgentTransport,
     _cancelled,
+    _failure,
     _Fault,
     _holds,
-    _known,
+    _unasked,
     _whole,
     cause_of,
     delete_sandbox,
+    greeting,
     launch_agent,
     select_option,
 )
@@ -75,6 +77,9 @@ class _Client:
 
     async def request_permission(self, session_id: str, title: str, options, **kwargs):
         return _cancelled()
+
+    async def create_elicitation(self, message: str, mode: str, **kwargs):
+        return _unasked()
 
 
 class Reading:
@@ -151,17 +156,16 @@ class Reading:
             except (Unread, _Fault):
                 raise
             except Exception as exc:  # the SDK's errors have no common base
-                raise _Fault(cause_of(transport, exc, self.checked, self.refuse)) from exc
+                talk = self.profile.talk
+                cause = cause_of(transport, exc, self.checked, self.refuse, talk)
+                raise _Fault(cause) from exc
             finally:
                 await connection.close()
         finally:
             await delete_sandbox(self.sandbox, launched)
 
     async def _ask(self, connection, launched: Launched) -> AgentOptions:
-        await connection.initialize(
-            protocol_version=2,
-            info=schema.Implementation(name="groundly-bridge", version="2.0.0"),
-        )
+        await connection.initialize(**greeting(self.profile.talk))
         # The profile's options, so that the agent is isolated as for a run.
         session = await connection.new_session(
             cwd=launched.folder, mcp_servers=[], **self.profile.session_meta
@@ -184,7 +188,7 @@ class Reading:
             except RequestError as exc:
                 # A cause the bridge knows is not about this model: a list cut short would make
                 # the page drop a choice that is still offered.
-                if _known(exc.code, exc.data, self.checked):
+                if self.profile.talk.cause(_failure(exc), self.checked):
                     raise
                 refusals.append(exc)
                 continue

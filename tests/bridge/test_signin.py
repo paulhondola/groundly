@@ -2,6 +2,7 @@
 No test starts the real one."""
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
@@ -263,18 +264,82 @@ _SERVICE = """
 import functools, sys
 from groundly_bridge import __main__ as entry
 from groundly_bridge.app import create_app
-from groundly_bridge.profiles import Launch, Profile, SignIn
+from groundly_bridge.profiles import CodexSignIn, Launch, Profile, SignIn
 
 def profile(id, sign_in):
     launch = Launch((sys.executable,), {{}}, (), (), sign_in=sign_in)
     return Profile(id, id, True, {{}}, lambda path: launch)
 
 checked = SignIn({claude!r}, {folder!r})
+renewed = {renewed!r}
 entry.create_app = functools.partial(
-    create_app, profiles=[profile("checked", checked), profile("plain", None)]
+    create_app,
+    profiles=[
+        profile("checked", checked),
+        profile("plain", None),
+        profile("renewed", renewed and CodexSignIn(*renewed)),
+    ],
 )
 entry.main()
 """
+
+
+@contextlib.asynccontextmanager
+async def service(
+    tmp_path: Path, claude: StandIn, renewed: tuple | None = None, *, hanging_launch: bool = False
+):
+    """The bridge as its own process, with a sandbox service that is out of reach, or with
+    `hanging_launch` reached and silent. Gives its client, a run's request for an agent and a
+    stop, which returns the exit code and how long it took."""
+    script = tmp_path / "service.py"
+    script.write_text(
+        _SERVICE.format(claude=claude.sign_in.claude, folder=claude.sign_in.folder, renewed=renewed)
+    )
+    env = {**os.environ, "GROUNDLY_HOME": str(tmp_path / "home"), "GROUNDLY_BRIDGE_TOKEN": "b"}
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    sandbox_url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+    if not hanging_launch:
+        listener.close()  # that address leads nowhere; no launch gets that far
+    process = subprocess.Popen(  # noqa: ASYNC220 - started before anything waits on it
+        [sys.executable, str(script)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    )
+
+    def request(run_id: int, agent: str) -> dict:
+        return BridgeRunRequest(
+            run_id=run_id,
+            agent=agent,
+            skill="groundly-questions",
+            prompt="do it",
+            tools=[],
+            core=Address(url="http://127.0.0.1:1/mcp", token="t"),
+            sandbox=Address(url=sandbox_url, token="s"),
+            deny=[],
+        ).model_dump()
+
+    try:
+        assert process.stdin and process.stdout
+        port = int(await asyncio.to_thread(process.stdout.readline))
+        async with httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{port}",
+            headers={"Authorization": "Bearer b"},
+            trust_env=False,
+            timeout=30,
+        ) as client:
+
+            async def stop() -> tuple[int, float]:
+                stopped = time.monotonic()
+                process.stdin.close()
+                code = await asyncio.to_thread(process.wait, 15)
+                return code, time.monotonic() - stopped
+
+            yield client, request, stop
+    finally:
+        listener.close()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
 
 
 @pytest.mark.parametrize(
@@ -284,60 +349,19 @@ entry.main()
 )
 async def test_the_check_finishes_when_the_service_stops(tmp_path, sleep, hanging_launch):
     claude = StandIn(tmp_path / "claude", sleep=sleep)
-    script = tmp_path / "service.py"
-    script.write_text(_SERVICE.format(claude=claude.sign_in.claude, folder=claude.sign_in.folder))
-    env = {**os.environ, "GROUNDLY_HOME": str(tmp_path / "home"), "GROUNDLY_BRIDGE_TOKEN": "b"}
-    listener = socket.socket()  # a sandbox service that is reached and never answers
-    listener.bind(("127.0.0.1", 0))
-    listener.listen()
-    sandbox_url = f"http://127.0.0.1:{listener.getsockname()[1]}"
-    if not hanging_launch:
-        listener.close()  # that address leads nowhere; no launch gets that far
-    service = subprocess.Popen(  # noqa: ASYNC220 - started before anything waits on it
-        [sys.executable, str(script)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
-    )
-    try:
-        assert service.stdin and service.stdout
-        port = int(await asyncio.to_thread(service.stdout.readline))
-
-        def request(run_id: int, agent: str) -> dict:
-            return BridgeRunRequest(
-                run_id=run_id,
-                agent=agent,
-                skill="groundly-questions",
-                prompt="do it",
-                tools=[],
-                core=Address(url="http://127.0.0.1:1/mcp", token="t"),
-                sandbox=Address(url=sandbox_url, token="s"),
-                deny=[],
-            ).model_dump()
-
-        async with httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{port}",
-            headers={"Authorization": "Bearer b"},
-            trust_env=False,
-            timeout=30,
-        ) as client:
-            if hanging_launch:
-                r = await client.post("/runs", json=request(2, "plain"))
-                assert r.status_code == 202, r.text
-                await asyncio.sleep(0.5)
-            r = await client.post("/runs", json=request(1, "checked"))
+    async with service(tmp_path, claude, hanging_launch=hanging_launch) as (client, request, stop):
+        if hanging_launch:
+            r = await client.post("/runs", json=request(2, "plain"))
             assert r.status_code == 202, r.text
-            (given,) = await claude.until("start")
-            held = asyncio.create_task(client.get("/runs/1/events"))
-            await asyncio.sleep(0.2)
-            assert not held.done()
-            stopped = time.monotonic()
-            service.stdin.close()
-            code = await asyncio.to_thread(service.wait, 15)
-            took = time.monotonic() - stopped
-            await asyncio.gather(held, return_exceptions=True)
-    finally:
-        listener.close()
-        if service.poll() is None:
-            service.kill()
-            service.wait()
+            await asyncio.sleep(0.5)
+        r = await client.post("/runs", json=request(1, "checked"))
+        assert r.status_code == 202, r.text
+        (given,) = await claude.until("start")
+        held = asyncio.create_task(client.get("/runs/1/events"))
+        await asyncio.sleep(0.2)
+        assert not held.done()
+        code, took = await stop()
+        await asyncio.gather(held, return_exceptions=True)
     # A clean end: the lifeline's own kill at 5 s would end with 1 and leave the folder.
     assert (code, took < 5) == (0, True), took
     assert not folders_left([given])

@@ -7,15 +7,30 @@ invariants = ["main path", "study data", "citations", "privacy", "security"]
 [paths]
 specs_dir = "docs/superpowers/specs"
 plans_dir = "docs/superpowers/plans"
-retros_dir = "factory/retros"
+retros_dir = "docs/retros"
 protected_rules = ["AGENTS.md", "CLAUDE.md", ".claude/rules", ".github", ".servo/config.toml"]
-forbidden_delivery = [".servo/hooks", ".mcp.json"]
+forbidden_delivery = [
+  ".servo/hooks",
+  ".mcp.json",
+  ".claude/agents",
+  ".claude/hooks",
+  ".claude/settings.json",
+  ".claude/skills",
+]
 
 [ci]
 workflow = "ci.yml"
 fast_workflow = ""
 slow_jobs = ["workspace", "browser", "macos", "macos-models", "windows"]
 early_review_on_short_jobs = true
+# No CI job reads these (`NOTHING` in tooling/ci_jobs.py). When landing brings in only such files, the
+# passed CI run still counts. The architecture spec of 2026-12-09 has a test, so it must not match.
+untested_paths = [
+  "docs/superpowers/plans/**",
+  "docs/superpowers/specs/2026-12-[1-3]*",
+  "docs/superpowers/specs/2027-*",
+  "docs/retros/**",
+]
 
 [reviewers]
 preset = "full"
@@ -54,7 +69,7 @@ pre_ready = ["bun .servo/hooks/ponytail-debt.ts", "bun .servo/hooks/ui-anti-slop
 pre_land = ["bun .servo/hooks/schema-clash.ts"]
 
 [skills]
-ui_globs = ["apps/ui/**", "web/**", "**/*.svelte", "**/*.css"]
+ui_globs = ["apps/ui/**", "**/*.svelte", "**/*.css"]
 [skills.required]
 phase_grill = ["mattpocock:grilling"]
 phase_ui_direction = ["design-taste-frontend"]

@@ -24,6 +24,7 @@ from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
+from tests.ids import own_topic
 from tests.integration.test_import_http import _export, _hits, _imported, _post, _transfers, _tree
 from tests.presets import (
     BY_LINE,
@@ -425,6 +426,7 @@ async def test_a_course_with_another_index_round_trips(presets_core, tmp_path, r
         async def call(name, **args):
             return (await mcp.call_tool(name, {"subject": "copy", **args})).structured_content
 
+        topic_id = await own_topic(mcp, "copy")
         written = await call(
             "submit_questions",
             topic_id=topic_id,

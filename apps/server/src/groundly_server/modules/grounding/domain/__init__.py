@@ -71,6 +71,7 @@ from groundly_server.modules.grounding.domain.topics import (
     queries,
     shape,
     structural_rejections,
+    tree_ids,
 )
 
 __all__ = [
@@ -141,5 +142,6 @@ __all__ = [
     "standing",
     "structural_fault",
     "structural_rejections",
+    "tree_ids",
     "usable",
 ]

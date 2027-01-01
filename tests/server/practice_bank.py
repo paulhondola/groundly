@@ -3,12 +3,13 @@ real reader and handlers. Only the files the passages cite are faked."""
 
 import asyncio
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 from groundly_server.infra.progress_db import ProgressDatabase
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import RemoveQuestions
-from groundly_server.modules.grounding.adapters import SqlBankStore, SqlMapStore, SqlQuestionStore
+from groundly_server.modules.grounding.adapters import SqlBankStore
 from groundly_server.modules.grounding.application import BankReader, RemoveQuestionsHandler
 from groundly_server.modules.grounding.domain import (
     Checked,
@@ -45,7 +46,9 @@ from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.modules.subjects.application import SubjectCatalog
 from sqlalchemy import text
 
+from tests.ids import present
 from tests.server.material_rows import change_material, insert_material
+from tests.server.present_stores import PresentMaps, PresentQuestions
 
 KINDS = ("single", "single", "multiple", "single", "open")
 OPTIONS = {
@@ -113,8 +116,8 @@ class Bank:
         self.admissions = admissions or Admissions()
         self.subject_db = SubjectDatabase(home)
         self.progress_db = ProgressDatabase(home)
-        self.maps = SqlMapStore(self.subject_db)
-        self.questions = SqlQuestionStore(self.subject_db)
+        self.maps = PresentMaps(self.subject_db)
+        self.questions = PresentQuestions(self.subject_db)
         self.attempts = SqlAttemptStore(self.progress_db)
         self.reader = BankReader(self.files, SqlBankStore(self.subject_db))
         self.draws = DrawTestHandler(self.files, self.reader, self.attempts, self.admissions)
@@ -207,6 +210,12 @@ class Bank:
 
     async def review(self, *reviews: Review):
         handler = ReviewAnswersHandler(self.files, self.reader, self.attempts, self.admissions)
+        reviews = tuple(
+            replace(r, answer_id=present(self.home, r.answer_id))
+            if isinstance(r.answer_id, int)
+            else r
+            for r in reviews
+        )
         return await handler.handle(ReviewAnswers("os", reviews))
 
     async def stored(self):
@@ -214,6 +223,7 @@ class Bank:
 
     async def remove(self, *ids):
         handler = RemoveQuestionsHandler(self.files, self.questions, self.admissions)
+        ids = tuple(present(self.home, i) if isinstance(i, int) else i for i in ids)
         return await handler.handle(RemoveQuestions("os", ids))
 
     def change(self, path, **values):

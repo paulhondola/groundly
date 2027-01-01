@@ -655,8 +655,9 @@ async def test_a_runs_row_names_its_choice(site, page):
         2: (run_of("sonnet", "Sonnet", None), "Claude · Sonnet"),
         3: (run_of(None, None, "high"), "Claude · high effort"),
         4: (run_of(None, None, None), "Claude"),
-        5: (run_of("gpt", None, None, agent="codex"), "codex · gpt"),
+        5: (run_of("gpt", None, None, agent="codex"), "Codex · gpt"),
         6: (run_of("m", long, None), f"Claude · {long}"),
+        7: (run_of(None, None, None, agent="other"), "other"),  # one the page doesn't know
     }
     jobs = [listed_job(n, "succeeded", kind="run", run=run) for n, (run, _) in runs.items()]
     await serve_jobs(page, jobs)

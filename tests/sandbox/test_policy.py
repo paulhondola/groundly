@@ -302,14 +302,15 @@ def test_each_path_is_noted_before_it_is_looked_at(home, tmp_path, monkeypatch, 
         return real(path)
 
     monkeypatch.setattr(policy, "_real", recorded)
-    request = launch(read=[read], deny=[denied])
+    target = os.path.join(read, "file")
+    request = launch(read=[read], deny=[denied], links={"a": target})
 
     def note(path):
         seen.append(("note", path))
 
     if judge == "check":
         policy.check(request, home, [Path(closed)], note=note)
-        looked = [closed, read]
+        looked = [closed, read, target]
     elif judge == "linux":
         policy.linux(request, [Path(closed)], [opened], note=note)
         looked = [closed, denied, read, opened]
@@ -318,3 +319,56 @@ def test_each_path_is_noted_before_it_is_looked_at(home, tmp_path, monkeypatch, 
         looked = [denied, read]
     for path in looked:
         assert ("note", path) in seen[: seen.index(("real", path))], path
+
+
+_OUTSIDE_NAME = "a link's name must lie in the run's folder"
+_RUNS_NAME = "this name belongs to the run"
+_BEHIND = "a link may not lie behind another link"
+_UNOPENED = "a link may only lead to what the launch opens"
+
+
+@pytest.fixture
+def opened(tmp_path) -> Path:
+    """An opened folder, a written one, one beside the opened one that shares its prefix, and a
+    link in the opened folder that leads out of it."""
+    root = tmp_path.resolve() / "x"
+    for name in ("opened", "opened-2", "written", "elsewhere"):
+        (root / name).mkdir(parents=True)
+    (root / "opened" / "out").symlink_to(root / "elsewhere")
+    return root
+
+
+@pytest.mark.parametrize(
+    "names, target, refused, message",
+    [
+        *(
+            ([name], "{x}/opened/f", name, _OUTSIDE_NAME)
+            for name in ("", ".", "..", "../x", "/x", "a/../b", "a//b", "a/", "./a", "a\0b")
+        ),
+        *(
+            ([name], "{x}/opened/f", name, _RUNS_NAME)
+            for name in ("mcp.sock", "mcp.sock/x", "MCP.SOCK", "Mcp.sock/x")
+        ),
+        (["a", "a/b"], "{x}/opened/f", "a/b", _BEHIND),
+        (["a/b/c", "a"], "{x}/opened/f", "a/b/c", _BEHIND),
+        (["a"], "relative/path", "relative/path", "a path must be absolute"),
+        (["a"], "{x}/written/f", "{x}/written/f", _UNOPENED),
+        (["a"], "{x}/opened-2", "{x}/opened-2", _UNOPENED),
+        (["a"], "{x}/opened/out", "{x}/opened/out", _UNOPENED),
+    ],
+)
+def test_a_link_outside_the_rules_is_refused(home, opened, names, target, refused, message):
+    request = launch(
+        read=[str(opened / "opened")],
+        write=[str(opened / "written")],
+        links=dict.fromkeys(names, target.format(x=opened)),
+    )
+    with pytest.raises(policy.Refused) as raised:
+        policy.check(request, home, [])
+    assert str(raised.value) == f"{refused.format(x=opened)}: {message}"
+
+
+def test_a_link_to_an_opened_path_passes(home, opened):
+    file = opened / "elsewhere" / "file"
+    links = {"a": str(file), "b/c": str(opened / "opened" / "f"), "ab": str(file)}
+    policy.check(launch(read=[str(file), str(opened / "opened")], links=links), home, [])

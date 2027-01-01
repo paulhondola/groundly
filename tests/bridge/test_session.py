@@ -1,5 +1,6 @@
 import asyncio
 import dataclasses
+import inspect
 import json
 import signal
 import sqlite3
@@ -7,6 +8,7 @@ import sys
 
 import httpx
 import pytest
+from groundly_bridge import options, session
 from groundly_bridge.profiles import claude_profile
 from groundly_bridge.session import AgentTransport
 from groundly_bridge.signin import SIGNED_OUT
@@ -62,14 +64,18 @@ async def test_the_session_options_reach_the_agent(tmp_path):
     assert fake.seen()["meta"].get("claudeCode") == options["claudeCode"]
 
 
-async def test_the_launch_names_the_profiles_hosts(tmp_path):
+async def test_the_launch_names_the_profiles_hosts_and_links(tmp_path):
     fake = Fake(tmp_path, steps=[])
     found = fake.profile.resolve("")
-    named = dataclasses.replace(found, hosts=("api.example.com",))
+    opened = str(tmp_path / "opened")
+    named = dataclasses.replace(
+        found, hosts=("api.example.com",), read=(*found.read, opened), links={"a": opened}
+    )
     fake.profile = dataclasses.replace(fake.profile, resolve=lambda path: named)
     async with bridge(fake) as b:
         await b.run()
     assert [launch.hosts for launch in b.launched] == [["api.example.com"]]
+    assert [launch.links for launch in b.launched] == [{"a": str(tmp_path / "opened")}]
 
 
 async def test_another_protocol_version_fails_with_the_cause(tmp_path):
@@ -562,3 +568,33 @@ async def test_a_mode_lost_to_the_model_sends_no_prompt(tmp_path):
         events = await b.run(model=OPUS)
     assert end(events).cause == "the agent did not accept the permission mode"
     assert fake.seen()["prompts"] == []
+
+
+def test_the_session_code_names_no_agent():
+    sources = {m: inspect.getsource(m).lower() for m in (session, options)}
+    for source in sources.values():
+        for word in ("claude", "codex", "anthropic", "openai", "errorkind"):
+            assert word not in source
+    assert '"default"' not in sources[session]
+
+
+async def test_a_profile_decides_how_its_agent_is_spoken_to(tmp_path):
+    def spoken_to(fake: Fake) -> Fake:
+        talk = dataclasses.replace(
+            fake.profile.talk,
+            mode="auto",
+            call_name=lambda call: "mcp__groundly__search",
+            cause=lambda failure, checked: "known" if failure.code == -5 else None,
+        )
+        fake.profile = dataclasses.replace(fake.profile, talk=talk)
+        return fake
+
+    fake = spoken_to(Fake(tmp_path / "steps", steps=[{"tool_update": "Bash"}]))
+    async with bridge(fake) as b:
+        events = await b.run()
+    assert end(events).outcome == "completed"
+    assert fake.seen()["config"] == [["mode", "auto"]]
+
+    async with bridge(spoken_to(Fake(tmp_path / "refused", prompt_error={"code": -5}))) as b:
+        events = await b.run()
+    assert end(events).cause == "known"

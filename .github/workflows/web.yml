@@ -1,10 +1,10 @@
 name: web
 
-# Publishes web/ to GitHub Pages. ci.yml tests it, on the pull request.
+# The website moved to https://github.com/paulhondola/groundly-web. This forwards its old address.
 on:
   push:
     branches: [main]
-    paths: [web/**, .github/workflows/web.yml]
+    paths: [.github/moved-site/**, .github/workflows/web.yml]
   workflow_dispatch:
 
 concurrency:
@@ -12,41 +12,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: web/package.json
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run build
-        env:
-          BASE_PATH: /groundly # the site is at <owner>.github.io/groundly/
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: web/build
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: .github/moved-site
       - id: deployment
         uses: actions/deploy-pages@v5

@@ -19,6 +19,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - An answer key or reference answer reaches the page only through a check of that question or a submitted attempt, and an agent only for written answers awaiting review. A review is the agent's judgment; never call it verified.
 - A page run starts only a first map: Core decides from the run's scope, never from a tool parameter.
 - A re-map never destroys questions silently: a tree that would delete a topic with questions, or give it subtopics, is refused.
+- An ID given to an agent carries a tag of its course, and one from an earlier course of the name is refused. The gates check it before the work and again in the transaction that stores the result, a removal of questions in its transaction, and a review while it holds the course.
 - Code questions are refused at the door until a sandboxed runner (subprocess, timeout, tempdir, output cap) exists; the guarantee is unbuilt, never weakened.
 
 ## Evidence

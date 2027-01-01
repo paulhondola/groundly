@@ -20,21 +20,23 @@ SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "
     [
         (["docs/superpowers/plans/x.md", "README.md"], set()),
         (["docs/v2/parity.md"], {"quick"}),
-        ([".claude/skills/phase/SKILL.md"], {"quick"}),
-        (["web/src/app.css"], {"quick", "web"}),
-        (["factory/src/run.ts"], {"quick", "factory"}),
+        ([".claude/skills/review/SKILL.md"], {"quick"}),
+        ([".servo/config.toml"], {"quick"}),
+        (["docs/superpowers/specs/2026-12-09-v2-architecture-design.md"], set()),
+        ([".github/moved-site/index.html"], {"quick", "browser"}),
         (["apps/ui/src/app.html"], {"quick", "ui", "browser"}),
         (
             ["services/bridge/src/x.py"],
             {"quick", "workspace", "browser", "macos", "macos-models", "linux-sandbox", "windows"}
             | {"py (bridge)", "py (cli)"},
         ),
+        (["tests/bridge/test_real_codex.py"], {"quick", "py (bridge)", "macos", "linux-sandbox"}),
         (["docs/a.md", "packages/telemetry/ă b.py"], TELEMETRY),
         # Links that no import shows: processes started by name, and the committed page build.
         (["apps/cli/src/x.py"], CLI),
         (["apps/mcp/src/x.py"], CLI | {"py (mcp)", "py (bridge)", "linux-sandbox"}),
         (["apps/server/src/x.py"], SERVER),
-        (["packages/contracts/src/x.py"], every - {"web", "factory"}),
+        (["packages/contracts/src/x.py"], every),
         (["tooling/ci_jobs.py"], every),
         (["uv.lock"], every),
         (["services/ragtime/x.py"], every),
@@ -54,7 +56,8 @@ def test_no_comparison_runs_everything() -> None:
 def test_main_runs_everything_unless_only_docs_changed() -> None:
     assert jobs_for(["docs/superpowers/plans/x.md"], on_main=True) == set()
     assert jobs_for(["docs/v2/parity.md"], on_main=True) == {"quick"}
-    assert jobs_for(["web/src/app.css"], on_main=True) == every
+    assert jobs_for([".servo/config.toml"], on_main=True) == every
+    assert jobs_for(["apps/ui/src/app.html"], on_main=True) == every
     assert jobs_for(["docs/v2/parity.md", "tooling/x.py"], on_main=True) == every
     assert jobs_for(["tests/fixtures/corpus/Labs/README.md"], on_main=True) == every
 
@@ -114,6 +117,6 @@ def test_the_output_names_the_jobs_and_the_matrix(
 def test_no_python_job_leaves_an_empty_matrix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    out = run_main(["web/x"], tmp_path, monkeypatch)
+    out = run_main(["apps/ui/x"], tmp_path, monkeypatch)
     assert "py" not in out["jobs"]
     assert out["py"] == []

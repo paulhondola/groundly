@@ -26,7 +26,6 @@ Read these before changing code. Claude Code loads them automatically; other age
 | `apps/cli` | Terminal commands, an HTTP client of Core |
 | `apps/mcp` | Stdio relay to Core's `/mcp` |
 | `apps/ui` | SvelteKit static SPA, built output committed into the server package |
-| `web` | Public website: a standalone, pre-rendered SvelteKit project, never part of the install |
 | `services/rag` | Extraction, indexing, embeddings, retrieval, reranking |
 | `services/bridge` | ACP bridge: agent profiles, binary checks, the permission seam, a run's events |
 | `services/sandbox` | Sandbox: starts an agent confined, relays its stdio, ends its process tree |
@@ -35,7 +34,6 @@ Read these before changing code. Claude Code loads them automatically; other age
 | `tests` | Cross-package architecture, contract, integration and security tests |
 | `bench` | Benchmark inputs |
 | `tooling` | Development tooling (fixture generator) |
-| `factory` | Standalone TypeScript project behind `/phase` (plan a card, or write a component's spec), `/deliver` (take an approved plan to a reviewed PR), `/wave` (deliver several plans at once) and `/retro` (learn from a finished run) |
 
 Checks, from the repository root:
 
@@ -51,17 +49,18 @@ uv run --locked ruff format --check .
 ## Working rules
 
 - Develop on phase branches and merge main phases directly into `main`. Commit finished, tested work.
-- A delivery merges its own PR when its update from `main` needed no conflict resolution, CI is green, no blocker was waived and Paul typed the command. Otherwise, as in a project thread, Paul merges.
+- Servo merges a delivery's PR when Paul gave the Green Flag, CI is green and no blocker was waived. If an agent resolved a conflict with `main` or fixed something after the review, the correctness, requirements and testing reviewers must first read that and leave no blocker open. A conflict in a protected or forbidden file, one that a `pre_land` hook reported, or one resolved outside Servo's steps waits for Paul. The Green Flag is Paul's own: `servo greenflag` typed in a terminal, or Paul's answer to Servo's question about a component. Never type the terminal form for Paul: agents run only the `--component` forms, which put the question to Paul and record the answer, and `--chat` once Paul approved in chat. Servo also merges the small fixes that `[fixes]` in `.servo/config.toml` allows. Otherwise, as with a `--chat` approval or in a project thread, Paul merges, or answers Servo's question about the held PR and Servo merges that commit.
 - A card builds what its main job needs. Work that breaks neither its main path, study data, citations, privacy nor security can wait in its `later` issue, and doesn't hold its PR.
 - Run the tests a change affects: the ones the plan names, and those of any other module the change touched. CI runs the full suite on `main`, and on a PR every job the change can affect. A change to macOS-specific code also runs its macOS tests that aren't marked `slow`, because CI runs those only on Linux.
 - A decision change updates the v2 architecture spec in the same commit. A card of a component with several cards edits neither its component's spec nor the architecture spec: if it has to change a decision, that lands first, in a PR for the component's spec. What the card learned goes into its plan and its PR.
-- At PR completion run the [project review skill](.claude/skills/review/SKILL.md) once (`/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `.claude/skills/review/SKILL.md` and dispatch all ten. Inside a delivery, a round after a fix runs fewer reviewers, as the skill says. Skip per-task reviews. A PR that holds only a component's spec, files under `docs/superpowers/specs/` and `docs/v2/`, gets no review: Paul approves the spec in the `/phase` session, and that yes covers the merge.
-- New design or development starts in its own worktree and branch, from the current `origin/main`, before anything is written. Name the branch `<kind>/<what it does>`, such as `feat/model-choice`, with the kind `feat`, `fix`, `bug`, `docs`, `design`, `web`, `ci`, `test` or `chore`, and never a `claude/`, `paulhondola/` or `v2` prefix. Name a worktree you create after the feature. `/phase` sets both up. In a project thread, that is the worktree the thread opened in, whose generated folder name stays: switch it to a properly named new branch first. Paul can ask in their own words: follow [phase](.claude/skills/phase/SKILL.md) to plan and [deliver](.claude/skills/deliver/SKILL.md) to build an approved plan.
+- At PR completion run the [project review skill](.claude/skills/review/SKILL.md) once (`/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `.claude/skills/review/SKILL.md` and dispatch all ten. A planned Servo delivery runs the same ten roles as one of its steps, eight of them with Servo's general briefs, so it needs no `/review` as well. A small fix that `[fixes]` allows gets only four: correctness, requirements, security and testing. Skip per-task reviews. A PR that holds only a component's spec, files under `docs/superpowers/specs/` and `docs/v2/`, gets no review: Paul approves the spec in the `/servo-phase` session, and that yes covers the merge of that commit alone. Merge it with `--match-head-commit`, never with `--admin`, once CI passed on it and `git diff --no-renames --name-only origin/main...HEAD` lists only files in those two folders.
+- New design or development starts in its own worktree and branch, from the current `origin/main`, before anything is written. Name the branch `<kind>/<what it does>`, such as `feat/model-choice`, with the kind `feat`, `fix`, `bug`, `docs`, `design`, `web`, `ci`, `test` or `chore`, and never a `claude/`, `paulhondola/` or `v2` prefix. Name a worktree you create after the feature. `/servo-phase` and `/servo-fast` set both up. In a project thread, that is the worktree the thread opened in, whose generated folder name stays: switch it to a properly named new branch first. Paul can ask in their own words: follow `/servo-phase` to plan, or `/servo-fast` for one to three tasks, and `/servo-deliver` to build what has a Green Flag.
+- A live check starts its own Groundly, in a temporary home on a free port, and stops it afterwards. Put `GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>` on every `groundly` command itself: an export is gone by the next command, and without them you reach Paul's own server and courses. After `start`, and again before `stop`, `groundly status` must show your port. If it doesn't, run no further `groundly` command and ask. The `groundly skill` commands ignore both, so give them a temporary `HOME` too. Never use Paul's own courses or progress, and never stop a server you didn't start.
 - Never commit `docs/refactoring-draft.md`, `bench/results/`, `bench/reference/` or course material.
 
 ## Skills and agents
 
-Skills and agents live in `.claude/`.
+Groundly's own skills, `/review` and `/decision`, and the ten reviewers live in `.claude/`. Planning and delivery belong to Servo, a separate tool installed on Paul's computer: `/servo-phase`, `/servo-fast`, `/servo-deliver`, `/servo-review` and `/servo-retro`. Its settings for this repository are in `.servo/`, and its retrospectives in `docs/retros/`.
 
 ## Issue tracker
 
