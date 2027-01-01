@@ -296,7 +296,7 @@ The gates on `mineru` belong to `engine-choice` and were not run.
 
 ## v2: a chunker that follows the topic (`semantic-chunking`)
 
-Measured on 1 January 2027 on the same machine (MacBook Pro, Apple M1 Pro, 16 GB, macOS 27.3, Python 3.14.6), on AC power, on commit `f7225a52`, one benchmark at a time. Other worktrees ran their tests on the Mac throughout, so **every time below was measured under load**: the median of the 1-minute load average, sampled every 30 s, is given beside the times. Scores, counts and passages don't depend on it.
+Measured on 1 January 2027 on the same machine (MacBook Pro, Apple M1 Pro, 16 GB, macOS 27.3, Python 3.14.6), on AC power, on commit `f7225a52`, one benchmark at a time. Other worktrees ran their tests on the Mac throughout, so **every time below was measured under load**: the median of the 1-minute load average, sampled every 30 s, is given beside the benchmarks' times. None was sampled for the very large file. Scores, counts and passages don't depend on the load.
 
 | Preset | Settings in the index's own `manifest.json` |
 |---|---|
@@ -306,7 +306,7 @@ Measured on 1 January 2027 on the same machine (MacBook Pro, Apple M1 Pro, 16 GB
 
 Models: `BAAI/bge-m3` at `5617a9f61b028005a4858fdac845db406aefb181`, `BAAI/bge-reranker-v2-m3` at `953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e`, `docling-project/docling-layout-heron` at `8f39ad3c0b4c58e9c2d2c84a38465abf757272d8`, `docling-project/docling-models` at `fc0f2d45e2218ea24bce5045f58a389aed16dc23`.
 
-**What the trial said, and still holds.** The cutoff is about the 20th percentile of the similarity of neighbouring sentences on apd (0.432) and passc (0.428). Three variants were tried on the same 50 queries used below, so they are no clean test of the one chosen. `semantic` doesn't overlap passages and the other two chunkers do, so a difference in a long text can come from that.
+**From the spec's trial, not measured again.** The cutoff is about the 20th percentile of the similarity of neighbouring sentences on apd (0.432) and passc (0.428). Three variants were tried on the same 50 queries used below, so they are no clean test of the one chosen. `semantic` doesn't overlap passages and the other two chunkers do, so a difference in a long text can come from that.
 
 ### Both gates on `semantic`
 
@@ -318,6 +318,8 @@ Models: `BAAI/bge-m3` at `5617a9f61b028005a4858fdac845db406aefb181`, `BAAI/bge-r
 | Wrong citations accepted | 8 of 350 | none | 18 | yes |
 | Longest search wait (s) | 4.5 (17 searches) | not timed | 5.0 | yes |
 | Timed call of 50 questions (s) | 1.1 | not timed | under 10 | yes |
+
+The median load was 9.3 during the topic gate and 7.0 during the question gate. The gate counts of `default` and `fixed` [above](#both-gates) were measured with `opencv-python-headless` 5.1.0.95, and no gate was run on either with 5.0.0.93 (see [below](#50-queries-on-apd-1)). So these counts don't show whether the chunker or that change is behind a missed limit.
 
 Both limits that were missed come from topics. The topic gate rejected two of apd's topics as below the relevance cutoff. The question gate's map lost them and what was under them (74 of 80 topics kept, and that map was accepted), so 20 real questions had no topic and were not submitted. No real question that was submitted was rejected. passc's map lost nothing. The other course's topics, proposed for a course, were rejected as a tree: apd's in passc 79 of 80, passc's in apd 47 of 47. Nothing was changed or tuned to pass, and `semantic` isn't offered.
 
