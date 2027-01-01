@@ -168,7 +168,7 @@
   const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 </script>
 
-<div class="flex flex-col gap-3">
+<div class="flex flex-col gap-3 [overflow-wrap:anywhere]">
   <form class="flex flex-col gap-2" onsubmit={show}>
     <label class="flex flex-col gap-1">
       Path of the bundle

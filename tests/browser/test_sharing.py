@@ -873,6 +873,16 @@ async def test_import_stands_in_the_phones_empty_list(site, page, tmp_path, monk
         await last_job_succeeds(site, 1)
 
 
+async def test_a_long_path_in_a_refusal_fits_the_phones_empty_list(site, page):
+    await page.set_viewport_size({"width": 375, "height": 800})
+    await page.goto(site.url)
+    path = "/Users/ana/Documents/University/Semester5/ParallelAlgorithms.groundly"
+    await page.get_by_label("Path of the bundle").fill(path)
+    await button(page, "Show what it holds").click()
+    await expect(page.get_by_role("alert")).to_contain_text(path)
+    await no_wider_than_the_window(page)
+
+
 async def test_import_works_by_keyboard_on_a_phone(site, page, tmp_path):
     bundle = sound_bundle(tmp_path)
     await imported(site, bundle)
