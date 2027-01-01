@@ -103,14 +103,6 @@ async def test_events_wait_and_resume_from_a_sequence(tmp_path):
         assert (await b.client.post("/runs/9/stop")).status_code == 404
 
 
-async def test_a_second_start_of_one_run_is_refused(tmp_path):
-    async with bridge(Fake(tmp_path, steps=SLOW)) as b:
-        first, second = await asyncio.gather(b.start(), b.start())
-        assert sorted([first.status_code, second.status_code]) == [202, 409]
-        assert (await b.start()).status_code == 409
-    # Leaving the app ends the run and its sandbox.
-
-
 def resolving(fake: Fake, first: Callable[[], object]) -> None:
     """The fake agent's profile, which does `first` each time the agent is looked for."""
     found = fake.profile.resolve
@@ -131,6 +123,8 @@ async def test_two_requests_for_one_run_start_it_once(tmp_path):
         await b.until(lambda e: e.type == "started")
         assert len(b.launched) == 1
         assert len(await b.sandboxes()) == 1
+        assert (await b.start()).status_code == 409
+    # Leaving the app ends the run and its sandbox.
 
 
 def held(fake: Fake) -> tuple[threading.Event, threading.Event]:
