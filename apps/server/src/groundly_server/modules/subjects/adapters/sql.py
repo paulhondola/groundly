@@ -1,6 +1,9 @@
 """Materials in subject.db: what the scan knows in `materials`, what the index did with it in
 `index_outcomes`. A material reads with its outcome only while that is at its present revision."""
 
+import errno
+import os
+import sqlite3
 from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
@@ -8,6 +11,7 @@ from pathlib import Path
 from groundly_contracts.rag import DEFAULT_INDEX
 from sqlalchemy import Connection, Row, delete, select, update
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.exc import OperationalError
 
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
@@ -64,16 +68,26 @@ class SqlSubjectStore:
     async def course(self, subject: str) -> CourseFiles:
         if not self._database.exists(subject):
             return CourseFiles(DEFAULT_INDEX, [])
-        engine = self._database.engine(subject)
+        try:
+            engine = self._database.engine(subject)
 
-        def work(_check) -> CourseFiles:
-            with engine.begin() as conn:
-                conn.exec_driver_sql("BEGIN")  # the name and the files come from one snapshot
-                found = course_index(conn)
-                index = DEFAULT_INDEX if found is None else found.name
-                return CourseFiles(index, _read(conn, index), recorded=found is not None)
+            def work(_check) -> CourseFiles:
+                with engine.begin() as conn:
+                    conn.exec_driver_sql("BEGIN")  # the name and the files come from one snapshot
+                    found = course_index(conn)
+                    index = DEFAULT_INDEX if found is None else found.name
+                    return CourseFiles(index, _read(conn, index), recorded=found is not None)
 
-        return await run_unit_of_work(work)
+            return await run_unit_of_work(work)
+        except OperationalError as error:
+            code = getattr(error.orig, "sqlite_errorcode", 0)
+            if code & 0xFF != sqlite3.SQLITE_CANTOPEN:
+                raise
+            # Asked of the file system, never by opening the file: closing a second handle
+            # drops SQLite's locks. Neither error names the path.
+            if not os.access(self._database._path(subject), os.R_OK):
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES)) from None
+            raise OSError("subject.db cannot be opened") from None
 
     async def course_index(self, subject: str) -> CourseIndex | None:
         if not self._database.exists(subject):

@@ -20,6 +20,7 @@ from groundly_rag.index_store import IndexStore
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
 from groundly_rag.presets import PRESETS
 from groundly_rag.spool import stage_vectors
+from pydantic import ValidationError
 
 A, B = "a" * 64, "b" * 64
 DEFAULT = "representations/default/index.db"
@@ -421,6 +422,60 @@ async def test_a_passage_fault_refuses_the_build(home, fault):
     assert MARKER not in detail
     assert not list(staged.rglob("index.db"))
     assert not (staged / "subjects/apd2/representations/default").exists()
+
+
+@pytest.mark.parametrize(
+    ("over", "field"),
+    [
+        ({f"{MARKER}-{n}": 1 for n in range(1000)}, None),
+        ({"source_spans": [_span(**{MARKER: 1})] * 1000}, "source_spans"),
+        ({"sparse": [[MARKER, 0.5]] * 1000}, "sparse"),
+    ],
+    ids=["unknown fields", "spans", "sparse"],
+)
+def test_a_line_of_wrong_fields_keeps_few_errors(over, field):
+    """pydantic keeps each error in memory: hundreds of MB for one line."""
+    raw = json.dumps(_line(**over)).encode()
+    with pytest.raises(ValidationError) as refused:
+        transfer._Line.model_validate_json(raw)
+    errors = refused.value.errors()
+    within = [e for e in errors if field is None or e["loc"][0] == field]
+    assert len(within) == 1
+    if field != "sparse":
+        assert within[0]["type"] == "extra_forbidden"
+    with pytest.raises(transfer.TransferRefused) as message:
+        transfer._parse(raw, 1)
+    assert MARKER not in str(message.value)
+    assert "<" not in str(message.value)
+
+
+@pytest.mark.parametrize(
+    ("over", "cause"),
+    [
+        ({"text": ...}, "(text: Field required)"),
+        ({"token_count": None}, "(token_count: Input should be a valid integer)"),
+    ],
+    ids=["missing", "wrong type"],
+)
+def test_an_unknown_field_does_not_hide_the_faulty_one(over, cause):
+    line = {k: v for k, v in _line(**over, **{MARKER: 1}).items() if v is not ...}
+    with pytest.raises(transfer.TransferRefused) as refused:
+        transfer._parse(json.dumps(line).encode(), 1)
+    assert str(refused.value).endswith(cause)
+
+
+def test_a_sound_line_with_spans_and_sparse_terms_is_read():
+    raw = json.dumps(_line(source_spans=[_span()], sparse=[[1, 0.5], [2, 1]])).encode()
+    _, spans, sparse = transfer._parse(raw, 1)
+    assert len(spans) == 1
+    assert sparse == {1: 0.5, 2: 1.0}
+
+
+@pytest.mark.parametrize("item", [["1", 0.5], [1, "0.5"], [True, 0.5], [1, 0.5, 3], {"1": 2}])
+def test_a_wrong_sparse_item_is_refused(item):
+    with pytest.raises(ValidationError) as refused:
+        transfer._Line.model_validate_json(json.dumps(_line(sparse=[item])))
+    assert refused.value.errors()[0]["loc"][0] == "sparse"
 
 
 async def test_more_than_200_000_passages_are_refused(home):

@@ -14,10 +14,19 @@ import stat
 import tempfile
 import urllib.request
 from dataclasses import dataclass
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-VERSION = version("groundly-contracts")
+
+def _version() -> str:
+    """One wheel holds every package, so there only `groundly` is installed."""
+    try:
+        return version("groundly-contracts")
+    except PackageNotFoundError:
+        return version("groundly")
+
+
+VERSION = _version()
 NOT_RUNNING = "Groundly isn't running — run `groundly start`"
 _WINDOWS = os.name == "nt"
 _MAX_BYTES = 4096

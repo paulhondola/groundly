@@ -11,7 +11,7 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from groundly_contracts.rag import (
     MAX_HEADING_PATH,
@@ -23,7 +23,7 @@ from groundly_contracts.rag import (
     RagTransferExport,
     RagTransferExportRequest,
 )
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from groundly_rag.chunking import SourceSpan
 from groundly_rag.document import InvalidDocument, Locator
@@ -47,8 +47,20 @@ class TransferRefused(Exception):
     """A folder or data this service will not work with; the message names the cause."""
 
 
+_UNKNOWN = "<unknown>"  # stands in for a line's unknown fields
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _known_fields(cls, data: Any) -> Any:
+        """All unknown fields become one: pydantic keeps an error for each in memory, and
+        reports the known fields' faults first."""
+        if isinstance(data, dict) and not data.keys() <= cls.model_fields.keys():
+            return {k: v for k, v in data.items() if k in cls.model_fields} | {_UNKNOWN: None}
+        return data
 
 
 class _Locator(_Strict):
@@ -75,9 +87,16 @@ class _Line(_Strict):
     heading_path: Annotated[str, Field(max_length=MAX_HEADING_PATH)] | None
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
     ranking_text: str
-    source_spans: list[_Span]
+    # Without `fail_fast` each wrong item of a list becomes an error kept in memory.
+    source_spans: list[_Span] = Field(fail_fast=True)
     token_count: _Count
-    sparse: list[tuple[_Count, Annotated[float, Field(ge=0, allow_inf_nan=False)]]]
+    # After `_known_fields` pydantic checks Python values, and a strict tuple refuses a list.
+    sparse: list[
+        Annotated[
+            tuple[_Count, Annotated[float, Field(ge=0, allow_inf_nan=False)]],
+            Field(strict=False),
+        ]
+    ] = Field(fail_fast=True)
 
 
 @dataclass

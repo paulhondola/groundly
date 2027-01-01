@@ -24,7 +24,8 @@ SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "
         ([".servo/config.toml"], {"quick"}),
         (["docs/superpowers/specs/2026-12-09-v2-architecture-design.md"], set()),
         ([".github/moved-site/index.html"], {"quick", "browser"}),
-        (["apps/ui/src/app.html"], {"quick", "ui", "browser"}),
+        (["apps/ui/src/app.html"], {"quick", "ui", "browser", "browsers"}),
+        (["tests/browser/conftest.py"], {"quick", "browser", "browsers"}),
         (
             ["services/bridge/src/x.py"],
             {"quick", "workspace", "browser", "macos", "macos-models", "linux-sandbox", "windows"}
@@ -36,7 +37,11 @@ SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "
         (["apps/cli/src/x.py"], CLI),
         (["apps/mcp/src/x.py"], CLI | {"py (mcp)", "py (bridge)", "linux-sandbox"}),
         (["apps/server/src/x.py"], SERVER),
-        (["packages/contracts/src/x.py"], every),
+        (["packages/contracts/src/x.py"], every - {"install", "browsers"}),
+        # What the clean install depends on.
+        ([".github/workflows/publish.yml"], {"quick", "install"}),
+        (["services/rag/pyproject.toml"], SERVER - {"ui"} | {"install"}),
+        (["apps/cli/src/groundly_cli/app.py"], CLI | {"install"}),
         (["tooling/ci_jobs.py"], every),
         (["uv.lock"], every),
         (["services/ragtime/x.py"], every),
@@ -98,6 +103,7 @@ def run_main(files: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
     monkeypatch.setenv("BASE", "HEAD^1")
+    monkeypatch.delenv("GITHUB_REF", raising=False)
     monkeypatch.setattr(ci_jobs, "changed_files", lambda base: files)
     ci_jobs.main()
     pairs = (line.split("=", 1) for line in output.read_text().splitlines())
@@ -120,3 +126,17 @@ def test_no_python_job_leaves_an_empty_matrix(
     out = run_main(["apps/ui/x"], tmp_path, monkeypatch)
     assert "py" not in out["jobs"]
     assert out["py"] == []
+
+
+def test_a_tag_runs_only_what_a_publish_needs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/tags/v1")
+    monkeypatch.setenv("BASE", "")
+    # Nothing is compared: a changed lockfile would run everything.
+    monkeypatch.setattr(ci_jobs, "changed_files", lambda base: ["uv.lock"])
+    ci_jobs.main()
+    assert output.read_text() == 'jobs=["browsers", "install"]\npy=[]\n'
