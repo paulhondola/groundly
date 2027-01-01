@@ -48,7 +48,7 @@ Compared with `8401bd6e`. All still hold.
 | Short list under "Code" | done, Task 1 |
 | UI-40 | done, Task 2. `vp lint` does read imports inside `.svelte` files, so no test of the import table is needed |
 | UI-3, UI-9, UI-10 | done, Task 3 |
-| UI-6 | changed, Task 3: `SourceTree`, `PracticeTab`, `MaterialTab`, `MapTab` and `mastery.ts` write the same and join. The course page's tab counts stay, because the number and its words stand in separate elements |
+| UI-6 | changed, Task 3: the course page's tab counts stay, because the number and its words stand in separate elements. Other places that write such a count inline aren't in the finding and were there at the audit, so they stay too |
 | UI-2 | done, Task 4 |
 | UI-4 | done, Task 5 |
 | UI-5 | done, Task 6. Two of the four places have no test of their own: both get one first |
@@ -160,7 +160,7 @@ Item 25. **UI:** yes, markup moves but doesn't change.
   - `Passages.svelte` keeps its content.
   - `STEP_WORDS` and `runWords` go to `lib/jobs/queries.ts` with their comment. `stream.ts` keeps nothing of them.
 - [ ] **Step 3: Run** the page checks. Expected: the lint passes.
-- [ ] **Step 4: Plant the violations.** One at a time, with `pnpm exec vp lint`, the command of CI. Each must exit with an error that names the file, and each is undone before the next:
+- [ ] **Step 4: Plant the violations.** One at a time, with `pnpm exec vp lint`, the command of CI. Each must exit with an error that names the file and says "This folder may not import that one", because `import/no-cycle` alone proves nothing about this rule. Each is undone before the next:
 
   | File | Planted import |
   | --- | --- |
@@ -187,9 +187,9 @@ Item 25. **UI:** yes, markup moves but doesn't change.
   Afterwards `grep -rn "throw new Error(message" apps/ui/src` finds only `unwrap`. Run the page checks, then `test_one_alert.py`, `test_activity.py` and `test_sharing.py`. Commit: `refactor(ui): unpack Core's answers in one place (UI-3)`.
 - [ ] **Step 2: `counted` (UI-6).** In `lib/utils.ts`: `counted(n: number, one: string, many = `${one}s`): string` gives "1 file" or "2 files". It replaces:
   - the local helpers in `course/ShareDialog.svelte`, `courses/ImportCourse.svelte`, `activity/words.ts` (`many`), `jobs/queries.ts` (`count`) and `courses/line.ts` (`some`), and `questionCount` of `map/questions.ts`, which goes (users: `course/StudyNext.svelte`, `map/TopicMap.svelte`, `map/TopicPanel.svelte`);
-  - the same written out in `ago` of `activity/words.ts`, `course/waiting.ts`, `subjects/SourceTree.svelte` (`formatPages`), `practice/mastery.ts`, and the counts in `course/PracticeTab.svelte`, `course/MaterialTab.svelte` and `course/MapTab.svelte` ("1 file is", "2 files are").
+  - the same written out in `course/waiting.ts`, which keeps its sentences.
 
-  `line.ts` has a local `counted` inside `jobWords` with another meaning: rename that one to `progress`. The tab counts of the course page stay. Every sentence reads as before, spaces included. Run the page checks, then `test_sharing.py`, `test_activity.py`, `test_waiting_files.py`, `test_map_practice.py`, `test_sidebar.py` and `test_subject_page.py`. Commit: `refactor(ui): write a count in one place (UI-6)`.
+  `line.ts` has a local `counted` inside `jobWords` with another meaning: rename that one to `progress`. The tab counts of the course page stay. Every sentence reads as before, spaces included. Run the page checks, then `test_sharing.py`, `test_activity.py`, `test_waiting_files.py`, `test_map_practice.py`, `test_runs.py`, `test_sidebar.py` and `test_subject_page.py`. Commit: `refactor(ui): write a count in one place (UI-6)`.
 - [ ] **Step 3: The result page (UI-9).** `attempts/[id]/+page.svelte` imports `scope` and `when` from `#lib/practice/PastTests.svelte` and drops its own. Widen the parameter of `scope` to `Pick<Summary, "scope_title" | "scope_topic_id">`. Both fields are required in both types, so `null` is the only empty value.
 - [ ] **Step 4: A failure that stays (UI-10).** `lib/activity/failure.svelte.ts` exports `lastFailure(read: () => Failed & { isError: boolean; isSuccess: boolean }): { readonly current: Failed | null }`. It holds the `$state.raw` and the `$effect` that `AgentCalls.svelte` and `TimeTree.svelte` each have today, with their comment. Inside the effect it reads all four fields before it branches, because TanStack follows only fields that were read. Both components use it.
   **Break:** never set the failure. `test_activity.py` must fail in a test for each of the two components; name them.
@@ -233,7 +233,7 @@ Item 25. **UI:** yes, markup moves but doesn't change.
   - `test_sharing.py::test_closing_share_while_it_prepares_downloads_nothing[course]`
   - `test_index_choice.py::test_navigating_to_another_course_triggers_no_spurious_outline_reread`
 
-  If one passes, the guard it stands for is unproven: add an assertion that fails without the key before you commit, in that test. **Break** `opened` too: make it a `$derived.by` that reads `page.url.search` and then `untrack(() => seenAt(…))`. `test_runs.py::test_a_change_of_query_string_keeps_an_ended_strip` must fail.
+  If one passes, the guard it stands for is unproven: add an assertion that fails without the key before you commit, in that test. **Break** `opened` too: make it a `$derived.by` that reads `page.url.search` and then `untrack(() => seenAt(…))`. `test_course_tabs.py::test_a_tab_marks_an_interrupted_run` must fail: its run ended before the page opened, and only the query string changes after that.
 - [ ] **Step 4: Commit:** `refactor(ui): leave the change of course to the layout (UI-4)`.
 
 ### Task 6: One way to keep the focus, one dialog frame (UI-5, UI-7)
@@ -295,11 +295,13 @@ No case, input or assertion goes in this task, and no file of the page changes.
   - `test_agent_limit.py`: 5, near lines 253, 339, 359, 380 and 531
   - one each in `test_course_tabs.py` (`how == "reloaded"`, near 896), `test_map_practice.py` (81), `test_runs.py` (837), `test_sharing.py` (773), `test_sidebar.py` (958) and `test_taking_a_test.py` (628)
 
-  A handler that also counts, answers, refuses or sets another event stays. Run the nine files. Commit: `test(browser): hold a request in one way (UI-22)`.
+  A handler that also counts, answers, refuses or sets another event stays. Run the eight files. Commit: `test(browser): hold a request in one way (UI-22)`.
 - [ ] **Step 2: Small helpers (UI-23).** In `course.py`:
   - `async def focus(page) -> None` sends the window's `focus` event. It replaces the three copies in `test_status_group.py`, `test_course_tabs.py` and `test_sidebar.py`, and the same line written out in `test_map_practice.py`, `test_result_page.py` and `test_runs.py`.
   - `def asked(page, path: str) -> list[str]` gives the addresses of all requests from now on whose path, without the query, ends with `path`. It replaces `asked` in `test_runs.py`, `reads` in `test_status_group.py` and `searches` in `test_course_tabs.py`, and the same written out in `test_agent_limit.py` (`/usage` three times, `/codex/usage`), `test_agent_picker.py` (`/options`), `test_index_choice.py` (`/api/subjects/b/outline`), `test_jobs_panel.py` (`/trace`) and `test_sidebar.py` (`/search`). Every caller names its path. `job_reads` in `test_jobs_panel.py` and recorders that also hold or answer stay.
   - `async def no_sideways_scrolling(page) -> None` asserts that the document's `scrollWidth` is at most its `clientWidth`. It replaces the helpers in `test_activity.py` and `test_sharing.py`, and the same check written out in `test_course_tabs.py`, `test_index_choice.py`, `test_jobs_panel.py`, `test_map_practice.py`, `test_result_page.py`, `test_subject_page.py` and `test_taking_a_test.py`. Where the old form returned a value, its `assert` goes, and the call is awaited. Checks against a fixed number, or of one element, stay.
+
+  Update every importer: `test_activity.py` takes `reads`, `test_one_alert.py` takes `focus`, and `test_index_choice.py` and `test_sidebar.py` take several. Afterwards a search for each old name and its old module finds nothing.
 
   The fixture `gate` moves from `test_jobs_panel.py` to `tests/browser/conftest.py`. Its imports and `__all__ = ["gate"]` go from `test_course_tabs.py`, `test_index_choice.py`, `test_one_alert.py`, `test_runs.py`, `test_sidebar.py` and `test_status_group.py`. `test_waiting_files.py` keeps its own import of another `gate`, and its `__all__`.
 - [ ] **Step 3: Run** every file this step changed, plus `test_waiting_files.py` and `test_low_window.py`. The number of collected tests (`--collect-only -q`) in `tests/browser` is the same as before the task. Commit: `test(browser): share the small helpers (UI-23)`.
@@ -324,7 +326,7 @@ No case, input or assertion goes in this task, and no file of the page changes.
   - `test_agent_picker.py::test_every_place_says_why_no_run_can_start`: after the last `says_why()`, on the result page, `button(page, "Grade now")` has count 0.
   - `test_course_tabs.py::test_a_course_without_files_says_what_comes_first`: before the click on "Go to Material", wait 1.5 s. Then "this test has no sandbox" has count 0 and no request for the agents was made. The check at the end stays.
   - `test_status_group.py::test_a_failed_stop_on_a_strip_is_forgotten_once_the_run_finished`: for both places, the strip's `alert` has the text `REFUSAL` before it is forgotten.
-  - Merge `test_a_change_of_query_string_keeps_an_ended_strip` into `test_a_stopped_run_keeps_its_strip_on_this_visit`. After "Stopped": wait 200 ms, `go(page, "/s/demo?from=here")`, wait 500 ms, still "Stopped". Keep the comment that the run shows by the visit alone, with no time kept before this opening. Then `marked(…)`, `focus(page)`, wait 500 ms, still "Stopped". This order keeps the first case's start, where no wait for a kept time came before. The first of the two tests goes with this merge.
+  - Merge `test_a_change_of_query_string_keeps_an_ended_strip` into `test_a_stopped_run_keeps_its_strip_on_this_visit`. After "Stopped": wait 200 ms, `go(page, "/s/demo?from=here")`, wait 500 ms, still "Stopped". Keep the comment that the run shows by the visit alone, with no time kept before this opening. Then `marked(…)`, `focus(page)` from `tests/browser/course.py`, wait 500 ms, still "Stopped". This order keeps the first case's start, where no wait for a kept time came before. The first of the two tests goes with this merge.
 
   Run the four files. Commit: `test(browser): move the checks of repeated run tests (UI-20)`.
 - [ ] **Step 2: Break and delete.** For each test, the remaining one must fail on the break:
@@ -339,7 +341,7 @@ No case, input or assertion goes in this task, and no file of the page changes.
   | `test_a_refused_stop_shows_on_a_strip_above_the_map` | no `role="alert"` in `RunStrip.svelte` | `test_status_group.py::test_a_failed_stop_on_a_strip_is_forgotten_once_the_run_finished[above the topics]` |
   | the third case of `test_the_cause_comes_from_the_agents_answer` | no `install_command` in the cause of `RunButton.svelte` | `test_runs.py::test_a_missing_adapter_is_named_with_its_install_command` |
 
-  For the merged test, break `opened` as a `$derived.by` that reads `page.url.search` and then `untrack(() => seenAt(params.subject))`: `test_a_stopped_run_keeps_its_strip_on_this_visit` must fail.
+  For the merged test, `beforeNavigate` in `apps/ui/src/routes/+layout.svelte` calls `enter()` at every navigation: `test_runs.py::test_a_stopped_run_keeps_its_strip_on_this_visit` must fail after the change of the query string.
 - [ ] **Step 3: Run** the five files, `uv run --locked pytest tests/architecture/test_parity_matrix.py -q` and the Python checks. `git diff` shows nothing in `apps/`. None of the deleted names stands in `docs/v2/parity.md`. Commit: `test(browser): delete run tests that another contains (UI-20)`, with each break.
 
 ### Task 9: The other repeated tests (UI-25, UI-27 to UI-31, Also fix)
@@ -352,10 +354,10 @@ No case, input or assertion goes in this task, and no file of the page changes.
   - `test_jobs_panel.py::test_the_panel_follows_an_index_job_without_polling` (UI-27): wait for `listeners(site.app, 1)` before it starts to record reads. After the start, the row of `demo` shows within 3,000 ms, before the wait for `succeeded`.
   - `test_activity.py::test_a_tree_and_the_calls_fit_a_phone` (UI-29): before the row is opened, `rows(page)` contains the 64-character course, `agents(page)` the 64-character agent, and nothing scrolls sideways.
   - `test_sidebar.py` (UI-28): `test_opening_a_course_clears_its_failure_for_good` and `test_opening_a_course_clears_its_new_questions_for_good` become `test_opening_a_course_clears_its_news_for_good`, with the ids `failure` and `questions`. Each case keeps its job, its line, and its start: `questions` seeds `groundly:seen:demo` with `PAST` and reloads. Both check `aria-current`, that the line is gone on the open page, that the kept time changed from what the case started with, and the line "No topic map yet" after Settings and after a reload. `leave_for_settings` already does the way to Settings.
-  - `test_sidebar.py::test_a_cancelled_import_leaves_no_row` (UI-31): one more job, `import_job(7, "succeeded", "gone")`, and `gone` in the list of names without a row. `test_an_imported_course_that_was_removed_has_no_row` goes with it.
+  - `test_sidebar.py::test_a_cancelled_import_leaves_no_row` (UI-31): one more job, `import_job(7, "succeeded", "gone")`, and `gone` first in the list of names without a row, so that the break below reaches it. `test_an_imported_course_that_was_removed_has_no_row` goes with it.
   - `test_course_tabs.py`: `test_a_tab_marks_a_run_that_stored_nothing` and `test_a_tab_marks_an_interrupted_run` become `test_a_tab_marks_a_run_that_ended_badly`, parametrized over `succeeded` (id `stored nothing`) and `interrupted`, with the body of `marked_on_map_alone`.
 
-  **Break** for UI-31: `newImports` in `lib/courses/line.ts` keeps succeeded imports; the merged test must fail on `gone`. Run the four files. Commit: `test(browser): merge repeated cases (UI-27, UI-28, UI-29, UI-31)`.
+  **Break** for UI-31: `newImports` in `lib/courses/line.ts` keeps succeeded imports; the merged test must fail on `gone`. Run the four files and `uv run --locked pytest tests/architecture/test_parity_matrix.py -q`. Commit: `test(browser): merge repeated cases (UI-27, UI-28, UI-29, UI-31)`.
 - [ ] **Step 2: Break and delete.**
 
   | Delete | Break in the page | Must fail |
