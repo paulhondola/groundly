@@ -20,7 +20,7 @@ from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
 from groundly_server.container import CoreSubjectFacts, DispatchingBackups
 from groundly_server.infra.progress_db import ProgressDatabase
 from groundly_server.infra.subject_db import SubjectDatabase
-from groundly_server.infra.workers import RagFailed, RagUnavailable
+from groundly_server.infra.workers import RagCrashed, RagFailed, RagUnavailable
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlTransferStore
 from groundly_server.modules.grounding.application import BankTransfer
 from groundly_server.modules.grounding.domain import PlannedTopic
@@ -33,6 +33,7 @@ from groundly_server.modules.sharing import (
     MARKER,
     BackUp,
     SourceUnreadable,
+    application,
     backup,
     list_digest,
     manifest_bytes,
@@ -65,6 +66,7 @@ class Rag:
     def __init__(self) -> None:
         self.asked: list = []
         self.cancelled_operations: list[str] = []
+        self.stops = 0
         self.during = None
         self.reply: dict = {}
         self.error: Exception | None = None
@@ -96,6 +98,10 @@ class Rag:
 
     async def cancel(self, operation: str) -> None:
         self.cancelled_operations.append(operation)
+
+    async def stop_now(self) -> bool:
+        self.stops += 1
+        return True
 
 
 _OF_A_COURSE = ("held", "store", "replace_list", "delete", "open_file")
@@ -973,6 +979,45 @@ async def test_an_export_cancelled_by_the_student_ends_as_cancelled(world):
 
     assert (await done(world.jobs, course.job.id)).state == "cancelled"
     assert world.rag.cancelled_operations[0] == world.rag.asked[0].operation
+    assert world.rag.stops == 0
+
+
+@pytest.mark.parametrize("ended", [False, True])
+async def test_a_cancelled_backup_stops_a_frozen_rag(world, monkeypatch, ended):
+    monkeypatch.setattr(application, "_CANCELLED_SECONDS", 0.2)
+    monkeypatch.setattr(application, "_CANCEL_AGAIN_SECONDS", 0.05)
+    await world.course()
+    await world.succeeds()
+    before = world.files()
+    world.reread()
+    entered, gone = asyncio.Event(), asyncio.Event()
+    staged_at_stop: list[bool] = []
+
+    async def frozen(request):
+        entered.set()
+        await gone.wait()
+        raise RagCrashed("SIGKILL")
+
+    async def stop_now():
+        staged_at_stop.append(Path(world.rag.asked[-1].folder).is_dir())
+        gone.set()
+        return True
+
+    world.rag.during, world.rag.stop_now = frozen, stop_now
+    course = await world.one(wait=False)
+    await asyncio.wait_for(entered.wait(), 10)
+    if ended:
+        await world.runner.end_backups("apd", "it was removed")
+    else:
+        await world.runner.cancel(course.job.id)
+
+    job = await done(world.jobs, course.job.id)
+    assert (job.state, job.error) == (
+        ("failed", "it was removed") if ended else ("cancelled", None)
+    )
+    assert staged_at_stop == [True]  # one stop, and the staging goes only after it
+    assert not Path(world.rag.asked[-1].folder).exists()
+    assert world.files() == before
 
 
 def _switch(world: World) -> None:

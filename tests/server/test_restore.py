@@ -16,7 +16,7 @@ from groundly_contracts.rag import (
     RagTransferBuild,
 )
 from groundly_server.container import DispatchingImporter
-from groundly_server.infra.workers import RagFailed, RagUnavailable
+from groundly_server.infra.workers import RagCrashed, RagFailed, RagTimedOut, RagUnavailable
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlCitationStore
 from groundly_server.modules.grounding.application import CitationLookup
 from groundly_server.modules.grounding.domain import Passage, PlannedTopic, shape
@@ -56,6 +56,7 @@ class BuildingRag:
         self.asked: list = []  # exports
         self.builds: list = []
         self.titles: list = []
+        self.stops = 0
         self.error: Exception | None = None
 
     async def export_passages(self, request):
@@ -84,6 +85,10 @@ class BuildingRag:
 
     async def cancel(self, operation: str) -> None:
         pass
+
+    async def stop_now(self) -> bool:
+        self.stops += 1
+        return True
 
 
 class Citations:
@@ -804,14 +809,84 @@ async def test_a_text_found_on_another_page_of_the_same_revision_stays_changed(p
     assert new.fetch(MARKS) == [("", None)]
 
 
-async def test_a_restore_without_rag_fails_and_marks_nothing(pair):
+@pytest.mark.parametrize("error", [RagUnavailable, RagFailed, RagTimedOut])
+async def test_a_restore_without_rag_fails_and_marks_nothing(pair, monkeypatch, error):
     old, new = pair
     await _full(old)
     await old.succeeds()
-    _looking(new).error = RagUnavailable("the RAG service can't be reached")
+    _looking(new).error = error("the RAG service can't be reached")
+    stored: list = []
+
+    async def store(self, *answers):
+        stored.append(answers)
+
+    monkeypatch.setattr(SqlCitationStore, "store", store)
 
     assert "can't be reached" in await new.failure()
+    assert stored == [] and new.rag.stops == 0
     assert new.registry.manifest("apd") is None
+
+
+@pytest.mark.parametrize("request_", ["title", "lookup"])
+@pytest.mark.parametrize("end", ["frozen", "timed out"])
+async def test_a_cancelled_restore_stops_a_rag_that_does_not_answer(
+    pair, monkeypatch, request_, end
+):
+    monkeypatch.setattr(application, "_CANCELLED_SECONDS", 0.2 if end == "frozen" else 30)
+    old, new = pair
+    if request_ == "title":
+        await old.course(files={"a.pdf": b"%PDF a"}, status=None)
+    else:
+        await _full(old)
+    await old.succeeds()
+    asked, gone = asyncio.Event(), asyncio.Event()
+    staged_at_stop: list[int] = []
+
+    def staging() -> list:
+        return list((new.home / "transfers").glob("import*"))
+
+    async def no_answer(*args):
+        asked.set()
+        await gone.wait()
+        raise RagCrashed("SIGKILL") if end == "frozen" else RagTimedOut("no answer within 60 s")
+
+    async def stop_now():
+        staged_at_stop.append(len(staging()))
+        gone.set()
+        return True
+
+    new.rag.stop_now = stop_now
+    if request_ == "title":
+        new.rag.indexed = no_answer
+    else:
+        _looking(new).find_citations = no_answer
+    answer = (await new.request(await new.chosen()))["apd"]
+    await asyncio.wait_for(asked.wait(), 10)
+    await new.runner.cancel(answer.job.id)
+    if end == "timed out":
+        gone.set()
+
+    job = await new.ended(answer)
+    assert (job.state, job.error) == ("cancelled", None)
+    assert staged_at_stop == [1] and staging() == []  # one stop, and only then the staging goes
+    assert new.registry.manifest("apd") is None
+
+
+async def test_a_restore_cancelled_before_it_asks_for_the_title_asks_nothing(pair, monkeypatch):
+    old, new = pair
+    await old.course(files={"a.pdf": b"%PDF a"}, status=None)
+    await old.succeeds()
+    load = new.history.load
+
+    async def cancelled_meanwhile(*args, **limits):
+        (job,) = new.jobs.jobs.values()
+        await new.runner.cancel(job.id)
+        return await load(*args, **limits)
+
+    monkeypatch.setattr(new.history, "load", cancelled_meanwhile)
+    job = await new.ended((await new.request(await new.chosen()))["apd"])
+
+    assert job.state == "cancelled" and new.rag.titles == []
 
 
 # What the list of a backup's courses says

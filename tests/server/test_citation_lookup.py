@@ -1,11 +1,18 @@
 """The lookup after a run and in an import: what RAG is asked, and what is stored of its answer."""
 
+import asyncio
 import logging
 from pathlib import Path
 
 import pytest
 from groundly_contracts.rag import RagCitationPlace, RagIndexedFile, RagPassage
-from groundly_server.infra.workers import IndexNotBuilt, IndexRefused, RagFailed, RagUnavailable
+from groundly_server.infra.workers import (
+    IndexNotBuilt,
+    IndexRefused,
+    RagFailed,
+    RagTimedOut,
+    RagUnavailable,
+)
 from groundly_server.modules.grounding import CitationNotFound
 from groundly_server.modules.grounding.application import CitationLookup
 from groundly_server.modules.grounding.domain import Found, LookupFile, Wanted
@@ -218,3 +225,40 @@ async def test_an_ordinary_recheck_marks_no_current_citation():
     await CitationLookup(store, Rag()).revalidate("os", "by-line")
 
     assert store.stored == [("a.pdf", [Found("key-1", False, None, None)])]
+
+
+class TimingOut(Rag):
+    """Every lookup runs out of its own time; `during` runs as one does."""
+
+    def __init__(self, during=lambda: None):
+        super().__init__()
+        self.during = during
+
+    async def find_citations(self, request):
+        self.requests.append(request)
+        self.during()
+        raise RagTimedOut("no answer")
+
+
+@pytest.mark.parametrize("when", ["before", "during"])
+async def test_after_a_cancel_the_first_timeout_ends_the_recheck(when):
+    cancel = asyncio.Event()
+    if when == "before":
+        cancel.set()
+    rag = TimingOut(cancel.set)
+    with pytest.raises(RagTimedOut):
+        await CitationLookup(Store(a=[_wanted(1)], b=[_wanted(2)]), rag).revalidate(
+            "os", "default", cancel
+        )
+    assert [r.file.relative_path for r in rag.requests] == ["a.pdf"]
+
+
+@pytest.mark.parametrize("cancel", [None, "unset"])
+async def test_without_a_cancel_every_file_is_asked_after_a_timeout(caplog, cancel):
+    rag = TimingOut()
+    with caplog.at_level(logging.WARNING):
+        await CitationLookup(Store(a=[_wanted(1)], b=[_wanted(2)]), rag).revalidate(
+            "os", "default", asyncio.Event() if cancel else None
+        )
+    assert [r.file.relative_path for r in rag.requests] == ["a.pdf", "b.pdf"]
+    assert caplog.text.count("RagTimedOut") == 2

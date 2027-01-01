@@ -129,7 +129,7 @@ class RecordingRevalidator:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
 
-    async def revalidate(self, subject: str, index: str) -> None:
+    async def revalidate(self, subject: str, index: str, cancel=None) -> None:
         self.calls.append((subject, index))
 
 

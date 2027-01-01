@@ -53,8 +53,11 @@ class SourceCatalog(Protocol):
 
 
 class EvidenceRevalidator(Protocol):
-    async def revalidate(self, subject: str, index: str) -> None:
-        """Look up each stored citation without a handle that counts in `index`."""
+    async def revalidate(
+        self, subject: str, index: str, cancel: asyncio.Event | None = None
+    ) -> None:
+        """Look up each stored citation without a handle that counts in `index`. Once `cancel`
+        is set, the first lookup that runs out of time ends it and is raised."""
         ...
 
 
@@ -71,6 +74,16 @@ class RagIndexer(Protocol):
         ...
 
     async def cancel(self, operation: str) -> None: ...
+
+    async def silent(self) -> bool:
+        """Whether RAG is running and leaves its health route unanswered. Starts nothing, and
+        doesn't keep RAG awake."""
+        ...
+
+    async def stop_now(self) -> bool:
+        """Stop RAG although it is working, and return once its process has ended. False when it
+        is still starting, which is left alone."""
+        ...
 
     async def indexed(self, subject: str, index: str) -> RagIndexedResponse:
         """Each file that index of the subject holds, with its revision; none when it has no

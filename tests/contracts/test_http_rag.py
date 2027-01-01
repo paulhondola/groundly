@@ -32,10 +32,12 @@ from groundly_server.infra.workers import (
     IndexNotBuilt,
     IndexRefused,
     RagFailed,
+    RagTimedOut,
     RagUnavailable,
     UnknownProfile,
 )
 from groundly_server.modules.subjects import SubjectBeingIndexed
+from groundly_server.modules.system import WorkerState
 
 from tests.worker import FixedWorker
 
@@ -1210,6 +1212,55 @@ async def test_a_lookup_names_a_missing_index_and_waits_a_minute():
     with pytest.raises(RagFailed, match="did not answer within 60 s"):
         await rag.find_citations(_CITATIONS)
     assert seen == [60]
+
+
+async def test_a_request_that_runs_out_of_time_has_its_own_type():
+    def handler(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    for ask in (lambda: rag.find_citations(_CITATIONS), lambda: rag.indexed("demo", "default")):
+        with pytest.raises(RagTimedOut, match="the RAG service did not answer within 60 s") as info:
+            await ask()
+        assert isinstance(info.value.__cause__, httpx.ReadTimeout)
+
+    with pytest.raises(RagFailed) as failed:
+        await _answering(500, {"detail": "broke"}).indexed("demo", "default")
+    assert not isinstance(failed.value, RagTimedOut)
+
+
+@pytest.mark.parametrize(
+    ("state", "mute", "silent"),
+    [
+        ("running", True, True),
+        ("running", False, False),
+        ("starting", True, False),
+        ("stopped", True, False),
+    ],
+)
+async def test_only_a_running_rag_without_an_answer_is_silent(state, mute, silent):
+    class Unused(FixedWorker):
+        def use(self, work):
+            raise AssertionError(f"use would start RAG: {work}")
+
+    def handler(request):
+        return httpx.Response(200, json={"working": [], "loaded": []})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        worker = Unused(client)
+        worker.now = WorkerState(state, None, None)
+        worker.mute = mute
+        assert await HttpRag(worker).silent() is silent
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+async def test_stop_now_reaches_the_worker(stopped):
+    worker = FixedWorker(httpx.AsyncClient())
+    worker.stopped = stopped
+    assert await HttpRag(worker).stop_now() is stopped
+    assert worker.stops == 1
 
 
 async def test_drop_index_maps_errors_and_validates_reply():

@@ -188,6 +188,9 @@ class Rag:
     async def cancel(self, operation: str) -> None:
         raise AssertionError("nothing is cancelled here")
 
+    async def stop_now(self) -> bool:
+        raise AssertionError("nothing is cancelled here")
+
 
 class Folders(FolderBackups):
     """The real backup folder, which says when a backup's cleanup ended."""

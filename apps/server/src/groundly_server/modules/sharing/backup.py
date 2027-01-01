@@ -20,7 +20,7 @@ from uuid import uuid4
 
 from groundly_contracts.api import FileOutcome
 from groundly_contracts.keyfiles import is_key_file
-from groundly_contracts.rag import RagIndexedFile, RagTransferExport, RagTransferExportRequest
+from groundly_contracts.rag import RagIndexedFile, RagTransferExportRequest
 from groundly_contracts.runtime import VERSION
 from mediary.cqrs import Command, Query, command, query
 from opentelemetry import trace
@@ -31,11 +31,11 @@ from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailab
 from groundly_server.modules.grounding import MapCounts, UnexportableEvidence
 from groundly_server.modules.jobs import CoreStopping, Job
 from groundly_server.modules.sharing.application import (
-    _CANCEL_AGAIN_SECONDS,
-    _STOPPING_SECONDS,
+    _cancellable,
     _check,
     _kind,
     _remove,
+    _stop_operation,
     _Stopped,
     refuse_restore,
 )
@@ -927,7 +927,12 @@ class RunBackupJobHandler:
         )
         reply, error = None, None
         try:
-            reply = await self._cancellable(request, cmd.cancel)
+            reply = await _cancellable(
+                self._passages,
+                self._passages.export_passages(request),
+                cmd.cancel,
+                lambda: _stop_operation(self._passages, operation),
+            )
         except Exception as failure:  # noqa: BLE001 - raised again, unless the course says more
             error = failure
         _check(cmd.cancel)
@@ -951,31 +956,6 @@ class RunBackupJobHandler:
         pin = Pin(reply.model, reply.revision, reply.dimensions)
         fingerprint = await run_to_end(lambda: course.fingerprint)
         return Indexed(fingerprint, entries, pin, reply.kind, reply.passages)
-
-    async def _stop_export(self, operation: str) -> None:
-        with contextlib.suppress(RagFailed, RagUnavailable, TimeoutError):
-            async with asyncio.timeout(_STOPPING_SECONDS):
-                await self._passages.cancel(operation)
-
-    async def _cancellable(
-        self, request: RagTransferExportRequest, cancel: asyncio.Event
-    ) -> RagTransferExport:
-        assert request.operation is not None
-        export = asyncio.ensure_future(self._passages.export_passages(request))
-        cancelled = asyncio.ensure_future(cancel.wait())
-        try:
-            await asyncio.wait([export, cancelled], return_when=asyncio.FIRST_COMPLETED)
-            while not export.done():
-                await self._stop_export(request.operation)
-                await asyncio.wait([export], timeout=_CANCEL_AGAIN_SECONDS)
-            return export.result()
-        except asyncio.CancelledError:
-            await self._stop_export(request.operation)
-            export.cancel()
-            await asyncio.wait([export])
-            raise
-        finally:
-            cancelled.cancel()
 
     def _copy(
         self,
