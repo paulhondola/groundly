@@ -23,6 +23,7 @@ from groundly_bridge.profiles import (
     _node,
     _package_root,
     _relay_reads,
+    _version,
     short_env,
 )
 
@@ -232,13 +233,6 @@ async def renew(sign_in: CodexSignIn, folder: str) -> str | None:
             # Our ends of the pipes, which a process of another group may still hold.
             process._transport.close()  # pyrefly: ignore[missing-attribute]
     return UNCHECKED if answers is None else _verdict(*answers)
-
-
-def _version(package: Path) -> str | None:
-    try:
-        return str(json.loads((package / "package.json").read_bytes())["version"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
 
 
 def version_cause(package: Path) -> str | None:
