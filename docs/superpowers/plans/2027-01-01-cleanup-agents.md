@@ -154,9 +154,9 @@ One finding is new, in code that #117 added:
 - Modify: `packages/telemetry/src/groundly_telemetry/sqlite.py` (`_ensure_schema`)
 - Test: `tests/telemetry/test_tracing.py`
 
-- [ ] **Step 1:** Replace `test_a_traces_db_from_phase_3_gains_the_links_column` with `test_spans_are_indexed_by_their_start(tmp_path)`: store one span as the other tests do, then assert that some index of `spans` covers `start_ns`, with the `pragma index_list` and `pragma index_info` lookup of the old test.
-- [ ] **Step 2:** In `_ensure_schema` delete the `pragma table_info` line and the `alter table` branch. The table, its `links` column and the index stay.
-- [ ] **Step 3:** Run `uv run --locked pytest tests/telemetry -q`. *Break:* leave out `create index`; the new test must fail. `test_links_are_stored` still covers the column. Run the checks. Commit as `refactor(telemetry): drop the upgrade of a traces.db without links (AG-4)`, and name the cost from the header in the message.
+- [x] **Step 1:** Replace `test_a_traces_db_from_phase_3_gains_the_links_column` with `test_spans_are_indexed_by_their_start(tmp_path)`: store one span as the other tests do, then assert that some index of `spans` covers `start_ns`, with the `pragma index_list` and `pragma index_info` lookup of the old test.
+- [x] **Step 2:** In `_ensure_schema` delete the `pragma table_info` line and the `alter table` branch. The table, its `links` column and the index stay.
+- [x] **Step 3:** Run `uv run --locked pytest tests/telemetry -q`. *Break:* leave out `create index`; the new test must fail. `test_links_are_stored` still covers the column. Run the checks. Commit as `refactor(telemetry): drop the upgrade of a traces.db without links (AG-4)`, and name the cost from the header in the message.
 
 ### Task 4: Delete the tests that others cover (AG-3, AG-12, AG-13)
 
