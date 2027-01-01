@@ -319,8 +319,8 @@ def codex_profile(
     renewal_env: dict[str, str] | None = None,
 ) -> Profile:
     def resolve(path_env: str) -> Launch:
-        # No run with a real account has succeeded on Linux yet. The tests there call
-        # `_resolve`, so that what a launch would be stays held to its promises.
+        # Unavailable on Linux until a run with a real account has passed there. The tests there
+        # call `_resolve`, so that what a launch would be stays held to its promises.
         if platform == "linux":
             raise Unavailable("Codex runs on Linux aren't ready yet")
         return _resolve(path_env, platform, settings, renewal_env)
