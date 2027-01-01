@@ -246,12 +246,12 @@ Item 25. **UI:** yes, markup moves but doesn't change.
 - Modify: `lib/course/ImportState.svelte`, `lib/courses/CourseRow.svelte`, `lib/runs/RunButton.svelte`, `lib/runs/RunStrip.svelte`, `lib/courses/Sidebar.svelte`, `lib/course/ShareDialog.svelte`
 - Test: `tests/browser/test_sidebar.py`, `tests/browser/test_runs.py`
 
-- [ ] **Step 1: Pin the two places without a test**, on today's page.
+- [x] **Step 1: Pin the two places without a test**, on today's page.
   - `test_sidebar.py::test_stop_on_a_row_stops_its_run`: after the job is cancelled, `stop` has count 0 and `row(page)`, the course's link, is focused.
   - New in `test_runs.py`, `test_a_strip_above_the_topics_keeps_the_focus(run_site, page)`: `_mapped`, then `listed(page, job(9, topic=topic_id, state="running"))`. The route `**/api/jobs/9/cancel` calls `listed` again with the same job `cancelling`, then answers with that job. Open the map, focus `Stop run` and press Enter. The button has count 0, and `strip(page, "Question")` is focused.
 
   Both must pass before the page changes. **Break** each once: remove the `$effect.pre` of `CourseRow.svelte`, then that of `RunStrip.svelte`, and see its test fail. Commit: `test(browser): pin the focus of a row and of a strip above the topics (UI-5)`.
-- [ ] **Step 2: Write the helper.** `lib/focus.svelte.ts`, which imports no feature folder:
+- [x] **Step 2: Write the helper.** `lib/focus.svelte.ts`, which imports no feature folder:
   ```ts
   /** Keeps the focus near a button that goes away. When what `watch` reads changes while `held`
    * says the focus is there, `target` gets it, unless it has gone elsewhere by itself. */
@@ -281,7 +281,7 @@ Item 25. **UI:** yes, markup moves but doesn't change.
   | `RunStrip` | `test_runs.py::test_a_strip_above_the_topics_keeps_the_focus` |
 
   `test_runs.py::test_the_strip_keeps_the_focus_in_a_phone_sheet` passes too. Commit: `refactor(ui): keep the focus in one way (UI-5)`.
-- [ ] **Step 4: One dialog frame (UI-7).** `DialogFrame.svelte` takes `title: string` and `children`. It holds `Dialog.Portal`, the overlay, `Dialog.Content` with the class string both have today, and the header with `Dialog.Title` and `Dialog.Close`. The header is Share's: `items-start`, `min-w-0` on the title and `shrink-0` on Close, which a long title needs. `Dialog.Root` and the trigger stay where they are, and so does Share's `onOpenChange`.
+- [x] **Step 4: One dialog frame (UI-7).** `DialogFrame.svelte` takes `title: string` and `children`. It holds `Dialog.Portal`, the overlay, `Dialog.Content` with the class string both have today, and the header with `Dialog.Title` and `Dialog.Close`. The header is Share's: `items-start`, `min-w-0` on the title and `shrink-0` on Close, which a long title needs. `Dialog.Root` and the trigger stay where they are, and so does Share's `onOpenChange`.
   Run the page checks, `test_sharing.py`, `test_sidebar.py`, `test_settings.py` and `test_low_window.py`. Commit: `refactor(ui): one frame for both dialogs (UI-7)`.
 
 ### Task 7: Share the helpers of the browser tests (UI-22, UI-23, UI-24, UI-26, UI-41, item D)
