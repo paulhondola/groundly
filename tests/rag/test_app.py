@@ -10,11 +10,13 @@ import sqlite3
 import stat
 import sys
 import threading
+import time
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import groundly_rag.app as rag_app
+import groundly_rag.transfer as rag_transfer
 import httpx
 import pytest
 from groundly_contracts.rag import RagTransferExportRequest
@@ -2739,3 +2741,145 @@ async def test_deleting_an_index_refuses_a_windows_junction(tmp_path):
         assert r.status_code == 409
         assert "symlink or junction" in r.json()["detail"]
     assert marker.read_text() == "keep"
+
+
+def _two_passages(home, subject="apd"):
+    emb = HashEmbedder()
+    store = IndexStore(home / f"subjects/{subject}/representations/default/index.db")
+    texts = ["round robin", "shortest job first"]
+    chunks = [ChunkData(text=t, heading_path="1", page=1, token_count=2) for t in texts]
+    store.replace_file("lec", "a.pdf", "a" * 64, chunks, emb.encode(texts))
+    store.close()
+
+
+@pytest.fixture
+def held(monkeypatch):
+    """An export stops inside its first passage until `release` is set."""
+    entered, release = threading.Event(), threading.Event()
+
+    def loads(text):
+        entered.set()
+        assert release.wait(10)
+        return json.loads(text)
+
+    monkeypatch.setattr(rag_transfer, "json", SimpleNamespace(loads=loads, dumps=json.dumps))
+    yield SimpleNamespace(entered=entered, release=release)
+    release.set()
+
+
+def _exporting_home(home):
+    _two_passages(home)
+    (home / "transfers/export-1").mkdir(parents=True)
+
+
+async def _held_export(client, home, held, **over):
+    url, body = _transfer_request("export", home, **over)
+    task = asyncio.create_task(client.post(url, json=body))
+    assert await asyncio.to_thread(held.entered.wait, 10)
+    return task
+
+
+_BACKUP = {"operation": "op-backup1"}
+
+
+def _others(home):
+    note = home / "a.txt"
+    note.write_text("notes about scheduling")
+    files = [{"source": "lec", "path": str(note), "relative_path": "a.txt"}]
+    return {
+        "index": ("/index", _body("apd", files)),
+        "drop": ("/subjects/apd/drop", None),
+        "drop index": ("/subjects/apd/representations/default/drop", None),
+        "prune": ("/cache/prune", {"subject": "apd", "current": [], "removed": []}),
+        "clear": ("/cache/clear", {"subjects": ["apd"]}),
+    }
+
+
+_OTHERS = ["index", "drop", "drop index", "prune", "clear"]
+
+
+@pytest.mark.parametrize("other", _OTHERS)
+async def test_a_backups_export_gives_way(tmp_path, held, other):
+    _exporting_home(tmp_path)
+    url, body = _others(tmp_path)[other]
+    async with _transfer_app(
+        tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker(), extractor_argv=STUB
+    ) as c:
+        export = await _held_export(c, tmp_path, held, **_BACKUP)
+        request = asyncio.create_task(c.post(url, json=body))
+        await asyncio.sleep(0.15)
+        assert not request.done()  # it waits for the export's end, off the event loop
+        held.release.set()
+        reply, exported = await request, await export
+    assert reply.status_code == 200, reply.text
+    assert (exported.json()["cancelled"], exported.json()["passages"]) == (True, 0)
+
+
+@pytest.mark.parametrize("other", _OTHERS)
+async def test_a_bundles_export_still_refuses_others(tmp_path, held, other):
+    _exporting_home(tmp_path)
+    url, body = _others(tmp_path)[other]
+    async with _transfer_app(tmp_path, extractor_argv=STUB) as c:
+        export = await _held_export(c, tmp_path, held)
+        reply = await c.post(url, json=body)
+        held.release.set()
+        exported = await export
+    assert (reply.status_code, reply.json()["detail"]) == (409, "subject apd is busy (exporting)")
+    assert (exported.json()["cancelled"], exported.json()["passages"]) == (False, 2)
+
+
+async def test_a_drop_stops_waiting_for_an_export_after_half_a_second(tmp_path, held):
+    _exporting_home(tmp_path)
+    async with _transfer_app(tmp_path) as c:
+        export = await _held_export(c, tmp_path, held, **_BACKUP)
+        before = time.monotonic()
+        reply = await c.post("/subjects/apd/drop")
+        waited = time.monotonic() - before
+        held.release.set()
+        await export
+    assert (reply.status_code, reply.json()["detail"]) == (409, "subject apd is busy (exporting)")
+    assert 0.4 < waited < 3
+
+
+async def test_an_export_is_cancelled_by_its_operation(tmp_path, held):
+    _exporting_home(tmp_path)
+    async with _transfer_app(tmp_path) as c:
+        export = await _held_export(c, tmp_path, held, **_BACKUP)
+        assert (await c.post("/index/op-backup1/cancel")).json() == {"found": True}
+        held.release.set()
+        exported = (await export).json()
+        assert (await c.post("/index/op-backup1/cancel")).json() == {"found": False}
+    assert (exported["cancelled"], exported["passages"]) == (True, 0)
+    # It ended between the two passages.
+    lines = (tmp_path / "transfers/export-1/index/passages.jsonl").read_text().splitlines()
+    assert len(lines) == 1
+
+
+async def test_a_course_is_searched_while_it_is_exported(tmp_path, held):
+    _exporting_home(tmp_path)
+    at = {"subject": "apd", "representation": "default"}
+    url, citations = _transfer_request("citations", tmp_path, subject="apd")
+    del citations["home"]
+    async with _transfer_app(tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker()) as c:
+        export = await _held_export(c, tmp_path, held, **_BACKUP)
+        replies = [
+            await c.post("/search", json=at | {"query": "round robin"}),
+            await c.post("/page", json=at | {"source": "lec", "relative_path": "a.pdf", "page": 1}),
+            await c.post(url, json=citations),
+        ]
+        held.release.set()
+        exported = await export
+    assert [r.status_code for r in replies] == [200, 200, 200], [r.text for r in replies]
+    assert exported.json()["cancelled"] is False
+
+
+async def test_another_courses_export_is_left_alone(tmp_path, held):
+    _exporting_home(tmp_path)
+    _two_passages(tmp_path, "so")
+    async with _transfer_app(tmp_path) as c:
+        export = await _held_export(c, tmp_path, held, **_BACKUP)
+        reply = await c.post("/subjects/so/drop")
+        held.release.set()
+        exported = await export
+    assert reply.status_code == 200, reply.text
+    assert (exported.json()["cancelled"], exported.json()["passages"]) == (False, 2)

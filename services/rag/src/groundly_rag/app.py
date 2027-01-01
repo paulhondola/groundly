@@ -9,7 +9,7 @@ import shutil
 import stat
 import threading
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TypeVar
 
@@ -208,26 +208,52 @@ def create_app(
     operations: dict[str, threading.Event] = {}
     active_searches = 0
     active_installs = 0
-    in_flight_lock = threading.Lock()
+    # The stop flags of exports that give way, by course. A release of a course notifies.
+    giving_way: dict[str, threading.Event] = {}
+    in_flight_lock = threading.Condition()
 
     def _reject_maintenance(subject: str) -> None:
         if subject in maintenance:
             raise HTTPException(409, f"subject {subject} is busy ({maintenance[subject]})")
 
+    def _clear_way_locked(subjects: list[str], wait: float) -> None:
+        """Stop the exports of these courses that give way and wait, at most `wait` seconds,
+        for their end. The lock is released only while waiting."""
+
+        def clear() -> bool:
+            held = [giving_way[s] for s in subjects if s in giving_way]
+            for stop in held:
+                stop.set()
+            return not held
+
+        in_flight_lock.wait_for(clear, wait)
+
     @contextmanager
-    def _reserve_maintenance(subjects: list[str], action: str) -> Iterator[None]:
+    def _reserve_maintenance(
+        subjects: list[str],
+        action: str,
+        *,
+        wait: float = 5.0,
+        gives_way: threading.Event | None = None,
+    ) -> Iterator[None]:
+        """`gives_way` is the stop flag of work that later work on the course sets."""
         with in_flight_lock:
+            _clear_way_locked(subjects, wait)
             for subject in subjects:
                 if subject in in_flight:
                     raise HTTPException(409, f"subject {subject} is being indexed")
                 _reject_maintenance(subject)
             maintenance.update(dict.fromkeys(subjects, action))
+            if gives_way is not None:
+                giving_way.update(dict.fromkeys(subjects, gives_way))
         try:
             yield
         finally:
             with in_flight_lock:
                 for subject in subjects:
                     del maintenance[subject]
+                    giving_way.pop(subject, None)
+                in_flight_lock.notify_all()
 
     def _working_locked() -> list[str]:
         work = [
@@ -294,14 +320,19 @@ def create_app(
         if is_link(home / "staging"):
             raise HTTPException(409, "the staging path contains a symlink or junction")
         stop = threading.Event()
+
+        def _register() -> None:
+            with in_flight_lock:
+                _clear_way_locked([req.subject], 5.0)
+                if req.operation in operations:
+                    raise HTTPException(409, f"operation {req.operation} is already running")
+                _reject_maintenance(req.subject)
+                operations[req.operation] = stop
+                in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
+
         # Registered before the store is opened (which creates index.db), so a drop that arrives
         # once the run is accepted is refused instead of deleting the folder under it.
-        with in_flight_lock:
-            if req.operation in operations:
-                raise HTTPException(409, f"operation {req.operation} is already running")
-            _reject_maintenance(req.subject)
-            operations[req.operation] = stop
-            in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
+        await run_in_threadpool(_register)
 
         def _prepare() -> tuple[Path | None, Path | None, Chunker, IndexStore]:
             docling_path = model_store.path("docling") if own_extractor else None
@@ -574,10 +605,15 @@ def create_app(
     def _export(req: RagTransferExportRequest) -> RagTransferExport:
         folder = transfer_folder(home, req.folder)
         path = _index_path(home, req.subject, req.representation)
-        with _reserve_maintenance([req.subject], "exporting"), named_failures("export the index"):
+        cancellable = _operation(req.operation) if req.operation else nullcontext()
+        with (
+            cancellable as stop,
+            _reserve_maintenance([req.subject], "exporting", gives_way=stop),
+            named_failures("export the index"),
+        ):
             store = _open_readonly(path, req.subject)
             try:
-                return export_passages(store, folder, req)
+                return export_passages(store, folder, req, stop)
             finally:
                 store.close()
 
@@ -723,7 +759,7 @@ def create_app(
     def _drop(subject: str) -> RagDropResponse:
         if not _NAME.fullmatch(subject):
             raise HTTPException(422, f"invalid name {subject!r}")
-        with _reserve_maintenance([subject], "removing index and cache"):
+        with _reserve_maintenance([subject], "removing index and cache", wait=0.5):
             # A symlink anywhere on the way would point the delete outside the home folder.
             for part in (
                 "subjects",
@@ -773,7 +809,7 @@ def create_app(
         for name in (subject, representation):
             if not _NAME.fullmatch(name):
                 raise HTTPException(422, f"invalid name {name!r}")
-        with _reserve_maintenance([subject], "removing an index"):
+        with _reserve_maintenance([subject], "removing an index", wait=0.5):
             folder = _index_path(home, subject, representation).parent  # refuses names and links
             try:
                 mode = folder.lstat().st_mode

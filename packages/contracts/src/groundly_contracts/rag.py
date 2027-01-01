@@ -263,19 +263,24 @@ class RagCitationsResponse(_Strict):
 
 
 class RagTransferExportRequest(_Strict):
-    """`folder` is under the home's `transfers/`. Only the passages of `files` are written."""
+    """`folder` is under the home's `transfers/`. Only the passages of `files` are written.
+
+    With an `operation` the export can be cancelled by it, and gives way: other work on the
+    course stops it instead of being refused."""
 
     subject: str
     representation: IndexName
     folder: str
     files: list[RagIndexedFile]
+    operation: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{8,64}$")
 
 
 class RagTransferExport(_Strict):
     """`stale` lists the files the index doesn't hold at that revision; with any, nothing was
-    written."""
+    written. A cancelled export gives no passages."""
 
     passages: int = Field(ge=0)
+    cancelled: bool = False
     stale: list[RagIndexedFile]
     model: str
     revision: str

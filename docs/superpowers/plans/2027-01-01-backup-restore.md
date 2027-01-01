@@ -277,10 +277,10 @@
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests** against the real RAG app, with an index whose export is held open by an event in a patched row. `test_a_backups_export_gives_way`: for `/index`, drop of the course, drop of an index, cache prune and cache clear, each succeeds and the export replies `cancelled`. `test_a_bundles_export_still_refuses_others`: 409 as today. `test_an_export_is_cancelled_by_its_operation`. `test_a_course_is_searched_while_it_is_exported`. `test_another_courses_export_is_left_alone`. In `test_transfer.py`: `test_a_stopped_export_ends_inside_a_query`.
-- [ ] **Step 2:** Run them. They fail.
-- [ ] **Step 3:** Build it.
-- [ ] **Step 4:** Run the three files and `tests/server/test_export.py`, and the checks. Commit: `feat(rag): let a backup's export give way to other work`.
+- [x] **Step 1: Write the failing tests** against the real RAG app, with an index whose export is held open by an event in a patched row. `test_a_backups_export_gives_way`: for `/index`, drop of the course, drop of an index, cache prune and cache clear, each succeeds and the export replies `cancelled`. `test_a_bundles_export_still_refuses_others`: 409 as today. `test_an_export_is_cancelled_by_its_operation`. `test_a_course_is_searched_while_it_is_exported`. `test_another_courses_export_is_left_alone`. In `test_transfer.py`: `test_a_stopped_export_ends_inside_a_query`.
+- [x] **Step 2:** Run them. They fail.
+- [x] **Step 3:** Build it.
+- [x] **Step 4:** Run the three files and `tests/server/test_export.py`, and the checks. Commit: `feat(rag): let a backup's export give way to other work`.
 
 ### Task 5: The folder
 

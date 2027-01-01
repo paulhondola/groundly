@@ -988,6 +988,7 @@ async def test_passages_round_trip_against_the_rag_app(tmp_path, cached_models):
 _LISTED = [{"source": "lec", "relative_path": "a.pdf", "sha256": "a" * 64}]
 _EXPORTED = {
     "passages": 2,
+    "cancelled": False,
     "stale": [],
     "model": "BAAI/bge-m3",
     "revision": "r",
@@ -1061,6 +1062,14 @@ async def test_a_transfer_sends_its_request_and_validates_the_reply(
     refused, _ = _replying(409, {"detail": "the disk is full"})
     with pytest.raises(RagFailed, match="^the disk is full$"):
         await getattr(refused, call)(request_)
+
+
+async def test_a_stopped_export_is_read_as_cancelled():
+    body = _EXPORTED | {"passages": 0, "cancelled": True}
+    rag, seen = _replying(200, body)
+    reply = await rag.export_passages(_EXPORT.model_copy(update={"operation": "op-backup1"}))
+    assert reply.cancelled is True
+    assert json.loads(seen[0][1])["operation"] == "op-backup1"
 
 
 async def test_a_refused_build_cuts_a_long_subject_name():
