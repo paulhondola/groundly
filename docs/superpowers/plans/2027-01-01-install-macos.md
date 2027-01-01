@@ -96,7 +96,7 @@ Items 8 (version) and 10 (workspace and wheel).
 **Interfaces:**
 - Produces: `groundly_contracts.runtime.VERSION: str`, from `_version() -> str`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/contracts/test_runtime.py`:
     - `test_the_version_is_that_of_the_contracts_package`: `runtime.VERSION == importlib.metadata.version("groundly-contracts")`.
     - `test_in_the_one_wheel_groundly_gives_the_version`: patch `runtime.version` with a function that raises `PackageNotFoundError` for `groundly-contracts` and returns `"9.9"` for `groundly`. `runtime._version() == "9.9"`.
@@ -105,12 +105,12 @@ Items 8 (version) and 10 (workspace and wheel).
     - `test_every_package_has_the_same_version`: the root and each folder of `tool.uv.workspace.members` have one version.
     - `test_every_pin_of_our_own_packages_names_it`: each requirement that starts with `groundly-`, in `dependencies` and in every list of `optional-dependencies`, ends with `==<that version>`.
     - `test_the_page_has_it_too`: `apps/ui/package.json` has the npm spelling. Convert with `re.sub(r"rc(\d+)$", r"-rc.\1", version)`; a final version stays as it is.
-- [ ] **Step 2: Run them.** `uv run --locked pytest tests/contracts/test_runtime.py tests/architecture/test_versions.py -q`. Expected: the two `_version` tests fail because it doesn't exist. `test_the_page_has_it_too` fails on `2.0.0-dev.0` against `2.0.0.dev0`.
-- [ ] **Step 3: Implement.** `_version()` returns `version("groundly-contracts")`, and on `PackageNotFoundError` returns `version("groundly")`. `VERSION = _version()`. Its docstring says: one wheel holds every package, so there only `groundly` is installed.
-- [ ] **Step 4: Set the version.** Replace `2.0.0.dev0` with `2.0.0rc1` in the ten `pyproject.toml` files, pins included, and `2.0.0-dev.0` with `2.0.0-rc.1` in `apps/ui/package.json`. Run `uv lock`. In `git diff uv.lock`, only versions and pins of `groundly*` packages may change. If another package moved, restore the file and find out why. Leave `tests/server/test_bundle_format.py` and the `"2.0.0"` that the bridge tells an agent: neither is a package's version.
-- [ ] **Step 5: Generate.** `uv sync --locked`, `uv run --locked python -m tooling.export_openapi`, then in `apps/ui`: `pnpm install --frozen-lockfile`, `pnpm run gen:api`, `pnpm run build`. Expected: the version changes in `openapi.json`, `static/_app/version.json` and the build. `schema.d.ts` stays as it is.
-- [ ] **Step 6: Run** the two test files again, and `uv run --locked pytest tests/integration/test_page.py tests/integration/test_core_process.py -q`. Expected: pass.
-- [ ] **Step 7: Commit:** `feat(packaging): look the version up in one wheel, and set 2.0.0rc1`
+- [x] **Step 2: Run them.** `uv run --locked pytest tests/contracts/test_runtime.py tests/architecture/test_versions.py -q`. Expected: the two `_version` tests fail because it doesn't exist. `test_the_page_has_it_too` fails on `2.0.0-dev.0` against `2.0.0.dev0`.
+- [x] **Step 3: Implement.** `_version()` returns `version("groundly-contracts")`, and on `PackageNotFoundError` returns `version("groundly")`. `VERSION = _version()`. Its docstring says: one wheel holds every package, so there only `groundly` is installed.
+- [x] **Step 4: Set the version.** Replace `2.0.0.dev0` with `2.0.0rc1` in the ten `pyproject.toml` files, pins included, and `2.0.0-dev.0` with `2.0.0-rc.1` in `apps/ui/package.json`. Run `uv lock`. In `git diff uv.lock`, only versions and pins of `groundly*` packages may change. If another package moved, restore the file and find out why. Leave `tests/server/test_bundle_format.py` and the `"2.0.0"` that the bridge tells an agent: neither is a package's version.
+- [x] **Step 5: Generate.** `uv sync --locked`, `uv run --locked python -m tooling.export_openapi`, then in `apps/ui`: `pnpm install --frozen-lockfile`, `pnpm run gen:api`, `pnpm run build`. Expected: the version changes in `openapi.json`, `static/_app/version.json` and the build. `schema.d.ts` stays as it is.
+- [x] **Step 6: Run** the two test files again, and `uv run --locked pytest tests/integration/test_page.py tests/integration/test_core_process.py -q`. Expected: pass.
+- [x] **Step 7: Commit:** `feat(packaging): look the version up in one wheel, and set 2.0.0rc1`
 
 ---
 
