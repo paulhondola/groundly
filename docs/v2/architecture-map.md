@@ -265,7 +265,7 @@ sequenceDiagram
     P->>C: POST /api/subjects/{subject}/runs (queued job)
     C->>C: the run lane sends StartRun
     C->>B: POST /runs + run token
-    B->>B: Linux: claude auth status, outside the sandbox
+    B->>B: Renew the sign-in outside the sandbox: Codex's server, and on Linux claude auth status
     B->>X: launch agent, confined
     X->>A: spawn (no ~/.groundly, nothing of this computer's network)
     A->>X: Linux: the provider, through the egress proxy
@@ -281,14 +281,15 @@ sequenceDiagram
 | --- | --- |
 | ACP bridge, speaking ACP v2 (Claude profile, binary checks, permission seam, the run's socket, neutral events) | 8a |
 | Each agent's models and efforts, set before the prompt | 8b |
-| More profiles, the limit | `codex-runs`, `usage-limit` |
+| Codex's profile (macOS), its sign-in renewal and the links in the run's folder | 8b |
+| The limit | `usage-limit` |
 | Sandbox service on macOS (Seatbelt; home and temp folders closed) | 8a |
 | Sandbox service on Linux (bubblewrap, egress proxy): Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) |
 | Code runs through the sandbox (code questions stay refused until then) | future |
 | Runs on Windows | unavailable until a Windows sandbox exists |
 | Runs on WSL | refused with its cause |
 
-Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, `POST /providers/{id}/options`, and from `usage-limit` `POST /providers/{id}/usage`. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
+Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, `POST /providers/{id}/options`, and from `usage-limit` `POST /providers/{id}/usage`. Runs with Codex are on macOS, and need a sign-in with ChatGPT kept in a file. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
 
 ## 8. Jobs
 
@@ -560,7 +561,7 @@ The [board](https://github.com/users/paulhondola/projects/6) has the delivery st
 | [7](../superpowers/specs/2026-12-18-v2-phase-7-tests-and-mastery-design.md) | `practice` module and `progress.db`: tests on the page, attempts, mastery, `progress`, `answers_to_review` and `review_answers`, the `groundly-grade` skill. |
 | [8a](../superpowers/specs/2026-12-21-v2-phase-8a-agent-runs-design.md) | ACP bridge (ACP v2, Claude) and Sandbox service (macOS), with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Linux until 8c and on Windows, recorded as a deliberate parity change. |
 | [8d](../superpowers/specs/2026-12-22-v2-phase-8d-new-page-design.md) | Delivered: a sidebar of courses with a live line each, three tabs for a course, the topic to study next, Groundly's state on the page, Settings, dark and light; `GET /api/progress` for every course's mastery. |
-| [8b](../superpowers/specs/2026-12-27-v2-agents-design.md) | Delivered: the pick of agent, model and effort before a run. Still to build: Codex, usage and the quota check; Antigravity when it speaks ACP v2. |
+| [8b](../superpowers/specs/2026-12-27-v2-agents-design.md) | Delivered: the pick of agent, model and effort before a run, and Codex on macOS. Still to build: Codex on Linux, usage and the quota check; Antigravity when it speaks ACP v2. |
 | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) | The Linux sandbox. |
 | [9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md) | Delivered: `sharing` module, bundles of data files in parts, export and import, import as a job, copied sources with `index --copy`. No page change. |
 | [safe-files](../superpowers/specs/2026-12-25-v2-phase-safe-files-design.md) | Delivered: a run compares each folder's drive before and after reading it; Core holds its port until its process is gone and ends hard, so whatever it writes survives a cut; `groundly remove` goes through `transfers/`. |

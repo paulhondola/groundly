@@ -845,3 +845,74 @@ async def test_the_socket_path_is_short():
         assert len(run.socket.encode()) < 100
         assert Path(run.socket).parent == Path(run.folder).parent
         assert Path(run.folder).name == "work" and Path(run.socket).name == "mcp.sock"
+
+
+async def test_a_link_is_read_and_not_written(tmp_path):
+    signin = temp_file(tmp_path, "mine")
+    script = (
+        "cat codex/auth.json; echo; "
+        "if (echo x > codex/auth.json); then echo 0; else echo 1; fi; "
+        "touch codex/new && echo made"
+    )
+    async with sandbox() as client:
+        run = await launch(
+            client,
+            ["/bin/sh", "-c", script],
+            read=[str(signin)],
+            links={"codex/auth.json": str(signin)},
+        )
+        text, _ = await finish(client, run)
+    assert text.split() == ["mine", "1", "made"]
+    assert signin.read_text() == "mine"
+
+
+async def test_the_end_of_a_run_keeps_what_a_link_leads_to(tmp_path):
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    (kept / "file").write_text("mine")
+    before = run_folders()
+    async with sandbox() as client:
+        run = await launch(
+            client,
+            ["/bin/sh", "-c", "cat a/b/file; sleep 60"],
+            read=[str(kept)],
+            links={"a/b": str(kept)},
+        )
+        await until(client, run, "mine")
+        assert (await client.delete(f"/sandboxes/{run.id}")).status_code == 204
+    assert run_folders() == before
+    assert [path.name for path in kept.iterdir()] == ["file"]
+    assert (kept / "file").read_text() == "mine"
+
+
+async def test_a_refused_link_starts_nothing(tmp_path):
+    before = run_folders()
+    async with sandbox(supported=SUPPORTED) as client:
+        links = {"../x": str(tmp_path / "file")}
+        r = await client.post("/sandboxes", json=body(["/bin/sleep", "60"], links=links))
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == "../x: a link's name must lie in the run's folder"
+        nothing_left()
+    assert run_folders() == before
+
+
+async def test_a_versioned_node_runs_a_script_that_asks_for_node(tmp_path):
+    found = shutil.which("node")
+    assert found, "the job's runner has Node.js"
+    base = tmp_path.resolve()  # outside /usr and the home
+    node = base / "node-22"
+    shutil.copy(os.path.realpath(found), node)
+    script = base / "script"
+    script.write_text("#!/usr/bin/env node\nconsole.log(process.version)\n")
+    script.chmod(0o755)
+    async with sandbox() as client:
+        run = await launch(
+            client,
+            [str(script)],
+            env={"PATH": "{folder}/bin"},  # the link is the only `node` there is
+            read=[str(script), str(node)],
+            links={"bin/node": str(node)},
+        )
+        text, exit_code = await finish(client, run)
+    version = await asyncio.to_thread(subprocess.check_output, [str(node), "--version"], text=True)
+    assert (text, exit_code) == (version, 0)

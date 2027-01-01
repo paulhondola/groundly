@@ -54,7 +54,7 @@ JOBS = {
     "py (sandbox)": ("sandbox contracts telemetry", "tests/sandbox"),
     "py (bridge)": (
         "bridge mcp sandbox contracts telemetry",
-        "tests/bridge tests/fake_agent.py tests/sandbox/test_seatbelt.py",
+        "tests/bridge tests/fake_agent.py tests/sandbox/test_seatbelt.py tests/sandbox/stand_in.py",
     ),
     "workspace": (
         ANY,
@@ -102,6 +102,8 @@ JOBS = {
         (
             "tests/sandbox tests/e2e tests/fixtures tests/linux_bridge.py"
             f" tests/bridge/test_profiles.py tests/integration/test_runs.py {RUNS} {STUBS}"
+            " tests/bridge/test_real_codex.py tests/bridge/codex_provider.py"
+            " tests/bridge/harness.py tests/bridge/test_signin.py"
         ),
     ),
 }
@@ -112,8 +114,7 @@ EVERYTHING = (
 )
 # Read by the checks in `quick`.
 QUICK = (
-    "docs/v2 docs/agents docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
-    " AGENTS.md CLAUDE.md .claude tests/architecture tooling lefthook.yml"
+    "docs/v2 docs/agents AGENTS.md CLAUDE.md .claude .servo tests/architecture tooling lefthook.yml"
     " .github/workflows/web.yml .github/hooks .impeccable"
 )
 # Read by no test.
