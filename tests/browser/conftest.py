@@ -1,4 +1,4 @@
-"""The committed page in headless Chromium, against a Core served on a real loopback socket."""
+"""The committed page in a headless browser (Chromium, or `GROUNDLY_TEST_BROWSER`), against a Core served on a real loopback socket."""
 
 import asyncio
 import os
@@ -22,7 +22,7 @@ from uvicorn import Config, Server
 from tests.runs import run_core
 from tests.worker import FixedWorker, no_agents
 
-NO_BROWSER = "no browser — run: uv run playwright install --only-shell chromium"
+BROWSERS = ("chromium", "firefox", "webkit")
 
 
 @dataclass
@@ -110,15 +110,20 @@ async def run_site(request, tmp_path, cached_models):
 
 @pytest.fixture
 async def page():
+    name = os.environ.get("GROUNDLY_TEST_BROWSER", "chromium")
+    if name not in BROWSERS:
+        pytest.fail(f"GROUNDLY_TEST_BROWSER={name!r} — use one of: {', '.join(BROWSERS)}")
     async with async_playwright() as playwright:
         try:
-            browser = await playwright.chromium.launch()
+            browser = await getattr(playwright, name).launch()
         except Error as error:
             if "Executable doesn't exist" not in str(error):
                 raise
+            what = "--only-shell chromium" if name == "chromium" else name
+            missing = f"no browser — run: uv run playwright install {what}"
             if os.environ.get("CI"):
-                pytest.fail(NO_BROWSER)
-            pytest.skip(NO_BROWSER)
+                pytest.fail(missing)
+            pytest.skip(missing)
         async with await browser.new_context(viewport={"width": 1280, "height": 800}) as context:
             yield await context.new_page()
         await browser.close()

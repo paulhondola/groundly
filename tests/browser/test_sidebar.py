@@ -551,6 +551,7 @@ async def test_a_removed_course_causes_no_reads(site, page):
     assert world.reads.count("subjects") == 1
 
 
+@pytest.mark.critical
 async def test_a_course_made_from_the_terminal_appears_while_it_is_read(site, page, gate):
     gate.set()
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
@@ -776,6 +777,7 @@ async def test_no_courses_shows_how_to_add_one(site, page, width):
     await expect(command).to_have_value("groundly index <name> <folder>")
 
 
+@pytest.mark.critical
 async def test_the_plus_gives_the_command(site, page):
     await World().serve(page)
     await page.goto(f"{site.url}/settings")

@@ -1,11 +1,11 @@
 [project]
 name = "groundly-mcp"
-version = "2.0.0.dev0"
+version = "2.0.0rc1"
 description = "Groundly MCP Server"
 license = "MIT"
 requires-python = ">=3.11,<3.15"
 dependencies = [
-    "groundly-contracts==2.0.0.dev0",
+    "groundly-contracts==2.0.0rc1",
     "fastmcp>=4.1.6,<5",
     "httpx2>=2.18.1,<3",
 ]
