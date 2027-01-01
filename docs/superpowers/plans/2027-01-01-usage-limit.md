@@ -14,7 +14,7 @@
 
 **Rule files changed:** none
 
-**Shared code:** `backup-restore` (#122, branch `feat/backup-restore`): `apps/server/src/groundly_server/container.py` (providers, `_register`), and by its plan `apps/server/src/groundly_server/hosts/api.py` (routes, `_STATUS`), `docs/v2/architecture-map.md` and `docs/v2/parity.md`, in other rows. `mineru-engine` (PR 215): `docs/v2/architecture-map.md`, in other rows. No function is changed by two branches. Whichever lands second regenerates `uv.lock`, `apps/ui/openapi.json`, `apps/ui/src/lib/api/schema.d.ts` and the built page, and never merges them by hand. PRs 203 and 225 and `fix/old-address-leftovers` share nothing.
+**Shared code:** `backup-restore` (#122, branch `feat/backup-restore`): `apps/server/src/groundly_server/container.py` (providers, `_register`), and by its plan `apps/server/src/groundly_server/hosts/api.py` (routes, `_STATUS`), `docs/v2/architecture-map.md` and `docs/v2/parity.md`, in other rows. `mineru-engine` (PR 215): `docs/v2/architecture-map.md`, in other rows. Both branches only append to `_register`, `_STATUS` and the tables. Whichever lands second regenerates `uv.lock`, `apps/ui/openapi.json`, `apps/ui/src/lib/api/schema.d.ts` and the built page, and never merges them by hand. PRs 203 and 225 and `fix/old-address-leftovers` share nothing.
 
 **Lands after:** none
 
@@ -27,9 +27,9 @@
 - Limit: a run starts when the limit can't be read, also if it is in fact reached, Tasks 3 and 5. Today: every run starts, and one at the limit fails with "Claude's rate or usage limit is reached — try again later". After this change: the same, only in this case. Spec: orders it, in "When a run is refused" and item 17.
 - Limit: a held reading can be 60 seconds old, and "can't be read" is held for the same time, Task 5. Today: there is no reading. After this change: a click within that minute is judged by the old reading, and the run's own check before its prompt finds what changed. A limit that has become readable shows after at most a minute, or at once if the adapter was updated. Spec: accepts it for a reading; it doesn't say that a failed one is held.
 - Limit: a pool for one model that Groundly can't match to the chosen model refuses nothing, Task 2. Today: nothing is refused. After this change: the provider ends such a run with today's sentence. Spec: accepts it for the default; for a chosen model it leaves the matching to the builder.
-- Limit: Codex can give a model an allowance of its own and then not count that model against the general one, Task 2. Today: a run on such a model starts. After this change: it is refused when the general allowance is used up, even if its own is not. Groundly can't tell the two cases apart from what the adapter sends. Spec: doesn't say.
+- Limit: a Codex model with an allowance of its own is refused when the general allowance is used up, even if its own has something left, Task 2. Today: a run on such a model starts. After this change: it is refused with the general limit's reset time. Spec: orders it, in "When a run is refused": an exhausted pool that covers every model refuses.
 - Limit: an account whose answer has only paid pools, such as one billed by use, shows "can't be read", and its runs start and cost money, Tasks 2 and 6. Today: they start as well, without any sentence. After this change: the same, with that sentence. Spec: doesn't say.
-- Limit: item 20 is shown in two parts, Task 7. Today: nothing in the repository records which tools the real Claude is offered. After this change: a check with a local stand-in for the provider records the tools the real adapter and its Claude offer a model, and one real run finishes. The real run's own request to the provider isn't seen. Spec: doesn't say how it is shown.
+- Limit: item 20 is shown in two parts, Task 7. Today: no test shows which tools the real Claude is offered; Phase 8a looked once, with a throwaway stand-in for its API. After this change: a check with a local stand-in and an invented API key records the tools the real adapter and its Claude offer a model, and one real run with the student's sign-in finishes without a violation. What that sign-in alone could add, such as connectors of a claude.ai account, would show only if Claude used it, and then the bridge ends the run. Spec: doesn't say how it is shown.
 
 **Paul's part:** item 51, *Access*: compare the picker's numbers with Claude's own usage page. Due after the merge. Item 52, *Access*: on a Linux computer with a Claude sign-in and the newer adapter, `uv run --locked python tooling/real_run.py limit`, which sends no prompt (Task 7). Due after the merge.
 
@@ -65,14 +65,14 @@ Read in the published packages on 1 January 2027, without running them.
 
 | | General pool | Paid pool | Pools for one model | Windows |
 | --- | --- | --- | --- | --- |
-| Claude 0.120.1 | `plan`, label "Plan usage" | `extra_usage` | `seven_day_<slug>`, label "Opus weekly" | `PT5H`, `P7D` |
+| Claude 0.120.1 | `plan`, label "Plan usage" | `extra_usage` | IDs that start with `seven_day_`, label "Opus weekly" | `PT5H`, `P7D` |
 | Codex 2.18.0 | `codex`, often without a label | `credits` | any other ID, such as a model's; the label is the model's name, or is missing | `PT<h>H`, `P<d>D`, `PT<m>M`; labels such as "5h limit" |
 
 **Too old** means that `capabilities.quota` is missing. The bridge then opens no session for a reading, and a run doesn't ask. Only this case gives the update command.
 
-**What the bridge passes on.** Everything below is written by the bridge, except the name of a pool's model, and a meter's label where Decisions say so.
+**What the bridge passes on.** Everything below is written by the bridge, except the name of a pool's model.
 
-- A pool is *paid* if its ID is the profile's paid one. It covers every model if it is the general one. Any other pool covers one model, whose name is the pool's label, else its ID without a leading `limit:`, in both cases without a trailing " weekly", cut to 100 characters.
+- A pool is *paid* if its ID is the profile's paid one. It covers every model if it is the general one. For Claude, a pool whose ID starts with `seven_day_` covers one model, and any other unknown pool is left out: its label could name a plan or an organization. For Codex, every other pool covers one model. The model's name is the pool's label, else its ID without a leading `limit:`, in both cases without a trailing " weekly", cut to 100 characters.
 - A pool's label is "Plan" for the general one, "Paid usage" for the paid one and the model's name for any other. The agent's own label of the first two is dropped, because it can name the student's plan.
 - `state`: `available` and `exhausted` stay. Everything else, missing ones included, is `unknown`.
 - `used`: a number from 0 to 100. Above 100 is 100, below 0 is 0, not finite is none. A meter whose own status is `exceeded` is at 100.
@@ -94,7 +94,7 @@ Read in the published packages on 1 January 2027, without running them.
 
 Times are in the time zone of this computer, on which Core and the bridge run.
 
-**Words for a window:** `PT5H` "5-hour", `PT30M` "30-minute", `P1D` "daily", `P7D` and `P1W` "weekly", `P30D` "30-day", `P2W` "2-week", `P1M` "monthly", `P3M` "3-month". A meter's label is these words and "limit" with a capital first letter, such as "Weekly limit". If that label is already taken in its pool, or the window is unknown, it is the agent's own label, cut to 100 characters, else "Limit".
+**Words for a window:** `PT5H` "5-hour", `PT30M` "30-minute", `P1D` "daily", `P7D` and `P1W` "weekly", `P30D` "30-day", `P2W` "2-week", `P1M` "monthly", `P3M` "3-month". A meter's label is these words and "limit" with a capital first letter, such as "Weekly limit". If it is already taken in its pool, the second one is "Other weekly limit" and so on. With an unknown window it is "Limit". The agent's own label of a meter is never used.
 
 **Time limits.** A reading has 10 seconds from when it gets its turn, because a reading of the models may be ahead of it. A click waits at most 10 seconds in total, then starts the run while the reading goes on. The check in the run's session has 10 seconds.
 
@@ -173,7 +173,7 @@ The spec expected a release candidate. The final 1.2.0 came out on 27 December a
 
 - Consumes: `Meter`, `Pool`, `AgentUsage`, `OptionsRequest`, `window_words`, `reached` from Task 2.
 - Produces:
-  - `Talk` gains two required fields: `general_pool: str` and `paid_pool: str`. `CLAUDE_TALK` has `plan` and `extra_usage`, `codex.TALK` has `codex` and `credits`.
+  - `Talk` gains three required fields: `general_pool: str`, `paid_pool: str` and `model_pool: str`, what the ID of a pool for one model starts with. `CLAUDE_TALK` has `plan`, `extra_usage` and `seven_day_`. `codex.TALK` has `codex`, `credits` and an empty text, which every ID starts with.
   - `Profile` gains `update_command: str | None = None`. Claude's is `_INSTALL`, `npm install -g @agentclientprotocol/claude-agent-acp`. Codex's stays None: Groundly accepts only one version of it, and that one has the message.
   - `B/usage.py`: `pools_of(answer: schema.QuotaStatusResponse, talk: Talk, now: datetime) -> list[Pool]`, `has_limit(greeted) -> bool` for the answer to `initialize`, and `UsageReading(Reading)`.
   - `POST /providers/{agent}/usage`, body `OptionsRequest`, answer `AgentUsage`.
@@ -194,11 +194,11 @@ The spec expected a release candidate. The final 1.2.0 came out on 27 December a
 - It records in the seen file the number of questions as `"quota_asked"`, and at `new_session` the environment variables whose name contains `DISABLE_` or `ENABLE_`, with their values, as `"switches"`.
 - It writes no seen file before `new_session`, as today: three integration tests read "no file" as "no agent was given a prompt".
 
-- [ ] **Step 1: Extend the fake agent and the harness.** `Bridge` in `harness.py` gets `usage(agent="fake", deny=None)` beside `options`.
+- [ ] **Step 1: Extend the fake agent and the harness.** `Bridge` in `harness.py` gets `usage(agent="fake", deny=None)` beside `options`, and `Fake`'s profile an update command, which only the older adapter's answer may hold.
 - [ ] **Step 2: Write the failing tests** in `tests/bridge/test_usage.py`:
   - `test_claudes_answer_becomes_pools`: general pool with `PT5H` and `P7D`, "Opus weekly" and `extra_usage` with amounts. The reply holds exactly the expected labels, shares, windows, times and `paid`, and no amount.
   - `test_codexs_answer_becomes_pools`, with `codex.TALK`: a `codex` pool without a label and with one `P30D` meter labelled "30d limit" gives "30-day limit"; `credits` is paid; a pool `limit:gpt-x` without a label covers the model `gpt-x`.
-  - `test_odd_values_are_cut`, on `pools_of`: every bound in "What the bridge passes on", a second weekly meter keeping the agent's label, and a label of 10,000 characters.
+  - `test_odd_values_are_cut`, on `pools_of`: every bound in "What the bridge passes on", a second weekly meter as "Other weekly limit", an unknown window as "Limit", an unknown Claude pool left out, and a model's name of 10,000 characters.
   - `test_a_usage_reading_gets_no_token_no_tool_and_no_prompt`: as the same test for the models, on the usage route, with `quota_asked` 1 and no folder or process left.
   - `test_an_older_adapter_names_its_update`: 200, no pools, the command; no session was opened.
   - `test_an_unreadable_limit_is_an_error`, for an error, a silent agent with `usage_limit=0.5`, and an agent that exits: an error status, the sandbox deleted, no agent text in the reply or the log.
@@ -209,29 +209,33 @@ The spec expected a release candidate. The final 1.2.0 came out on 27 December a
   - `test_a_stop_during_the_question_stops_the_run`: a silent agent; the outcome is `stopped` within the grace.
   - `test_a_quota_error_keeps_todays_sentence`: a prompt refused with code -32003 and `data.errorKind` `rate_limit` gives `_ERROR_KINDS["rate_limit"]` for Claude, and -32003 gives `codex.LIMIT` for Codex.
   - `test_the_linux_switches_reach_the_agent`: take the environment of `claude_profile(platform="linux")` on the stand-in install of `test_profiles.py`, without its `PATH` and folder values, as the fake's launch. For a run, a models' reading and a usage reading, `switches` holds the three names by their literal spelling with `"1"`, and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is absent, also when the test's own process has it set.
-  - `test_nothing_private_leaves_the_bridge`: a canary name, email, plan name and link in `description`, `url`, `_meta` and `meterId`, in the labels of the general and the paid pool, and in an error's message and data. None is in the usage reply, a run's events, the log or the spans.
+  - `test_nothing_private_leaves_the_bridge`: a canary name, email, plan name and link in `description`, `url`, `_meta` and `meterId`, in the labels of a meter and of the general and the paid pool, in the ID and the label of an unknown Claude pool, and in an error's message and data. None is in the usage reply, a run's events, the log or the spans.
 - [ ] **Step 3: Change the tests that pin the old switch.** In `test_profiles.py` the `SWITCHES` table names the new set. In `test_signin.py::test_what_the_check_gives_the_program` name the three switches literally and assert that the old one isn't in what the program received, with the old one set in the test's environment. It must not import its expectation from `profiles.py`.
 - [ ] **Step 4:** Run `uv run --locked pytest tests/bridge/test_usage.py tests/bridge/test_signin.py tests/bridge/test_profiles.py -q`. Expected: the new ones fail for the missing route, field or switch.
 - [ ] **Step 5: Build it**, as decided above.
 - [ ] **Step 6:** Run `uv run --locked pytest tests/bridge tests/relay -q` and the checks. Commit: `feat(bridge): read an agent's limit, and start no run at it`.
 
-### Task 4: Check the reading with the real Claude
+### Task 4: Check the reading with the real adapters
 
-**Files:** none in the repository, unless a wrong assumption has to be fixed in Task 3's files with a test.
+**Files:**
 
-Before Core and the page are built on it. No prompt is sent.
+- Modify: `tests/bridge/codex_provider.py`, `tests/bridge/test_real_codex.py`
+- Modify only if an assumption was wrong: Task 3's files, with a test
+
+Before Core and the page are built on it. No prompt is sent to a real account, and no real Codex sign-in is used.
 
 - [ ] **Step 1:** Install adapter 0.120.1 as Global Constraints say.
 - [ ] **Step 2:** In a temporary folder outside the repository, write a short script that starts the real Sandbox app and the bridge app with `claude_profile()` in this process, as `tests/bridge/harness.py` connects them but with the real sandbox, and posts to `/providers/claude/options` and `/providers/claude/usage`. It prints the model IDs and labels, and the usage reply. It must finish within a minute.
 - [ ] **Step 3:** *Look for:* at least one unpaid meter with a share and a reset time; each pool for one model matches the models it should by the rule in Decisions; nothing but the fields of `AgentUsage`; no process of the adapter and no `groundly-run-*` folder left. Repeat with the global 0.115.1: no pools, and the update command.
 - [ ] **Step 4:** If a pool ID, a label or the matching differs from Decisions, fix Task 3's code with a test that holds the observed shape, with invented numbers. Put only the shapes in the task's note, never the account's numbers. If the limit can't be read at all, stop and report `blocked` with the error's type.
-- [ ] **Step 5:** Delete the script and the install, and check that both global adapters are unchanged.
+- [ ] **Step 5: Codex's own adapter.** Install `@agentclientprotocol/codex-acp@2.18.0` into another temporary folder, with `--before 2026-12-31` as in `INSTALL` of `B/codex.py`. Teach `codex_provider.py` to answer Codex's usage request with one 30-day window and credits; the recorded requests show its path. Add `test_the_limit_is_read` to `test_real_codex.py`: the bridge's usage route gives "30-day limit" with its share and a paid pool. Add `test_a_run_at_the_limit_sends_nothing_to_the_model`: at 100% the run fails with Codex's sentence and the provider got no model request. Run the file with `GROUNDLY_REAL_CODEX=1`, in two halves side by side if it takes longer than a few minutes.
+- [ ] **Step 6:** Run the checks and commit: `test(bridge): read the tested Codex's limit`. Delete the script and the installs, and check that both global adapters are unchanged.
 
 ### Task 5: Core holds the reading and refuses the click
 
 **Files:**
 
-- Modify: `S/modules/runs/application.py`, `S/modules/runs/domain.py`, `S/modules/runs/ports.py`, `S/modules/runs/__init__.py`, `S/infra/bridge.py`, `S/container.py`, `S/hosts/api.py`, `tests/server/test_run_handlers.py`
+- Modify: `S/modules/runs/application.py`, `S/modules/runs/domain.py`, `S/modules/runs/ports.py`, `S/modules/runs/__init__.py`, `S/infra/bridge.py`, `S/container.py`, `S/hosts/api.py`, `tests/runs.py` (its Claude profile gets `update_command="npm install -g the-adapter"`), `tests/server/test_run_handlers.py`
 - Regenerate: `apps/ui/openapi.json`, `apps/ui/src/lib/api/schema.d.ts`
 - Test: `tests/server/test_run_options.py`, `tests/server/test_run_handlers.py`, `tests/integration/test_run_limit.py`
 
@@ -266,7 +270,7 @@ Before Core and the page are built on it. No prompt is sent.
     - `test_nothing_private_is_kept`: the canaries of Task 3 for a reading, a refused click and a run that ends at the limit. They are in no reply, no log, no span of `traces.db` and no byte of `jobs.db` with its WAL. Use `until_jobs_traced` before reading the spans.
 - [ ] **Step 2:** Run the three files. Expected: the new tests fail for the missing names and route.
 - [ ] **Step 3: Build it.** Regenerate the OpenAPI file and the types.
-- [ ] **Step 4:** Run these side by side: `uv run --locked pytest tests/server/test_run_options.py tests/server/test_run_handlers.py tests/server/test_run_lane.py tests/architecture -q`, and `uv run --locked pytest tests/integration/test_run_limit.py tests/integration/test_run_choice.py tests/integration/test_runs.py tests/integration/test_events.py tests/security -q`. A click now launches the agent once more than before, so check each assertion on `rc.launches` and `rc.seen` that fails: count the reading, don't loosen the assertion.
+- [ ] **Step 4:** Run these side by side: `uv run --locked pytest tests/server/test_run_options.py tests/server/test_run_handlers.py tests/server/test_run_lane.py tests/architecture -q`, `uv run --locked pytest tests/integration/test_run_limit.py tests/integration/test_run_choice.py tests/integration/test_runs.py tests/integration/test_events.py tests/security -q`, and `uv run --locked pytest tests/e2e/test_confined_run.py tests/integration/test_core_process.py -q`. A click now launches the agent once more than before, so check each assertion on `rc.launches` and `rc.seen` that fails: count the reading, don't loosen the assertion.
 - [ ] **Step 5:** Run the checks. Commit: `feat(runs): refuse a run at the agent's limit, with the reset time`.
 
 ### Task 6: The picker shows the limit
@@ -316,23 +320,22 @@ Before Core and the page are built on it. No prompt is sent.
 **Files:**
 
 - Create: `tests/bridge/test_real_claude.py`
-- Modify: `B/profiles.py` (`CLAUDE_TOOLS` and its comment), `tests/bridge/codex_provider.py`, `tests/bridge/test_real_codex.py`, `tooling/real_run.py`, `docs/v2/architecture-map.md`, `docs/v2/parity.md`
+- Modify: `B/profiles.py` (`CLAUDE_TOOLS` and its comment), `tooling/real_run.py`, `docs/v2/architecture-map.md`, `docs/v2/parity.md`
 
 **Decisions for this task:**
 
-- `test_real_claude.py` is skipped unless `GROUNDLY_REAL_CLAUDE=1`, and marked `slow`. It runs the adapter that is first on the `PATH` and the Claude inside it, in the unconfined harness, against a stand-in for Anthropic's Messages API on loopback that records each request and streams one short text answer. The launch is `claude_profile()`'s, with `ANTHROPIC_BASE_URL` at the stand-in, an invented `ANTHROPIC_API_KEY`, and `HOME`, `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` in the test's folder, so that neither the student's sign-in nor their Keychain item is read. If a request would leave this computer, the test isn't ready: stop it.
+- `test_real_claude.py` is skipped unless `GROUNDLY_REAL_CLAUDE=1`, and marked `slow`. It runs the adapter that is first on the `PATH` and the Claude inside it, in the unconfined harness, against a stand-in for Anthropic's Messages API on loopback that records each request and streams one short text answer. The launch is `claude_profile()`'s, with `ANTHROPIC_BASE_URL` at the stand-in, an invented `ANTHROPIC_API_KEY`, and `HOME`, `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` in the test's folder, so that neither the student's sign-in nor their Keychain item is read. `HTTPS_PROXY` and `HTTP_PROXY` name a second listener on loopback that refuses and records every request, with `NO_PROXY=127.0.0.1`. Each test prints the hosts asked for there, and none of those requests leaves this computer.
 - `tooling/real_run.py` gets a flow `limit`. It prints the usage reply of the chosen agent and sends no prompt. The script also accepts Claude on macOS. `--expired` stays for Claude on Linux. Its docstring says both.
 
 - [ ] **Step 1: The tools Claude is offered.** Install adapter 0.120.1 as Global Constraints say. Write `test_real_claude.py`:
   - `test_a_run_is_offered_only_groundlys_tools`: a run with the harness's two tools. Every request that carries tools names exactly `mcp__groundly__search` and `mcp__groundly__submit_tree`. A student's `CLAUDE.md`, settings, hook and MCP server in the stand-in home leave no trace in any request. This is what `settingSources`, `tools`, `strictMcpConfig` and the run's own config folder promise.
   - `test_every_tool_claude_has_is_known`: the same launch without `tools: []` in the session's options. Every tool name in the request without the prefix `mcp__` is in `CLAUDE_TOOLS`.
 - [ ] **Step 2:** Run it with `GROUNDLY_REAL_CLAUDE=1` and the install first on `PATH`. Add to `CLAUDE_TOOLS` what the second test finds, and the tools that `sdk-tools.d.ts` of `@anthropic-ai/claude-agent-sdk` 0.3.355 inside the install names. Remove none: a student may still have the older adapter. The comment names 0.120.1. If the first test fails, stop and report: a safety option no longer reaches Claude.
-- [ ] **Step 3: Codex's own adapter.** Install `@agentclientprotocol/codex-acp@2.18.0` into another temporary folder, with `--before 2026-12-31` as in `INSTALL` of `B/codex.py`. Teach `codex_provider.py` to answer Codex's usage request with one 30-day window and credits; the recorded requests show its path. Add `test_the_limit_is_read` to `test_real_codex.py`: the bridge's usage route gives "30-day limit" with its share and a paid pool. Add `test_a_run_at_the_limit_sends_nothing_to_the_model`: at 100% the run fails with Codex's sentence and the provider got no model request. Run the file with `GROUNDLY_REAL_CODEX=1`, in two halves side by side if it takes longer than a few minutes.
-- [ ] **Step 4: One real run, on the page.** With a temporary home on a free port, adapter 0.120.1 first on `PATH`, and the stub extractor and hash embedder as `tooling/real_run.py` sets them: start Groundly, index an invented course, open its page in a browser. `groundly status` must show your port before you go on. *Look for:* the picker shows Claude's meters with shares and reset times, and nothing of the account. Click "Create topic map" once, with the default model. *Look for:* the run finishes, the map is stored, and no violation is recorded. Then search `logs`, `traces.db` and `jobs.db` of that home for the account's email address and for "Plan usage", and print only whether they are there. They must not be.
-- [ ] **Step 5:** With the global 0.115.1 first on `PATH` and a new home: the picker names the update command. Send no run. Check that `groundly status` shows your port, stop both servers, and check that no process of the adapter and no run folder is left.
-- [ ] **Step 6:** Run `uv run --locked python tooling/real_run.py limit` on this Mac with 0.120.1, so that Paul's command is known to work.
-- [ ] **Step 7: The documents.**
+- [ ] **Step 3: One real run, on the page.** With a temporary home on a free port, adapter 0.120.1 first on `PATH`, and the stub extractor and hash embedder as `tooling/real_run.py` sets them: start Groundly, index an invented course, open its page in a browser. `groundly status` must show your port before you go on. *Look for:* the picker shows Claude's meters with shares and reset times, and nothing of the account. Click "Create topic map" once, with the default model. *Look for:* the run finishes, the map is stored, and no violation is recorded. Then search `logs`, `traces.db` and `jobs.db` of that home for the account's email address and for "Plan usage", and print only whether they are there. They must not be.
+- [ ] **Step 4:** With the global 0.115.1 first on `PATH` and a new home: the picker names the update command. Send no run. Check that `groundly status` shows your port, stop both servers, and check that no process of the adapter and no run folder is left.
+- [ ] **Step 5:** Run `uv run --locked python tooling/real_run.py limit` on this Mac with 0.120.1, so that Paul's command is known to work.
+- [ ] **Step 6: The documents.**
   - `docs/v2/architecture-map.md`: the two rows whose phase is `usage-limit` say `8b`, as the delivered rows of that component do. The endpoint sentence names `POST /providers/{id}/usage` without "from `usage-limit`". The 8b row lists the limit as delivered and no longer as still to build.
   - `docs/v2/parity.md`, row `POST /api/runs/refresh`: the limit is read by `GET /api/runs/agents/{agent}/usage`, at most 60 seconds old, and again after an updated adapter. Add `tests/integration/test_run_limit.py::test_the_limit_is_read_once_a_minute`. If another row still promises the limit for later, update it too.
-- [ ] **Step 8:** Run side by side: `uv run --locked pytest tests/architecture -q` and `uv run --locked pytest tests/bridge -q`. Run the checks. Delete the installs and temporary homes, and check that both global adapters are unchanged. *Look for:* `git diff --stat "$(git merge-base HEAD origin/main)" -- docs/superpowers/specs AGENTS.md CLAUDE.md .claude .github .servo` is empty.
-- [ ] **Step 9:** Commit: `test(bridge): hold the newer Claude adapter to Groundly's tools` and `docs: the agent's limit is built`.
+- [ ] **Step 7:** Run side by side: `uv run --locked pytest tests/architecture -q` and `uv run --locked pytest tests/bridge -q`. Run the checks. Delete the installs and temporary homes, and check that both global adapters are unchanged. *Look for:* `git diff --stat "$(git merge-base HEAD origin/main)" -- docs/superpowers/specs AGENTS.md CLAUDE.md .claude .github .servo` is empty.
+- [ ] **Step 8:** Commit: `test(bridge): hold the newer Claude adapter to Groundly's tools` and `docs: the agent's limit is built`.
