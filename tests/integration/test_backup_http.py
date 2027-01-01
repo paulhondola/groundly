@@ -18,6 +18,8 @@ from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.modules.sharing import BackupFolderFailed
 from groundly_server.modules.sharing.adapters import FolderBackups, FolderBundles
+from groundly_server.modules.sharing.application import RunImportJobHandler
+from groundly_server.modules.sharing.backup import RunBackupJobHandler
 from groundly_server.modules.sharing.domain import ZIP_FIRST
 from groundly_server.settings import Settings
 
@@ -408,3 +410,60 @@ async def test_each_refusal_has_its_status(core, tmp_path, monkeypatch):
         r = await client.post("/api/restore", json={"folder": str(plain), "courses": courses})
         assert r.status_code == 422, r.text
     assert (await _json(client, "/api/jobs", backups="true"))["jobs"][0]["kind"] == "index"
+
+
+async def test_no_cause_of_a_course_holds_a_path(core, tmp_path, monkeypatch):
+    _app, client = core
+    drive = tmp_path / "drive"
+    for name in ("apd", "os", "pm"):
+        await indexed(client, name, path=str(_folder(tmp_path, f"of-{name}")))
+    await _backed_up(client, drive)
+    subjects = tmp_path / "home/subjects"
+
+    async def clean(r) -> str:
+        assert str(tmp_path) not in r.text, r.text
+        return r.text
+
+    async def gone(route, body, call, owner):
+        """The folder goes after the request was answered and before its job reads it."""
+        original = getattr(owner, call)
+        away = asyncio.Event()
+
+        async def late(*args):
+            await away.wait()
+            return await original(*args)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, call, late)
+            r = await client.post(route, json=body)
+            assert r.is_success, r.text
+            (job,) = [c["job"] for c in r.json()["courses"] if c.get("job")]
+            drive.rename(tmp_path / "moved")
+            away.set()
+            done = await wait_job(client, job["id"])
+        (tmp_path / "moved").rename(drive)
+        assert done["state"] == "failed", done
+        await clean(await client.get(f"/api/jobs/{job['id']}"))
+
+    shown = await _info(client, drive)
+    chosen = {"subject": "apd", "digest": shown["apd"]["digest"], "replace": True}
+    body = {"folder": str(drive), "courses": [chosen]}
+    # Only the jobs call these; a restore's reads through `FolderBundles`, which has the path.
+    await gone("/api/restore", body, "handle", RunImportJobHandler)
+    r = await client.post("/api/subjects/apd/title", json={"title": "changed"})
+    assert r.status_code == 200, r.text
+    await gone("/api/backup", {"folder": str(drive)}, "handle", RunBackupJobHandler)
+
+    (subjects / "os/sources.toml").write_text("broken = [\n")
+    (subjects / "pm/manifest.json").write_text("{")
+    text = await clean(await client.post("/api/backup", json={"folder": str(drive)}))
+    states = {c["subject"]: c["state"] for c in json.loads(text)["courses"]}
+    assert (states["os"], states["pm"]) == ("failed", "failed"), text
+    await clean(await client.post("/api/restore/info", json={"folder": str(drive)}))
+    shown = await _info(client, drive)
+    for name in ("os", "pm"):
+        chosen = {"subject": name, "digest": shown["apd"]["digest"], "replace": True}
+        if shown[name]["digest"]:
+            chosen["digest"] = shown[name]["digest"]
+        body = {"folder": str(drive), "courses": [chosen]}
+        await clean(await client.post("/api/restore", json=body))

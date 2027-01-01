@@ -126,8 +126,19 @@ def backup_fault(error: Exception) -> str:
     return f"the backup failed ({type(error).__name__})"
 
 
+def _without_folder(error: SourcesFileInvalid) -> str:
+    """Its own text names the file by its path, and a reply holds none but the request's."""
+    course, file = error.path.parent.name, error.path.name
+    return (
+        f"the {file} of {course} is not valid ({error.entry}) — "
+        f"run `groundly index {course}` for the detail"
+    )
+
+
 def backup_cause(error: Exception) -> str:
     """What the student is told of a course's failure, in an answer or a job."""
+    if isinstance(error, SourcesFileInvalid):
+        return _without_folder(error)
     if not isinstance(error, BACKUP_CAUSES):
         return backup_fault(error)
     # The refusals a backup shares with export.
@@ -424,6 +435,8 @@ _RESTORE_CAUSES = (
 
 def _restore_cause(error: Exception) -> str:
     """By its kind alone unless its sentence already names the cause."""
+    if isinstance(error, SourcesFileInvalid):
+        return _without_folder(error)
     if isinstance(error, _RESTORE_CAUSES):
         return str(error)
     if isinstance(error, OSError):

@@ -456,7 +456,21 @@ async def test_a_backup_leaves_no_private_text(core, tmp_path, caplog, monkeypat
             }
             added = await call("submit_questions", topic_id=topic, questions=[question])
             assert added["accepted"], added
+            answered = number(added["accepted"][0]["id"])
+            drawn = await client.get("/api/subjects/course/test", params={"topic": number(topic)})
+            attempt = {
+                "token": "t",
+                "bank": drawn.json()["bank"],
+                "answers": [{"question_id": answered, "text": "SECRET_written"}],
+            }
+            origin = {"Origin": "http://127.0.0.1:8765"}
+            made = await client.post("/api/subjects/course/attempts", json=attempt, headers=origin)
+            assert made.status_code == 200, made.text
+            (waiting,) = (await call("answers_to_review"))["answers"]
+            review = {"answer_id": waiting["answer_id"], "correct": True}
+            await call("review_answers", reviews=[review | {"comment": "SECRET_comment"}])
 
+        caplog.clear()
         done = await back_up()
         assert done["state"] == "succeeded", done
         assert (
@@ -467,6 +481,7 @@ async def test_a_backup_leaves_no_private_text(core, tmp_path, caplog, monkeypat
             failed = await back_up()
         assert failed["state"] == "failed", failed
         info = await client.post("/api/restore/info", json={"folder": str(drive)})
+        assert info.json()["courses"][0]["tests"] == 1
         digest = info.json()["courses"][0]["digest"]
         restored = await wait_job(client, (await restore(digest))["job"]["id"])
         assert restored["state"] == "succeeded", restored
@@ -488,8 +503,5 @@ async def test_a_backup_leaves_no_private_text(core, tmp_path, caplog, monkeypat
         row[3] for row in rows
     }
     assert "a backup failed" in caplog.text and "an import failed" in caplog.text
-    logged = "\n".join(
-        caplog.handler.format(r) for r in caplog.records if r.name.startswith("groundly")
-    )
-    for text in (repr(rows), logged):
+    for text in (repr(rows), caplog.text):
         assert "SECRET" not in text and str(tmp_path) not in text
