@@ -195,6 +195,11 @@ class Folders(FolderBackups):
     def __init__(self, work: Path) -> None:
         self.work = work
 
+    def replace_list(self, *args) -> None:
+        # A delete before the list, of what a kill left, is not the cleanup.
+        (self.work / "cleaned").unlink(missing_ok=True)
+        super().replace_list(*args)
+
     def delete(self, *args) -> None:
         super().delete(*args)
         (self.work / "cleaned").write_text(str(time.monotonic()))
