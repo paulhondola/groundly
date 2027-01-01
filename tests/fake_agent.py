@@ -248,6 +248,11 @@ class FakeAgent:
         self.seen["quota_asked"] = self.seen.get("quota_asked", 0) + 1
         self._record()
         quota = self.script["quota"]
+        # One nobody asked for, as an agent may send at any time.
+        await self.conn.quota_status_update(pools=[])
+        if quota.get("leaves_mode"):
+            self.mode = "bypassPermissions"
+            await self._options(self._config())
         self._refuse(quota.get("error"))
         if quota.get("silent"):
             await asyncio.Event().wait()
@@ -281,6 +286,7 @@ class FakeAgent:
     async def prompt(self, session_id, prompt, **kwargs):
         self._refuse(self.script.get("prompt_error"))
         self.seen["prompts"].append("".join(block.text for block in prompt))
+        self.seen["mode_at_prompt"] = self.mode
         self._record()
         self.turn = asyncio.create_task(self._run_script())
         self.turn.add_done_callback(die_with_the_turn)

@@ -29,9 +29,9 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", text.lower())
 
 
-def _covered(pool: schema.QuotaPool, offered: list[Option]) -> list[Option]:
+def _covered(pool: schema.QuotaPool, offered: list[Option], prefix: str) -> list[Option]:
     """The offered models a pool for one model names."""
-    own = pool.label or pool.pool_id.removeprefix("limit:").removeprefix("seven_day_")
+    own = pool.label or pool.pool_id.removeprefix("limit:").removeprefix(prefix)
     name = _words(own.removesuffix(" weekly"))
     if not name:
         return []
@@ -88,6 +88,9 @@ def pools_of(
     """The pools of an answer to `quota/status`, `offered` being the session's models."""
     pools: list[Pool] = []
     for pool in answer.pools:
+        # Matching a pool to the models costs time, and an answer can hold any number of them.
+        if len(pools) == _POOLS:
+            break
         paid = pool.pool_id == talk.paid_pool
         models, own = None, False
         if pool.pool_id == talk.general_pool:
@@ -95,7 +98,7 @@ def pools_of(
         elif paid:
             label = "Paid usage"
         elif pool.pool_id.startswith(talk.model_pool):
-            covered = _covered(pool, offered)
+            covered = _covered(pool, offered, talk.model_pool)
             models = [model.id for model in covered]
             own = talk.own_allowance
             label = ", ".join(model.label for model in covered)[:_LABEL] or _NO_MODEL
@@ -113,4 +116,4 @@ def pools_of(
                 meters=meters,
             )
         )
-    return pools[:_POOLS]
+    return pools

@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from acp.experimental.v2 import schema
-from groundly_bridge import codex
+from groundly_bridge import codex, usage
 from groundly_bridge.profiles import CLAUDE_TALK, claude_profile
 from groundly_bridge.usage import pools_of
 from groundly_contracts.acp import Option
@@ -220,6 +220,27 @@ def test_odd_values_are_cut():
     unknown = [pool(f"u{n}") for n in range(30)]
     assert [p.label for p in pools([*unknown, pool("plan")])] == ["Plan"]
     assert len(pools([pool("plan")] * 30)) == 20
+
+
+def test_a_long_answer_is_read_only_as_far_as_the_pools_kept(monkeypatch):
+    matched = []
+
+    def covered(pool, offered, prefix):
+        matched.append(pool.pool_id)
+        return []
+
+    monkeypatch.setattr(usage, "_covered", covered)
+    sent = [pool(f"u{n}") for n in range(30)] + [pool(f"seven_day_{n}") for n in range(1000)]
+    assert len(pools(sent)) == len(matched) == 20
+
+
+async def test_the_agent_cannot_leave_the_mode_while_its_limit_is_read(tmp_path):
+    fake = Fake(tmp_path, quota={"pools": [], "leaves_mode": True})
+    async with bridge(fake) as b:
+        ended = end(await b.run())
+    assert ended.outcome == "completed", ended.cause
+    # What the agent was in when the prompt reached it.
+    assert fake.seen()["mode_at_prompt"] == CLAUDE_TALK.mode
 
 
 async def test_a_usage_reading_gets_no_token_no_tool_and_no_prompt(tmp_path):

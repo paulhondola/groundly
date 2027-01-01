@@ -1,6 +1,7 @@
 """The agent's limit from the page's requests to the agent's session: all real but the agent."""
 
 import asyncio
+import inspect
 import json
 import logging
 import sqlite3
@@ -9,8 +10,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from groundly_bridge.app import create_app
 from groundly_bridge.profiles import Unavailable
+from groundly_server.infra import bridge as agent_bridge
 from groundly_server.modules.jobs import application as jobs_application
+from groundly_server.modules.runs import application as runs_application
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.conftest import until_jobs_traced
@@ -43,6 +47,14 @@ async def _usage(rc: RunCore) -> dict:
 async def _runs(rc: RunCore) -> list[dict]:
     jobs = (await rc.client.get("/api/jobs")).json()["jobs"]
     return [j for j in jobs if j["kind"] == "run"]
+
+
+def test_the_waits_for_the_limit():
+    of_bridge = inspect.signature(create_app).parameters
+    assert of_bridge["usage_limit"].default == runs_application._LIMIT_WAIT == 10
+    # Core outwaits the bridge, which may wait for a reading of the models first.
+    longest = of_bridge["options_limit"].default + of_bridge["usage_limit"].default
+    assert agent_bridge._USAGE_DEADLINE > longest
 
 
 async def test_a_click_at_the_limit_is_409_with_the_reset_time(tmp_path, cached_models):

@@ -87,36 +87,40 @@ async def _ask(sign_in: SignIn, folder: str, limit: float) -> str | None:
 
 class Checks:
     """One check at a time for each kind of sign-in, so that a slow one holds up no other kind.
-    A started one is never cut short by the run that asked for it: a renewal cut off can sign
+    A caller with the sign-in that is being checked takes that check's verdict. A started one is never cut short by the run that asked for it: a renewal cut off can sign
     the student out everywhere."""
 
     def __init__(self, *, answer: float = 20.0, limit: float = 90.0) -> None:
         self._answer = answer  # how long a run waits, its turn included
         self._limit = limit  # how long a `claude` process may run; Codex's sign-in has its own
-        self._turns = {SignIn: asyncio.Lock(), CodexSignIn: asyncio.Lock()}
-        self._under_way: set[asyncio.Task[str | None]] = set()
+        # The last check started of each kind, and what it checks.
+        self._checking: dict[type, tuple[AnySignIn, asyncio.Task[str | None]]] = {}
         self._stopping = False
 
     async def check(self, sign_in: AnySignIn) -> None:
         """Raise `NotSignedIn` unless the student's login is one a run may use. Cancelling a
         waiting check keeps it from starting; a started one goes on."""
         unchecked = CODEX_UNCHECKED if isinstance(sign_in, CodexSignIn) else _UNCHECKED
-        turn = self._turns[type(sign_in)]
         try:
             async with asyncio.timeout(self._answer):
-                await turn.acquire()
-                if self._stopping:
-                    turn.release()
-                    raise NotSignedIn(unchecked)
-                task = asyncio.create_task(self._run(sign_in))
-                self._under_way.add(task)
-                task.add_done_callback(self._under_way.discard)
-                task.add_done_callback(lambda _: turn.release())
-                sentence = await asyncio.shield(task)
+                sentence = await asyncio.shield(await self._check_of(sign_in, unchecked))
         except TimeoutError:
             raise NotSignedIn(unchecked) from None
         if sentence:
             raise NotSignedIn(sentence)
+
+    async def _check_of(self, sign_in: AnySignIn, unchecked: str) -> asyncio.Task[str | None]:
+        """The check under way of an equal sign-in, or a new one once its kind is free."""
+        while not self._stopping:
+            checked, task = self._checking.get(type(sign_in), (None, None))
+            if task is None or task.done():
+                task = asyncio.create_task(self._run(sign_in))
+                self._checking[type(sign_in)] = (sign_in, task)
+                return task
+            if checked == sign_in:
+                return task
+            await asyncio.wait([task])  # cancelling the wait leaves the check
+        raise NotSignedIn(unchecked)
 
     async def _run(self, sign_in: AnySignIn) -> str | None:
         try:
@@ -138,7 +142,7 @@ class Checks:
         """Let the checks under way finish until `until`, a `time.monotonic()` moment, then kill
         them."""
         self.stop()
-        if tasks := set(self._under_way):
+        if tasks := {task for _, task in self._checking.values() if not task.done()}:
             await asyncio.wait(tasks, timeout=max(0.0, until - time.monotonic()))
             for task in tasks:
                 task.cancel()  # nothing, when it has finished

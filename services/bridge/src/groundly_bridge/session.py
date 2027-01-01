@@ -428,9 +428,10 @@ class Run:
                 **self.profile.session_meta,
             )
             self._session = session.session_id
-            await self._settle(connection, session.session_id, session.config_options)
+            # Before the choice is confirmed: nothing is awaited between that and the prompt.
             if has_limit(greeted):
                 await self._refuse_at_limit(connection, session.config_options)
+            await self._settle(connection, session.session_id, session.config_options)
             self._emit("started")
             # Set first: updates may arrive before the reply to the prompt.
             self._prompted = True
