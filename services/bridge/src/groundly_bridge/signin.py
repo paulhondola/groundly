@@ -103,7 +103,7 @@ class Checks:
         """Raise `NotSignedIn` unless the student's login is one a run may use. Cancelling a
         waiting check keeps it from starting; a started one goes on.
 
-        A run takes a pass from a check that a reading has under way for an equal sign-in."""
+        One run takes a pass from a check that a reading has under way for an equal sign-in."""
         unchecked = CODEX_UNCHECKED if isinstance(sign_in, CodexSignIn) else _UNCHECKED
         turn = self._turns[type(sign_in)]
         try:
@@ -127,11 +127,13 @@ class Checks:
             raise NotSignedIn(sentence)
 
     async def _passed_for_a_reading(self, sign_in: AnySignIn) -> bool:
-        """Wait for the check a reading has under way of an equal sign-in, and say whether it
-        passed. Any other end of it leaves the caller to make its own."""
+        """Take the check a reading has under way of an equal sign-in, wait for it, and say
+        whether it passed. It is taken by one caller only, so two runs never share a check. Any
+        other end of it leaves the caller to make its own."""
         checked, task = self._readings.get(type(sign_in), (None, None))
         if task is None or task.done() or checked != sign_in:
             return False
+        del self._readings[type(sign_in)]  # no await since the look
         await asyncio.wait([task])  # cancelling the wait leaves the check
         passed = not task.cancelled() and not task.exception() and task.result() is None
         return passed and not self._stopping

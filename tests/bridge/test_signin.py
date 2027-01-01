@@ -289,6 +289,40 @@ async def test_a_run_shares_the_check_of_a_reading(tmp_path):
     assert len(claude.entries("start")) == 1
 
 
+async def test_only_one_run_shares_the_check_of_a_reading(tmp_path):
+    claude = StandIn(tmp_path / "claude", sleep=1)
+    checks = Checks()
+    reading = asyncio.create_task(checks.check(claude.sign_in, reading=True))
+    await claude.until("start")
+    await asyncio.gather(reading, checks.check(claude.sign_in), checks.check(claude.sign_in))
+    starts = [e["time"] for e in claude.entries("start")]
+    ends = [e["time"] for e in claude.entries("end")]
+    assert len(starts) == len(ends) == 2
+    assert ends[0] <= starts[1]
+
+
+async def test_a_run_after_a_readings_check_makes_its_own(tmp_path):
+    folder = tmp_path / "claude"
+    claude = StandIn(folder)
+    checks = Checks()
+    await checks.check(claude.sign_in, reading=True)
+    StandIn(folder, answer=json.dumps({"loggedIn": False}))  # the student signs out
+    with pytest.raises(NotSignedIn, match="signed in"):
+        await checks.check(claude.sign_in)
+    assert len(claude.entries("start")) == 2
+
+
+async def test_a_run_takes_no_pass_of_another_sign_in(tmp_path):
+    one = StandIn(tmp_path / "one", sleep=1)
+    two = StandIn(tmp_path / "two", answer=json.dumps({"loggedIn": False}))
+    checks = Checks()
+    reading = asyncio.create_task(checks.check(one.sign_in, reading=True))
+    await one.until("start")
+    with pytest.raises(NotSignedIn, match="signed in"):
+        await checks.check(two.sign_in)
+    await reading
+
+
 async def test_a_run_checks_again_when_a_readings_check_fails(tmp_path):
     folder = tmp_path / "claude"
     claude = StandIn(folder, answer=json.dumps({"loggedIn": False}), sleep=2)
