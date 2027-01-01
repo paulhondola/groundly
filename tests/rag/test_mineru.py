@@ -33,6 +33,7 @@ from PIL import Image
 from tests.presets import MARK, write_pdf
 from tests.rag.mineru_worker import (
     COVERED_ROWS,
+    EMPTY_1,
     EMPTY_PAGES,
     UNREADABLE,
     FakeClient,
@@ -233,13 +234,14 @@ def test_a_table_with_a_row_docling_wouldnt_count_fails(fake, pdf12, monkeypatch
     ids=["at the bound", "a row more", "merge marks", "empty lines", "only line ends"],
 )
 def test_a_table_too_large_to_expand_fails_before_the_library_does(fake, pdf12, reply, fits):
-    client = fake(at("table", 0), [reply])
-
-    def expand(blocks):
-        raise ValueError("the table was expanded")
-
-    client.post_process = expand
-    _fails(pdf12, "MinerU failed: the table was expanded" if fits else UNREAD)
+    client = fake(at("table", 0), [reply], contents={0: EMPTY_1})
+    if not fits:
+        client.post_process = lambda blocks: pytest.fail("the table was expanded")
+        _fails(pdf12, UNREAD)
+        return
+    # the bound passes it on: what the fake gives back is judged as any table
+    client.replies = [reply.replace("a", "")]
+    assert [n for n, _ in pdf12()] == [12]
 
 
 TOO_MUCH_MEMORY = (

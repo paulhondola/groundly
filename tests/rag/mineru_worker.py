@@ -204,6 +204,11 @@ COVERED_ROWS = [
         "A\t\n\tb\nc\td",
     ),
 ]
+# a merge mark that no cell covers: the library writes an empty cell there, so nothing moves
+UNCOVERED_MARKS = [
+    ("<fcel>a<fcel>b<nl><lcel><fcel>word<nl>", "a\tb\n\tword"),
+    ("<ucel><fcel>word<nl>", "\tword"),
+]
 # pages without any text of their own
 UNREADABLE = [
     Case("stray words", "stray words"),
@@ -287,24 +292,6 @@ UNREADABLE = [
         _PARAGRAPH + at("table", 2),
         ("words", "<fcel>Name<lcel><fcel>Credits<nl><ucel><fcel>Algebra<ecel><nl>"),
         library=True,
-    ),
-    # a merge mark that no cell covers: the library leaves its place out, and `word` moves left
-    Case(
-        "column mark at a row's start",
-        _PARAGRAPH + at("table", 2),
-        ("words", "<fcel>a<fcel>b<nl><lcel><fcel>word<nl>"),
-        library=True,
-    ),
-    Case(
-        "row mark with no cell above",
-        _PARAGRAPH + at("table", 2),
-        ("words", "<ucel><fcel>word<nl>"),
-        library=True,
-    ),
-    _table(
-        "cell not at its mark",
-        "<lcel><fcel>word<nl>",
-        "<table><tr><td>word</td></tr></table>",
     ),
     _table(
         "row span of 0",
@@ -460,7 +447,7 @@ def _read_with_the_real_library(folder: str) -> None:
     )
     assert [b.text for b in blocks] == ["a = 1", "b = 2"]
 
-    for reply, text in COVERED_ROWS:
+    for reply, text in COVERED_ROWS + UNCOVERED_MARKS:
         _, [block] = read(at("table", 0), [reply])
         assert block.text == text, (reply, block.text)
 
