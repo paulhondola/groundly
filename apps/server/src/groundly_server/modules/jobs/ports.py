@@ -87,8 +87,10 @@ class ImportExecutor(Protocol):
         on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None,
         cancel: asyncio.Event,
         on_progress: Callable[[int, int], None],
+        digest: str | None = None,
     ) -> bool:
-        """True when it stopped on the cancel. Raises JobFailed with the cause. `on_progress`
+        """With a `digest` the job restores the course folder at `path`, whose list must still
+        have it. True when it stopped on the cancel. Raises JobFailed with the cause. `on_progress`
         takes the bytes extracted and in all, and is called from another thread."""
         ...
 
@@ -127,6 +129,8 @@ class JobEvents(Protocol):
 
 class SubjectGate(Protocol):
     def exists(self, subject: str) -> bool: ...
+
+    def other_case(self, subject: str) -> str | None: ...
 
     def manifest(self, subject: str) -> Manifest | None: ...
 

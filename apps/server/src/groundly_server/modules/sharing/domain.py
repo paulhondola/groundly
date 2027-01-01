@@ -70,6 +70,18 @@ class NotABackup(RuntimeError):
     pass
 
 
+ZIP_FIRST = "unzip it first — if the drive gave you several, unzip them all into one folder"
+
+
+class BackupChanged(RuntimeError):
+    """The list in the folder is not the one the student was shown."""
+
+    def __init__(self, subject: str) -> None:
+        super().__init__(
+            f"the backup of {subject} changed since it was shown — run `groundly restore` again"
+        )
+
+
 class OtherList(RuntimeError):
     """The course's list in the folder is not the one the caller allowed."""
 
@@ -222,7 +234,12 @@ def expected_entries(manifest: BundleManifest) -> dict[str, tuple[str, int]]:
     """Every zip entry besides bundle.json, with its sha256 and size."""
     entries = {e.path: (e.sha256, e.size) for e in manifest.entries}
     if "materials" in manifest.parts:
-        entries |= {material_entry(f): (f.sha256, f.size) for f in manifest.files}
+        # A backup's missing file has no bytes anywhere.
+        entries |= {
+            material_entry(f): (f.sha256, f.size)
+            for f in manifest.files
+            if not (isinstance(f, BackupFile) and f.missing)
+        }
     return entries
 
 
@@ -780,3 +797,24 @@ class OtherCopy:
     written_at: str | None
     questions: int | None
     tests: int | None
+
+
+def readable_list(held: Held, subject: str) -> BackupList:
+    """The list of `subject` as a restore may use it, or InvalidBundle with why not."""
+    if held.digest is None:
+        raise InvalidBundle("its backup never finished")
+    if held.listed is None:
+        raise InvalidBundle(held.cause)
+    if held.listed.subject != subject:
+        raise InvalidBundle(f"the list of {subject} in the backup folder names another course")
+    stored_files(held.listed)  # refuses one file listed with two sizes
+    return held.listed
+
+
+@dataclass(frozen=True)
+class Chosen:
+    """A course to restore: the digest of the list that was shown, and the yes to replace."""
+
+    subject: str
+    digest: str
+    replace: bool

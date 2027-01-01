@@ -22,7 +22,7 @@ from groundly_contracts.api import FileOutcome
 from groundly_contracts.keyfiles import is_key_file
 from groundly_contracts.rag import RagIndexedFile, RagTransferExport, RagTransferExportRequest
 from groundly_contracts.runtime import VERSION
-from mediary.cqrs import Command, command
+from mediary.cqrs import Command, Query, command, query
 from opentelemetry import trace
 
 from groundly_server.infra.data_lines import LineFault
@@ -37,13 +37,16 @@ from groundly_server.modules.sharing.application import (
     _kind,
     _remove,
     _Stopped,
+    refuse_restore,
 )
 from groundly_server.modules.sharing.domain import (
     HISTORY_ENTRY,
+    BackupChanged,
     BackupFile,
     BackupFolderFailed,
     BackupList,
     BackupStopped,
+    Chosen,
     Entry,
     Held,
     Indexed,
@@ -63,6 +66,7 @@ from groundly_server.modules.sharing.domain import (
     quoted,
     read_list,
     read_note,
+    readable_list,
     refuse_unimportable,
     stored_files,
 )
@@ -75,9 +79,12 @@ from groundly_server.modules.sharing.ports import (
     SubjectFiles,
 )
 from groundly_server.modules.subjects import (
+    AlreadyHere,
+    LeftoverSubjectData,
     Manifest,
     Material,
     SourcesFileInvalid,
+    SubjectBusy,
     SubjectName,
     SubjectNotFound,
 )
@@ -398,6 +405,180 @@ def _replacing(new: BackupList, raw: bytes, held: Held) -> _Replacing:
     assert digest is not None
     replaced = None if held.listed is None else _stored(held.listed)
     return _Replacing(stored_files(new), equal, digest, replaced)
+
+
+# The request side of a restore. Each course by itself; the job is an import's.
+
+_RESTORE_CAUSES = (
+    AlreadyHere,
+    BackupChanged,
+    BackupFailed,
+    BackupFolderFailed,
+    InvalidBundle,
+    LeftoverSubjectData,
+    SourcesFileInvalid,
+    SubjectBusy,
+)
+
+
+def _restore_cause(error: Exception) -> str:
+    """By its kind alone unless its sentence already names the cause."""
+    if isinstance(error, _RESTORE_CAUSES):
+        return str(error)
+    if isinstance(error, OSError):
+        return f"the restore failed: {_kind(error)}"
+    return f"the restore failed ({type(error).__name__})"
+
+
+@dataclass(frozen=True)
+class RestorableCourse:
+    """A course in a backup, read from its list alone, or why it can't be restored."""
+
+    subject: str  # the folder's name: data, like every name in a backup
+    cause: str | None = None
+    digest: str | None = None
+    written_at: str | None = None
+    size: int = 0  # the course files' bytes
+    files: int = 0
+    questions: int = 0
+    tests: int = 0
+    missing: tuple[tuple[str, str], ...] = ()  # files the backup lacks, each with its reason
+    exists: bool = False
+    existing_questions: int = 0
+    existing_tests: int = 0
+
+
+@dataclass(frozen=True)
+class RestoreInfo:
+    courses: tuple[RestorableCourse, ...]
+
+
+@query
+@dataclass(frozen=True)
+class GetRestoreInfo(Query[RestoreInfo]):
+    folder: str
+
+
+@dataclass(frozen=True)
+class CourseRestore:
+    subject: str
+    job: Job | None = None
+    cause: str | None = None
+
+
+@dataclass(frozen=True)
+class RestoreReport:
+    courses: tuple[CourseRestore, ...]
+
+
+@command
+@dataclass(frozen=True)
+class Restore(Command[RestoreReport]):
+    folder: str
+    courses: Sequence[Chosen]
+
+
+def _course_name(name: str) -> str:
+    try:
+        return SubjectName.parse(name)
+    except ValueError:
+        raise BackupFailed(f"{quoted(name)} is not a course's name") from None
+
+
+class GetRestoreInfoHandler:
+    def __init__(
+        self,
+        subjects: SubjectFiles,
+        map_data: MapData,
+        history: HistoryData,
+        folders: BackupFolders,
+    ) -> None:
+        self._subjects = subjects
+        self._map = map_data
+        self._history = history
+        self._folders = folders
+
+    async def handle(self, q: GetRestoreInfo) -> RestoreInfo:
+        folder, found = await run_to_end(self._folders.locate, Path(q.folder))
+        courses = []
+        for entry in found:
+            try:
+                if entry.link:
+                    raise BackupFailed(
+                        f"{quoted(entry.name)[1:-1]} in the backup folder is a link — Groundly "
+                        "doesn't follow it"
+                    )
+                course = await self._course(folder, _course_name(entry.name))
+            except CoreStopping:
+                raise
+            except Exception as error:  # noqa: BLE001 - one course never stops another
+                course = RestorableCourse(entry.name, cause=_restore_cause(error))
+            if course is not None:
+                courses.append(course)
+        return RestoreInfo(tuple(courses))
+
+    async def _course(self, folder: Path, subject: str) -> RestorableCourse | None:
+        held = await run_to_end(self._folders.held, folder, subject)
+        if held.digest is None and not held.names:
+            return None  # nothing of a backup but what a cut left
+        listed = await run_to_end(readable_list, held, subject)
+        manifest = self._subjects.manifest(subject)
+        here = manifest is not None and manifest.name == subject
+        questions = tests = 0
+        if here:
+            questions = (await self._map.counts(subject)).questions
+            tests = await self._history.count(subject)
+        return RestorableCourse(
+            subject,
+            digest=held.digest,
+            written_at=listed.written_at,
+            size=sum(f.size for f in listed.files),
+            files=len(listed.files),
+            questions=listed.questions,
+            tests=listed.tests,
+            missing=tuple(
+                (f"{f.source}/{f.relative_path}", f.missing) for f in listed.files if f.missing
+            ),
+            exists=manifest is not None or self._subjects.other_case(subject) is not None,
+            existing_questions=questions,
+            existing_tests=tests,
+        )
+
+
+class RestoreHandler:
+    def __init__(
+        self, subjects: SubjectFiles, admissions: Admissions, folders: BackupFolders
+    ) -> None:
+        self._subjects = subjects
+        self._admissions = admissions
+        self._folders = folders
+
+    async def handle(self, cmd: Restore) -> RestoreReport:
+        folder, _ = await run_to_end(self._folders.locate, Path(cmd.folder))
+        courses = []
+        for chosen in cmd.courses:
+            try:
+                courses.append(await self._course(folder, chosen))
+            except CoreStopping:
+                raise
+            except Exception as error:  # noqa: BLE001 - one course never stops another
+                courses.append(CourseRestore(chosen.subject, cause=_restore_cause(error)))
+        return RestoreReport(tuple(courses))
+
+    async def _course(self, folder: Path, chosen: Chosen) -> CourseRestore:
+        subject = _course_name(chosen.subject)
+        held = await run_to_end(self._folders.held, folder, subject)
+        if held.digest != chosen.digest:
+            raise BackupChanged(subject)
+        await run_to_end(readable_list, held, subject)
+        async with self._admissions.admission(subject):
+            refuse_restore(self._subjects, subject, chosen.replace)
+            if (active := self._admissions.active(subject)) is not None:
+                raise SubjectBusy(*active)
+            job = await self._admissions.enqueue_import(
+                subject, str(folder / subject), chosen.replace, digest=chosen.digest
+            )
+        return CourseRestore(subject, job=job)
 
 
 class BackUpHandler:

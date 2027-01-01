@@ -33,7 +33,10 @@ from groundly_server.modules.grounding.domain import LookupFile, Wanted
 from groundly_server.modules.jobs import JobFailed
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import JobRunner
+from groundly_server.modules.practice import InvalidHistory
 from groundly_server.modules.sharing import (
+    BackupChanged,
+    BackupFolderFailed,
     BundleFile,
     BundleNotFound,
     EnqueueImport,
@@ -50,6 +53,7 @@ from groundly_server.modules.sharing.application import (
     RunImportJobHandler,
 )
 from groundly_server.modules.subjects import (
+    AlreadyHere,
     Imported,
     InvalidSubjectName,
     LeftoverSubjectData,
@@ -127,9 +131,9 @@ class _Rig:
     def transfer(self, prefix):
         return self.catalog.transfer(prefix)
 
-    def stage(self, staged_home, manifest, sources):
+    def stage(self, staged_home, manifest, sources, backup_note=None):
         self._step("stage")
-        return self.catalog.stage(staged_home, manifest, sources)
+        return self.catalog.stage(staged_home, manifest, sources, backup_note)
 
     async def stage_materials(self, staged_home, subject, index, title, materials, *, mapped):
         self._step("rows")
@@ -231,7 +235,7 @@ class _Bundles:
 
 
 def _job(rig: _Rig) -> RunImportJobHandler:
-    return RunImportJobHandler(rig, rig, rig, rig, _Bundles(rig), rig)
+    return RunImportJobHandler(rig, rig, rig, rig, _Bundles(rig), rig, rig, rig)
 
 
 async def _run(rig: _Rig, path: Path, subject="apd", replace=False, cancel=None, outcomes=None):
@@ -1002,6 +1006,10 @@ async def test_a_subject_that_could_not_be_put_back_is_said_to_be_set_aside(
         ReplacedSubjectSetAside("apd", OSError(13, "denied")),
         SourcesFileInvalid(Path("manifest.json"), "manifest", "not JSON"),
         SubjectBusy("apd", 7, "running"),
+        AlreadyHere("APD", "apd"),
+        BackupChanged("apd"),
+        BackupFolderFailed("the backup folder can't be reached"),
+        InvalidHistory("progress/tests.jsonl", 2, "a token twice"),
         RagFailed("built with bge-m3 at revision X; this Groundly uses revision Y"),
         RagUnavailable("the RAG service did not start"),
         JobFailed("the index build was stopped before it finished"),
@@ -1107,7 +1115,7 @@ async def test_a_map_whose_index_lists_no_file_is_active(tmp_path):
     real_map = BankTransfer(SqlTransferStore(database), SqlBankStore(database))
     parts = ("index", "map", "questions")
     path = sound_bundle(tmp_path, parts=parts, files=(), passages=0, representation="by-line")
-    job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig), rig)
+    job = RunImportJobHandler(rig, real_map, rig, rig, _Bundles(rig), rig, rig, rig)
     await job.handle(
         RunImportJob("apd", str(path), False, None, asyncio.Event(), lambda _done, _total: None)
     )

@@ -1,0 +1,640 @@
+"""Restoring: one computer backs up, another restores, through the real folder, writers and job
+lane, with a fake RAG that records what it is asked."""
+
+import asyncio
+import inspect
+import json
+import shutil
+
+import pytest
+from groundly_contracts.rag import RagBuiltFile, RagIndexedResponse, RagTransferBuild
+from groundly_server.container import DispatchingImporter
+from groundly_server.infra.workers import RagFailed
+from groundly_server.modules.jobs import RestoreRetryRefused
+from groundly_server.modules.jobs.application import RetryJob, RetryJobHandler
+from groundly_server.modules.practice import Review
+from groundly_server.modules.sharing import (
+    BackupFolderRefused,
+    GetRestoreInfo,
+    NotABackup,
+    Restore,
+    list_digest,
+    read_note,
+)
+from groundly_server.modules.sharing.adapters import FolderBundles, ZipBundles
+from groundly_server.modules.sharing.application import RunImportJobHandler
+from groundly_server.modules.sharing.backup import GetRestoreInfoHandler, RestoreHandler
+from groundly_server.modules.sharing.domain import Chosen
+from sqlalchemy import text
+
+from tests.ids import present
+from tests.server.test_backup import World, _Scope, sha
+from tests.server.test_run_lane import done
+
+FILES = {"a.pdf": b"%PDF a", "sub/b.pdf": b"%PDF b"}
+
+
+class BuildingRag:
+    def __init__(self) -> None:
+        self.asked: list = []  # exports
+        self.builds: list = []
+        self.titles: list = []
+        self.error: Exception | None = None
+
+    async def export_passages(self, request):
+        from tests.server.test_backup import Rag
+
+        exporter = Rag()
+        exporter.asked = self.asked
+        return await exporter.export_passages(request)
+
+    async def build_index(self, request) -> RagTransferBuild:
+        self.builds.append(request)
+        if self.error is not None:
+            raise self.error
+        return RagTransferBuild(
+            title="Default",
+            cancelled=False,
+            files=[
+                RagBuiltFile(source=f.source, relative_path=f.relative_path, chunks=1)
+                for f in request.files
+            ],
+        )
+
+    async def indexed(self, subject, index) -> RagIndexedResponse:
+        self.titles.append((subject, index))
+        return RagIndexedResponse(title="Default", files=[])
+
+    async def cancel(self, operation: str) -> None:
+        pass
+
+
+class Citations:
+    def __init__(self) -> None:
+        self.checked: list = []
+
+    async def check_import(self, home, subject, index, check) -> None:
+        self.checked.append((subject, index))
+
+
+class Machine(World):
+    """A computer of its own: home and sources. `drive` is shared with the others."""
+
+    def __init__(self, tmp_path, drive=None) -> None:
+        tmp_path.mkdir(exist_ok=True)
+        super().__init__(tmp_path)
+        self.drive = drive or self.drive
+        self.rag, self.citations = BuildingRag(), Citations()
+        self.importer = DispatchingImporter(lambda: _Scope(self.import_job()))
+
+    def import_job(self) -> RunImportJobHandler:
+        return RunImportJobHandler(
+            self.catalog,
+            self.maps,
+            self.rag,
+            self.runner,
+            ZipBundles(),
+            self.citations,
+            self.history,
+            FolderBundles(self.folders),
+        )
+
+    async def info(self):
+        handler = GetRestoreInfoHandler(self.catalog, self.maps, self.history, self.folders)
+        return {
+            c.subject: c for c in (await handler.handle(GetRestoreInfo(str(self.drive)))).courses
+        }
+
+    async def request(self, *chosen: Chosen, folder=None):
+        handler = RestoreHandler(self.catalog, self.runner, self.folders)
+        report = await handler.handle(Restore(str(folder or self.drive), chosen))
+        return {c.subject: c for c in report.courses}
+
+    async def chosen(self, name: str = "apd", replace: bool = False) -> Chosen:
+        return Chosen(name, (await self.info())[name].digest, replace)
+
+    async def ended(self, answer):
+        assert answer.job is not None, answer
+        await done(self.jobs, answer.job.id)
+        return await self.jobs.get(answer.job.id)
+
+    async def restore(self, name: str = "apd", replace: bool = False):
+        job = await self.ended((await self.request(await self.chosen(name, replace)))[name])
+        assert job.state == "succeeded", job.error
+        return job
+
+    async def failure(self, name: str = "apd", replace: bool = False) -> str:
+        answer = (await self.request(await self.chosen(name, replace)))[name]
+        if answer.job is None:
+            return answer.cause
+        job = await self.ended(answer)
+        assert job.state == "failed", job
+        return job.error
+
+    async def rows(self, name: str = "apd"):
+        course = await self.catalog.course(name)
+        return course.index, sorted(
+            (m.source, m.relative_path, m.sha256, m.size, m.status, m.pages, m.available)
+            for m in course.materials
+        )
+
+    def fetch(self, statement: str, name: str = "apd") -> list[tuple]:
+        with self.database.engine(name).connect() as conn:
+            return sorted(tuple(row) for row in conn.execute(text(statement)))
+
+    async def dumped(self, name: str = "apd") -> dict:
+        folder = self.catalog.transfer("backup")
+        await self.maps.dump(name, folder, ("map", "questions"))
+        await self.history.dump(name, folder)
+        found = {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*.jsonl")}
+        shutil.rmtree(folder)
+        # A handle names a passage of this computer's index, not of the old one's.
+        for path, raw in found.items():
+            if path.endswith("evidence.jsonl"):
+                rows = [json.loads(line) for line in raw.splitlines()]
+                found[path] = [{k: v for k, v in r.items() if k != "handle"} for r in rows]
+            elif path.startswith(("map/", "questions/")):
+                rows = [json.loads(line) for line in raw.splitlines()]
+                found[path] = [
+                    r | ({"evidence": len(r["evidence"])} if "evidence" in r else {}) for r in rows
+                ]
+        return found
+
+    def copy(self, name: str = "apd"):
+        return self.home / "subjects" / name / "materials" / "course"
+
+    def data(self, name: str = "apd"):
+        return self.drive / name / "files"
+
+
+@pytest.fixture
+async def machines(tmp_path):
+    made: list[Machine] = []
+
+    async def make(name: str, drive=None) -> Machine:
+        machine = Machine(tmp_path / name, drive)
+        made.append(await machine.start())
+        return machine
+
+    yield make
+    for machine in made:
+        await machine.runner.shutdown()
+        assert machine.folders.held_during == [], "the folder was touched while a course was held"
+
+
+@pytest.fixture
+async def pair(machines):
+    """The old computer, which has backed up nothing yet, and the new one."""
+    old = await machines("old")
+    return old, await machines("new", old.drive)
+
+
+async def _full(old: Machine, name: str = "apd") -> None:
+    await old.course(name, files=FILES)
+    topic = await old.add_topic(name)
+    await old.add_question(topic, name)
+    await old.add_test(name=name)
+
+
+# What comes back
+
+
+async def test_a_restored_course_has_the_same_rows(pair):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+
+    info = (await new.info())["apd"]
+    assert (info.files, info.questions, info.tests, info.missing) == (2, 1, 1, ())
+    assert info.size == sum(map(len, FILES.values())) and not info.exists
+    await new.restore()
+
+    assert await new.rows() == await old.rows()
+    assert await new.dumped() == await old.dumped()
+    assert {p: (new.copy() / p).read_bytes() for p in FILES} == FILES
+    assert new.registry.manifest("apd").title == "Algorithms"
+    assert new.registry.manifest("apd").created_at != old.registry.manifest("apd").created_at
+    assert new.citations.checked == [("apd", "default")]
+
+
+async def test_waiting_and_failed_files_come_back_waiting(pair):
+    old, new = pair
+    await old.course(files=FILES)
+    for path, status in (("w.pdf", None), ("f.pdf", "failed")):
+        old.write("apd", path, b"%PDF " + path.encode())
+        await old.scanned("apd", old.row(path, b"%PDF " + path.encode(), status))
+    await old.succeeds()
+
+    await new.restore()
+
+    rows = {r[1]: (r[4], r[5]) for r in (await new.rows())[1]}
+    assert rows["w.pdf"] == rows["f.pdf"] == (None, None)
+    assert rows["a.pdf"] == ("indexed", 2)
+    assert [f.relative_path for f in new.rag.builds[0].files] == ["a.pdf", "sub/b.pdf"]
+    assert (new.copy() / "w.pdf").read_bytes() == b"%PDF w.pdf"
+
+
+async def test_a_course_with_only_waiting_files_is_restored(pair):
+    old, new = pair
+    await old.course(files={"a.pdf": b"%PDF a"}, status=None)
+    await old.succeeds()
+
+    await new.restore()
+
+    assert new.rag.builds == [] and new.rag.titles == [("apd", "default")]
+    index, rows = await new.rows()
+    assert index == "default" and [r[4] for r in rows] == [None]
+
+
+async def test_a_missing_file_keeps_its_passages(pair):
+    old, new = pair
+    await old.course(files={"a.pdf": b"%PDF a"})
+    (old.source() / "a.pdf").unlink()
+    await old.succeeds()
+    assert (await new.info())["apd"].missing == (("course/a.pdf", "gone"),)
+
+    await new.restore()
+
+    (build,) = new.rag.builds
+    assert [f.relative_path for f in build.files] == ["a.pdf"]
+    (material,) = (await new.catalog.course("apd")).materials
+    assert material.mtime_ns == 0 and material.status == "indexed"
+    assert new.copy().is_dir() and list(new.copy().iterdir()) == []
+
+
+# Refusals
+
+
+async def test_a_course_already_here_is_skipped(pair):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    await new.course(files={"mine.pdf": b"%PDF mine"})
+    await new.add_test("m1")
+    before = await new.rows()
+
+    info = (await new.info())["apd"]
+    assert (info.exists, info.existing_questions, info.existing_tests) == (True, 0, 1)
+    cause = await new.failure()
+
+    assert cause == (
+        "apd is already here — run `groundly restore <folder> apd --replace`, which asks first"
+    )
+    assert await new.rows() == before and new.rag.builds == []
+
+    await new.restore(replace=True)
+    assert await new.rows() == await old.rows()
+
+
+async def test_one_failed_restore_stops_no_other(pair):
+    old, new = pair
+    await old.course("apd", files=FILES)
+    await old.course("os", files=FILES)
+    await old.back_up()
+    (old.drive / "apd" / "bundle.json").write_bytes(b"{")
+
+    info = await new.info()
+    assert info["apd"].cause and info["os"].cause is None
+    answers = await new.request(Chosen("apd", "0" * 64, False), await new.chosen("os"))
+
+    assert answers["apd"].job is None and answers["apd"].cause
+    assert (await new.ended(answers["os"])).state == "succeeded"
+
+
+@pytest.mark.parametrize("count", [1, 3])
+@pytest.mark.parametrize("damage", ["absent", "cut short", "changed"])
+async def test_missing_and_damaged_files_are_counted(pair, damage, count):
+    old, new = pair
+    files = {f"{n}.pdf": f"%PDF {n}".encode() for n in range(3)}
+    await old.course(files=files)
+    await old.succeeds()
+    for content in list(files.values())[:count]:
+        stored = old.data() / sha(content)
+        if damage == "absent":
+            stored.unlink()
+        elif damage == "cut short":
+            stored.write_bytes(content[:-1])
+        else:
+            stored.write_bytes(content[::-1])
+
+    cause = await new.failure()
+
+    if damage != "changed":  # a wrong size is seen before anything is read
+        damaged = {sha(content) for content in list(files.values())[:count]}
+        assert not damaged & {c[3] for c in new.folders.calls if c[0] == "open_file"}
+    said = "1 file of this backup is" if count == 1 else "3 files of this backup are"
+    assert (
+        cause == f"{said} missing or incomplete — wait until the drive has synced, then try again"
+    )
+    assert new.registry.manifest("apd") is None and new.rag.builds == []
+    assert not list((new.home / "transfers").glob("import-*"))
+
+
+async def test_files_damaged_in_different_ways_are_counted_together(pair):
+    old, new = pair
+    files = {f"{n}.pdf": f"%PDF {n}".encode() for n in range(3)}
+    await old.course(files=files)
+    await old.succeeds()
+    first, second, third = files.values()
+    (old.data() / sha(first)).unlink()
+    (old.data() / sha(second)).write_bytes(second[:-1])
+    (old.data() / sha(third)).write_bytes(third[::-1])
+
+    assert (await new.failure()).startswith("3 files")
+
+
+async def test_a_history_of_another_length_is_refused(pair):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    old.another_list(tests=2)
+
+    assert await new.failure() == "bundle.json says 2 tests; the bundle holds 1"
+    assert new.registry.manifest("apd") is None
+
+
+async def test_a_backup_that_changed_since_it_was_shown_is_refused(pair):
+    old, new = pair
+    await old.course(files=FILES)
+    await old.succeeds()
+    shown = await new.chosen()
+    old.another_list()
+    said = "the backup of apd changed since it was shown — run `groundly restore` again"
+
+    assert (await new.request(shown))["apd"].cause == said
+
+    shown = await new.chosen()
+    raw = old.raw()
+    async with new.runner.admission("apd"):
+        answer = asyncio.create_task(new.request(shown))
+        await asyncio.sleep(0.2)
+        assert not answer.done()
+        old.plant_list(raw.replace(b"2020-01-01", b"2021-01-01"))
+    job = (await answer)["apd"].job
+    new.folders.held_during.clear()  # held by this test, not by the request
+    assert job is not None
+    await done(new.jobs, job.id)
+    ended = await new.jobs.get(job.id)
+    assert (ended.state, ended.error) == ("failed", said)
+
+
+async def test_restore_refuses_a_zip(machines, tmp_path):
+    new = await machines("new")
+    zipped = tmp_path / "backup.zip"
+    zipped.write_bytes(b"PK")
+
+    for given in (zipped, tmp_path / "plain"):
+        new.drive = given
+        if given != zipped:
+            given.mkdir()
+        with pytest.raises(NotABackup) as refused:
+            await new.info()
+        if given == zipped:
+            assert str(refused.value) == (
+                "unzip it first — if the drive gave you several, unzip them all into one folder"
+            )
+        else:
+            assert str(refused.value) == f"{given} is not a Groundly backup"
+
+    new.drive = "relative"
+    with pytest.raises(BackupFolderRefused):
+        await new.info()
+
+
+async def test_a_folder_without_a_list(pair):
+    old, new = pair
+    await old.course(files=FILES)
+    await old.succeeds()
+    (old.drive / "plain").mkdir()
+    (old.drive / "cut" / "files").mkdir(parents=True)
+    (old.drive / "cut" / "files" / sha(b"x")).write_bytes(b"x")
+    (old.drive / "temp" / "files").mkdir(parents=True)
+    (old.drive / "temp" / "files" / f".{sha(b'x')}.{'0' * 32}.part").write_bytes(b"x")
+    (old.drive / "linked").symlink_to(old.drive / "apd")
+    shutil.copytree(old.drive / "apd", old.drive / "renamed")
+
+    info = await new.info()
+
+    assert set(info) == {"apd", "cut", "linked", "renamed"}
+    assert info["cut"].cause == "its backup never finished"
+    assert info["linked"].cause.startswith("linked in the backup folder is a link")
+    assert "names another course" in info["renamed"].cause
+
+
+# History, retries, names
+
+
+async def test_a_retried_restore_never_replaces(pair):
+    old, new = pair
+    await old.course(files=FILES)
+    await old.succeeds()
+    new.rag.error = RagFailed("no")
+    await new.course(files={"mine.pdf": b"%PDF mine"})
+    replacing = await new.ended((await new.request(await new.chosen(replace=True)))["apd"])
+    assert replacing.state == "failed"
+
+    retry = RetryJobHandler(new.runner, new.jobs, new.catalog)
+    for _ in range(2):  # the course is here, then gone
+        with pytest.raises(RestoreRetryRefused) as refused:
+            await retry.handle(RetryJob(replacing.id))
+        assert str(refused.value) == (
+            f"job {replacing.id} would have to replace apd — run `groundly restore <folder> apd "
+            "--replace`, which asks first"
+        )
+        shutil.rmtree(new.home / "subjects" / "apd", ignore_errors=True)
+
+    plain = await new.ended((await new.request(await new.chosen()))["apd"])
+    assert plain.state == "failed"
+    new.rag.error = None
+    retried = await retry.handle(RetryJob(plain.id))
+    await done(new.jobs, retried.id)
+    assert (await new.jobs.get(retried.id)).state == "succeeded"
+
+    with pytest.raises(RestoreRetryRefused, match="would have to replace apd"):
+        await retry.handle(RetryJob(plain.id))
+
+
+@pytest.mark.parametrize("here", ["apd", "APD"])
+async def test_no_cause_of_a_restore_names_as(pair, here):
+    old, new = pair
+    await old.course(files=FILES)
+    await old.succeeds()
+    new.rag.error = RagFailed("no")
+    plain = await new.ended((await new.request(await new.chosen()))["apd"])
+    new.rag.error = None
+    said = (
+        "apd is already here — run `groundly restore <folder> apd --replace`, which asks first"
+        if here == "apd"
+        else "APD is already here and differs from apd only in case, so apd can't be restored "
+        "beside it"
+    )
+
+    # Made between the request and the job, then before the request.
+    shown = await new.chosen()
+    async with new.runner.admission("apd"):
+        asked = asyncio.create_task(new.request(shown))
+        await asyncio.sleep(0.2)
+    job = (await asked)["apd"].job
+    new.folders.held_during.clear()  # held by this test, not by the request
+    await new.course(here, files={"mine.pdf": b"%PDF mine"})
+    assert job is not None
+    await done(new.jobs, job.id)
+    ended = await new.jobs.get(job.id)
+    if ended.state == "failed":
+        assert ended.error == said and "--as" not in ended.error
+
+    assert (await new.failure()) == said
+
+    with pytest.raises(Exception) as refused:
+        await RetryJobHandler(new.runner, new.jobs, new.catalog).handle(RetryJob(plain.id))
+    assert "--as" not in str(refused.value)
+    assert str(refused.value) == (
+        f"job {plain.id} would have to replace apd — run `groundly restore <folder> apd "
+        "--replace`, which asks first"
+        if here == "apd"
+        else said
+    )
+
+
+async def test_the_job_refuses_a_name_taken_meanwhile(pair):
+    old, new = pair
+    await old.course(files=FILES)
+    await old.succeeds()
+
+    def take(*_args) -> None:
+        new.registry.write_manifest(new.registry.manifest("apd") or _manifest())
+
+    def _manifest():
+        from groundly_server.modules.subjects import Manifest
+
+        return Manifest("apd", "Mine", "2027-01-01T00:00:00+00:00")
+
+    new.folders.hooks["open_file"] = take
+
+    assert (await new.failure()).startswith("apd is already here")
+    assert new.registry.manifest("apd").title == "Mine"
+
+
+async def test_a_restored_course_notes_its_list(pair):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    digest = list_digest(old.raw())
+
+    await new.restore()
+
+    note = read_note(new.registry.backup_note("apd"))
+    assert [(i.digest, i.own, i.kept) for i in note.lists] == [(digest, False, None)]
+    course = await new.one()
+    assert course.state == "job", course
+    assert (await new.jobs.get(course.job.id)).state == "succeeded"
+
+
+async def test_a_restored_course_is_unchanged_after_one_backup(pair):
+    old, new = pair
+    await old.course(files=FILES)
+    await old.succeeds()
+    await new.restore()
+
+    await new.succeeds()
+    asked, jobs = len(new.rag.asked), len(new.jobs.jobs)
+    assert (await new.one()).state == "unchanged"
+    assert (len(new.rag.asked), len(new.jobs.jobs)) == (asked, jobs)
+
+
+async def test_a_restored_history_goes_on(pair):
+    """The highest ids ever given come back, and a waiting answer can be reviewed."""
+    old, new = pair
+    await _full(old)
+    await old.add_test("t2")
+    old.sql("UPDATE sqlite_sequence SET seq = seq + 5 WHERE name IN ('topics', 'questions')")
+    await old.succeeds()
+
+    await new.restore()
+
+    query = "SELECT name, seq FROM sqlite_sequence WHERE name IN ('topics', 'questions')"
+    assert new.fetch(query) == old.fetch(query)
+    await new.attempts.record("apd", [Review(present(new.home, 1, "apd"), True, "Right.")])
+    await new.add_test("t3")
+    header = json.loads((await new.dumped())["progress/tests.jsonl"].splitlines()[0])
+    assert header == {"highest_attempt": 3, "highest_answer": 3}
+
+
+class _Cut(BaseException):
+    """The process ends here: nothing after it runs."""
+
+
+def _steps(new: Machine, monkeypatch):
+    """Every step of the job, up to and after the renames, as a name and how to wrap it."""
+    from groundly_server.modules.subjects.adapters import files
+
+    return {
+        "extract": (FolderBundles, "extract"),
+        "stage": (type(new.catalog), "stage"),
+        "map": (type(new.maps), "load"),
+        "history": (type(new.history), "load"),
+        "build": (BuildingRag, "build_index"),
+        "rows": (type(new.catalog), "stage_materials"),
+        "citations": (Citations, "check_import"),
+        "place": (files.FileRegistry, "place"),
+        "rename": (files.os, "rename"),
+    }
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
+@pytest.mark.parametrize(
+    "step",
+    ["extract", "stage", "map", "history", "build", "rows", "citations", "place", "rename"],
+)
+async def test_a_restore_cut_anywhere_leaves_a_whole_course(pair, monkeypatch, step, after):
+    from groundly_server.modules.sharing import application
+
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    owner, name = _steps(new, monkeypatch)[step]
+    real = getattr(owner, name)
+    cut: list[str] = []
+
+    def end():
+        cut.append(step)
+        raise _Cut
+
+    if inspect.iscoroutinefunction(real):
+
+        async def wrapped(*args, **kwargs):
+            if not after:
+                end()
+            await real(*args, **kwargs)
+            end()
+
+    else:
+
+        def wrapped(*args, **kwargs):
+            if not after:
+                end()
+            real(*args, **kwargs)
+            end()
+
+    from groundly_server.modules.sharing.application import RunImportJob
+
+    digest = (await new.info())["apd"].digest
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, name, wrapped)
+        patch.setattr(application, "_remove", lambda folder: None)  # a cut runs no cleanup
+        command = RunImportJob(
+            "apd", str(new.drive / "apd"), False, None, asyncio.Event(), lambda *a: None, digest
+        )
+        with pytest.raises(_Cut):
+            await new.import_job().handle(command)
+    assert cut == [step]
+
+    new.registry.recover()
+
+    if new.registry.manifest("apd") is not None:
+        assert await new.rows() == await old.rows()
+        assert await new.dumped() == await old.dumped()
+        assert {p: (new.copy() / p).read_bytes() for p in FILES} == FILES
+    else:
+        await new.restore()
+    assert not list((new.home / "transfers").glob("import-*"))

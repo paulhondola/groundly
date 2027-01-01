@@ -72,6 +72,17 @@ class ReplaceRetryRefused(RuntimeError):
         )
 
 
+class RestoreRetryRefused(RuntimeError):
+    """A retry never replaces a course: only a restore request asks first."""
+
+    def __init__(self, job_id: int, subject: str) -> None:
+        # `<folder>` stands there literally: no reply returns a path its request didn't name.
+        super().__init__(
+            f"job {job_id} would have to replace {subject} — run "
+            f"`groundly restore <folder> {subject} --replace`, which asks first"
+        )
+
+
 class StaleCopyRetry(RuntimeError):
     def __init__(self, job_id: int, subject: str, source: str) -> None:
         super().__init__(

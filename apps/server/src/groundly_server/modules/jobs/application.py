@@ -44,6 +44,7 @@ from groundly_server.modules.jobs.domain import (
     NotRetryable,
     OtherIndexQueued,
     ReplaceRetryRefused,
+    RestoreRetryRefused,
     RetryRefused,
     RunNotRetryable,
     RunOutcome,
@@ -65,6 +66,7 @@ from groundly_server.modules.jobs.ports import (
     SubjectGate,
 )
 from groundly_server.modules.subjects import (
+    AlreadyHere,
     CopyFromElsewhere,
     InvalidSourceName,
     InvalidSubjectName,
@@ -226,11 +228,19 @@ class JobRunner:
             return await self._enqueue("index", subject, sources, params, retry_of)
 
     async def enqueue_import(
-        self, subject: str, path: str, replace: bool, retry_of: int | None = None
+        self,
+        subject: str,
+        path: str,
+        replace: bool,
+        retry_of: int | None = None,
+        *,
+        digest: str | None = None,
     ) -> Job:
         """The caller holds the subject's admission, as for an index request."""
         subject = SubjectName.parse(subject)
-        params = {"path": path, "replace": replace}
+        params: dict[str, Any] = {"path": path, "replace": replace}
+        if digest is not None:
+            params["digest"] = digest
         async with self._lock:
             return await self._enqueue("import", subject, None, params, retry_of)
 
@@ -937,6 +947,7 @@ class JobRunner:
                             record,
                             self._cancel,
                             progressed,
+                            params.get("digest"),
                         )
                     else:
                         run = await self._executor.run(
@@ -1218,12 +1229,19 @@ class RetryJobHandler:
                 await choose_index(
                     self._runner, self._subjects, job.subject, index_of(job), retry_of=cmd.job_id
                 )
+            restoring = job.kind == "import" and (job.params or {}).get("digest") is not None
+            if restoring:
+                other = await asyncio.to_thread(self._subjects.other_case, job.subject)
+                if other is not None:
+                    raise AlreadyHere(other, job.subject)
             exists = await asyncio.to_thread(self._subjects.exists, job.subject)
+            if restoring and (exists or (job.params or {}).get("replace")):
+                raise RestoreRetryRefused(cmd.job_id, short_name(job.subject))
             if job.kind == "index" and not exists:
                 raise SubjectNotFound(job.subject)
             if job.kind == "index" and _mirror(job):
                 await self._refuse_stale_copy(job)
-            if job.kind == "import" and exists:
+            if job.kind == "import" and exists and not restoring:
                 manifest = await asyncio.to_thread(self._subjects.manifest, job.subject)
                 assert manifest is not None  # it exists
                 name = own_spelling(job.subject, manifest.name)

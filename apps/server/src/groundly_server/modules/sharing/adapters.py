@@ -34,8 +34,11 @@ from groundly_server.modules.sharing.domain import (
     MAX_MANIFEST_BYTES,
     SPARE_BYTES,
     STORED_NAME,
+    ZIP_FIRST,
+    BackupChanged,
     BackupFolderFailed,
     BackupFolderRefused,
+    BackupList,
     BackupStopped,
     BundleFile,
     BundleManifest,
@@ -54,7 +57,9 @@ from groundly_server.modules.sharing.domain import (
     quoted,
     read_list,
     read_manifest,
+    readable_list,
 )
+from groundly_server.modules.sharing.ports import BackupFolders
 from groundly_server.modules.subjects import within
 
 try:
@@ -698,6 +703,23 @@ class FolderBackups:
             raise BackupFolderRefused(f"{folder} can't be used: {refused}")
         return resolved
 
+    def locate(self, folder: Path) -> tuple[Path, list[Found]]:
+        if not folder.is_absolute():
+            raise BackupFolderRefused("give the backup folder's absolute path")
+        try:
+            resolved = folder.resolve()
+            file = resolved.exists() and not resolved.is_dir()
+        except (ValueError, RuntimeError):  # a NUL; before 3.13, a loop of links
+            raise BackupFolderRefused("that is not the path of a folder") from None
+        except OSError as error:
+            raise BackupFolderFailed(_cause(error)) from None
+        if file:
+            raise NotABackup(ZIP_FIRST)
+        try:
+            return resolved, self.courses(resolved)
+        except NotABackup as error:  # named as the student gave it
+            raise NotABackup(str(error).replace(str(resolved), str(folder), 1)) from None
+
     def prepare(self, folder: Path) -> None:
         with _PREPARING:
             try:
@@ -933,3 +955,104 @@ class FolderBackups:
                     if files is not None:
                         return _open_to_read(files, sha256)
         raise SourceGone("no file is there")
+
+
+class FolderBundles:
+    """A course's folder in a backup, at `<backup>/<subject>`, read as a bundle is."""
+
+    def __init__(self, folders: BackupFolders) -> None:
+        self._folders = folders
+
+    def manifest(self, path: Path, digest: str) -> BackupList:
+        held = self._folders.held(path.parent, path.name)
+        if held.digest != digest:
+            raise BackupChanged(path.name)
+        return readable_list(held, path.name)
+
+    def extract(
+        self,
+        path: Path,
+        manifest: BackupList,
+        data: Path,
+        materials: Path,
+        stop: Callable[[], bool],
+        progress: Callable[[int, int], None],
+    ) -> None:
+        expected = expected_entries(manifest)
+        where = {name: (data, name) for name in expected}
+        where |= {
+            material_entry(f): (materials, f"{f.source}/{f.relative_path}") for f in manifest.files
+        }
+        # Per file written, so one stored file listed many times counts each time.
+        total = sum(size for _, size in expected.values())
+        data.mkdir(parents=True, exist_ok=True)
+        if total + SPARE_BYTES > shutil.disk_usage(data).free:
+            raise InvalidBundle("there is not enough free space for what the backup holds")
+        # Sizes first: nothing of a file that is cut short is read.
+        names = self._folders.held(path.parent, path.name).names
+        whole = [(name, f) for name, f in expected.items() if names.get(f[0]) == f[1]]
+        bad, done = len(expected) - len(whole), 0
+        progress(done, total)
+        for name, (sha256, size) in whole:
+            if stop():
+                return
+            base, relative = where[name]
+            before = done
+            if not self._take(
+                path,
+                sha256,
+                size,
+                base,
+                relative,
+                stop,
+                lambda read, before=before: progress(before + read, total),
+            ):
+                bad += 1
+            done += size
+        if bad and not stop():
+            said = "1 file of this backup is" if bad == 1 else f"{bad} files of this backup are"
+            raise InvalidBundle(
+                f"{said} missing or incomplete — wait until the drive has synced, then try again"
+            )
+
+    def _take(
+        self,
+        path: Path,
+        sha256: str,
+        size: int,
+        base: Path,
+        name: str,
+        stop: Callable[[], bool],
+        written: Callable[[int], None],
+    ) -> bool:
+        """Copy one stored file to `name` below `base`. False, leaving nothing, if the backup
+        doesn't give exactly it. A failure to write raises."""
+        try:
+            source = self._folders.open_file(path.parent, path.name, sha256)
+        except (SourceGone, SourceUnreadable):
+            return False
+        with source:
+            target, out = _new_file(base, name)
+            saved = False
+            try:
+                digest, read = hashlib.sha256(), 0
+                with out:
+                    while not stop():
+                        try:
+                            # One byte past the size is enough to know a file is larger.
+                            chunk = source.read(min(_CHUNK, size + 1 - read))
+                        except OSError:
+                            return False
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                        read += len(chunk)
+                        if read > size:
+                            break
+                        out.write(chunk)
+                        written(read)
+                saved = (read, digest.hexdigest()) == (size, sha256)
+                return saved
+            finally:
+                if not saved:
+                    target.unlink(missing_ok=True)

@@ -343,6 +343,23 @@ class ReplacedCopySetAside(OSError):
         super().__init__(_set_aside(f"the copy of {source} in {subject}", subject, error))
 
 
+class AlreadyHere(RuntimeError):
+    """A restore's name is taken. A course is restored only under its own name, so nothing here
+    advises another."""
+
+    def __init__(self, subject: str, asked: str) -> None:
+        if subject == asked:
+            super().__init__(
+                f"{short_name(subject)} is already here — run `groundly restore <folder> "
+                f"{short_name(subject)} --replace`, which asks first"
+            )
+        else:
+            super().__init__(
+                f"{short_name(subject)} is already here and differs from {short_name(asked)} only "
+                f"in case, so {short_name(asked)} can't be restored beside it"
+            )
+
+
 class LeftoverSubjectData(RuntimeError):
     def __init__(self, folder: Path) -> None:
         super().__init__(

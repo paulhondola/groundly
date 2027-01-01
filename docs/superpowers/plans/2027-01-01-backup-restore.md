@@ -424,12 +424,12 @@ Waiting for the admission also watches `cancel`. If the index changed between th
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_restore.py`: `test_a_restored_course_has_the_same_rows`: map, questions, evidence, tests, files. `test_waiting_and_failed_files_come_back_waiting`, and RAG is asked only for the others. `test_a_course_with_only_waiting_files_is_restored`. `test_a_missing_file_keeps_its_passages`. `test_a_course_already_here_is_skipped`. `test_one_failed_restore_stops_no_other`. `test_missing_and_damaged_files_are_counted`: absent, cut short, changed; one and three. `test_a_backup_that_changed_since_it_was_shown_is_refused`, before the request and before the job. `test_restore_refuses_a_zip`. `test_a_restored_history_goes_on` (item 35): Check and Submit of a test drawn before are refused, a waiting answer is reviewed, and a new test, topic and question get new ids. `test_a_retried_restore_never_replaces`: a job with `replace`, and one without it whose course was made meanwhile; both have the message above. `test_no_cause_of_a_restore_names_as`: each way a name can be taken, in the request, the job and the retry. `test_a_restored_course_notes_its_list`, then a backup to that folder asks nothing. `test_a_restored_course_is_unchanged_after_one_backup`: a course without a map, backed up twice after its restore; the second makes no job and asks RAG nothing. `test_a_restore_cut_anywhere_leaves_a_whole_course`: the process's end is raised before and after each step up to and after the renames, as the import's test of that kind does.
   - `tests/security/test_backup_restore.py`: `test_a_hostile_backup_changes_nothing`: each case of `tests/security/test_bundle_import.py` that a folder can express, a pipe in the place of the list or a file, and each hostile history of Task 2; the course that is here stays byte for byte, and another course in the same backup restores. `test_a_file_swapped_for_a_link_after_the_list_was_shown_is_not_followed`. `test_no_cause_holds_text_of_a_backup_uncut`.
-- [ ] **Step 2:** Run them. They fail.
-- [ ] **Step 3:** Build it, and edit the rule.
-- [ ] **Step 4:** Run the named files, `tests/security/test_bundle_import.py`, `tests/server/test_job_runner.py`, `test_backup.py` and the checks. Commit: `feat(sharing): restore courses from a backup folder`.
+- [x] **Step 2:** Run them. They fail.
+- [x] **Step 3:** Build it, and edit the rule.
+- [x] **Step 4:** Run the named files, `tests/security/test_bundle_import.py`, `tests/server/test_job_runner.py`, `test_backup.py` and the checks. Commit: `feat(sharing): restore courses from a backup folder`.
 
 ### Task 8: Routes, contracts and the client
 

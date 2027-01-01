@@ -114,6 +114,7 @@ from groundly_server.modules.practice import (
     GetAttempt,
     GetProgress,
     GetStandings,
+    InvalidHistory,
     ListAttempts,
     ReviewAnswers,
     SubmitAttempt,
@@ -172,6 +173,8 @@ from groundly_server.modules.runs.ports import (
 )
 from groundly_server.modules.sharing import (
     BackUp,
+    BackupChanged,
+    BackupFolderFailed,
     BundleNotFound,
     EnqueueImport,
     ExportBundle,
@@ -180,7 +183,7 @@ from groundly_server.modules.sharing import (
     InvalidBundle,
 )
 from groundly_server.modules.sharing import ports as sharing
-from groundly_server.modules.sharing.adapters import FolderBackups, ZipBundles
+from groundly_server.modules.sharing.adapters import FolderBackups, FolderBundles, ZipBundles
 from groundly_server.modules.sharing.application import (
     EnqueueImportHandler,
     ExportBundleHandler,
@@ -192,11 +195,16 @@ from groundly_server.modules.sharing.application import (
 from groundly_server.modules.sharing.backup import (
     BACKUP_CAUSES,
     BackUpHandler,
+    GetRestoreInfo,
+    GetRestoreInfoHandler,
+    Restore,
+    RestoreHandler,
     RunBackupJob,
     RunBackupJobHandler,
     backup_cause,
 )
 from groundly_server.modules.subjects import (
+    AlreadyHere,
     DeleteIndex,
     LeftoverSubjectData,
     ListIndexes,
@@ -470,6 +478,10 @@ _IMPORT_CAUSES = (
     InvalidMapData,
     BundleNotFound,
     SubjectExists,
+    AlreadyHere,
+    BackupChanged,
+    BackupFolderFailed,
+    InvalidHistory,
     LeftoverSubjectData,
     ReplacedSubjectSetAside,
     SourcesFileInvalid,
@@ -506,12 +518,13 @@ class DispatchingImporter:
         on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]] | None,
         cancel: asyncio.Event,
         on_progress: Callable[[int, int], None],
+        digest: str | None = None,
     ) -> bool:
         try:
             async with self._container() as scope:
                 mediator = await scope.get(Mediator)
                 return await mediator.send(
-                    RunImportJob(subject, path, replace, on_outcomes, cancel, on_progress)
+                    RunImportJob(subject, path, replace, on_outcomes, cancel, on_progress, digest)
                 )
         except _IMPORT_CAUSES as error:
             raise JobFailed(str(error)) from None
@@ -602,6 +615,7 @@ class CoreProvider(Provider):
 
     question_bank = provide(BankReader, provides=practice.QuestionBank)
     bundles = provide(ZipBundles, provides=sharing.Bundles)
+    restores = provide(FolderBundles, provides=sharing.RestoreReader)
 
     @provide
     def map_data(self, database: SubjectDatabase, bank: BankStore) -> sharing.MapData:
@@ -791,6 +805,8 @@ def _register(m: Mediator) -> None:
     m.register(RunImportJob, RunImportJobHandler)
     m.register(BackUp, BackUpHandler)
     m.register(RunBackupJob, RunBackupJobHandler)
+    m.register(GetRestoreInfo, GetRestoreInfoHandler)
+    m.register(Restore, RestoreHandler)
 
 
 def providers(

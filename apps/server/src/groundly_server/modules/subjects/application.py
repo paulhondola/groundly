@@ -262,7 +262,13 @@ class SubjectCatalog:
     def other_case(self, subject: str) -> str | None:
         return self._registry.other_case(subject)
 
-    def stage(self, staged_home: Path, manifest: Manifest, sources: Sequence[str]) -> Path:
+    def stage(
+        self,
+        staged_home: Path,
+        manifest: Manifest,
+        sources: Sequence[str],
+        backup_note: str | None = None,
+    ) -> Path:
         """Write a staged subject's manifest and its sources, every one copied; returns its
         folder."""
         staged = self._registry.at(staged_home)
@@ -271,6 +277,8 @@ class SubjectCatalog:
             manifest.name,
             [Source(n, staged.copy_path(manifest.name, n), "copied") for n in sources],
         )
+        if backup_note is not None:
+            staged.write_backup_note(manifest.name, manifest.created_at, backup_note)
         return staged_home / "subjects" / manifest.name
 
     async def stage_materials(

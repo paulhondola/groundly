@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import BinaryIO, Protocol
 
 from groundly_contracts.rag import (
+    RagIndexedResponse,
     RagTransferBuild,
     RagTransferBuildRequest,
     RagTransferExport,
@@ -15,7 +16,13 @@ from groundly_contracts.rag import (
 
 from groundly_server.modules.grounding import MapCounts
 from groundly_server.modules.jobs import Job
-from groundly_server.modules.sharing.domain import BundleManifest, Found, Held, Stored
+from groundly_server.modules.sharing.domain import (
+    BackupList,
+    BundleManifest,
+    Found,
+    Held,
+    Stored,
+)
 from groundly_server.modules.subjects import CourseFiles, Manifest, Material, Source
 
 
@@ -51,7 +58,15 @@ class SubjectFiles(Protocol):
         """A new private staging folder."""
         ...
 
-    def stage(self, staged_home: Path, manifest: Manifest, sources: Sequence[str]) -> Path: ...
+    def stage(
+        self,
+        staged_home: Path,
+        manifest: Manifest,
+        sources: Sequence[str],
+        backup_note: str | None = None,
+    ) -> Path:
+        """`backup_note` is the note the staged course starts with."""
+        ...
 
     async def stage_materials(
         self,
@@ -107,6 +122,10 @@ class Passages(Protocol):
 
     async def build_index(self, request: RagTransferBuildRequest) -> RagTransferBuild: ...
 
+    async def indexed(self, subject: str, index: str) -> RagIndexedResponse:
+        """Refuses a preset that isn't offered, and loads no model."""
+        ...
+
     async def cancel(self, operation: str) -> None: ...
 
 
@@ -137,7 +156,9 @@ class Admissions(Protocol):
         self, subject: str, folder: str, created_at: str, confirmed: str | None
     ) -> Job: ...
 
-    async def enqueue_import(self, subject: str, path: str, replace: bool) -> Job: ...
+    async def enqueue_import(
+        self, subject: str, path: str, replace: bool, *, digest: str | None = None
+    ) -> Job: ...
 
 
 class Bundles(Protocol):
@@ -173,6 +194,28 @@ class Bundles(Protocol):
         ...
 
 
+class RestoreReader(Protocol):
+    """A course's folder in a backup, read as a bundle is."""
+
+    def manifest(self, path: Path, digest: str) -> BackupList:
+        """The checked list. Raises BackupChanged unless it has `digest`, and InvalidBundle or
+        BackupFolderFailed. Blocking."""
+        ...
+
+    def extract(
+        self,
+        path: Path,
+        manifest: BackupList,
+        data: Path,
+        materials: Path,
+        stop: Callable[[], bool],
+        progress: Callable[[int, int], None],
+    ) -> None:
+        """As `Bundles.extract`. Counts every file that is absent or differs, then refuses.
+        Blocking."""
+        ...
+
+
 class BackupFolders(Protocol):
     """The folder a backup is written to. All calls block. No link below the folder is followed,
     and `held`, `store`, `replace_list`, `delete` and `open_file` read its marker first. A failure
@@ -187,6 +230,11 @@ class BackupFolders(Protocol):
 
     def courses(self, folder: Path) -> list[Found]:
         """Raises NotABackup without a marker."""
+        ...
+
+    def locate(self, folder: Path) -> tuple[Path, list[Found]]:
+        """For a restore: the resolved folder and its courses. Refuses a file, as a zip is,
+        and a folder without a marker. Writes nothing."""
         ...
 
     def held(self, folder: Path, subject: str) -> Held: ...
