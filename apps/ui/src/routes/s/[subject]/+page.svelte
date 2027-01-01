@@ -40,7 +40,7 @@
   const status = createQuery(() => statusSeen());
 
   const activeIndex = $derived(indexes.data?.items.find((i) => i.active)?.name);
-  let knownIndex: { subject: string; index: string } | undefined;
+  let knownIndex: string | undefined;
   async function rereadCourse() {
     const courseName = params.subject.toLowerCase();
     const filters = {
@@ -56,14 +56,13 @@
     await client.invalidateQueries(filters);
   }
   $effect(() => {
-    const currentSubject = params.subject;
     const now = activeIndex;
     if (now === undefined) return;
     // The first name read for this course isn't a change.
-    if (knownIndex?.subject === currentSubject && knownIndex.index !== now) {
+    if (knownIndex !== undefined && knownIndex !== now) {
       untrack(() => void rereadCourse());
     }
-    knownIndex = { subject: currentSubject, index: now };
+    knownIndex = now;
   });
 
   const course = $derived(subjects.data?.subjects.find((s) => s.name === params.subject));
@@ -86,20 +85,14 @@
     const job = incoming;
     if (job?.finished_at) untrack(() => markSeen(job.subject, job.finished_at!));
   });
-  // The time kept before this opening. It changes only with the course, not as jobs are marked.
-  const name = $derived(params.subject);
-  const opened = $derived.by(() => {
-    const shown = name;
-    return untrack(() => seenAt(shown));
-  });
+  // The time kept before this opening. Marks and a change of the query string don't move it.
+  const opened = untrack(() => seenAt(params.subject));
   $effect(() => {
-    void opened; // read before anything is marked
-    const shown = name;
     const latest = courseJobs
       .flatMap((j) => j.finished_at ?? [])
       .sort()
       .at(-1);
-    if (latest) untrack(() => markSeen(shown, latest));
+    if (latest) untrack(() => markSeen(params.subject, latest));
   });
 
   // One strip for each chore and topic.
@@ -231,10 +224,7 @@
     {#if !broken && !gone}
       <div class="flex flex-wrap gap-2">
         {#if course}
-          <!-- One for each course: another course's bundle is never this one's download. -->
-          {#key params.subject}
-            <ShareDialog subject={params.subject} title={outline.data?.title} />
-          {/key}
+          <ShareDialog subject={params.subject} title={outline.data?.title} />
         {/if}
         {#if usableAnywhere}
           <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm">
@@ -249,9 +239,7 @@
     <p class="text-destructive [overflow-wrap:anywhere]">{broken.error}</p>
   {:else if gone}
     {#if incoming}
-      {#key params.subject}
-        <ImportState job={incoming} />
-      {/key}
+      <ImportState job={incoming} />
     {:else if jobs.data === undefined && !jobs.isError}
       <p class="text-muted-foreground">Loading…</p>
     {:else}

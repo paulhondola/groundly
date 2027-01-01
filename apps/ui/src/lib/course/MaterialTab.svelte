@@ -1,7 +1,6 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
   import { api } from "#lib/api/client.js";
   import type { components } from "#lib/api/schema.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -69,13 +68,7 @@
   let since: string | undefined;
   let sinceIndex: string | undefined;
   let switchRefused = $state<string | null>(null);
-  const choosingFor = new SvelteSet<string>();
-  const choosing = $derived(choosingFor.has(subject));
-  $effect(() => {
-    void subject;
-    switchRefused = null;
-    sinceIndex = undefined;
-  });
+  let choosing = $state(false);
   $effect(() => {
     const latest = finished;
     const currentIndex = active;
@@ -120,8 +113,8 @@
     const control = event.currentTarget;
     const target = subject;
     const index = control.value;
-    if (!choosingFor.has(target)) {
-      choosingFor.add(target);
+    if (!choosing) {
+      choosing = true;
       switchRefused = null;
       try {
         const refusal = await act(
@@ -133,12 +126,11 @@
             }),
           `could not switch the index of ${target}`,
         );
-        if (subject === target) switchRefused = refusal;
+        switchRefused = refusal;
         await client.invalidateQueries({ queryKey: indexesQuery(target).queryKey });
       } finally {
-        choosingFor.delete(target);
+        choosing = false;
       }
-      if (subject !== target) return;
     }
     // The browser keeps what was chosen: put back what is active. `active` may not have followed
     // the reread yet, so it is taken from what the reread stored.

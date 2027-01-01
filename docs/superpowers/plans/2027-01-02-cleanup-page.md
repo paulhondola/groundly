@@ -224,18 +224,18 @@ Item 25. **UI:** yes, markup moves but doesn't change.
 - Modify: `lib/course/MaterialTab.svelte`, `apps/ui/src/routes/s/[subject]/+page.svelte`, `apps/ui/src/routes/s/[subject]/attempts/[id]/+page.svelte`
 - Break only: `apps/ui/src/routes/s/[subject]/+layout.svelte`
 
-- [ ] **Step 1: Simplify.** The layout's `{#key params.subject}` builds the page anew for each course.
+- [x] **Step 1: Simplify.** The layout's `{#key params.subject}` builds the page anew for each course.
   - `MaterialTab.svelte`: `choosing` is a plain `$state(false)`. The `SvelteSet`, its import, the effect that resets `switchRefused` and `sinceIndex`, and the two comparisons of `subject` with `target` go. `const target = subject` stays, and so does the reread of `indexesQuery(target)`: after the wait the student may be on another course. Writing to the select of a page that is gone does no harm.
   - Course page: `knownIndex` is `let knownIndex: string | undefined`. `name` and `shown` go; use `params.subject`. `opened` is read once when the page is built: `const opened = untrack(() => seenAt(params.subject))`. The line `void opened` goes, because that read now always comes before the effects. Its comment says that the time is the one kept before this opening, and that marks and a change of the query string don't move it.
   - Remove the `{#key}` around `ShareDialog`, with its comment, and around `ImportState`; and the `{#key subject}` around `RunButton` on the result page.
-- [ ] **Step 2: Run** the page checks, and `test_index_choice.py`, `test_sharing.py`, `test_course_tabs.py`, `test_runs.py`, `test_sidebar.py` and `test_result_page.py`. All pass.
-- [ ] **Step 3: Break the one guard that is left.** Replace the layout's `{#key}` block with its content. These must fail:
+- [x] **Step 2: Run** the page checks, and `test_index_choice.py`, `test_sharing.py`, `test_course_tabs.py`, `test_runs.py`, `test_sidebar.py` and `test_result_page.py`. All pass.
+- [x] **Step 3: Break the one guard that is left.** Replace the layout's `{#key}` block with its content. These must fail:
   - `test_index_choice.py::test_navigating_between_material_tabs_clears_switch_refusal`
   - `test_sharing.py::test_closing_share_while_it_prepares_downloads_nothing[course]`
   - `test_index_choice.py::test_navigating_to_another_course_triggers_no_spurious_outline_reread`
 
   If one passes, the guard it stands for is unproven: add an assertion that fails without the key before you commit, in that test. **Break** `opened` too: make it a `$derived.by` that reads `page.url.search` and then `untrack(() => seenAt(…))`. `test_course_tabs.py::test_a_tab_marks_an_interrupted_run` must fail: its run ended before the page opened, and only the query string changes after that.
-- [ ] **Step 4: Commit:** `refactor(ui): leave the change of course to the layout (UI-4)`.
+- [x] **Step 4: Commit:** `refactor(ui): leave the change of course to the layout (UI-4)`.
 
 ### Task 6: One way to keep the focus, one dialog frame (UI-5, UI-7)
 

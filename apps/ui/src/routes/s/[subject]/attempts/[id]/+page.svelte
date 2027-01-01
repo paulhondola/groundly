@@ -82,15 +82,13 @@
             {data.score.awaiting === 1 ? "answer awaits" : "answers await"} review.
           </p>
         {/if}
-        {#key subject}
-          <RunButton
-            {subject}
-            flow="grade"
-            offer={(progress.data?.awaiting_review ?? 0) > 0 || data.score.awaiting > 0}
-            label="Grade now"
-            sentence={data.score.awaiting > 0 ? "grade my test" : undefined}
-          />
-        {/key}
+        <RunButton
+          {subject}
+          flow="grade"
+          offer={(progress.data?.awaiting_review ?? 0) > 0 || data.score.awaiting > 0}
+          label="Grade now"
+          sentence={data.score.awaiting > 0 ? "grade my test" : undefined}
+        />
         {#if removed > 0}
           <p class="text-sm text-muted-foreground">
             {removed === 1 ? "1 question was" : `${removed} questions were`} removed before you submitted
