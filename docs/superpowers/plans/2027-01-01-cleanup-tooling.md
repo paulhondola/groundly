@@ -14,12 +14,12 @@
 
 **Rule files changed:** `.github/workflows/ci.yml`, `.github/hooks/impeccable.json`
 
-**Shared code:** `feat/backup-restore` (#122, PR 244):
-- `pyproject.toml`, the `layers` line of "Core module layers", right under the `containers` that Task 1 replaces. Expect a conflict: keep the wildcard container and #122's `layers` line.
-- That branch adds `sharing/backup.py`, `sharing/transfer.py` and `practice/transfer.py`, which the package API and database contracts don't name. Whichever lands second adds `groundly_server.modules.*.backup` and `groundly_server.modules.*.transfer` to the `forbidden_modules` of the first and the `source_modules` of the second. The code on that branch obeys both.
-- `tooling/ci_jobs.py`, other lines.
-
-`fix/cancel-frozen-rag` (PR 262) and `feat/cleanup-agents` (#249) also change other lines of `tooling/ci_jobs.py`. `feat/engine-choice` (#112, only a plan so far) may. PR 263 changes `tests/architecture/test_ci_matrix.py`, which reads `ci.yml` as text; this plan leaves that test alone. PRs 203 and 225, `fix/run-error-kind`, `feat/material-reader` and `feat/semantic-chunking` share nothing.
+**Shared code:**
+- `feat/backup-restore` (#122, PR 244), `pyproject.toml`: the `layers` line of "Core module layers", right under the `containers` that Task 1 replaces. Expect a conflict: keep the wildcard container and #122's `layers` line. That branch also adds `sharing/backup.py` and `practice/transfer.py`, which the package API and database contracts don't name. Whichever lands second adds `groundly_server.modules.*.backup` and `groundly_server.modules.*.transfer` to the `forbidden_modules` of the first and the `source_modules` of the second. The code on that branch obeys both.
+- `tooling/ci_jobs.py`, other lines: `feat/backup-restore`, `fix/cancel-frozen-rag` (PR 262) and `feat/cleanup-agents` (#249). `feat/engine-choice` (#112, only a plan so far) may change it too.
+- `docs/v2/architecture-map.md`, other rows: `feat/backup-restore` and `fix/cancel-frozen-rag`.
+- PR 263 changes `tests/architecture/test_ci_matrix.py`, which reads `ci.yml` as text; this plan leaves that test alone.
+- PRs 203 and 225, `fix/run-error-kind`, `feat/material-reader` and `feat/semantic-chunking` share nothing.
 
 **Lands after:** none
 
