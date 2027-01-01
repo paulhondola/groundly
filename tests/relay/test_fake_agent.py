@@ -257,6 +257,7 @@ async def test_it_ends_the_turn_with_its_stop_reason(core):
         "meta": {},
         "prompts": ["do it"],
         "config": [["mode", "default"]],
+        "mode_at_prompt": "default",
     }
 
 
