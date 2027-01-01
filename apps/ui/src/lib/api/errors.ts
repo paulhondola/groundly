@@ -21,3 +21,9 @@ export function errorCode(error: unknown): string | undefined {
   const code = field(error, "code");
   return typeof code === "string" ? code : undefined;
 }
+
+/** What Core answered; a refusal is thrown with its cause, or `fallback`. */
+export function unwrap<T>(answer: { data?: T; error?: unknown }, fallback: string): T {
+  if (answer.error) throw new Error(message(answer.error, fallback));
+  return answer.data as T;
+}

@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/svelte-query";
 import { api } from "#lib/api/client.js";
-import { message } from "#lib/api/errors.js";
+import { unwrap } from "#lib/api/errors.js";
 import type { components } from "#lib/api/schema.js";
 
 export type RunInfo = components["schemas"]["RunInfo"];
@@ -13,9 +13,7 @@ export const jobsQuery = () =>
   queryOptions({
     queryKey: ["jobs"],
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/jobs");
-      if (error) throw new Error(message(error, "could not list jobs"));
-      return data;
+      return unwrap(await api.GET("/api/jobs"), "could not list jobs");
     },
   });
 
@@ -23,11 +21,12 @@ export const jobQuery = (id: number) =>
   queryOptions({
     queryKey: ["jobs", id],
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/jobs/{job_id}", {
-        params: { path: { job_id: id } },
-      });
-      if (error) throw new Error(message(error, "could not load the job"));
-      return data;
+      return unwrap(
+        await api.GET("/api/jobs/{job_id}", {
+          params: { path: { job_id: id } },
+        }),
+        "could not load the job",
+      );
     },
   });
 

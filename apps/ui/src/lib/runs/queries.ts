@@ -1,6 +1,6 @@
 import { type MutationOptions, type QueryClient, queryOptions } from "@tanstack/svelte-query";
 import { api, UNREACHABLE } from "#lib/api/client.js";
-import { errorCode, message } from "#lib/api/errors.js";
+import { errorCode, message, unwrap } from "#lib/api/errors.js";
 import type { components } from "#lib/api/schema.js";
 
 type Schemas = components["schemas"];
@@ -11,9 +11,7 @@ export const agentsQuery = () =>
   queryOptions({
     queryKey: ["agents"],
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/runs/agents");
-      if (error) throw new Error(message(error, UNREACHABLE));
-      return data;
+      return unwrap(await api.GET("/api/runs/agents"), UNREACHABLE);
     },
     staleTime: 60_000,
   });
