@@ -29,7 +29,7 @@ from tests.browser.test_runs import RAN, create
 
 USAGE = "**/api/runs/agents/*/usage"
 NOW = datetime.now(UTC).replace(second=0, microsecond=0)
-SOON, LATER = NOW + timedelta(minutes=10), NOW + timedelta(days=3)
+LATER = NOW + timedelta(days=3)
 CANT = "Fake Claude's limit can't be read"
 READING = "Reading Fake Claude's limit…"
 
@@ -79,17 +79,19 @@ async def test_each_unpaid_meter_shows(run_site, page):
         id="extra_usage",
         label="Extra usage",
     )
+    # Taken now, not at import: the bridge drops a reset time that has passed.
+    soon = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(minutes=10)
     await opened(
         run_site,
         page,
-        pool(meter(12.7, "PT5H", SOON), meter(100, "P7D"), meter(40, "P30D", None)),
+        pool(meter(12.7, "PT5H", soon), meter(100, "P7D"), meter(40, "P30D", None)),
         pool(meter(63, "P7D"), id="seven_day_opus", label="Opus weekly"),
         paid,
     )
 
     await expect(lines(page)).to_have_text(
         [
-            f"5-hour limit: 12% used · resets {at(SOON, zone)}",
+            f"5-hour limit: 12% used · resets {at(soon, zone)}",
             f"Weekly limit: 100% used · resets {at(LATER, zone)}",
             "30-day limit: 40% used",
             f"Opus · Weekly limit: 63% used · resets {at(LATER, zone)}",
@@ -106,7 +108,7 @@ async def test_each_unpaid_meter_shows(run_site, page):
     colors = await bars.evaluate_all("all => all.map((b) => getComputedStyle(b).backgroundColor)")
     assert colors[0] == colors[2] == colors[3] != colors[1]
     text = await panel(page).inner_text()
-    assert not re.search("Extra|Paid|USD|7[.,]5|60", text.replace(at(SOON, zone), ""))
+    assert not re.search("Extra|Paid|USD|7[.,]5|60", text.replace(at(soon, zone), ""))
     await context.close()
 
 
@@ -424,10 +426,24 @@ async def test_codex_and_claude_keep_their_own(codex_site, page):  # noqa: F811
     rc.script(agent="codex", quota={"pools": [pool(meter(7, "P7D"), id="codex")]})
     await rc.course()
     await page.goto(f"{rc.url}/s/demo")
+    asked: list[str] = []
+    page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/codex/usage") else None)
+    release = asyncio.Event()
+
+    async def held(route):
+        await release.wait()
+        await route.continue_()
+
+    await page.route("**/api/runs/agents/codex/options*", held)
     await picker(page).click()
     await expect(lines(page)).to_contain_text(["5-hour limit: 40% used"], timeout=RAN)
 
+    # A newly chosen agent's models come first too.
     await agent_radio(page, "Fake Codex").check()
 
+    await page.wait_for_timeout(1000)
+    assert asked == []
+    release.set()
     await expect(lines(page)).to_contain_text(["Weekly limit: 7% used"], timeout=RAN)
+    assert len(asked) == 1
     await expect(lines(page)).to_have_count(1)
