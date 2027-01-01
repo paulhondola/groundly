@@ -31,7 +31,7 @@ from tests.bridge.harness import (
     of,
 )
 from tests.bridge.test_profiles import adapter_in, home, native, program, versions  # noqa: F401
-from tests.sandbox.test_seatbelt import finish, launch, sandbox, status
+from tests.sandbox.service import launch, printed, sandbox, status
 
 SECRET = "SECRET-AGENT-TEXT"
 SUBMIT = {"call": "submit_tree", "arguments": {"subject": "apd"}}
@@ -433,7 +433,7 @@ async def test_codexs_launch_reads_the_sign_in_and_nothing_else_of_the_students(
             write=list(found.write),
             links=found.links,
         )
-        out = (await finish(client, run)).split()
+        out = (await printed(client, run)).split()
     assert dict(zip(commands, out, strict=True)) == (
         dict.fromkeys(refused, "1") | dict.fromkeys(control, "0")
     )

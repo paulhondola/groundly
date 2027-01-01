@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 import pytest
 from groundly_sandbox import proxy
 
-from tests.sandbox.linux import SUPPORTED, body, sandbox
+from tests.sandbox.service import SUPPORTED, body, sandbox
 from tests.sandbox.stand_in import PUBLIC, StandIn
 
 HOST = "allowed.test"

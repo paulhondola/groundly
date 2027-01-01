@@ -10,16 +10,8 @@ import pytest
 from groundly_sandbox import app as sandbox_app
 from groundly_sandbox import proxy
 
-from tests.sandbox.linux import (
-    SUPPORTED,
-    body,
-    nothing_left,
-    python,
-    python_launch,
-    run_folders,
-    sandbox,
-    until,
-)
+from tests.sandbox.linux import nothing_left, python, run_folders, until
+from tests.sandbox.service import SUPPORTED, body, python_launch, sandbox
 from tests.sandbox.stand_in import PUBLIC, StandIn
 
 pytestmark = [
