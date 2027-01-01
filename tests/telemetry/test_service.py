@@ -8,6 +8,7 @@ import sys
 import threading
 
 import httpx
+import psutil
 from groundly_telemetry.service import BearerToken, write_port
 
 
@@ -84,6 +85,13 @@ def test_a_private_port_is_reported_first_and_closed_last(tmp_path):
             assert port, process.stderr.read()
             with socket.create_connection(("127.0.0.1", int(port)), timeout=5):
                 pass
+            # A wildcard listener accepts that connection too, so read what the child bound.
+            listening = [
+                (c.laddr.ip, c.laddr.port)
+                for c in psutil.Process(process.pid).net_connections("tcp")
+                if c.status == psutil.CONN_LISTEN
+            ]
+            assert listening == [("127.0.0.1", int(port))]
             err = []
             while "recorded\n" not in err:
                 err.append(process.stderr.readline())
