@@ -14,10 +14,12 @@ import os
 import random
 import shutil
 import signal
+import statistics
 import sys
 import threading
 import time
 import traceback
+from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -48,6 +50,7 @@ CREATED = "2027-01-01T00:00:00+00:00"
 TITLE = "Algorithms"
 INDEXED = 12  # searchable files, which stay; the index changes under them
 WAITING = 40  # files no index holds, of which each round removes the oldest and adds one
+LEFTOVERS = 50  # stored files no list names, so that the cleanup lasts long enough to be hit
 DATA = (
     "map/topics.jsonl",
     "map/evidence.jsonl",
@@ -187,14 +190,14 @@ class Rag:
 
 
 class Folders(FolderBackups):
-    """The real backup folder, which says when a backup's cleanup has ended."""
+    """The real backup folder, which says when a backup's cleanup ended."""
 
     def __init__(self, work: Path) -> None:
         self.work = work
 
     def delete(self, *args) -> None:
         super().delete(*args)
-        (self.work / "cleaned").touch()
+        (self.work / "cleaned").write_text(str(time.monotonic()))
 
 
 async def change(work: Path, number: int) -> None:
@@ -254,30 +257,37 @@ def main() -> None:
     work, drive = Path(sys.argv[1]), Path(sys.argv[2])
     chance = random.Random(int(sys.argv[3]))
     FolderBackups().prepare(drive)  # the request's step, which marks the folder
-    number, whole = 0, 0.0
+    number = 0
+    # How long the last finished runs took, from the start to the end of the cleanup.
+    took: deque[float] = deque(maxlen=10)
 
     def changed() -> None:
         assert wait(fork(lambda: change(work, number))) == "done", "the course didn't change"
+        files = drive / SUBJECT / "files"
+        if number:  # the first backup makes the folder
+            for n in range(LEFTOVERS):
+                (files / sha(f"leftover {n}".encode())).write_bytes(b"left")
 
-    def backed_up() -> str:
+    def backed_up(kill: bool = False) -> str:
         (work / "cleaned").unlink(missing_ok=True)
-        return wait(fork(lambda: back_up(work, drive)))
+        began = time.monotonic()
+        child = fork(lambda: back_up(work, drive))
+        if kill:
+            # Anywhere in a run; the median, so one stalled run does not stretch the draws.
+            time.sleep(chance.uniform(0, statistics.median(took)))
+            os.kill(child, signal.SIGKILL)  # a child that has ended is still there to name
+        ended = wait(child)
+        if ended == "done":
+            took.append(float((work / "cleaned").read_text()) - began)
+        return ended
 
     changed()
     assert backed_up() == "done", "the first backup failed"
+    took.clear()
     for line in sys.stdin:
         number += 1
         changed()
-        if line.strip() == "whole":  # unkilled, and timed
-            began = time.monotonic()
-            ended = backed_up()
-            whole = time.monotonic() - began
-        else:
-            (work / "cleaned").unlink(missing_ok=True)
-            child = fork(lambda: back_up(work, drive))
-            time.sleep(chance.uniform(0, whole))
-            os.kill(child, signal.SIGKILL)  # a child that has ended is still there to name
-            ended = wait(child)
+        ended = backed_up(kill=line.strip() == "kill")
         state = json.loads((work / "state.json").read_text())
         cleaned = (work / "cleaned").exists()
         print(json.dumps({"ended": ended, "cleaned": cleaned, "state": state}), flush=True)

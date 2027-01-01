@@ -1,5 +1,6 @@
 """`groundly backup` and `groundly restore`: what they ask, send and print. Core is faked."""
 
+import re
 from typing import ClassVar
 
 import pytest
@@ -158,7 +159,8 @@ def sent(fake, verb):
 
 def test_backup_needs_a_folder(fake):
     r = run("backup")
-    assert r.exit_code == 2 and "--to" in r.output
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", r.output)  # CI colors the usage text
+    assert r.exit_code == 2 and "--to" in plain
     assert not fake.calls
 
 
