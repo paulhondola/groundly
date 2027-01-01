@@ -12,7 +12,17 @@ from groundly_contracts.api import RunEvent
 from groundly_server.modules.jobs.domain import Job
 from playwright.async_api import Page, expect
 
-from tests.browser.course import LEDGER, MARKUP, ask, draft, index, map_course, open_tab, tree
+from tests.browser.course import (
+    LEDGER,
+    MARKUP,
+    ask,
+    draft,
+    held,
+    index,
+    map_course,
+    open_tab,
+    tree,
+)
 from tests.browser.test_appearance import REFUSED
 from tests.browser.test_course_tabs import index_job, start
 from tests.browser.test_jobs_panel import gate, hub, listeners
@@ -954,13 +964,7 @@ async def test_folding_during_a_check_loses_nothing(site, page):
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
     await map_course(site, "demo", draft(LEDGER))
     await ask(site, LEDGER, (await tree(site))[0]["id"])
-    release = asyncio.Event()
-
-    async def hold(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route("**/check", hold)
+    release = await held(page, "**/check")
     await page.goto(f"{site.url}/s/demo/test?n=5")
     await page.get_by_role("radio").first.check()
     await page.get_by_role("button", name="Check", exact=True).click()

@@ -9,7 +9,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from playwright.async_api import Page, expect
 
-from tests.browser.course import MARKUP
+from tests.browser.course import (
+    MARKUP,
+    held,
+)
 from tests.browser.test_agent_picker import (
     MODELS,
     OPTIONS,
@@ -248,13 +251,7 @@ async def test_the_wait_for_the_models_counts(run_site, page):
     await expect(create(page)).to_be_visible()
     asked: list[str] = []
     page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/usage") else None)
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route(OPTIONS, held)
+    release = await held(page, OPTIONS)
     await page.clock.pause_at(datetime.now() + timedelta(minutes=1))
     await picker(page).click()
     await expect(lines(page)).to_have_text([READING])
@@ -334,13 +331,7 @@ async def test_the_limit_is_read_only_with_the_panel_open(run_site, page):
 
     # Opened again, the models come first again; what was read stays on screen meanwhile.
     await picker(page).click()
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route(OPTIONS, held)
+    release = await held(page, OPTIONS)
     await picker(page).click()
     await expect(lines(page)).to_contain_text(["40% used"])
     await page.wait_for_timeout(1000)
@@ -354,13 +345,7 @@ async def test_the_limit_is_read_only_with_the_panel_open(run_site, page):
     assert len(asked) == 2
 
     # Refresh reads it again, and doesn't wait for it.
-    unanswered = asyncio.Event()
-
-    async def never(route):
-        await unanswered.wait()
-        await route.continue_()
-
-    await page.route(USAGE, never)
+    unanswered = await held(page, USAGE)
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
     async with asyncio.timeout(30):
@@ -375,13 +360,7 @@ async def test_a_refused_click_does_not_wait_for_the_limit(run_site, page):
     await offering(run_site, page, {"pools": [pool(meter(40))]})
     await picker(page).click()
     await expect(lines(page)).to_contain_text(["40% used"], timeout=RAN)
-    release = asyncio.Event()
-
-    async def never(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route(USAGE, never)
+    release = await held(page, USAGE)
     await page.route(
         RUNS, lambda route: route.fulfill(status=409, json={"detail": "refused", "code": "x"})
     )
@@ -526,13 +505,7 @@ async def test_codex_and_claude_keep_their_own(codex_site, page):  # noqa: F811
     await page.goto(f"{rc.url}/s/demo")
     asked: list[str] = []
     page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/codex/usage") else None)
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route("**/api/runs/agents/codex/options*", held)
+    release = await held(page, "**/api/runs/agents/codex/options*")
     await picker(page).click()
     await expect(lines(page)).to_contain_text(["5-hour limit: 40% used"], timeout=RAN)
 

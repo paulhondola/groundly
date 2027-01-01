@@ -17,6 +17,7 @@ from tests.browser.course import (
     UNREACHABLE,
     ask,
     draft,
+    held,
     index,
     map_course,
     reindex,
@@ -75,18 +76,6 @@ def sent(page: Page) -> list[str]:
     page.on("request", keep)
     page.on("download", lambda download: seen.append(download.url))
     return seen
-
-
-async def held_prepare(page: Page) -> asyncio.Event:
-    """Core's reply to Download waits until the event is set."""
-    release = asyncio.Event()
-
-    async def hold(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route(PREPARE, hold)
-    return release
 
 
 async def no_wider_than_the_window(page: Page) -> None:
@@ -170,7 +159,7 @@ async def test_share_names_the_files_it_leaves_out(site, page):
 
 async def test_share_says_it_is_preparing(site, page):
     await mapped(site)
-    release = await held_prepare(page)
+    release = await held(page, PREPARE)
     await page.goto(f"{site.url}/s/demo")
     shown = await open_share(page)
     await download_button(page).click()
@@ -280,7 +269,7 @@ async def test_a_failed_reread_keeps_share_on_screen(site, page, refused):
 async def test_closing_share_while_it_prepares_downloads_nothing(site, page, leave):
     await mapped(site)
     await mapped(site, "other")
-    release = await held_prepare(page)
+    release = await held(page, PREPARE)
     seen = sent(page)
     if leave == "back":
         await page.goto(f"{site.url}/settings")
@@ -768,13 +757,7 @@ async def test_a_refused_replacement_keeps_the_dialog_and_path(site, page, tmp_p
     await button(shown, "Import").press("Enter")
 
     # The bundle is asked about again: the focus stays in the form while that runs.
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route("**/api/import/info", held)
+    release = await held(page, "**/api/import/info")
     async with page.expect_request("**/api/import/info"):
         await button(shown, "Delete and import").press("Enter")
     await expect(button(shown, "Import")).to_be_focused()

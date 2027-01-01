@@ -17,6 +17,7 @@ from tests.browser.course import (
     all_kinds,
     ask,
     draft,
+    held,
     index,
     map_course,
     open_tab,
@@ -891,18 +892,12 @@ async def test_a_test_of_an_earlier_course_is_not_offered(site, page, tmp_path, 
     new = page.get_by_text(f"STEMMARK{topic}snew").first
 
     if how == "reloaded":
-        held = asyncio.Event()
-
-        async def hold(route):
-            await held.wait()
-            await route.continue_()
-
-        await page.route("**/api/progress", hold)
+        release = await held(page, "**/api/progress")
         async with page.expect_response("**/api/events"):
             await page.goto(f"{site.url}/s/demo/test?n=10")
         await page.wait_for_timeout(500)
         await expect(page.get_by_text("Drawing your test…")).to_be_visible()
-        held.set()
+        release.set()
         await expect(new).to_be_visible()
         return
     await focus(page)

@@ -1,6 +1,7 @@
 """Helpers the page tests share: a course indexed from text, mapped through the agent's gate,
 given questions through the agent's tool, and tests taken over HTTP like the page does."""
 
+import asyncio
 import shutil
 import uuid
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 from fastmcp import Client
 from groundly_server.modules.grounding import SubmitTree, TopicDraft
 from mediary import Mediator
-from playwright.async_api import expect
+from playwright.async_api import Page, expect
 
 from tests.conftest import indexed
 from tests.ids import number, present_tree, tagged
@@ -24,6 +25,18 @@ CEDAR = "cedar anvil sparrow mosaic ribbon"
 PDFS = Path(__file__).parents[1] / "fixtures/corpus/Lectures"
 UNREACHABLE = "Groundly isn't reachable — check that it is running: groundly start"
 MARKUP = '<img src=x onerror="window.hacked=1">'
+
+
+async def held(page: Page, path: str) -> asyncio.Event:
+    """A request to `path` waits until the returned event is set."""
+    release = asyncio.Event()
+
+    async def hold(route):
+        await release.wait()
+        await route.continue_()
+
+    await page.route(path, hold)
+    return release
 
 
 def draft(words: str, *subtopics: TopicDraft) -> TopicDraft:

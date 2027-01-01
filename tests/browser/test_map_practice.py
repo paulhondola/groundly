@@ -1,7 +1,6 @@
 """Mastery, tests and their repairs on the subject page, in Chromium against the committed
 build. Answers are prepared through the HTTP routes the page uses."""
 
-import asyncio
 import re
 import sqlite3
 from dataclasses import replace
@@ -22,6 +21,7 @@ from tests.browser.course import (
     all_kinds,
     ask,
     draft,
+    held,
     index,
     map_course,
     open_tab,
@@ -76,13 +76,7 @@ async def test_each_mastery_form_shows_on_the_map_and_in_the_panel(site, page):
     await take(site, other, 10, right=7)
     await take(site, ids[title(JUNIPER)], 5, right=3)
 
-    hold = asyncio.Event()
-
-    async def slow(route):
-        await hold.wait()
-        await route.continue_()
-
-    await page.route("**/api/subjects/demo/progress", slow)
+    hold = await held(page, "**/api/subjects/demo/progress")
     await page.goto(f"{site.url}/s/demo")
     started = title(VELVET)
     await expect(page.get_by_role("button", name=started)).to_be_visible()

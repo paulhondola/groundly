@@ -17,6 +17,7 @@ from tests.browser.course import (
     UNREACHABLE,
     ask,
     draft,
+    held,
     index,
     map_course,
     open_topic,
@@ -851,13 +852,7 @@ async def test_a_mapped_subject_never_flashes_the_map_button(run_site, page):
     rc = run_site
     await _mapped(rc)
     agents = asked(page)
-    release = asyncio.Event()
-
-    async def hold(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route("**/api/subjects/demo/tree", hold)
+    release = await held(page, "**/api/subjects/demo/tree")
     await page.goto(f"{rc.url}/s/demo")
     await expect(page.get_by_text("deadlock.md")).to_have_count(0)
     await expect(page.get_by_text("Loading…").first).to_be_visible()

@@ -15,6 +15,7 @@ from tests.browser.course import (
     all_kinds,
     ask,
     draft,
+    held,
     index,
     map_course,
     remove_questions,
@@ -623,13 +624,7 @@ async def test_a_stored_test_opens_when_the_standings_cannot_be_read(site, page,
 
 async def test_a_stored_test_opens_while_the_course_list_hangs(site, page):
     token = await _answered(site, page)
-    release = asyncio.Event()
-
-    async def hang(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route("**/api/subjects", hang)
+    release = await held(page, "**/api/subjects")
     await page.reload()
     try:
         await _opens_the_stored_test(page, token)

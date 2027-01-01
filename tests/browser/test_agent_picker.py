@@ -16,6 +16,7 @@ from tests.browser.course import (
     VELVET,
     ask,
     draft,
+    held,
     index,
     map_course,
     open_topic,
@@ -247,13 +248,7 @@ async def test_the_efforts_follow_the_model(run_site, page):
 async def test_while_the_list_is_read_the_default_starts(run_site, page):
     rc = run_site
     await ready(rc, page)
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route(OPTIONS, held)
+    release = await held(page, OPTIONS)
     await seed(page, stored(OPUS))
     await picker(page).click()
     await expect(panel(page).get_by_role("status")).to_have_text("Reading what Fake Claude offers…")
@@ -350,13 +345,7 @@ async def test_refresh_says_the_list_is_being_read(run_site, page):
     await expect(panel(page).get_by_role("status")).to_have_count(0)
 
     rc.script(models=MODELS)
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route(OPTIONS, held)
+    release = await held(page, OPTIONS)
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
 
