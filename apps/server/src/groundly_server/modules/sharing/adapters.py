@@ -5,6 +5,7 @@ say, never where the zip says."""
 import contextlib
 import errno
 import hashlib
+import os
 import shutil
 import stat
 import struct
@@ -15,6 +16,8 @@ from pathlib import Path, PurePath
 from typing import BinaryIO
 
 from groundly_server.modules.sharing.domain import (
+    BACKUP_MESSAGE,
+    MARKER,
     MAX_DIRECTORY_BYTES,
     MAX_ENTRIES,
     MAX_MANIFEST_BYTES,
@@ -92,6 +95,9 @@ def _opened(path: Path) -> Iterator[zipfile.ZipFile]:
     try:
         # A pipe left at that name would never finish opening.
         if not stat.S_ISREG(path.stat().st_mode):
+            # isfile opens nothing, so a pipe of that name can't hold it up
+            if any(os.path.isfile(path / name) for name in (MARKER, "bundle.json")):
+                raise InvalidBundle(BACKUP_MESSAGE)
             raise InvalidBundle(f"{path} is not a file")
         handle = path.open("rb")
     except InvalidBundle:

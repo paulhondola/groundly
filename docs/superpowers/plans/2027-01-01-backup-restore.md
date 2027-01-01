@@ -184,10 +184,10 @@
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing tests.** `test_keyfiles.py`: `test_key_files_are_known_by_name`: each suffix, also in capitals, each name, a name in a folder, and `keys.pdf` and `id_rsa.pub`, which are none. `test_backup_format.py`: `test_a_list_is_read_back_as_written`, with and without `index`; `test_a_faulty_list_is_refused`, one case for each refusal above, and for a path that escapes, a name listed twice and two names that differ in case; `test_one_digest_with_two_sizes_is_refused`. `test_bundle_reader.py`: `test_import_refuses_a_backup`, for a zip with a `progress` part, a zip with a missing file and a backup's folder, each with the message. `test_export.py`: `test_export_refuses_the_history_part`. `test_bundle_format.py`: `test_a_bundles_manifest_keeps_its_keys`, against a literal set of keys.
-- [ ] **Step 2:** Run them. They fail.
-- [ ] **Step 3:** Build it.
-- [ ] **Step 4:** Run the five files, `tests/rag/test_cause_paths.py`, `tests/security/test_linked_folders.py` and `tests/security/test_bundle_import.py`, then the checks. Commit: `feat(sharing): read and write a backup's list`.
+- [x] **Step 1: Write the failing tests.** `test_keyfiles.py`: `test_key_files_are_known_by_name`: each suffix, also in capitals, each name, a name in a folder, and `keys.pdf` and `id_rsa.pub`, which are none. `test_backup_format.py`: `test_a_list_is_read_back_as_written`, with and without `index`; `test_a_faulty_list_is_refused`, one case for each refusal above, and for a path that escapes, a name listed twice and two names that differ in case; `test_one_digest_with_two_sizes_is_refused`. `test_bundle_reader.py`: `test_import_refuses_a_backup`, for a zip with a `progress` part, a zip with a missing file and a backup's folder, each with the message. `test_export.py`: `test_export_refuses_the_history_part`. `test_bundle_format.py`: `test_a_bundles_manifest_keeps_its_keys`, against a literal set of keys.
+- [x] **Step 2:** Run them. They fail.
+- [x] **Step 3:** Build it.
+- [x] **Step 4:** Run the five files, `tests/rag/test_cause_paths.py`, `tests/security/test_linked_folders.py` and `tests/security/test_bundle_import.py`, then the checks. Commit: `feat(sharing): read and write a backup's list`.
 
 ### Task 2: The test history as rows
 
