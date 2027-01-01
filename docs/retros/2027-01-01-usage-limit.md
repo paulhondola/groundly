@@ -38,12 +38,12 @@ Paul's check-in answer: "A lot of questions, it took quite a bit of time".
 
 One more follows: Servo asks Paul to approve the new version of the spec before `run-progress` can start.
 
-- **Could some have been asked together?** 1 and 2, because the case behind 2 was in the first plan at 12:05. 4 to 8 in one message, if Servo could merge a spec PR after one tap. That makes three messages instead of seven.
-- **Could fewer have been asked?** With the changes below, and a second real run allowed from the start, a run like this needs two messages: one about the Codex allowance, and one after the merge.
+- **Could some have been asked together?** 1 and 2, because the case behind 2 was in the first plan at 12:05. 4 to 8 in one message, if Servo could merge a spec PR after one tap. With question 3, that makes three messages instead of seven.
+- **Could fewer have been asked?** With the changes below, and a second real run allowed from the start, a run like this needs three: the Codex allowance, one tap for the spec change that follows from it, and one message after the merge.
 - **Did an answer hold anything up?** No. A plan check ran during question 1, Task 1 during 2, and the fixes during 3.
 - **Why question 2 came late:** the plan marked that case as "Spec: orders it". Three check rounds passed the mark. The planner corrected it in the last correction, and only then did it count as Paul's to decide.
 
-**One decision was never put to Paul.** A run may now use a sign-in check that a reading has started. The 8c spec said that a check comes before every launch. The architecture reviewer wrote at 16:38 that this was the coordinator's decision and not the owner's. It was saved as a plain note, not as `Differs from the spec:`. Paul first saw it in question 4, after the merge.
+**Paul was told about one decision, but not asked.** A run may now use a sign-in check that a reading has started. The 8c spec said that a check comes before every launch. The architecture reviewer wrote at 16:38 that this was the coordinator's decision and not the owner's. Paul read about it in the chat at 15:38 and 15:57. It was saved as a plain note, not as `Differs from the spec:`, so nothing made sure that the spec would follow.
 
 ## Where the time went
 
@@ -73,7 +73,7 @@ One more follows: Servo asks Paul to approve the new version of the spec before 
 - `tests/bridge` took about 8 minutes each time without parallel workers. It was started that way eight times in the run.
 - The first fixer used `-n 4`, and the same folder took 2 min 18 s to 2 min 41 s, with every test passing in three full runs.
 - The plan's commands don't have `-n 4`, and no rule file mentions it. CI uses it for the browser and integration tests.
-- One serial run hit the 10-minute limit of a command and had to be repeated.
+- Two serial runs reached the 10-minute limit of a command: `tests/bridge` in Task 3, and the browser tests in the second fixes.
 
 **2. The second landing lap wasn't needed.** Origin: the coordinator, helped by `servo`.
 
@@ -140,7 +140,7 @@ Counted once per problem and role over the three reviews, from each reviewer's o
 | Role | Confirmed | False alarm | Missed | Unchecked | Notes |
 | --- | ---: | ---: | ---: | ---: | --- |
 | `correctness` | 2 | 0 | 0 | 0 | One blocker. In round 1 it saw that two slow sign-in checks could fail a run, and wrote that it didn't report it |
-| `architecture` | 3 | 0 | 0 | 0 | The outdated specs, twice, and the shared check as advice |
+| `architecture` | 3 | 0 | 0 | 0 | The outdated specs, a prefix stated twice, and the shared check as advice |
 | `security` | 2 | 0 | 0 | 0 | Two blockers, both real bugs |
 | `simplicity` | 5 | 0 | 0 | 0 | All small |
 | `testing` | 6 | 0 | 0 | 0 | Three blockers |
@@ -188,7 +188,7 @@ Nothing here has been applied. Each needs Paul's approval, and none may land dur
 
 | Change | Lever | Evidence |
 | --- | --- | --- |
-| A gap in the spec isn't asked when the plan's answer is no worse than today, costs no money and breaks no invariant. It goes into the PR under "Known limits, not asked". Today `check-plan` sends every gap to the owner at once | `servo-deliver`, with a test of its text | Question 1 here, question 4 in `replace-safety` |
+| A gap in the spec isn't asked when the plan's answer is no worse than today, costs no money and breaks no invariant. It goes into the PR under "Known limits, not asked". Today `check-plan` sends every gap to the owner at once | `servo-deliver`, with a test of its text | Question 1 here. Question 4 in `replace-safety` was the same kind, about a known gap. Servo PR 23 settled that half, and this settles the other |
 | When an answer changes the spec, open the spec PR at once and without asking, rule lines included. Merge it and record the new approval after one tap | The unbuilt part of step 6 in "Work that continues while Paul is away" | Questions 4, 7 and 8 and the approval that follows. In `replace-safety`, questions 2 and 3 |
 | After the merge, send one message: the retrospective, "What was annoying?", and anything still open | `servo-deliver`, `servo-retro` and `bot/SOUL.md` | Five questions in four messages within 13 minutes |
 | `servo ci --once` says `passed` when the kept CI run covers the commit. The coordinator follows `next.step`, and runs `servo update` only when it says so or the PR has a conflict | `src/core/run.ts` with a test, plus `servo-deliver` | Twice here: 17 minutes of landing, and ten reviewers instead of five |
