@@ -63,6 +63,7 @@ async def _show(page, kind: str) -> None:
     raise AssertionError(f"no {kind} question")
 
 
+@pytest.mark.critical
 @pytest.mark.parametrize("width", [1280, 375])
 async def test_a_whole_test_by_keyboard(site, page, width):
     await page.set_viewport_size({"width": width, "height": 800})

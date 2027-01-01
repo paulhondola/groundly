@@ -79,6 +79,7 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "slow: starts real processes or loads real models",
     "models: loads the real embedding or reranking models",
+    "critical: the page's main path, also run in Firefox and WebKit",
 ]
 testpaths = ["tests", "apps", "packages", "services"]
 

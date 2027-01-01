@@ -122,6 +122,37 @@ jobs:
           default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
       - run: uv run --locked pytest tests/browser -q -n 4 --dist worksteal --durations=15
 
+  browsers:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'browsers')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    env:
+      GROUNDLY_TEST_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          # Restoring 3 GB takes longer than downloading.
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run --locked playwright install --with-deps ${{ matrix.browser }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
+      # Before the workers start: each would download its own copy.
+      - run: >-
+          uv run --locked python -c "from pathlib import Path;
+          from groundly_rag.models.store import default_store;
+          default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
+      - run: uv run --locked pytest -m critical -q -n 4 --dist worksteal
+
   ui:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'ui')

@@ -24,7 +24,8 @@ SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "
         ([".servo/config.toml"], {"quick"}),
         (["docs/superpowers/specs/2026-12-09-v2-architecture-design.md"], set()),
         ([".github/moved-site/index.html"], {"quick", "browser"}),
-        (["apps/ui/src/app.html"], {"quick", "ui", "browser"}),
+        (["apps/ui/src/app.html"], {"quick", "ui", "browser", "browsers"}),
+        (["tests/browser/conftest.py"], {"quick", "browser", "browsers"}),
         (
             ["services/bridge/src/x.py"],
             {"quick", "workspace", "browser", "macos", "macos-models", "linux-sandbox", "windows"}
@@ -36,7 +37,7 @@ SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "
         (["apps/cli/src/x.py"], CLI),
         (["apps/mcp/src/x.py"], CLI | {"py (mcp)", "py (bridge)", "linux-sandbox"}),
         (["apps/server/src/x.py"], SERVER),
-        (["packages/contracts/src/x.py"], every - {"install"}),
+        (["packages/contracts/src/x.py"], every - {"install", "browsers"}),
         # What the clean install depends on.
         ([".github/workflows/publish.yml"], {"quick", "install"}),
         (["services/rag/pyproject.toml"], SERVER - {"ui"} | {"install"}),
@@ -138,4 +139,4 @@ def test_a_tag_runs_only_what_a_publish_needs(
     # Nothing is compared: a changed lockfile would run everything.
     monkeypatch.setattr(ci_jobs, "changed_files", lambda base: ["uv.lock"])
     ci_jobs.main()
-    assert output.read_text() == 'jobs=["install"]\npy=[]\n'
+    assert output.read_text() == 'jobs=["browsers", "install"]\npy=[]\n'

@@ -93,6 +93,7 @@ JOBS = {
             f" tests/server/bundles.py tests/server/stub_service.py {RUNS}"
         ),
     ),
+    "browsers": ("", "apps/ui tests/browser"),
     "install": (
         "",
         (
@@ -137,7 +138,7 @@ JOBS = {
     ),
 }
 # The jobs a tag runs before its upload; the others ran on `main` for that commit.
-PUBLISH = {"install"}
+PUBLISH = {"browsers", "install"}
 # Shared by all jobs.
 EVERYTHING = (
     ".github/workflows/ci.yml tooling/ci_jobs.py pyproject.toml uv.lock .python-version"

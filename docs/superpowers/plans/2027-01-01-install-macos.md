@@ -313,12 +313,12 @@ Item 13. **Surfaces:** `browser`
 - Consumes: `PUBLISH` in `tooling/ci_jobs.py`.
 - Produces: the variable `GROUNDLY_TEST_BROWSER` (`chromium` without it, `firefox`, `webkit`), the marker `critical`, and the CI job `browsers`.
 
-- [ ] **Step 1: Write the new tests** in `test_subject_page.py`, both marked `critical`.
+- [x] **Step 1: Write the new tests** in `test_subject_page.py`, both marked `critical`.
   - `test_the_chosen_browser_runs_the_page`: open the page. `navigator.userAgent` contains `Firefox/` for Firefox, `AppleWebKit/` without `Chrome` for WebKit, and `Chrome` for Chromium.
   - `test_a_cited_page_opens_its_file`: index `01-processes.pdf` and map it as `test_a_passage_links_only_where_the_file_is_reachable` does, open the topic and see the passage's text. Click its link. The browser's own request for `/s/demo/materials/corpus/slides.pdf` gets status 200 and `application/pdf`. Listen on the page's context, because the link opens a new tab. Don't test how the PDF is drawn: headless browsers differ there.
-- [ ] **Step 2: Run** `GROUNDLY_TEST_BROWSER=firefox uv run --locked pytest tests/browser/test_subject_page.py -k chosen_browser -q`. Expected: fail, because Chromium answers.
-- [ ] **Step 3: Implement.** `page` launches the browser that the variable names, and an unknown name fails the test with the three allowed ones. `NO_BROWSER` names the right install command: `uv run playwright install --only-shell chromium`, or `uv run playwright install <name>`. Register `critical: the page's main path, also run in Firefox and WebKit`.
-- [ ] **Step 4: Mark the critical tests.**
+- [x] **Step 2: Run** `GROUNDLY_TEST_BROWSER=firefox uv run --locked pytest tests/browser/test_subject_page.py -k chosen_browser -q`. Expected: fail, because Chromium answers.
+- [x] **Step 3: Implement.** `page` launches the browser that the variable names, and an unknown name fails the test with the three allowed ones. `NO_BROWSER` names the right install command: `uv run playwright install --only-shell chromium`, or `uv run playwright install <name>`. Register `critical: the page's main path, also run in Firefox and WebKit`.
+- [x] **Step 4: Mark the critical tests.**
 
   | What | Test |
   | --- | --- |
@@ -328,19 +328,29 @@ Item 13. **Surfaces:** `browser`
   | Taking a test | `test_taking_a_test.py::test_a_whole_test_by_keyboard`, both widths |
   | Seeing its result | `test_result_page.py::test_the_result_shows_each_state` |
 
-- [ ] **Step 5: The trial.** Install Chromium (`--only-shell chromium`), Firefox and WebKit into one scratch folder with `PLAYWRIGHT_BROWSERS_PATH`. With the same variable, and for each browser in turn with `GROUNDLY_TEST_BROWSER`, run `CI=1 uv run --locked pytest -m critical -q` three times. Without `CI=1` a browser that isn't found only skips its tests, and the run looks passed. No critical test may be skipped. Write the results into this plan, below this step. Chromium is the comparison: it must pass, and it never enters the new job, because the job `browser` covers it. Only Firefox and WebKit can. For each of those two:
+- [x] **Step 5: The trial.** Install Chromium (`--only-shell chromium`), Firefox and WebKit into one scratch folder with `PLAYWRIGHT_BROWSERS_PATH`. With the same variable, and for each browser in turn with `GROUNDLY_TEST_BROWSER`, run `CI=1 uv run --locked pytest -m critical -q` three times. Without `CI=1` a browser that isn't found only skips its tests, and the run looks passed. No critical test may be skipped. Write the results into this plan, below this step. Chromium is the comparison: it must pass, and it never enters the new job, because the job `browser` covers it. Only Firefox and WebKit can. For each of those two:
   - **Passes three times:** it goes into the job.
   - **The test is at fault**, for example a wait that only suits Chromium: fix the test so that it still proves the same, and repeat the trial.
   - **The page is at fault:** don't change the page. Report the fault to the coordinator, who files the card. That browser stays out of the job, and Task 6 names it and the card in the README.
 
+  **Trial results** (2027-01-01, Mac with Apple Silicon, `CI=1`, no test skipped, 8 critical tests per run):
+
+  | Browser | Run 1 | Run 2 | Run 3 |
+  | --- | --- | --- | --- |
+  | Chromium | 8 passed, 35 s | 8 passed, 29 s | 8 passed, 28 s |
+  | Firefox | 8 passed, 43 s | 8 passed, 42 s | 8 passed, 39 s |
+  | WebKit | 8 passed, 37 s | 8 passed, 32 s | 8 passed, 30 s |
+
+  Firefox and WebKit both go into the job. No test needed a change for them.
+
   This trial runs on a Mac and the job on Ubuntu, so the job's first run on the PR completes it. A failure there goes through the same three cases; never loosen a test to get it green. If a browser drops out then, change the job's matrix, the README's line on browsers and `conventions.md` together.
-- [ ] **Step 6: Add the job `browsers`** to `ci.yml`, a copy of `browser` with a matrix over those of Firefox and WebKit that passed, `fail-fast: false`, `playwright install --with-deps ${{ matrix.browser }}`, `GROUNDLY_TEST_BROWSER` from the matrix, and `uv run --locked pytest -m critical -q -n 4 --dist worksteal`. Don't write the folder's name there: a test allows it once.
+- [x] **Step 6: Add the job `browsers`** to `ci.yml`, a copy of `browser` with a matrix over those of Firefox and WebKit that passed, `fail-fast: false`, `playwright install --with-deps ${{ matrix.browser }}`, `GROUNDLY_TEST_BROWSER` from the matrix, and `uv run --locked pytest -m critical -q -n 4 --dist worksteal`. Don't write the folder's name there: a test allows it once.
   - Its row in `JOBS`: no packages, and the paths `apps/ui tests/browser`. Add it to `PUBLISH`.
   - If neither browser passed, add no job and no row.
   - `test_ci_table.py`: take `browsers` out of `TESTED`, with the comment that the spec limits it to the page's own changes and that `browser` covers the rest.
   - `test_ci_jobs.py`: `apps/ui/src/app.html` now gives `{"quick", "ui", "browser", "browsers"}`, and `packages/contracts/src/x.py` gives `every - {"install", "browsers"}`. Add `(["tests/browser/conftest.py"], {"quick", "browser", "browsers"})`.
-- [ ] **Step 7: Run** `uv run --locked pytest tests/architecture -m "not slow" -q` and the four changed browser files in Chromium. Expected: pass.
-- [ ] **Step 8: Commit:** `ci(browser): run the critical page tests in Firefox and WebKit`
+- [x] **Step 7: Run** `uv run --locked pytest tests/architecture -m "not slow" -q` and the four changed browser files in Chromium. Expected: pass.
+- [x] **Step 8: Commit:** `ci(browser): run the critical page tests in Firefox and WebKit`
 
 ---
 
