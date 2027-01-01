@@ -415,6 +415,16 @@ class ExportInfo(_Strict):
     failed: int
 
 
+class ExportBody(_Strict):
+    parts: str | None = None
+
+
+class PreparedExport(_Strict):
+    id: str  # good for one download
+    file_name: str
+    size: int
+
+
 class ImportInfoBody(_Strict):
     path: str
     name: str | None = None

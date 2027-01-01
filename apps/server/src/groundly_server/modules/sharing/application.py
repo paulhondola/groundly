@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import errno
 import hashlib
+import secrets
 import shutil
 import threading
 from collections.abc import Awaitable, Callable, Sequence
@@ -36,6 +37,7 @@ from groundly_server.modules.sharing.domain import (
     BundleManifest,
     Entry,
     Exported,
+    ExportGone,
     ExportPart,
     ExportSummary,
     ImportSummary,
@@ -43,6 +45,7 @@ from groundly_server.modules.sharing.domain import (
     MaterialsUnavailable,
     NotExportable,
     Pin,
+    Prepared,
     SubjectStale,
     expected_entries,
     manifest_bytes,
@@ -86,6 +89,23 @@ class GetExportInfo(Query[ExportSummary]):
 class ExportBundle(Query[Exported]):
     subject: str
     parts: str | None
+
+
+# How long a prepared bundle waits to be downloaded.
+KEEP_SECONDS = 600.0
+
+
+@command
+@dataclass(frozen=True)
+class PrepareExport(Command[Prepared]):
+    subject: str
+    parts: str | None
+
+
+@command
+@dataclass(frozen=True)
+class TakeExport(Command[Exported]):
+    id: str
 
 
 def _remove(folder: Path) -> None:
@@ -299,6 +319,49 @@ class ExportBundleHandler:
         if reply.stale:
             raise SubjectStale(subject, [f"{f.source}/{f.relative_path}" for f in reply.stale])
         return reply
+
+
+class PreparedExports:
+    """The bundles waiting for their one download, in memory only: what a stopped Core leaves
+    in staging is cleared at the next start."""
+
+    def __init__(self) -> None:
+        self._waiting: dict[str, tuple[Exported, asyncio.TimerHandle]] = {}
+
+    def keep(self, exported: Exported) -> Prepared:
+        key = secrets.token_urlsafe(32)
+        timer = asyncio.get_running_loop().call_later(KEEP_SECONDS, self._expire, key)
+        self._waiting[key] = (exported, timer)
+        return Prepared(key, exported.file_name, exported.size)
+
+    def take(self, id: str) -> Exported:
+        """Hand a bundle over once; whoever takes it closes it. Never suspends, so neither a
+        second request nor the timer can get it too."""
+        if (found := self._waiting.pop(id, None)) is None:
+            raise ExportGone
+        exported, timer = found
+        timer.cancel()
+        return exported
+
+    def _expire(self, key: str) -> None:
+        self._waiting.pop(key)[0].close()
+
+
+class PrepareExportHandler:
+    def __init__(self, export: ExportBundleHandler, prepared: PreparedExports) -> None:
+        self._export = export
+        self._prepared = prepared
+
+    async def handle(self, cmd: PrepareExport) -> Prepared:
+        return self._prepared.keep(await self._export.handle(ExportBundle(cmd.subject, cmd.parts)))
+
+
+class TakeExportHandler:
+    def __init__(self, prepared: PreparedExports) -> None:
+        self._prepared = prepared
+
+    async def handle(self, cmd: TakeExport) -> Exported:
+        return self._prepared.take(cmd.id)
 
 
 # A cancel RAG gets before it has registered the build is lost, so it is sent again this often.

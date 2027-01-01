@@ -5,16 +5,25 @@ import contextlib
 import hashlib
 import io
 import json
+import shutil
 import sqlite3
 import zipfile
+from contextlib import asynccontextmanager
 
+import httpx
 import pytest
+from groundly_rag.app import create_app as create_rag
+from groundly_rag.embedder import HashEmbedder
+from groundly_rag.reranker import OverlapReranker
+from groundly_server.app import build_app
 from groundly_server.infra.rag import HttpRag
 from groundly_server.modules.sharing import DATA_ENTRIES, PARTS, read_manifest
+from groundly_server.settings import Settings
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-from tests.conftest import indexed, wait_job
-from tests.integration.test_practice_http import _course
+from tests.conftest import indexed, running, wait_job
+from tests.integration.test_practice_http import ORIGIN, _course, _draw
+from tests.worker import FixedWorker, no_agents
 
 ROUTE = "/api/subjects/demo/export"
 DATA = [name for part in PARTS for name in DATA_ENTRIES.get(part, ())]
@@ -28,6 +37,13 @@ async def _export(client, **params) -> dict[str, bytes]:
     assert int(r.headers["content-length"]) == len(r.content)
     with zipfile.ZipFile(io.BytesIO(r.content)) as bundle:
         return {name: bundle.read(name) for name in bundle.namelist()}
+
+
+GONE = "this download is no longer there — share the course again"
+
+
+async def _prepare(client, **body):
+    return await client.post(ROUTE, json=body, headers=ORIGIN)
 
 
 def _staged(tmp_path) -> list:
@@ -210,3 +226,127 @@ async def test_a_passage_of_an_ignored_file_travels_with_the_map(core, tmp_path)
     [source, *_] = tree["topics"][0]["sources"]
     assert (source["state"], source["uri"]) == ("removed", None)
     assert source["text"]
+
+
+async def test_a_prepared_bundle_is_sent_once_and_imports(core, tmp_path):
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        r = await _prepare(client)
+        assert r.status_code == 200, r.text
+        prepared = r.json()
+        route = f"/api/exports/{prepared['id']}"
+        got = await client.get(route)
+        assert got.status_code == 200, got.text
+        assert got.headers["content-type"] == "application/zip"
+        assert got.headers["content-disposition"] == 'attachment; filename="demo.groundly"'
+        assert (prepared["file_name"], prepared["size"]) == ("demo.groundly", len(got.content))
+        assert _staged(tmp_path) == []
+        again = await client.get(route)
+        assert (again.status_code, again.json()["detail"]) == (404, GONE)
+
+        bundle = tmp_path / "demo.groundly"
+        bundle.write_bytes(got.content)
+        r = await client.post("/api/import", json={"path": str(bundle), "name": "copy"})
+        assert r.status_code == 202, r.text
+        assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+
+
+async def test_the_id_of_a_prepared_bundle_cannot_be_guessed(core, tmp_path):
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        ids = [(await _prepare(client)).json()["id"] for _ in range(2)]
+        assert ids[0] != ids[1]
+        assert all(len(i) >= 43 for i in ids)
+
+
+async def _download(client, **body) -> dict[str, bytes]:
+    r = await _prepare(client, **body)
+    assert r.status_code == 200, r.text
+    got = await client.get(f"/api/exports/{r.json()['id']}")
+    assert got.status_code == 200, got.text
+    with zipfile.ZipFile(io.BytesIO(got.content)) as bundle:
+        return {name: bundle.read(name) for name in bundle.namelist()}
+
+
+async def test_a_prepared_bundle_never_holds_test_history(core, tmp_path):
+    async with _course(core, tmp_path) as (_mcp, client, topic_id, ids):
+        drawn = await _draw(client, topic=topic_id, n=5)
+        attempt = {
+            "token": "tab",
+            "bank": drawn["bank"],
+            "topic_id": topic_id,
+            "answers": [{"question_id": ids[2], "text": "my private answer"}],
+        }
+        r = await client.post("/api/subjects/demo/attempts", json=attempt, headers=ORIGIN)
+        assert r.status_code == 200, r.text
+        entries = await _download(client)
+        assert entries and not any("progress" in name for name in entries)
+        for content in entries.values():
+            assert b"my private answer" not in content and b"progress.db" not in content
+
+
+async def test_a_prepared_bundle_of_some_parts(core, tmp_path):
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        entries = await _download(client, parts="index,map,questions")
+        assert list(entries) == ["bundle.json", *DATA]
+
+
+async def test_a_refused_preparation_names_its_cause_and_leaves_nothing(core, tmp_path):
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        shutil.rmtree(tmp_path / "corpus/Lectures")
+        r = await _prepare(client)
+        assert r.status_code == 409, r.text
+        assert "cannot be copied" in r.json()["detail"] and "Lectures/" in r.json()["detail"]
+        assert _staged(tmp_path) == []
+
+
+@asynccontextmanager
+async def _started_core(tmp_path, rag_client):
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        yield app, client
+
+
+async def test_a_prepared_bundle_does_not_survive_a_restart(tmp_path, cached_models):
+    rag = create_rag(
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
+    rag_client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(rag),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    async with (
+        _started_core(tmp_path, rag_client) as first,
+        _course(first, tmp_path) as (_mcp, client, *_),
+    ):
+        prepared = (await _prepare(client)).json()
+    assert _staged(tmp_path), "left for the next start"
+    async with _started_core(tmp_path, rag_client) as (_app, client):
+        r = await client.get(f"/api/exports/{prepared['id']}")
+        assert (r.status_code, r.json()["detail"]) == (404, GONE)
+        assert not list((tmp_path / "home/transfers").glob("export-*"))
+
+
+async def test_the_id_of_a_prepared_bundle_reaches_no_trace(core, tmp_path):
+    db = tmp_path / "traces.db"
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        setup_tracing("groundly-server", db)
+        try:
+            prepared = (await _prepare(client)).json()
+            assert (await client.get(f"/api/exports/{prepared['id']}")).status_code == 200
+        finally:
+            shutdown_tracing()
+    with contextlib.closing(sqlite3.connect(db)) as traces:
+        spans = traces.execute("select * from spans").fetchall()
+    assert "PrepareExport" in repr(spans) and "TakeExport" in repr(spans)
+    assert prepared["id"] not in repr(spans)
