@@ -425,6 +425,53 @@ def test_a_stop_after_the_flush_keeps_the_list(folder, backups, monkeypatch):
     assert [p.name for p in (folder / "apd").iterdir() if p.is_file()] == ["bundle.json"]
 
 
+def test_a_stop_while_the_list_is_written_keeps_the_list(folder, backups, monkeypatch):
+    backups.replace_list(folder, "apd", b"one", [], never)
+    flushed: list[int] = []
+    monkeypatch.setattr(adapters, "_sync", flushed.append)
+    asked: list[int] = []
+
+    def stop() -> bool:
+        asked.append(1)
+        return len(asked) > 1
+
+    with pytest.raises(BackupStopped):
+        backups.replace_list(folder, "apd", b"x" * adapters._CHUNK * 3, [sha(b"one")], stop)
+    assert not flushed and (folder / "apd" / "bundle.json").read_bytes() == b"one"
+    assert [p.name for p in (folder / "apd").iterdir() if p.is_file()] == ["bundle.json"]
+
+
+@pytest.mark.parametrize("point", ["opened", "after the first chunk"])
+def test_a_folder_that_fails_while_written_is_not_the_source(folder, backups, monkeypatch, point):
+    real = adapters._Folder.writer
+
+    class Full:
+        def __init__(self, out) -> None:
+            self.out, self.writes = out, 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *raised) -> None:
+            self.out.close()
+
+        def write(self, chunk: bytes) -> int:
+            self.writes += 1
+            if self.writes > 1:
+                raise OSError(28, "no space")
+            return self.out.write(chunk)
+
+    def writer(self, name: str):
+        if point == "opened":
+            raise OSError(28, "no space")
+        return Full(real(self, name))
+
+    monkeypatch.setattr(adapters._Folder, "writer", writer)
+    with pytest.raises(BackupFolderFailed, match="the disk is full"):
+        store(backups, folder, b"y" * (adapters._CHUNK + 1))
+    assert list((folder / "apd" / "files").iterdir()) == []
+
+
 def test_only_names_a_backup_makes_are_deleted(folder, backups):
     backups.replace_list(folder, "apd", b"list", [], never)
     assert store(backups, folder, b"one") == "stored"

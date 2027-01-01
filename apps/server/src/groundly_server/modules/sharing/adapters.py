@@ -689,7 +689,7 @@ class FolderBackups:
                     refused = None
         except BackupFolderRefused:
             raise
-        except ValueError:
+        except (ValueError, RuntimeError):  # a NUL; before 3.13, a loop of links
             raise BackupFolderRefused("that is not the path of a folder") from None
         except OSError as error:
             kind = errno.errorcode.get(error.errno or 0, "an I/O error")
@@ -724,14 +724,22 @@ class FolderBackups:
                 raise BackupFolderFailed(_cause(error)) from None
 
     def _replace(
-        self, folder: _Folder, name: str, raw: bytes, ready: Callable[[], None] = lambda: None
+        self,
+        folder: _Folder,
+        name: str,
+        raw: bytes,
+        stop: Callable[[], bool] = lambda: False,
+        ready: Callable[[], None] = lambda: None,
     ) -> None:
-        """Write `raw` under a temporary name, then take the place of `name`, unless `ready`,
-        asked once the bytes are on the disk, raises."""
+        """Write `raw` under a temporary name, asking `stop` before each chunk, then take the
+        place of `name`, unless `ready`, asked once the bytes are on the disk, raises."""
         part = _part(name)
         try:
             with folder.writer(part) as out:
-                out.write(raw)
+                for start in range(0, len(raw), _CHUNK):
+                    if stop():
+                        raise BackupStopped
+                    out.write(raw[start : start + _CHUNK])
                 _flush(out)
             ready()
             folder.replace(part, name)
@@ -882,7 +890,7 @@ class FolderBackups:
                 if digest is not None and digest not in allowed:
                     raise OtherList(f"{subject} in the backup folder has another list")
 
-            self._replace(course, "bundle.json", raw, ready)
+            self._replace(course, "bundle.json", raw, stop, ready)
 
     def delete(
         self,
