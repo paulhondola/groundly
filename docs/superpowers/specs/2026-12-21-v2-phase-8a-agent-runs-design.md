@@ -380,7 +380,7 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 
 ## Risks accepted
 
-- **ACP v2 is a Preview.** Its schema can still change, and the SDK is a release candidate, pinned exactly. A breaking change is absorbed in the bridge alone.
+- **ACP v2 is a Preview.** Its schema can still change, and the SDK is pinned exactly, at 1.2.0. A breaking change is absorbed in the bridge alone.
 - **The adapter moves fast.** `claude-agent-acp` had a release on the day of this design. The binary checks accept updates by design, so a release that changes its options can break runs until the profile follows.
 - **`sandbox-exec` is deprecated by Apple.** It works on macOS 27.3 and other agent tools rely on it. If it goes, the Sandbox service changes and nothing else.
 - **Six visible page windows stall the page**, as under [Events](#events). One stream shared across tabs would lift the limit; it is not built.

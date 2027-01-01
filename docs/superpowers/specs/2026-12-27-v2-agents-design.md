@@ -91,7 +91,7 @@ Names and labels from an agent are its writing: cut to 100 characters, inserted 
 
 **Where it shows.** In the picker, for the chosen agent: a bar for each meter with the share used and when it resets, in the student's time. Paid pools aren't shown.
 
-**When a run is refused.** A pool that isn't paid, is exhausted or has a meter at 100%, and covers either every model or the chosen one. A pool for one model doesn't block the default, because Groundly doesn't know which model that is.
+**When a run is refused.** A pool that isn't paid, is exhausted or has a meter at 100%, and covers either every model or the chosen one. When the chosen Codex model has an allowance of its own, only that one can refuse the run, not the general one. A pool for one model doesn't block the default, because Groundly doesn't know which model that is.
 
 - **At the click:** Core uses a reading of the last 60 seconds or makes one. The refusal is "Claude's 5-hour limit is reached. It resets at 14:00."
 - **At the start:** the bridge asks in the run's own session, before the prompt. The run then fails with the same sentence.
@@ -204,7 +204,7 @@ When `remote-pairing` adds the Tailscale socket, every route here answers 404 on
 **The limit**
 
 14. `usage-limit`: The picker shows each unpaid meter with its share and reset time, for windows of 5 hours, 7 days and 30 days.
-15. `usage-limit`: With an exhausted plan pool a click is refused with the reset time and no job is queued, also when a paid pool is available. An exhausted pool of one model refuses only that model.
+15. `usage-limit`: With an exhausted plan pool a click is refused with the reset time and no job is queued, also when a paid pool is available. An exhausted pool of one model refuses only that model. A Codex model with an allowance of its own isn't refused by the plan pool.
 16. `usage-limit`: A run queued below the limit that starts at it fails with the reset time, and the fake agent has received no prompt.
 17. `usage-limit`: With an adapter without `quota/status`, an empty answer, an error, or no answer in 10 seconds, the run starts and the picker says that the limit can't be read. For the old adapter it gives the update command.
 18. `usage-limit`: An account name, an email, a plan name and a link in the adapter's answers reach no reply of the bridge, log, trace or database.

@@ -189,7 +189,7 @@ As in 8a, no test needs Claude, an account or a network, and no setting turns th
 19. nvm, fnm, Debian's and Fedora's layouts are accepted. A shim for `node`, a script, a Nix or Homebrew path and a Node below 22 are refused with the sentence.
 20. A stand-in `claude` records what the check gives it: an empty config folder, the student's sign-in folder and no key from Core's environment. The folder is gone after every outcome.
 21. Signed out (exit code 1), another kind of login, no answer and nonsense each end the run with their sentence, and nothing is launched. The answer's email address is in no log, trace or event.
-22. Two runs at once check one after the other. A stop during the check ends the run, launches nothing, and the stand-in still finishes, also when the service stops during a check of 3 seconds.
+22. Two runs at once check one after the other and never share a check. One run may use the check that a reading of the models or the limit has under way for the same sign-in, if it passes. A stop during the check ends the run, launches nothing, and the stand-in still finishes, also when the service stops during a check of 3 seconds.
 23. A sign-in refused after a check gives the new sentence, and without one 8a's.
 
 **Leftovers and the whole system**
