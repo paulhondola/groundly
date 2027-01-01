@@ -400,7 +400,7 @@ flowchart TB
 | A backup folder the student chose, outside the home: `groundly-backup.json` marks it, and each course has `bundle.json`, its list, and `files/<sha256>`. `backups.json` in a course's folder notes the lists the course wrote or was restored from; no export or backup holds it. Backup and restore stage under `transfers/` | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | `remote.db` | 9c |
 
-The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into a linked folder; the one folder of the student's it writes to is the backup folder they chose, which gets data files and never a database. A source is linked or copied: a linked folder is indexed in place; `--copy` and import give the subject its own files under `materials/`, and never modify the folder they came from. v2 assumes a v2-only home (no users of v1 data).
+The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into a linked folder. A backup writes data files, never a database, into the folder the student chose for it. A source is linked or copied: a linked folder is indexed in place; `--copy` and import give the subject its own files under `materials/`, and never modify the folder they came from. v2 assumes a v2-only home (no users of v1 data).
 
 ```mermaid
 erDiagram
