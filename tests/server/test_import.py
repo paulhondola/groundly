@@ -99,6 +99,7 @@ class _Rig:
         self.chunks = len(TEXTS)
         self.builds: list = []
         self.cancelled_operations: list[str] = []
+        self.stops = 0
         self.loaded: tuple | None = None
 
     def _step(self, name: str) -> None:
@@ -176,6 +177,10 @@ class _Rig:
 
     async def cancel(self, operation):
         self.cancelled_operations.append(operation)
+
+    async def stop_now(self):
+        self.stops += 1
+        return True
 
     # Admissions
     @asynccontextmanager

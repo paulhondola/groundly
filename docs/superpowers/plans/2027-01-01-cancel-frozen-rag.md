@@ -162,8 +162,8 @@ The approved spec's own commits on this branch already hold that edit, with thos
 - Consumes: `RagTimedOut`, `HttpRag.stop_now() -> bool`.
 - Produces: `Passages.stop_now() -> bool`; `_CANCELLED_SECONDS = 30.0`; `RunImportJobHandler._cancellable(work, cancel, ask=None)`.
 
-- [ ] **Step 1: Prepare the doubles.** `_Rig.stop_now` counts in `self.stops` and returns True. The stub service gets a `do_POST` that checks the token as `do_GET` does, reads the whole body by its `Content-Length` (an unread body can reset the connection), prints `posted <path>` to stderr, which the supervisor writes to its log, and answers 404 with `{"detail": "not found"}`.
-- [ ] **Step 2: Write the failing tests** in `tests/server/test_frozen_import.py`, reusing `_Rig`, `_SlowBuild`, `_run`, `_placed`, `_Container` and `_ended` from `tests.server.test_import`. Set `application._CANCELLED_SECONDS` to 0.2 and `_CANCEL_AGAIN_SECONDS` to 0.05, and put `asyncio.wait_for(..., 10)` around each run.
+- [x] **Step 1: Prepare the doubles.** `_Rig.stop_now` counts in `self.stops` and returns True. The stub service gets a `do_POST` that checks the token as `do_GET` does, reads the whole body by its `Content-Length` (an unread body can reset the connection), prints `posted <path>` to stderr, which the supervisor writes to its log, and answers 404 with `{"detail": "not found"}`.
+- [x] **Step 2: Write the failing tests** in `tests/server/test_frozen_import.py`, reusing `_Rig`, `_SlowBuild`, `_run`, `_placed`, `_Container` and `_ended` from `tests.server.test_import`. Set `application._CANCELLED_SECONDS` to 0.2 and `_CANCEL_AGAIN_SECONDS` to 0.05, and put `asyncio.wait_for(..., 10)` around each run.
   - `test_staging_goes_only_after_the_stop`: a build that ends with `RagCrashed("SIGKILL")` once `stop_now` is over. `stop_now` waits 0.1 s and notes `rig.staging()` at its end. The run returns True, staging was still there at the end of the stop, and it is gone afterwards. Nothing is placed.
   - `test_a_build_that_answers_cancels_but_does_not_end_is_stopped`: `_SlowBuild` with `deaf=10**6`, its `stop_now` ending the build. True, exactly one stop, more than one cancel sent, and none after the stop began.
   - `test_a_build_that_ends_within_the_limit_keeps_its_rag`: `_SlowBuild` with `deaf=1` and the limit at 5. True, and no stop.
@@ -173,8 +173,8 @@ The approved spec's own commits on this branch already hold that edit, with thos
   - `test_a_timeout_without_a_cancel_still_fails_the_import`: the same without a cancel raises `RagTimedOut`, and no stop.
   - `test_a_starting_rag_is_left_alone_and_gets_no_build`: a real `Supervisor` on `stub_service.py` with `STUB_START_DELAY=1.5`, wrapped in `HttpRag`, whose `build_index`, `cancel` and `stop_now` replace the rig's. Cancel while it is starting. True before the start is over, and staging is gone. Once the state is `running` its PID is the one seen during the start, and the log holds no `posted /transfer/build`. As a control, a direct `build_index` call then fails with `RagFailed` and the log holds that line. Shut the supervisor down in a `finally`.
   - `test_a_core_that_stops_during_the_stop_keeps_the_staging`: `stop_now` waits on an event. Cancel the task during it. `CancelledError`, staging is kept, and no cancel was sent after the stop began.
-- [ ] **Step 3: See them fail.** Run `uv run --locked pytest tests/server/test_frozen_import.py -q`.
-- [ ] **Step 4: Write it.** `Passages.stop_now` has the docstring "Stop RAG although it is working, and return once its process has ended. False when it is still starting, which is left alone." Next to `_CANCEL_AGAIN_SECONDS`, add `_CANCELLED_SECONDS = 30.0` with the comment "How long a cancelled import waits for RAG. Its result is thrown away, so RAG is then stopped." Add `_T = TypeVar("_T")`, as `infra/threads.py` has it. Replace `_cancellable`:
+- [x] **Step 3: See them fail.** Run `uv run --locked pytest tests/server/test_frozen_import.py -q`.
+- [x] **Step 4: Write it.** `Passages.stop_now` has the docstring "Stop RAG although it is working, and return once its process has ended. False when it is still starting, which is left alone." Next to `_CANCEL_AGAIN_SECONDS`, add `_CANCELLED_SECONDS = 30.0` with the comment "How long a cancelled import waits for RAG. Its result is thrown away, so RAG is then stopped." Add `_T = TypeVar("_T")`, as `infra/threads.py` has it. Replace `_cancellable`:
 
 ```python
     async def _cancellable(
@@ -224,8 +224,8 @@ The approved spec's own commits on this branch already hold that edit, with thos
   - `_index` calls it with `self._passages.build_index(request)` and `lambda: self._stop_build(request.operation)`. Its `except` and its two checks after the build stay.
   - `_check_citations` passes `self._citations.check_import(...)` through it without `ask`. Its `except` clauses stay.
   - Keep the task uncancelled after a stop that returned True: RAG's death ends its request, and a cancel could cut a write to the staged database, whose thread would go on.
-- [ ] **Step 5: See them pass:** `uv run --locked pytest tests/server/test_frozen_import.py tests/server/test_import.py tests/server/test_supervisor.py -q`. Then the checks.
-- [ ] **Step 6: Commit** as `fix(import): end a cancelled import when RAG freezes (#182)`.
+- [x] **Step 5: See them pass:** `uv run --locked pytest tests/server/test_frozen_import.py tests/server/test_import.py tests/server/test_supervisor.py -q`. Then the checks.
+- [x] **Step 6: Commit** as `fix(import): end a cancelled import when RAG freezes (#182)`.
 
 ### Task 4: End a cancelled index job when RAG is silent
 
