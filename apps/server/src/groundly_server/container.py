@@ -194,7 +194,7 @@ from groundly_server.modules.sharing.backup import (
     BackUpHandler,
     RunBackupJob,
     RunBackupJobHandler,
-    backup_fault,
+    backup_cause,
 )
 from groundly_server.modules.subjects import (
     DeleteIndex,
@@ -545,11 +545,12 @@ class DispatchingBackups:
                         subject, folder, created_at, confirmed, on_outcomes, cancel, on_progress
                     )
                 )
-        except (*BACKUP_CAUSES, JobFailed) as error:
-            raise JobFailed(str(error)) from None
+        except JobFailed:
+            raise
         except Exception as error:  # noqa: BLE001 - its text must reach no log or job
-            log.warning("a backup failed: %s", type(error).__name__)
-            raise JobFailed(backup_fault(error)) from None
+            if not isinstance(error, BACKUP_CAUSES):
+                log.warning("a backup failed: %s", type(error).__name__)
+            raise JobFailed(backup_cause(error)) from None
 
 
 class CoreProvider(Provider):

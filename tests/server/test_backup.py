@@ -32,6 +32,7 @@ from groundly_server.modules.sharing import (
     MARKER,
     BackUp,
     SourceUnreadable,
+    backup,
     list_digest,
     manifest_bytes,
     read_list,
@@ -48,7 +49,7 @@ from tests.ids import present
 from tests.server.fakes import InMemoryJobStore
 from tests.server.practice_bank import _checked, passage
 from tests.server.present_stores import PresentMaps, PresentQuestions
-from tests.server.test_run_lane import FakeIndex, FakeRuns, done
+from tests.server.test_run_lane import FakeIndex, FakeRuns, done, reaches
 
 CREATED = "2027-01-01T00:00:00+00:00"
 
@@ -773,11 +774,11 @@ async def test_a_course_being_read_is_skipped(world, kind, state):
         await world.runner.enqueue_index("other", None, "default")
         await world.index.next()
     if kind == "index":
-        await world.runner.enqueue_index("apd", None, "default")
+        read = await world.runner.enqueue_index("apd", None, "default")
     else:
-        await world.runner.enqueue_import("apd", "/x.groundly", True)
-    if state == "running" and kind == "index":
-        await world.index.next()
+        read = await world.runner.enqueue_import("apd", "/x.groundly", True)
+    if state == "running":
+        await reaches(world.jobs, read.id, "running")
 
     course = await world.one()
 
@@ -1425,3 +1426,80 @@ async def test_the_backup_folder_may_not_overlap_a_linked_folder(world):
 
     with pytest.raises(ValueError, match="choose a folder outside"):
         await world.back_up()
+
+
+async def test_the_job_words_a_refusal_as_a_backups(world):
+    await world.course()
+    release = asyncio.Event()
+    await _blocked_lane(world, release)
+    report = await world.back_up(wait=False)
+    job = next(c for c in report.courses if c.subject == "apd").job
+    world.write("apd", "build/x.pdf", b"%PDF x")
+    await world.scanned("apd", world.row("build/x.pdf", b"%PDF x"))
+    release.set()
+
+    ended = await done(world.jobs, job.id)
+
+    assert ended.error.startswith("apd cannot be backed up: ")
+    assert not (world.drive / "apd" / "files").exists()  # refused before anything is copied
+
+
+async def test_a_title_changed_during_the_export_is_the_one_written(world):
+    await _good_then_change(world)
+    _in_phase(
+        world,
+        "export",
+        lambda: world.registry.write_manifest(Manifest("apd", "Other", CREATED)),
+    )
+
+    await world.succeeds()
+
+    assert world.listed().title == "Other"
+
+
+async def test_a_yes_to_a_list_that_gives_one_file_two_sizes_goes_through(world):
+    await world.course()
+    await world.succeeds()
+    first, second = world.listed().files
+    twice = replace(second, sha256=first.sha256, size=first.size + 1)
+    world.another_list(files=(first, twice))
+    world.forget_note()
+
+    assert (await world.one()).state == "other"
+    await world.succeeds(_yes(world))
+
+    assert [f.size for f in world.listed().files] == [first.size, second.size]
+
+
+async def test_the_backup_folder_may_not_be_inside_groundlys_home(world):
+    await world.course()
+    world.drive = world.home / "backup"
+
+    with pytest.raises(ValueError, match="choose a folder outside"):
+        await world.back_up()
+
+
+async def test_no_hash_or_note_is_worked_on_the_event_loop(world, monkeypatch):
+    await world.course()
+    on_loop: list[str] = []
+    loop_thread = threading.get_ident()
+
+    def watch(owner, name):
+        real = getattr(owner, name)
+
+        def call(*args, **kwargs):
+            if threading.get_ident() == loop_thread:
+                on_loop.append(name)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, call)
+
+    for name in ("list_digest", "manifest_bytes", "read_list", "refuse_unimportable"):
+        watch(backup, name)
+    watch(backup.hashlib, "sha256")
+    watch(world.catalog, "write_backup_note")
+
+    await world.succeeds()
+    await world.unchanged()
+
+    assert on_loop == []

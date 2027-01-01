@@ -118,7 +118,8 @@ def backup_fault(error: Exception) -> str:
     return f"the backup failed ({type(error).__name__})"
 
 
-def _cause(error: Exception) -> str:
+def backup_cause(error: Exception) -> str:
+    """What the student is told of a course's failure, in an answer or a job."""
     if not isinstance(error, BACKUP_CAUSES):
         return backup_fault(error)
     # The refusals a backup shares with export.
@@ -348,6 +349,57 @@ def _can_be_had(folders: BackupFolders, root: Path, file: BackupFile) -> bool:
     return True
 
 
+def _as_it_began(
+    course: _Course, note: Note, held: Held
+) -> tuple[dict[tuple[str, str, str], Missing], Indexed | None]:
+    """The marks that count and the index the folder holds for these rows. Blocking."""
+    return _marks(held, note), _held_index(course, note, held) if course.searchable else None
+
+
+def _built(
+    course: _Course,
+    missing: Mapping[tuple[str, str, str], Missing],
+    data: tuple[Entry, ...],
+    index: Indexed | None,
+    counts: MapCounts,
+    tests: int,
+) -> tuple[BackupList, bytes]:
+    """The new list and its bytes, which a restore will read. Blocking."""
+    files = _listed_files(course, lambda m: missing.get((m.source, m.relative_path, m.sha256)))
+    new = _list(course, files, data, index, counts, tests)
+    refuse_unimportable(new.subject, new.files)
+    raw = manifest_bytes(new)
+    read_list(raw)
+    return new, raw
+
+
+def _stored(listed: BackupList) -> dict[str, int] | None:
+    """None for another copy's list that gives one file two sizes."""
+    try:
+        return stored_files(listed)
+    except InvalidBundle:
+        return None
+
+
+@dataclass(frozen=True)
+class _Replacing:
+    """What the new list does to the one in the folder."""
+
+    needed: Mapping[str, int]
+    equal: bool  # the folder's list gives the same rows, so it stays
+    digest: str  # of the list that is there afterwards
+    replaced: Mapping[str, int] | None  # the names of the list in the folder, if known
+
+
+def _replacing(new: BackupList, raw: bytes, held: Held) -> _Replacing:
+    """Blocking."""
+    equal = _same(new, held)
+    digest = held.digest if equal else list_digest(raw)
+    assert digest is not None
+    replaced = None if held.listed is None else _stored(held.listed)
+    return _Replacing(stored_files(new), equal, digest, replaced)
+
+
 class BackUpHandler:
     def __init__(
         self,
@@ -386,7 +438,7 @@ class BackUpHandler:
             except CoreStopping:
                 raise
             except Exception as error:  # noqa: BLE001 - one course never stops another
-                answers.append(CourseBackup(name, "failed", cause=_cause(error)))
+                answers.append(CourseBackup(name, "failed", cause=backup_cause(error)))
         here = {name.casefold() for name in names}
         left = tuple(f.name for f in found if f.listed and f.name.casefold() not in here)
         return BackupReport(tuple(answers), left)
@@ -408,23 +460,10 @@ class BackUpHandler:
                 tests = await self._history.dump(subject, staging)
             # The course is released: the folder and the sources can be slow.
             held = await run_to_end(self._folders.held, folder, subject)
-            data = await run_to_end(_data_entries, staging)
-            marks = _marks(held, note)
-            files = _listed_files(
-                course,
-                lambda m: (
-                    None
-                    if _present(held, m.sha256, m.size)
-                    else marks.get((m.source, m.relative_path, m.sha256))
-                ),
+            missing, unchanged = await run_to_end(
+                self._compare, course, note, held, staging, counts, tests
             )
-            index = _held_index(course, note, held) if course.searchable else None
-            new = _list(course, files, data, index, counts, tests)
-            refuse_unimportable(subject, files)
-            if await run_to_end(self._unchanged, course, note, held, new):
-                missing = tuple(
-                    (f"{f.source}/{f.relative_path}", f.missing) for f in files if f.missing
-                )
+            if unchanged:
                 return replace(named, state="unchanged", missing=missing)
             async with self._admissions.admission(subject):
                 manifest = self._subjects.manifest(subject)
@@ -453,6 +492,33 @@ class BackUpHandler:
                 return replace(named, job=job)
         finally:
             await run_to_end(_remove, staging)
+
+    def _compare(
+        self,
+        course: _Course,
+        note: Note,
+        held: Held,
+        staging: Path,
+        counts: MapCounts,
+        tests: int,
+    ) -> tuple[tuple[tuple[str, str], ...], bool]:
+        """The missing files of the list the rows give, and whether the folder holds it already.
+        Blocking."""
+        data = _data_entries(staging)
+        marks = _marks(held, note)
+        files = _listed_files(
+            course,
+            lambda m: (
+                None
+                if _present(held, m.sha256, m.size)
+                else marks.get((m.source, m.relative_path, m.sha256))
+            ),
+        )
+        index = _held_index(course, note, held) if course.searchable else None
+        new = _list(course, files, data, index, counts, tests)
+        refuse_unimportable(course.manifest.name, files)
+        missing = tuple((f"{f.source}/{f.relative_path}", f.missing) for f in files if f.missing)
+        return missing, self._unchanged(course, note, held, new)
 
     def _unchanged(self, course: _Course, note: Note, held: Held, new: BackupList) -> bool:
         """The rows give the list in the folder, all it names is there, nothing of a cut is left
@@ -575,30 +641,22 @@ class RunBackupJobHandler:
             course = await self._rows(cmd, None)
             course.refuse_empty()
             note = read_note(self._subjects.backup_note(subject) or "")
+        await run_to_end(
+            lambda: refuse_unimportable(subject, _listed_files(course, lambda m: None))
+        )
         # The marks count as they stood when the job began.
-        marks = _marks(held, note)
-        index = _held_index(course, note, held) if course.searchable else None
+        marks, index = await run_to_end(_as_it_began, course, note, held)
         if course.searchable and index is None:
             index = await self._export(cmd, course, staging)
         async with self._holding(cmd):
-            await self._rows(cmd, course)
+            course = await self._rows(cmd, course)  # the title may have changed
             counts = await self._map.dump(subject, staging, _PROGRESS)
             tests = await self._history.dump(subject, staging)
         data = await run_to_end(_data_entries, staging)
         copy = partial(self._copy, cmd, course, staging, data, index, held, marks)
         missing, written = await self._threaded(cmd, copy)
         _check(cmd.cancel)
-        new = _list(
-            course,
-            _listed_files(course, lambda m: missing.get((m.source, m.relative_path, m.sha256))),
-            data,
-            index,
-            counts,
-            tests,
-        )
-        refuse_unimportable(subject, new.files)
-        raw = manifest_bytes(new)
-        read_list(raw)  # what a restore will read
+        new, raw = await run_to_end(_built, course, missing, data, index, counts, tests)
         if missing:
             await cmd.on_outcomes(
                 [
@@ -657,7 +715,8 @@ class RunBackupJobHandler:
         names = ("index/passages.jsonl", "index/vectors.f32")
         entries = await run_to_end(lambda: tuple(_entry(staging, name) for name in names))
         pin = Pin(reply.model, reply.revision, reply.dimensions)
-        return Indexed(course.fingerprint, entries, pin, reply.kind, reply.passages)
+        fingerprint = await run_to_end(lambda: course.fingerprint)
+        return Indexed(fingerprint, entries, pin, reply.kind, reply.passages)
 
     async def _stop_export(self, operation: str) -> None:
         with contextlib.suppress(RagFailed, RagUnavailable, TimeoutError):
@@ -766,7 +825,13 @@ class RunBackupJobHandler:
         names."""
         subject, folder, confirmed = cmd.subject, Path(cmd.folder), cmd.confirmed
         held = await run_to_end(self._folders.held, folder, subject)
-        needed = stored_files(new)
+        change = await run_to_end(_replacing, new, raw, held)
+        needed, equal, digest, replaced = (
+            change.needed,
+            change.equal,
+            change.digest,
+            change.replaced,
+        )
         async with self._holding(cmd):
             await self._rows(cmd, course)
             note = read_note(self._subjects.backup_note(subject) or "")
@@ -777,21 +842,17 @@ class RunBackupJobHandler:
                     f"a file of the backup of {subject} went missing from the folder while it "
                     "was written — run `groundly backup` again"
                 )
-            equal = _same(new, held)
-            replaced = stored_files(held.listed) if held.listed else None
             if equal:
-                assert held.digest is not None
-                digest, kept = held.digest, note.kept(held.digest)
+                kept = note.kept(digest)
+            elif held.digest is None:
+                kept = ()
             else:
-                digest = list_digest(raw)
-                if held.digest is None:
-                    kept = ()
-                else:
-                    kept = None if replaced is None else tuple(sorted(set(replaced) - set(needed)))
+                kept = None if replaced is None else tuple(sorted(set(replaced) - set(needed)))
             if confirmed is not None and confirmed == held.digest and not note.wrote(confirmed):
                 note = note.noted(confirmed, None, False)
             note = replace(note.noted(digest, kept, True), index=index)
-            self._subjects.write_backup_note(subject, cmd.created_at, note.text())
+            write = self._subjects.write_backup_note
+            await run_to_end(write, subject, cmd.created_at, note.text())
         # Read before the list goes in: what may be deleted once it has.
         allowed = {item.digest for item in note.lists} | ({confirmed} if confirmed else set())
         keep: Collection[str] | None
