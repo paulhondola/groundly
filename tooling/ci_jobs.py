@@ -148,7 +148,7 @@ EVERYTHING = (
 # Read by the checks in `quick`.
 QUICK = (
     "docs/v2 docs/agents AGENTS.md CLAUDE.md .claude .servo tests/architecture tooling lefthook.yml"
-    " .github/workflows/web.yml .github/hooks .impeccable"
+    " .github/workflows/web.yml .impeccable"
 )
 # Read by no test.
 NOTHING = "docs README.md PRODUCT.md LICENSE"
