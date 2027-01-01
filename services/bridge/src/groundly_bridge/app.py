@@ -7,12 +7,14 @@ import os
 import sys
 import time
 from collections.abc import Callable, Sequence
+from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from groundly_contracts.acp import (
     Address,
     AgentOptions,
+    AgentUsage,
     BridgeEvents,
     BridgeHealth,
     BridgeRunRequest,
@@ -24,7 +26,7 @@ from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_telemetry.service import BearerToken
 
 from groundly_bridge.codex import codex_profile
-from groundly_bridge.options import Reading, Unread
+from groundly_bridge.options import Reading, Unread, UsageReading
 from groundly_bridge.profiles import Launch, Profile, claude_profile, installed, provider
 from groundly_bridge.session import Run
 from groundly_bridge.signin import Checks
@@ -52,6 +54,7 @@ def create_app(
     stop_grace: float = 5.0,
     checks: Checks | None = None,
     options_limit: float = 30.0,
+    usage_limit: float = 10.0,
 ) -> FastAPI:
     if profiles is None:
         # With no agent chosen, the page takes the first one that can run.
@@ -156,7 +159,17 @@ def create_app(
             raise HTTPException(409, f"run {request.run_id} was stopped")
         refuse = refusing(launch)
         sandbox_client = connect(request.sandbox)
-        run = Run(request, profile, launch, sandbox_client, relay, stop_grace, refuse, sign_ins)
+        run = Run(
+            request,
+            profile,
+            launch,
+            sandbox_client,
+            relay,
+            stop_grace,
+            refuse,
+            sign_ins,
+            usage_limit,
+        )
         runs[request.run_id] = run
         task = asyncio.create_task(run.drive())
         tasks.add(task)
@@ -167,11 +180,10 @@ def create_app(
         while (await client.receive())["type"] != "http.disconnect":
             pass
 
-    @app.post("/providers/{agent}/options")
-    async def options(agent: str, request: OptionsRequest, client: Request) -> AgentOptions:
-        profile, launch = await found_agent(agent)
-        sandbox_client = connect(request.sandbox)
-        reading = Reading(request, profile, launch, sandbox_client, refusing(launch), sign_ins)
+    async def answered(
+        reading: Reading, agent: str, client: Request, limit: float, late: str
+    ) -> Any:
+        """The reading's answer, within `limit`; a client that leaves gives it up."""
         # A task of its own: it outlives this request, to delete what it launched.
         task = asyncio.create_task(reading.read(turns[agent]))
         readings.add(reading)
@@ -180,19 +192,35 @@ def create_app(
         task.add_done_callback(lambda _: readings.discard(reading))
         left = asyncio.create_task(gone(client))
         try:
-            await asyncio.wait(
-                [task, left], timeout=options_limit, return_when=asyncio.FIRST_COMPLETED
-            )
+            await asyncio.wait([task, left], timeout=limit, return_when=asyncio.FIRST_COMPLETED)
         finally:
             left.cancel()
             if not task.done():
                 reading.give_up()
         if not task.done():
-            seconds = f"{options_limit:g} seconds"
-            raise HTTPException(504, f"{profile.label} did not list its models in {seconds}")
+            raise HTTPException(504, late)
         if isinstance(read := task.result(), Unread):
             raise HTTPException(read.status, read.cause)
         return read
+
+    async def reading_of(agent: str, request: OptionsRequest):
+        """What a reading of that agent is made with."""
+        profile, launch = await found_agent(agent)
+        sandbox_client = connect(request.sandbox)
+        return request, profile, launch, sandbox_client, refusing(launch), sign_ins
+
+    @app.post("/providers/{agent}/options")
+    async def options(agent: str, request: OptionsRequest, client: Request) -> AgentOptions:
+        reading = Reading(*await reading_of(agent, request))
+        late = f"{reading.profile.label} did not list its models in {options_limit:g} seconds"
+        return await answered(reading, agent, client, options_limit, late)
+
+    @app.post("/providers/{agent}/usage")
+    async def usage(agent: str, request: OptionsRequest, client: Request) -> AgentUsage:
+        reading = UsageReading(*await reading_of(agent, request), limit=usage_limit)
+        late = f"{reading.profile.label} did not give its limit in time"
+        # It may wait for a reading of the models first.
+        return await answered(reading, agent, client, options_limit + usage_limit, late)
 
     @app.get("/runs/{run_id}/events")
     async def events(run_id: int, after: int = Query(0, ge=0)) -> BridgeEvents:

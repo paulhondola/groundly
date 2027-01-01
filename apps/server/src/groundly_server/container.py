@@ -140,6 +140,7 @@ from groundly_server.modules.retrieval.application import (
 from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
 from groundly_server.modules.runs import (
     GetAgentOptions,
+    GetAgentUsage,
     GetRunLog,
     GetRunScope,
     ListAgents,
@@ -149,6 +150,7 @@ from groundly_server.modules.runs import (
 )
 from groundly_server.modules.runs.application import (
     GetAgentOptionsHandler,
+    GetAgentUsageHandler,
     GetRunLogHandler,
     GetRunScopeHandler,
     ListAgentsHandler,
@@ -159,6 +161,7 @@ from groundly_server.modules.runs.application import (
     RunTokens,
     StartRun,
     StartRunHandler,
+    UsageReadings,
 )
 from groundly_server.modules.runs.domain import RunTopic
 from groundly_server.modules.runs.ports import (
@@ -682,6 +685,7 @@ class CoreProvider(Provider):
     process_memory = provide(SystemProcessMemory, provides=ProcessMemory)
     run_tokens = provide(RunTokens)
     option_lists = provide(OptionLists)
+    usage_readings = provide(UsageReadings)
 
 
 def _register(m: Mediator) -> None:
@@ -691,6 +695,7 @@ def _register(m: Mediator) -> None:
     m.register(StartRun, StartRunHandler)
     m.register(ListAgents, ListAgentsHandler)
     m.register(GetAgentOptions, GetAgentOptionsHandler)
+    m.register(GetAgentUsage, GetAgentUsageHandler)
     m.register(GetRunLog, GetRunLogHandler)
     m.register(ListSubjects, ListSubjectsHandler)
     m.register(ListIndexes, ListIndexesHandler)

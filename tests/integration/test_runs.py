@@ -17,6 +17,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from groundly_bridge.profiles import Unavailable
 from groundly_contracts import sandbox as contracts
+from groundly_contracts.acp import AgentUsage
 from groundly_contracts.sandbox import SandboxSupport
 from groundly_sandbox import support as sandbox_support
 from groundly_server.infra.bridge import HttpBridge
@@ -854,6 +855,43 @@ async def test_a_bridge_that_cannot_read_options(answer, error, cause):
         "sandbox": {"url": "http://svc", "token": "s"},
         "deny": ["/home/g"],
     }
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(502, json={"detail": "SECRET-AGENT-TEXT"}),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json={"pools": [{"label": "SECRET-AGENT-TEXT"}]}),
+        httpx.ConnectError("refused"),
+    ],
+    ids=["another status", "not json", "invalid reply", "no answer"],
+)
+async def test_a_bridge_that_cannot_read_a_limit(answer, caplog):
+    caplog.set_level(logging.DEBUG)
+    posted: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        posted.append(request)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    assert await _bridge_of(handler).usage("claude", ("/home/g",)) == AgentUsage()
+    (request,) = posted
+    assert (request.method, str(request.url)) == ("POST", "http://svc/providers/claude/usage")
+    assert json.loads(request.content)["deny"] == ["/home/g"]
+    assert "SECRET-AGENT-TEXT" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("service", "error"),
+    [("_bridge", BridgeUnavailable), ("_sandbox", SandboxUnavailable)],
+)
+async def test_a_service_that_cannot_start_leaves_the_limit_unread(service, error):
+    bridge = _bridge_of(lambda request: httpx.Response(200, json={"pools": []}))
+    getattr(bridge, service).broken = error()
+    assert await bridge.usage("claude", ()) == AgentUsage()
 
 
 FULL = "this topic already has 10 or more usable questions"

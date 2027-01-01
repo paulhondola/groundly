@@ -11,9 +11,12 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Generic, TypeVar
 
-from groundly_contracts.acp import AgentOptions, Flow, Option, Provider, ToolState
+from groundly_contracts.acp import AgentOptions, AgentUsage, Flow, Option, Provider, ToolState
 from groundly_contracts.api import GateWrites, QuestionResult, ReviewsRecorded, TreeResult
+from groundly_contracts.usage import reached
 from mediary import Next, behavior
 from mediary.cqrs import Command, Query, command, query
 from mediary.cqrs import event as notification
@@ -35,6 +38,7 @@ from groundly_server.modules.runs.domain import (
     TOOLS,
     ChoiceNotOffered,
     InvalidRunRequest,
+    LimitReached,
     NoAgent,
     NotEligible,
     OutsideRunScope,
@@ -54,7 +58,12 @@ from groundly_server.modules.runs.ports import (
     SandboxSupport,
     SubjectFacts,
 )
-from groundly_server.modules.subjects import Outline, SubjectName, SubjectNotFound
+from groundly_server.modules.subjects import (
+    Outline,
+    SourcesFileInvalid,
+    SubjectName,
+    SubjectNotFound,
+)
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +86,11 @@ _GATES = (SubmitTree, SubmitQuestions, ReviewAnswers)
 _STEPS_KEPT, _RUNS_KEPT = 50, 10
 _SETTLE_SECONDS = 5.0
 _LEFT_RULES = "the agent left its sandbox rules"
+# How long a click waits for the limit, and how long a reading of it counts.
+_LIMIT_WAIT = 10.0
+_USAGE_HELD = timedelta(seconds=60)
+
+T = TypeVar("T")
 
 
 @dataclass
@@ -358,29 +372,39 @@ async def _check_agent(agents: Agents, sandbox: SandboxSupport, agent: str) -> P
     return provider
 
 
-class OptionLists:
-    """Each agent's models as last read, one instance per Core. Callers for the same adapter
-    install share one in-flight reading; a newer install starts its own without being overwritten
-    by an older one."""
+def _now() -> datetime:
+    """The wall clock: a monotonic one stands still while a Mac sleeps."""
+    return datetime.now(UTC)
 
-    def __init__(self) -> None:
-        self._held: dict[str, tuple[str | None, AgentOptions]] = {}  # with the adapter read
-        self._reading: dict[str, tuple[str | None, asyncio.Task[AgentOptions]]] = {}
-        self._tasks: set[asyncio.Task[AgentOptions]] = set()
+
+class Readings(Generic[T]):
+    """What each agent's adapter last answered, one instance per Core. Callers for the same adapter
+    install share one in-flight reading; a newer install starts its own without being overwritten
+    by an older one. `counts` says whether a held value, with the moment its reading began, still
+    counts."""
+
+    def __init__(self, counts: Callable[[T, datetime], bool] | None = None) -> None:
+        self._counts = counts
+        # With the adapter read and when the reading began.
+        self._held: dict[str, tuple[str | None, T, datetime]] = {}
+        self._reading: dict[str, tuple[str | None, asyncio.Task[T]]] = {}
+        self._tasks: set[asyncio.Task[T]] = set()
 
     async def get(
-        self,
-        provider: Provider,
-        read: Callable[[], Awaitable[AgentOptions]],
-        refresh: bool = False,
-    ) -> AgentOptions:
+        self, provider: Provider, read: Callable[[], Awaitable[T]], refresh: bool = False
+    ) -> T:
         agent = provider.id
         reading = self._reading.get(agent)
         if reading is not None and reading[0] == provider.install:
             task = reading[1]
         else:
             held = self._held.get(agent)
-            if held and not refresh and held[0] == provider.install:
+            if (
+                held
+                and not refresh
+                and held[0] == provider.install
+                and (self._counts is None or self._counts(held[1], held[2]))
+            ):
                 return held[1]
             self._held.pop(agent, None)
             task = asyncio.create_task(self._read(agent, provider.install, read))
@@ -393,14 +417,13 @@ class OptionLists:
         await asyncio.wait([task])
         return task.result()
 
-    async def _read(
-        self, agent: str, install: str | None, read: Callable[[], Awaitable[AgentOptions]]
-    ) -> AgentOptions:
+    async def _read(self, agent: str, install: str | None, read: Callable[[], Awaitable[T]]) -> T:
         current = (install, asyncio.current_task())
+        began = _now()
         try:
             found = await read()
             if self._reading.get(agent) == current:
-                self._held[agent] = install, found
+                self._held[agent] = install, found, began
             return found
         finally:
             if self._reading.get(agent) == current:
@@ -408,6 +431,30 @@ class OptionLists:
 
     def drop(self, agent: str) -> None:
         self._held.pop(agent, None)
+
+
+class OptionLists(Readings[AgentOptions]):
+    """Each agent's models: a list counts until a refresh or a new adapter."""
+
+    def __init__(self) -> None:
+        super().__init__()
+
+
+def _usage_counts(usage: AgentUsage, began: datetime) -> bool:
+    """For a minute, unless the clock went back or a limit has reset meanwhile."""
+    now = _now()
+    return timedelta(0) <= now - began < _USAGE_HELD and all(
+        meter.resets_at is None or meter.resets_at > now
+        for pool in usage.pools
+        for meter in pool.meters
+    )
+
+
+class UsageReadings(Readings[AgentUsage]):
+    """Each agent's limit."""
+
+    def __init__(self) -> None:
+        super().__init__(_usage_counts)
 
 
 async def _options(
@@ -422,6 +469,22 @@ async def _options(
         return await agents.options(provider.id, deny)
 
     return await lists.get(provider, read, refresh)
+
+
+async def _usage(
+    readings: UsageReadings, agents: Agents, facts: SubjectFacts, provider: Provider
+) -> AgentUsage:
+    """The agent's limit; one without pools if it can't be read."""
+
+    async def read() -> AgentUsage:
+        deny = tuple(await asyncio.to_thread(facts.closed_paths))
+        return await agents.usage(provider.id, deny)
+
+    try:
+        return await readings.get(provider, read)
+    except (SourcesFileInvalid, OSError):
+        # No agent starts without the closed folders, and nothing is held: a run says why.
+        return AgentUsage()
 
 
 def _chosen(options: AgentOptions, label: str, model: str | None, effort: str | None) -> str | None:
@@ -456,12 +519,14 @@ class RequestRunHandler:
         agents: Agents,
         sandbox: SandboxSupport,
         lists: OptionLists,
+        readings: UsageReadings,
     ) -> None:
         self._jobs = jobs
         self._facts = facts
         self._agents = agents
         self._sandbox = sandbox
         self._lists = lists
+        self._readings = readings
 
     async def handle(self, cmd: RequestRun) -> Job:
         """The subject's admission is held only to read the course: the agent service may be
@@ -476,6 +541,16 @@ class RequestRunHandler:
         if cmd.model is not None or cmd.effort is not None:
             options = await _options(self._lists, self._agents, self._facts, provider)
             label = _chosen(options, provider.label, cmd.model, cmd.effort)
+        try:
+            # Giving up leaves the reading to go on: others may be waiting for it.
+            usage = await asyncio.wait_for(
+                _usage(self._readings, self._agents, self._facts, provider), _LIMIT_WAIT
+            )
+        except TimeoutError:
+            usage = AgentUsage()
+        chosen = Option(id=cmd.model, label=label) if cmd.model and label else None
+        if sentence := reached(usage, provider.label, chosen):
+            raise LimitReached(sentence)
         async with self._jobs.admission(subject):
             await _check_course(self._facts, subject, cmd.flow, cmd.topic_id)
             if await asyncio.to_thread(self._facts.created, subject) != created:
@@ -741,3 +816,29 @@ class GetAgentOptionsHandler:
     async def handle(self, q: GetAgentOptions) -> AgentOptions:
         provider = await _check_agent(self._agents, self._sandbox, q.agent)
         return await _options(self._lists, self._agents, self._facts, provider, q.refresh)
+
+
+@query
+@dataclass(frozen=True)
+class GetAgentUsage(Query[AgentUsage]):
+    """An agent's limit: the held reading, if it still counts."""
+
+    agent: str
+
+
+class GetAgentUsageHandler:
+    def __init__(
+        self,
+        agents: Agents,
+        sandbox: SandboxSupport,
+        facts: SubjectFacts,
+        readings: UsageReadings,
+    ) -> None:
+        self._agents = agents
+        self._sandbox = sandbox
+        self._facts = facts
+        self._readings = readings
+
+    async def handle(self, q: GetAgentUsage) -> AgentUsage:
+        provider = await _check_agent(self._agents, self._sandbox, q.agent)
+        return await _usage(self._readings, self._agents, self._facts, provider)

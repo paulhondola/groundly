@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import psutil
 import pytest
-from groundly_bridge.profiles import SWITCHES, SignIn
+from groundly_bridge.profiles import SignIn
 from groundly_bridge.signin import Checks, NotSignedIn
 from groundly_contracts.acp import Address, BridgeRunRequest
 from groundly_telemetry import setup_tracing, shutdown_tracing
@@ -122,6 +122,14 @@ async def test_what_the_check_gives_the_program(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-canary")
     monkeypatch.setenv("HTTPS_PROXY", "http://canary:1")
     monkeypatch.setenv("GROUNDLY_CANARY", "canary")
+    monkeypatch.setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+    switches = {
+        "DISABLE_TELEMETRY": "1",
+        "DISABLE_ERROR_REPORTING": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+        "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+    }
     claude = StandIn(tmp_path / "claude")
     async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
         assert end(await b.run()).outcome == "completed"
@@ -133,9 +141,10 @@ async def test_what_the_check_gives_the_program(tmp_path, monkeypatch):
     assert os.path.realpath(given["cwd"]) == os.path.realpath(folder)
     assert given["listing"] == []
     assert env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] == claude.sign_in.folder
-    assert SWITCHES.items() <= env.items()
+    assert switches.items() <= env.items()
+    assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in env
     allowed = {"HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "PATH", "TMPDIR"}
-    allowed |= {"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", *SWITCHES}
+    allowed |= {"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", *switches}
     assert set(env) - allowed <= {"__CF_USER_TEXT_ENCODING"}  # macOS adds it itself
 
 
@@ -265,6 +274,66 @@ async def test_two_runs_check_one_after_the_other(tmp_path):
     ends = [e["time"] for e in claude.entries("end")]
     assert len(starts) == len(ends) == 2
     assert ends[0] <= starts[1]
+
+
+async def test_a_run_shares_the_check_of_a_reading(tmp_path):
+    # Two checks in turn would outlast the run's own limit.
+    claude = StandIn(tmp_path / "claude", sleep=3)
+    fake = checked(Fake(tmp_path / "fake", steps=[]), claude)
+    async with bridge(fake, checks=Checks(answer=5)) as b:
+        reading = asyncio.create_task(b.usage())
+        await claude.until("start")
+        ended = end(await b.run())
+        assert (await reading).status_code == 200
+    assert ended.outcome == "completed", ended.cause
+    assert len(claude.entries("start")) == 1
+
+
+async def test_only_one_run_shares_the_check_of_a_reading(tmp_path):
+    claude = StandIn(tmp_path / "claude", sleep=1)
+    checks = Checks()
+    reading = asyncio.create_task(checks.check(claude.sign_in, reading=True))
+    await claude.until("start")
+    await asyncio.gather(reading, checks.check(claude.sign_in), checks.check(claude.sign_in))
+    starts = [e["time"] for e in claude.entries("start")]
+    ends = [e["time"] for e in claude.entries("end")]
+    assert len(starts) == len(ends) == 2
+    assert ends[0] <= starts[1]
+
+
+async def test_a_run_after_a_readings_check_makes_its_own(tmp_path):
+    folder = tmp_path / "claude"
+    claude = StandIn(folder)
+    checks = Checks()
+    await checks.check(claude.sign_in, reading=True)
+    StandIn(folder, answer=json.dumps({"loggedIn": False}))  # the student signs out
+    with pytest.raises(NotSignedIn, match="signed in"):
+        await checks.check(claude.sign_in)
+    assert len(claude.entries("start")) == 2
+
+
+async def test_a_run_takes_no_pass_of_another_sign_in(tmp_path):
+    one = StandIn(tmp_path / "one", sleep=1)
+    two = StandIn(tmp_path / "two", answer=json.dumps({"loggedIn": False}))
+    checks = Checks()
+    reading = asyncio.create_task(checks.check(one.sign_in, reading=True))
+    await one.until("start")
+    with pytest.raises(NotSignedIn, match="signed in"):
+        await checks.check(two.sign_in)
+    await reading
+
+
+async def test_a_run_checks_again_when_a_readings_check_fails(tmp_path):
+    folder = tmp_path / "claude"
+    claude = StandIn(folder, answer=json.dumps({"loggedIn": False}), sleep=2)
+    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
+        reading = asyncio.create_task(b.usage())
+        await claude.until("start")
+        StandIn(folder)  # the same sign-in, which passes from the next check on
+        ended = end(await b.run())
+        assert (await reading).status_code == 503
+    assert ended.outcome == "completed", ended.cause
+    assert len(claude.entries("start")) == 2
 
 
 async def test_a_stop_during_the_check(tmp_path):
