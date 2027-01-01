@@ -6,22 +6,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[2]
-
-
-def _lint(pythonpath: Path | None = None) -> subprocess.CompletedProcess:
-    env = {**os.environ}
-    if pythonpath:
-        env["PYTHONPATH"] = f"{pythonpath}{os.pathsep}{env.get('PYTHONPATH', '')}"
-    return subprocess.run(
-        ["lint-imports"], cwd=ROOT, env=env, capture_output=True, text=True, check=False
-    )
-
-
-def test_the_contracts_hold():
-    r = _lint()
-    assert r.returncode == 0, r.stdout
-
-
 SOURCES = {
     "groundly_server": "apps/server/src/groundly_server",
     "groundly_mcp": "apps/mcp/src/groundly_mcp",

@@ -80,7 +80,7 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
 - Modify: `docs/v2/architecture-map.md:112`
 - Test: `tests/architecture/test_import_contracts.py`
 
-- [ ] **Step 1: Write the merged test.** Replace everything but `test_the_contracts_hold` and what it uses with one test, `test_a_planted_import_breaks_its_contract`, parametrized over `(contract, planted)`, with a short ID for each row. `planted` is a list of `(importer, imported)` module names.
+- [x] **Step 1: Write the merged test.** Replace everything but `test_the_contracts_hold` and what it uses with one test, `test_a_planted_import_breaks_its_contract`, parametrized over `(contract, planted)`, with a short ID for each row. `planted` is a list of `(importer, imported)` module names.
 
   `MODULES` is the sorted names of the folders in `apps/server/src/groundly_server/modules` that hold an `__init__.py`, so a new module is covered without an edit. The test file asserts once, in `test_every_module_is_probed`, that it holds `runs` and has at least nine names.
 
@@ -111,15 +111,15 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
   | `Only the CLI imports the public HTTP client` | `groundly_mcp._probe`, `groundly_bridge._probe` and `groundly_sandbox._probe`, each → `groundly_client` |
   | `Adapters and infrastructure are wired only by the composition root` | `M.runs._probe` → `S.infra.events` |
 
-- [ ] **Step 2: Run it.** `uv run --locked pytest tests/architecture/test_import_contracts.py -q`. Expected: the row for the package API fails, because no contract has that name. The others pass on today's contracts.
-- [ ] **Step 3: Merge the contracts (SJ-1).** In `pyproject.toml`:
+- [x] **Step 2: Run it.** `uv run --locked pytest tests/architecture/test_import_contracts.py -q`. Expected: the row for the package API fails, because no contract has that name. The others pass on today's contracts.
+- [x] **Step 3: Merge the contracts (SJ-1).** In `pyproject.toml`:
   - "Core module layers": `containers = ["groundly_server.modules.*"]`. Leave `layers` and `exhaustive` as they are on the branch.
   - Replace the nine contracts "<module> reaches other modules only through their package API" with one, named `Modules reach each other only through their package API`: `type = "forbidden"`, `source_modules = ["groundly_server.modules.*"]`, the same four `forbidden_modules`, `allow_indirect_imports = true`. import-linter skips a module's own parts by itself.
   - If `sharing/backup.py` or `practice/transfer.py` exists in `apps/server/src/groundly_server/modules` on the branch, #122 has landed: add `groundly_server.modules.*.backup` and `groundly_server.modules.*.transfer` to these `forbidden_modules`.
 
   In `docs/v2/architecture-map.md:112`, `one import-linter contract per module` becomes `import contracts that hold for every module`.
-- [ ] **Step 4: Run** the test again and the checks. Expected: all pass. **Break:** set `source_modules` of the new contract to `["groundly_server.modules.jobs"]`; the package API row must fail and list the other eight modules. Then set `containers` to `["groundly_server.modules.jobs"]`; the layers row must do the same. Commit: `test(architecture): one import contract for every module (SJ-1, SJ-23, CC-20)`.
-- [ ] **Step 5: Add the failing rows for the new contracts.** Also add `M.runs._probe` → `S.infra.mediation` to the row of "Adapters and infrastructure…".
+- [x] **Step 4: Run** the test again and the checks. Expected: all pass. **Break:** set `source_modules` of the new contract to `["groundly_server.modules.jobs"]`; the package API row must fail and list the other eight modules. Then set `containers` to `["groundly_server.modules.jobs"]`; the layers row must do the same. Commit: `test(architecture): one import contract for every module (SJ-1, SJ-23, CC-20)`.
+- [x] **Step 5: Add the failing rows for the new contracts.** Also add `M.runs._probe` → `S.infra.mediation` to the row of "Adapters and infrastructure…".
 
   | Contract | Planted |
   | --- | --- |
@@ -127,13 +127,13 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
   | `No module imports Dishka or a web framework` | `M.jobs.adapters` → `dishka`; `M.subjects.application` → `fastapi`; `M.runs.application` → `fastmcp`; `M.sharing.domain` → `starlette`; `M.system.ports` → `httpx` |
 
   Run the test. Expected: these three rows fail.
-- [ ] **Step 6: Add the contracts.** Both are `forbidden` with `allow_indirect_imports = true`, and stand after "Domain is framework-free", which stays as it is:
+- [x] **Step 6: Add the contracts.** Both are `forbidden` with `allow_indirect_imports = true`, and stand after "Domain is framework-free", which stays as it is:
   - `Only a module's adapters reach a database`: `source_modules` are `groundly_server.modules.*.domain`, `.application` and `.ports`; `forbidden_modules` are `sqlalchemy`, `sqlite3`, `groundly_server.infra.db`, `groundly_server.infra.subject_db` and `groundly_server.infra.progress_db`. If `sharing/backup.py` or `practice/transfer.py` exists on the branch, add `groundly_server.modules.*.backup` and `groundly_server.modules.*.transfer` to the `source_modules`.
   - `No module imports Dishka or a web framework`: `source_modules = ["groundly_server.modules"]`; `forbidden_modules` are `dishka`, `fastapi`, `fastmcp`, `starlette` and `httpx`.
   - Add `groundly_server.infra.mediation` to the `forbidden_modules` of "Adapters and infrastructure are wired only by the composition root".
 
   Run the test and the checks. Expected: all pass, and `lint-imports` reports every contract as kept with no change to the code. If one is broken by code that came to `main` since, stop and report it. Commit: `test(architecture): keep databases and frameworks out of the modules (SJ-1)`.
-- [ ] **Step 7: Delete `test_the_contracts_hold` (CC-20)**, with what only it uses. **Break:** append `import groundly_server.modules.subjects.ports  # noqa: F401` to `apps/server/src/groundly_server/modules/jobs/domain.py`, check with `git diff` that the edit hook left it there, and run `uv run --locked lint-imports`, the command of CI's `quick` job. It must exit with an error and name that import. Undo it. Run the test and the checks. Commit: `test(architecture): leave the contracts' own run to CI (CC-20)`.
+- [x] **Step 7: Delete `test_the_contracts_hold` (CC-20)**, with what only it uses. **Break:** append `import groundly_server.modules.subjects.ports  # noqa: F401` to `apps/server/src/groundly_server/modules/jobs/domain.py`, check with `git diff` that the edit hook left it there, and run `uv run --locked lint-imports`, the command of CI's `quick` job. It must exit with an error and name that import. Undo it. Run the test and the checks. Commit: `test(architecture): leave the contracts' own run to CI (CC-20)`.
 
 ### Task 2: Share the equal blocks of `ci.yml` (TL-4)
 
