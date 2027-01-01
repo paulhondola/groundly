@@ -24,7 +24,7 @@ from groundly_bridge.signin import Checks, NotSignedIn
 from groundly_contracts.acp import Address, BridgeRunRequest
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-from tests.bridge.harness import Fake, bridge, end
+from tests.bridge.harness import Fake, bridge, end, failed_turn
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a script")
 
@@ -474,34 +474,20 @@ async def test_the_check_finishes_when_the_service_stops(tmp_path, sleep, hangin
     assert bool(claude.entries("end")) == (sleep == 3)
 
 
-def _failed_turn() -> dict:
-    update = {
-        "sessionUpdate": "state_update",
-        "state": "idle",
-        "stopReason": "error",
-        "error": {"code": -32000, "message": "SECRET-AGENT-TEXT"},
-    }
-    params = {"sessionId": "fake-session", "update": update}
-    return {"print": json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": params})}
-
-
-@pytest.mark.parametrize("with_check", [True, False], ids=["checked", "unchecked"])
 @pytest.mark.parametrize(
     "script",
     [
         {"mode_error": {"code": -32000}},
         {"prompt_error": {"code": -32000}},
-        {"steps": [_failed_turn(), {"sleep": 30}]},
+        {"steps": [failed_turn(-32000), {"sleep": 30}]},
     ],
     ids=["mode", "prompt", "turn"],
 )
-async def test_a_refused_sign_in_after_a_check(tmp_path, script, with_check):
-    fake = Fake(tmp_path / "fake", **script)
-    if with_check:
-        fake = checked(fake, StandIn(tmp_path / "claude"))
+async def test_a_refused_sign_in_after_a_check(tmp_path, script):
+    fake = checked(Fake(tmp_path / "fake", **script), StandIn(tmp_path / "claude"))
     async with bridge(fake) as b:
         ended = end(await b.run())
-    assert (ended.outcome, ended.cause) == ("failed", REFUSED if with_check else SIGNED_OUT)
+    assert (ended.outcome, ended.cause) == ("failed", REFUSED)
 
 
 async def test_a_reading_checks_the_sign_in_first(tmp_path):

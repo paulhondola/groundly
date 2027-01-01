@@ -31,6 +31,19 @@ UPDATE = "npm install -g fake-adapter"
 SANDBOX_TOKEN = "sandbox-token-SECRET"
 
 
+def failed_turn(code: int, data: object = None) -> dict:
+    """A step in which the agent's turn ends in an error of this code and data."""
+    error = {"code": code, "message": "SECRET-AGENT-TEXT", "data": data}
+    update = {
+        "sessionUpdate": "state_update",
+        "state": "idle",
+        "stopReason": "error",
+        "error": error,
+    }
+    params = {"sessionId": "fake-session", "update": update}
+    return {"print": json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": params})}
+
+
 class Core:
     def __init__(self) -> None:
         self.url = ""

@@ -14,7 +14,16 @@ from groundly_bridge.session import AgentTransport
 from groundly_contracts.skills import skill_text
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-from tests.bridge.harness import FAKE_AGENT, SEARCH, TOKEN, Fake, bridge, end, of
+from tests.bridge.harness import (
+    FAKE_AGENT,
+    SEARCH,
+    TOKEN,
+    Fake,
+    bridge,
+    end,
+    failed_turn,
+    of,
+)
 
 
 async def test_a_run_calls_an_allowed_tool_through_the_socket_with_the_token(tmp_path):
@@ -381,18 +390,6 @@ _DOWN = "Claude's service is unavailable — try again in a few minutes"
 _OTHER = "the agent's request to its provider failed"
 
 
-def _failed_turn(code: int, data: object) -> dict:
-    error = {"code": code, "message": "SECRET-AGENT-TEXT", "data": data}
-    update = {
-        "sessionUpdate": "state_update",
-        "state": "idle",
-        "stopReason": "error",
-        "error": error,
-    }
-    params = {"sessionId": "fake-session", "update": update}
-    return {"print": json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": params})}
-
-
 @pytest.mark.parametrize(
     ("code", "data", "cause"),
     [
@@ -408,7 +405,7 @@ def _failed_turn(code: int, data: object) -> dict:
     ],
 )
 async def test_a_failed_turn_is_named_from_its_code_and_kind(tmp_path, code, data, cause):
-    fake = Fake(tmp_path, steps=[_failed_turn(code, data), {"sleep": 30}])
+    fake = Fake(tmp_path, steps=[failed_turn(code, data), {"sleep": 30}])
     async with bridge(fake) as b:
         ended = end(await b.run())
     assert (ended.outcome, ended.cause) == ("failed", cause)
