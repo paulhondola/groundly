@@ -235,6 +235,42 @@ async def test_the_index_routes_refuse_foreign_requests(core, tmp_path):
     assert deleted.status_code == 200 and [i["name"] for i in deleted.json()["items"]] == ["fixed"]
 
 
+async def test_the_backup_routes_refuse_foreign_requests(core, tmp_path):
+    _app, client = core
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    (folder / "a.md").write_text("# A\n\nContent to back up.\n")
+    assert (await indexed(client, "demo", path=str(folder)))["state"] == "succeeded"
+    drive = tmp_path / "drive"
+    bodies = {
+        "/api/backup": {"folder": str(drive)},
+        "/api/restore/info": {"folder": str(drive)},
+        "/api/restore": {
+            "folder": str(drive),
+            "courses": [{"subject": "demo", "digest": "0" * 64}],
+        },
+    }
+    before = (await client.get("/api/jobs", params={"backups": "true"})).json()
+    for route, body in bodies.items():
+        r = await client.post(route, json=body, headers={"Host": "evil.example:8765"})
+        assert r.status_code == 400, route
+        for origin in ("http://evil.example", "null"):
+            r = await client.post(route, json=body, headers={"Origin": origin})
+            assert (r.status_code, r.json()["detail"]) == (403, "foreign origin")
+        for ctype in ("application/x-www-form-urlencoded", "multipart/form-data", "text/plain"):
+            r = await client.post(route, content=json.dumps(body), headers={"Content-Type": ctype})
+            assert r.status_code == 415, ctype
+    assert not drive.exists()
+    assert (await client.get("/api/jobs", params={"backups": "true"})).json() == before
+
+    # The CLI sends no Origin: the routes are there to be guarded.
+    made = await client.post("/api/backup", json=bodies["/api/backup"])
+    assert made.status_code == 200, made.text
+    await wait_job(client, made.json()["courses"][0]["job"]["id"])
+    assert (await client.post("/api/restore/info", json=bodies["/api/restore/info"])).is_success
+    assert (await client.post("/api/restore", json=bodies["/api/restore"])).status_code == 202
+
+
 async def test_preparing_an_export_needs_the_pages_origin(core, tmp_path):
     from tests.integration.test_practice_http import ORIGIN, _course
 

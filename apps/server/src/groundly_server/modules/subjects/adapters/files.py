@@ -272,6 +272,22 @@ class FileRegistry:
         data = {k: v for k, v in asdict(manifest).items() if k not in optional or v is not None}
         _atomic_write(folder / "manifest.json", json.dumps(data, ensure_ascii=False))
 
+    def backup_note(self, subject: str) -> str | None:
+        try:
+            return (self._folder(subject) / "backups.json").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except UnicodeDecodeError:
+            return ""  # broken counts as none
+
+    def write_backup_note(self, subject: str, created_at: str, text: str) -> None:
+        manifest = self.manifest(subject)
+        if manifest is None or manifest.created_at != created_at:
+            raise SubjectNotFound(subject)
+        folder = self._folder(subject)
+        _atomic_write(folder / "backups.json", text, durable=True)  # never makes the folder
+        _sync_folder(folder)
+
     def manifests(self) -> list[Manifest | SourcesFileInvalid | Unreadable]:
         found: list[Manifest | SourcesFileInvalid | Unreadable] = []
         for folder in sorted(self._root.glob("*")) if self._root.is_dir() else []:

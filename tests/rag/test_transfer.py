@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 import pytest
-from groundly_contracts.rag import RagTransferBuildRequest
+from groundly_contracts.rag import RagTransferBuildRequest, RagTransferExportRequest
 from groundly_rag import transfer
 from groundly_rag.app import create_app
 from groundly_rag.channels import Bm25Channel, DenseChannel, EncodedQuery, SparseChannel
@@ -199,6 +199,7 @@ async def test_an_exported_index_builds_back_identical(home):
         built = (await c.post("/transfer/build", json=_build_body(staged, folder))).json()
     assert exported == {
         "passages": 6,
+        "cancelled": False,
         "stale": [],
         "model": EMBEDDING_MODEL,
         "revision": HF_REVISION,
@@ -572,3 +573,23 @@ async def test_validation_holds_no_file_in_memory(home):
     finally:
         tracemalloc.stop()
     assert peak < size / 10
+
+
+def test_a_stopped_export_ends_inside_a_query(home):
+    """With no passage to write, only the query itself can notice the stop."""
+    path = _index(home)
+    store = IndexStore(path)
+    with store.conn:
+        store.conn.executemany(
+            "INSERT INTO files VALUES ('lec', ?, ?)", ((f"{n}.md", A) for n in range(20_000))
+        )
+    stop = threading.Event()
+    stop.set()
+    request = RagTransferExportRequest(**_export_body(_transfers(home, "export-1"), files=[]))
+
+    reply = transfer.export_passages(store, Path(request.folder), request, stop)
+
+    assert (reply.cancelled, reply.passages, reply.stale) == (True, 0, [])
+    # The handler is gone: the same long query now runs to its end.
+    assert len(store.conn.execute("SELECT * FROM files ORDER BY sha256").fetchall()) > 20_000
+    store.close()

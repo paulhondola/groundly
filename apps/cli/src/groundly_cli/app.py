@@ -22,7 +22,10 @@ from groundly_contracts.api import (
     JobInfo,
     ModelInfo,
     ModelList,
+    OtherCopy,
     RagStatus,
+    RestorableCourse,
+    RestoreChoice,
     RunInfo,
     ServiceStatus,
 )
@@ -436,7 +439,9 @@ def delete_index(
     _echo(f"deleted the {index} index of {subject}")
 
 
-jobs_app = typer.Typer(help="List, cancel and retry jobs: indexing, imports and agent runs.")
+jobs_app = typer.Typer(
+    help="List, cancel and retry jobs: indexing, imports, backups and agent runs."
+)
 app.add_typer(jobs_app, name="jobs")
 
 
@@ -448,9 +453,12 @@ def jobs(ctx: typer.Context) -> None:
     client = Client()
     try:
         # ponytail: one request per index job for its counts; add counts to JobInfo if slow.
-        for job in client.jobs().jobs[:20]:
+        for job in client.jobs(backups=True).jobs[:20]:  # Core lists them newest first, by id
             if job.run is not None:
                 rest = _run_line(job, job.run)
+            elif job.kind == "backup":
+                lost = sum(f.status == "failed" for f in client.job(job.id).items)
+                rest = [*([f"{_count(lost, 'file')} not copied"] if lost else []), *_cause(job)]
             else:
                 index = (
                     [job.index]
@@ -466,7 +474,7 @@ def jobs(ctx: typer.Context) -> None:
 @jobs_app.command("cancel")
 def cancel_job(job_id: int) -> None:
     """Cancel job JOB_ID: a queued job at once, indexing or an import after its current file,
-    a run by stopping its agent."""
+    a backup with the earlier one kept, a run by stopping its agent."""
     try:
         job = Client().cancel_job(job_id)
     except GroundlyError as exc:
@@ -696,6 +704,244 @@ def import_bundle(
     _follow(client, job.id, verbose=False)
     if "index" not in info.parts:
         _echo(f"run `groundly index {info.target}` to index its {info.files} files")
+
+
+_MISSING = {
+    "unplugged": "its drive or folder isn't available",
+    "gone": "the file isn't there any more",
+    "changed": "it has changed since it was last read",
+    "unreadable": "it can't be read",
+}
+
+
+def _why(reason: str | None) -> str:
+    return _MISSING.get(reason or "", reason or "")
+
+
+def _job_cause(job: JobInfo) -> str:
+    return job.error or job.reason or job.state
+
+
+def _wait(client: Client, jobs: dict[str, int], verb: str) -> dict[str, JobDetail]:
+    """Follow each course's job to its end, however it ends. Ctrl-C leaves them working."""
+    done: dict[str, JobDetail] = {}
+    try:
+        # The lane runs one at a time, in the order of the ids.
+        for subject, job_id in sorted(jobs.items(), key=lambda job: job[1]):
+            show = _steps(f"{subject}: {verb}")
+            while True:
+                job = client.job(job_id)
+                if job.progress is not None:
+                    show(job.progress.done, job.progress.total)
+                if job.state in _FINISHED:
+                    break
+                time.sleep(POLL_SECONDS)
+            done[subject] = job
+    except KeyboardInterrupt:
+        for subject, job_id in jobs.items():
+            if subject not in done:
+                _echo(f"still running — groundly jobs cancel {job_id}")
+        raise typer.Exit(130) from None
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    return done
+
+
+def _overwrite_question(subject: str, other: OtherCopy) -> str:
+    if other.written_at is None:
+        return f"the folder holds another copy of {subject} that can't be read — overwrite it?"
+    return (
+        f"the folder holds another copy of {subject}, written {other.written_at}, with "
+        f"{_count(other.questions or 0, 'question')} and {_count(other.tests or 0, 'test')} "
+        "— overwrite it?"
+    )
+
+
+@app.command()
+def backup(
+    to: Annotated[Path, typer.Option("--to", help="Folder to back every course up to")],
+    yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
+) -> None:
+    """Back up every course, with its test history, to a folder."""
+    client = Client()
+    folder = to.absolute()
+    try:
+        reply = client.back_up(folder)
+        courses = {c.subject: c for c in reply.courses}
+        left = reply.left
+        asked = {c.subject: c.other for c in reply.courses if c.state == "other" and c.other}
+        try:
+            agreed = {
+                subject: other.digest
+                for subject, other in asked.items()
+                if yes or typer.confirm(_inert(_overwrite_question(subject, other)))
+            }
+        except typer.Abort:
+            _echo("")  # the question's line has no end of its own
+            for course in reply.courses:
+                if course.job is not None:
+                    _echo(f"still running — groundly jobs cancel {course.job.id}")
+            raise
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    refused = None  # why the second request failed; the first one's jobs are still working
+    if agreed:
+        try:
+            reply = client.back_up(folder, agreed)
+        except GroundlyError as exc:
+            refused = str(exc)
+        else:
+            left = reply.left
+            # A course whose first job is done by now would be called unchanged.
+            courses |= {
+                c.subject: c for c in reply.courses if c.subject in asked or c.job is not None
+            }
+    jobs = {s: c.job.id for s, c in courses.items() if c.state == "job" and c.job is not None}
+    done = _wait(client, jobs, "copied")
+    failed = False
+    if not courses:
+        _echo("nothing to back up")
+    for subject, course in courses.items():
+        missing = [(m.file, m.reason) for m in course.missing]
+        match course.state:
+            case "job":
+                job = done[subject]
+                if job.state == "succeeded":
+                    line = "backed up"
+                    missing = [
+                        (f"{i.source}/{i.relative_path}", i.error)
+                        for i in job.items
+                        if i.status == "failed"
+                    ]
+                else:
+                    line, failed = f"failed — {_job_cause(job)}", True
+            case "unchanged":
+                line = "unchanged"
+            case "busy":
+                line = "skipped — it is being read or imported, so it wasn't backed up this time"
+            case "other" if subject in agreed and refused is not None:
+                line, failed = f"failed — {refused}", True
+            case "other" if subject in agreed:
+                line = "skipped — another copy came into the folder meanwhile; run the backup again"
+            case "other":
+                line = "skipped — the other copy stays in the folder"
+            case _:
+                line, failed = f"failed — {course.cause}", True
+        _echo(f"{subject}: {line}")
+        for file, reason in missing:
+            _echo(f"  {file} couldn't be copied: {_why(reason)}")
+        for file in course.key_files:
+            _echo(f"  {file} looks like a key or credentials file, so it isn't in the backup")
+        for skipped in course.skipped:
+            _echo(
+                f"  {skipped.file} isn't in the backup: {skipped.reason or 'indexing skipped it'}"
+            )
+        for source in course.unread:
+            _echo(
+                f"  no file of {source} has been read yet, so none is in the backup — run "
+                f"`groundly index {subject}`"
+            )
+    for name in left:
+        _echo(f"{name} is still in the backup — delete its folder there if you don't want it")
+    if failed:
+        raise typer.Exit(1)
+
+
+def _listing(course: RestorableCourse) -> str:
+    if course.cause is not None:
+        return f"{course.subject}: {course.cause}"
+    return (
+        f"{course.subject}: written {course.written_at}, {_format_bytes(course.size)}, "
+        f"{_count(course.tests, 'test')}, {_count(len(course.missing), 'file')} missing, "
+        f"{'already here' if course.exists else 'new'}"
+    )
+
+
+@app.command()
+def restore(
+    folder: Path,
+    courses: Annotated[list[str] | None, typer.Argument()] = None,
+    replace: Annotated[
+        bool, typer.Option("--replace", help="Also restore over courses that are already here")
+    ] = False,
+    yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
+) -> None:
+    """Restore courses from a backup FOLDER: all of them, or only COURSES."""
+    client = Client()
+    folder = folder.absolute()
+    try:
+        held = client.restore_info(folder).courses
+        if unknown := [n for n in courses or [] if n not in {c.subject for c in held}]:
+            raise _fail(f"the backup holds no course {', '.join(unknown)}")
+        for course in held:
+            _echo(_listing(course))
+        chosen = [c for c in held if not courses or c.subject in courses]
+        causes: dict[str, str | None] = {c.subject: c.cause for c in chosen if c.cause is not None}
+        skipped: dict[str, str] = {}
+        picked: list[RestorableCourse] = []
+        if new := [c for c in chosen if c.cause is None and not c.exists]:
+            if yes or typer.confirm(_inert(f"restore {' and '.join(c.subject for c in new)}?")):
+                picked += new
+            else:
+                skipped |= {c.subject: "you said no" for c in new}
+        for course in (c for c in chosen if c.cause is None and c.exists):
+            if not replace:
+                skipped[course.subject] = "it is already here; add --replace to restore it"
+                continue
+            count = course.existing_questions
+            questions = (
+                "questions (they can't be counted)" if count is None else f"{count} questions"
+            )
+            question = (
+                f"replace {course.subject}? Its {questions}, its test "
+                "history and any copied files on this computer are deleted"
+            )
+            if yes or typer.confirm(_inert(question)):
+                picked.append(course)
+            else:
+                skipped[course.subject] = "it stays as it is"
+        jobs: dict[str, int] = {}
+        if picked:
+            choices = [
+                # Only what was shown as here was agreed to be replaced.
+                RestoreChoice(subject=c.subject, digest=c.digest or "", replace=c.exists)
+                for c in picked
+            ]
+            for answer in client.restore(folder, choices).courses:
+                if answer.job is not None:
+                    jobs[answer.subject] = answer.job.id
+                else:
+                    causes[answer.subject] = answer.cause
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    done = _wait(client, jobs, "unpacked")
+    failed = False
+    for course in chosen:
+        subject = course.subject
+        if subject in skipped:
+            _echo(f"{subject}: skipped — {skipped[subject]}")
+        elif subject in done and done[subject].state == "succeeded":
+            _echo(f"{subject}: restored")
+            missing = {m.file for m in course.missing}
+            for m in course.missing:
+                _echo(f"  {m.file} is missing from the backup: {_why(m.reason)}")
+            waiting = sum(
+                i.status == "skipped" and f"{i.source}/{i.relative_path}" not in missing
+                for i in done[subject].items
+            )
+            if waiting:
+                what = "file waits" if waiting == 1 else "files wait"
+                _echo(f"  {waiting} {what} to be indexed")
+            if missing or waiting:
+                _echo(f"  run `groundly index {subject}`")
+        else:
+            cause = _job_cause(done[subject]) if subject in done else causes.get(subject)
+            _echo(f"{subject}: failed — {cause}")
+            failed = True
+    if failed:
+        raise typer.Exit(1)
+    if not picked:
+        _echo("nothing to restore")
 
 
 @app.command()

@@ -59,6 +59,10 @@ def _lint_with(tmp_path: Path, planted: list[tuple[str, str]]) -> subprocess.Com
             [
                 (f"{M}.{m}._probe", f"{M}.{'jobs' if m == 'subjects' else 'subjects'}.ports")
                 for m in MODULES
+            ]
+            + [
+                (f"{M}.jobs._probe", f"{M}.sharing.backup"),
+                (f"{M}.jobs._probe", f"{M}.practice.transfer"),
             ],
             id="package-api",
         ),
@@ -91,6 +95,8 @@ def _lint_with(tmp_path: Path, planted: list[tuple[str, str]]) -> subprocess.Com
                 (f"{M}.jobs.ports", "sqlalchemy"),
                 (f"{M}.jobs.application", f"{S}.infra.db"),
                 (f"{M}.practice.ports", f"{S}.infra.progress_db"),
+                (f"{M}.sharing.backup", "sqlite3"),
+                (f"{M}.practice.transfer", f"{S}.infra.progress_db"),
             ],
             id="database",
         ),

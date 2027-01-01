@@ -226,6 +226,24 @@ class SubjectCatalog:
     def sources(self, subject: str) -> list[Source]:
         return self._registry.sources(subject)
 
+    def linked_folders(self) -> list[Path]:
+        """Groundly's home and every linked folder. A course whose sources can't be read is
+        passed over: what the sandbox closes never is."""
+        folders = [self._registry.home]
+        for name in self.names():
+            try:
+                sources = self._registry.sources(name)
+            except (SourcesFileInvalid, InvalidSourceName, OSError):
+                continue
+            folders += (s.path for s in sources if s.mode == "linked")
+        return folders
+
+    def backup_note(self, subject: str) -> str | None:
+        return self._registry.backup_note(subject)
+
+    def write_backup_note(self, subject: str, created_at: str, text: str) -> None:
+        self._registry.write_backup_note(subject, created_at, text)
+
     def link(self, subject: str, folder: Path, name: str | None, copy: bool = False) -> LinkResult:
         return link_source(self._registry, subject, folder, name, copy)
 
@@ -244,7 +262,13 @@ class SubjectCatalog:
     def other_case(self, subject: str) -> str | None:
         return self._registry.other_case(subject)
 
-    def stage(self, staged_home: Path, manifest: Manifest, sources: Sequence[str]) -> Path:
+    def stage(
+        self,
+        staged_home: Path,
+        manifest: Manifest,
+        sources: Sequence[str],
+        backup_note: str | None = None,
+    ) -> Path:
         """Write a staged subject's manifest and its sources, every one copied; returns its
         folder."""
         staged = self._registry.at(staged_home)
@@ -253,6 +277,8 @@ class SubjectCatalog:
             manifest.name,
             [Source(n, staged.copy_path(manifest.name, n), "copied") for n in sources],
         )
+        if backup_note is not None:
+            staged.write_backup_note(manifest.name, manifest.created_at, backup_note)
         return staged_home / "subjects" / manifest.name
 
     async def stage_materials(
@@ -495,6 +521,8 @@ class RemoveSubjectHandler:
                 raise SubjectBusy(*active)
             if not await asyncio.to_thread(self._exists, subject):
                 raise SubjectNotFound(subject)
+            cause = f"the backup of {subject} was stopped so that {subject} could be removed"
+            await self._jobs.end_backups(subject, cause)
             await self._rag.drop(subject)
             await asyncio.to_thread(self._remove, subject)
         return Removed(subject=subject)

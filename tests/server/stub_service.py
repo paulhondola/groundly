@@ -67,6 +67,16 @@ def main() -> None:
             self.end_headers()
             self.wfile.write(body)
 
+        def do_POST(self) -> None:
+            # Read first: a reply with the body unread can reset the connection.
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            given = self.headers.get("Authorization", "").encode()
+            if not hmac.compare_digest(given, expected_token):
+                self._send_json(401, {"detail": "missing or wrong token"})
+                return
+            print(f"posted {urlparse(self.path).path}", file=sys.stderr, flush=True)
+            self._send_json(404, {"detail": "not found"})
+
         def do_GET(self) -> None:
             nonlocal muted
             given = self.headers.get("Authorization", "").encode()

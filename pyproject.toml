@@ -125,7 +125,7 @@ forbidden_modules = ["groundly_client"]
 name = "Core module layers"
 type = "layers"
 containers = ["groundly_server.modules.*"]
-layers = ["(adapters)", "(application)", "(ports)", "(domain)"]
+layers = ["(adapters)", "(application) : (backup) : (transfer)", "(ports)", "(domain)"]
 exhaustive = false
 
 [[tool.importlinter.contracts]]
@@ -137,6 +137,8 @@ forbidden_modules = [
     "groundly_server.modules.*.ports",
     "groundly_server.modules.*.domain",
     "groundly_server.modules.*.adapters",
+    "groundly_server.modules.*.backup",
+    "groundly_server.modules.*.transfer",
 ]
 allow_indirect_imports = true
 
@@ -197,6 +199,8 @@ source_modules = [
     "groundly_server.modules.*.domain",
     "groundly_server.modules.*.application",
     "groundly_server.modules.*.ports",
+    "groundly_server.modules.*.backup",
+    "groundly_server.modules.*.transfer",
 ]
 forbidden_modules = [
     "sqlalchemy",

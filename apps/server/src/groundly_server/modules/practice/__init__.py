@@ -26,6 +26,7 @@ from groundly_server.modules.practice.domain import (
     UnknownAttempt,
     UnknownScope,
 )
+from groundly_server.modules.practice.transfer import InvalidHistory
 
 __all__ = [
     "Answer",
@@ -39,6 +40,7 @@ __all__ = [
     "GetProgress",
     "GetStandings",
     "Given",
+    "InvalidHistory",
     "InvalidTest",
     "ListAttempts",
     "NewAnswer",

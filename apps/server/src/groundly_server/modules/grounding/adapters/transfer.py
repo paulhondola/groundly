@@ -18,6 +18,7 @@ from groundly_server.infra.subject_db import (
     topics_table,
 )
 from groundly_server.infra.threads import run_to_end
+from groundly_server.modules.grounding.domain import NOT_FOUND
 from groundly_server.modules.grounding.ports import (
     Numbered,
     Row,
@@ -56,7 +57,7 @@ def _evidence_row(found: Any) -> Row:
     # format.
     confirmation = (
         None
-        if found.confirmed_sha256 is None
+        if found.confirmed_sha256 in (None, NOT_FOUND)
         else {"sha256": found.confirmed_sha256, "page": found.confirmed_page, "handle": None}
     )
     return {name: getattr(found, name) for name in _EVIDENCE_FIELDS} | {
