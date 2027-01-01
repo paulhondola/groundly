@@ -240,8 +240,8 @@ The approved spec's own commits on this branch already hold that edit, with thos
 - Consumes: `RagTimedOut`, `HttpRag.silent() -> bool`, `HttpRag.stop_now() -> bool`.
 - Produces: `RagIndexer.silent`, `RagIndexer.stop_now`; `EvidenceRevalidator.revalidate(subject, index, cancel: asyncio.Event | None = None)`; `_SILENT_SECONDS = 30.0`, `_ASK_AGAIN_SECONDS = 1.0`, `_LAST_CHANCE_SECONDS = 5.0`; the private class `_SilenceWatch`. `SourceIndexer`'s constructor and `run` keep their signatures.
 
-- [ ] **Step 1: Prepare the doubles.** `FakeRag.silent` returns False. `FakeRag.stop_now` returns True. `RecordingRevalidator.revalidate` and the two `Evidence.revalidate` in `test_handlers.py` take `cancel=None`; what they record stays the same.
-- [ ] **Step 2: Write the failing tests** in `tests/server/test_frozen_index.py`, reusing `FakeRag`, `World`, `_two_files`, `_indexed`, `_rows` and `_states` from `tests.server.test_handlers`. Set `_SILENT_SECONDS` to 0.3, `_ASK_AGAIN_SECONDS` to 0.02 and `_LAST_CHANCE_SECONDS` to 0.2, and put `asyncio.wait_for(..., 10)` around each run. A `FreezingRag(FakeRag)` freezes in one named call: that call sets `frozen`, waits until `stop_now` has run and raises `RagCrashed("SIGKILL")`. Until then `silent()` is True. It counts stops. A file whose outcome it gave is in its `held`, as in `FakeRag`.
+- [x] **Step 1: Prepare the doubles.** `FakeRag.silent` returns False. `FakeRag.stop_now` returns True. `RecordingRevalidator.revalidate` and the two `Evidence.revalidate` in `test_handlers.py` take `cancel=None`; what they record stays the same.
+- [x] **Step 2: Write the failing tests** in `tests/server/test_frozen_index.py`, reusing `FakeRag`, `World`, `_two_files`, `_indexed`, `_rows` and `_states` from `tests.server.test_handlers`. Set `_SILENT_SECONDS` to 0.3, `_ASK_AGAIN_SECONDS` to 0.02 and `_LAST_CHANCE_SECONDS` to 0.2, and put `asyncio.wait_for(..., 10)` around each run. A `FreezingRag(FakeRag)` freezes in one named call: that call sets `frozen`, waits until `stop_now` has run and raises `RagCrashed("SIGKILL")`. Until then `silent()` is True. It counts stops. A file whose outcome it gave is in its `held`, as in `FakeRag`.
   - `test_a_cancel_ends_a_run_frozen_in_a_file`: freezes in the stream after the first file's outcome. `stopped_on_cancel` is True, one stop, the first file's row is `indexed` and in the result, the second has no status. A later run with a sound `FakeRag` whose `held` is a copy of the first one's, so that it holds the first file, sends only the second. With an empty `held` the source would count as lost and both would be sent.
   - `test_a_cancel_before_the_first_file_ends_the_run`, for `indexed` and `prepare`: `stopped_on_cancel`, no files in the result, one stop, no index request.
   - `test_a_request_that_runs_out_of_its_own_time_ends_the_run`: `indexed` waits for the cancel, then raises `RagTimedOut`; the limit is 30. With `silent()` True: `stopped_on_cancel`, one stop, and at least three health questions before it. With `silent()` False and the timeout only after the first answer: `stopped_on_cancel` and no stop.
@@ -262,8 +262,8 @@ The approved spec's own commits on this branch already hold that edit, with thos
   In `tests/server/test_citation_lookup.py`, with files a and b and RAG raising `RagTimedOut` for both:
   - `test_after_a_cancel_the_first_timeout_ends_the_recheck`: with the cancel event set, only a is asked and `RagTimedOut` is raised. With the event set during a's lookup, the same.
   - `test_without_a_cancel_every_file_is_asked_after_a_timeout`, for no event and for one that isn't set: both files are asked, two warnings are logged by type, and nothing is raised.
-- [ ] **Step 3: See them fail.** Run `uv run --locked pytest tests/server/test_frozen_index.py tests/server/test_citation_lookup.py -q`.
-- [ ] **Step 4: Write it.** The ports get the docstrings of `HttpRag.silent` and `Passages.stop_now`. `EvidenceRevalidator.revalidate` adds to its docstring: "Once `cancel` is set, the first lookup that runs out of time ends it and is raised." Comments of the three constants: "A cancelled run stops a RAG that has answered nothing for this long.", "How often a cancelled run asks RAG's health route." and "What a silent RAG still gets once a cancelled run's request ran out of its own time: one missed answer never stops it."
+- [x] **Step 3: See them fail.** Run `uv run --locked pytest tests/server/test_frozen_index.py tests/server/test_citation_lookup.py -q`.
+- [x] **Step 4: Write it.** The ports get the docstrings of `HttpRag.silent` and `Passages.stop_now`. `EvidenceRevalidator.revalidate` adds to its docstring: "Once `cancel` is set, the first lookup that runs out of time ends it and is raised." Comments of the three constants: "A cancelled run stops a RAG that has answered nothing for this long.", "How often a cancelled run asks RAG's health route." and "What a silent RAG still gets once a cancelled run's request ran out of its own time: one missed answer never stops it."
 
 ```python
 class _SilenceWatch:
@@ -336,8 +336,8 @@ class _SilenceWatch:
   - `_prepare` stays as it is: a cancel still ends its own wait at once, and `run` then waits in `settle`.
   - The `except` of `prune_cache` and the one of `revalidate` call `await watch.ended(exc)` and ignore the answer: the first then waits for the stop's end, and the second stops a silent RAG for a timeout. `run` passes its `cancel` to `revalidate`.
   - `CitationLookup.revalidate` takes `cancel: asyncio.Event | None = None`. In its `except RagFailed`, after the warning, it raises again when the error is a `RagTimedOut` and `cancel` is set. Nothing else changes. Say so in its docstring.
-- [ ] **Step 5: See them pass:** `uv run --locked pytest tests/server/test_frozen_index.py tests/server/test_citation_lookup.py tests/server/test_handlers.py tests/server/test_scan.py tests/server/test_drives.py tests/security/test_linked_folders.py -q`. Then the checks.
-- [ ] **Step 6: Commit** as `fix(index): end a cancelled index job when RAG freezes (#182)`.
+- [x] **Step 5: See them pass:** `uv run --locked pytest tests/server/test_frozen_index.py tests/server/test_citation_lookup.py tests/server/test_handlers.py tests/server/test_scan.py tests/server/test_drives.py tests/security/test_linked_folders.py -q`. Then the checks.
+- [x] **Step 6: Commit** as `fix(index): end a cancelled index job when RAG freezes (#182)`.
 
 ### Task 5: Prove it on a real suspended RAG
 

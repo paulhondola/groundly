@@ -1,13 +1,14 @@
 """Looks each citation without a handle that counts up by its text, after a run and in an
 import."""
 
+import asyncio
 import logging
 from collections.abc import Callable
 from pathlib import Path
 
 from groundly_contracts.rag import RagCitation, RagCitationsRequest, RagIndexedFile
 
-from groundly_server.infra.workers import IndexNotBuilt, IndexRefused, RagFailed
+from groundly_server.infra.workers import IndexNotBuilt, IndexRefused, RagFailed, RagTimedOut
 from groundly_server.modules.grounding.domain import Found, LookupFile
 from groundly_server.modules.grounding.ports import CitationSearch, CitationStore
 
@@ -29,14 +30,19 @@ class CitationLookup:
         self._store = store
         self._rag = rag
 
-    async def revalidate(self, subject: str, index: str) -> None:
-        """After a run of `index`. A file RAG fails on waits for the next run."""
+    async def revalidate(
+        self, subject: str, index: str, cancel: asyncio.Event | None = None
+    ) -> None:
+        """After a run of `index`. A file RAG fails on waits for the next run. Once `cancel` is
+        set, the first lookup that runs out of time ends the recheck and is raised."""
         for file in await self._store.files(subject, index):
             try:
                 await self._look_up(self._store, subject, index, file)
             except RagFailed as exc:
                 # The type only: the message can name the file.
                 log.warning("could not recheck evidence in %s: %s", subject, type(exc).__name__)
+                if isinstance(exc, RagTimedOut) and cancel is not None and cancel.is_set():
+                    raise
 
     async def before_switch(self, subject: str, index: str, file: RagIndexedFile) -> None:
         """Probes `index` even without citations, then looks up citations without a handle that
