@@ -174,7 +174,36 @@ def _html(name: str, cell: str) -> Case:
 
 
 _BROKEN = at("image", 0) + "<|box_start|>"
-_COVERED = "<fcel>w0q<nl><ucel><nl><fcel>w1q<nl>"
+# a table reply with a row that row spans cover whole, and what must be stored of it
+COVERED_ROWS = [
+    ("<fcel>w0q<nl><ucel><nl><fcel>w1q<nl>", "w0q\nw1q"),
+    (
+        "<ecel><fcel>w2q<nl><ucel><ucel><nl><ucel><ecel><nl><fcel>w4q<ecel><nl>",
+        "\tw2q\n\t\nw4q\t",
+    ),
+    (
+        (
+            "<fcel>Day<fcel>Room<nl><fcel>Mon<fcel>A1<nl><ucel><ucel><nl><ucel><ecel><nl>"
+            "<fcel>Tue<ecel><nl>"
+        ),
+        "Day\tRoom\nMon\tA1\n\t\nTue\t",
+    ),
+    (
+        '<table><tr><td rowspan="2">A</td></tr><tr></tr><tr><td>zz</td></tr></table>',
+        "A\nzz",
+    ),
+    (  # Docling counts no row of `th` cells that all span rows either
+        (
+            '<table><tr><th rowspan="2">Day</th><th rowspan="2">Room</th></tr><tr></tr>'
+            "<tr><td>Mon</td><td></td></tr></table>"
+        ),
+        "Day\tRoom\nMon\t",
+    ),
+    (
+        '<table><tr><th rowspan="2">A</th></tr><tr><th>b</th></tr><tr><td>c</td><td>d</td></tr></table>',
+        "A\t\n\tb\nc\td",
+    ),
+]
 # pages without any text of their own
 UNREADABLE = [
     Case("stray words", "stray words"),
@@ -252,12 +281,6 @@ UNREADABLE = [
     _html("less-than before y", "if x<y then"),
     _html("less-than before col", "if i<col and j>0"),
     _html("superscript", "10<sup>3</sup> m"),
-    # Docling doesn't count a row that row spans cover whole, so the next row's cells get no place
-    _table(
-        "row under a row span",
-        '<table><tr><td rowspan="2">A</td></tr><tr></tr><tr><td>zz</td></tr></table>',
-    ),
-    Case("row under a row span, own format", at("table", 0), (_COVERED,), library=True),
     Case(
         "table crop under one pixel",
         _PARAGRAPH + box("table", 100, 150, 900, 151),
@@ -391,6 +414,17 @@ def _read_with_the_real_library(folder: str) -> None:
         ["a = 1", "b = 2"],
     )
     assert [b.text for b in blocks] == ["a = 1", "b = 2"]
+
+    for reply, text in COVERED_ROWS:
+        _, [block] = read(at("table", 0), [reply])
+        assert block.text == text, (reply, block.text)
+
+    # pads every crop to a fiftieth of its width: refused before the library makes any
+    try:
+        read(at("table", 0), ["<fcel>a<nl>"], (300_000, 100))
+        raise AssertionError("a strip was read")
+    except PageFailed as error:
+        assert "so long and narrow" in str(error), error
 
     wrong = []
     for case in [c for c in UNREADABLE if c.for_the_library]:

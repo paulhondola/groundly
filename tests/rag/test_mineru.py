@@ -32,6 +32,7 @@ from PIL import Image
 
 from tests.presets import MARK, write_pdf
 from tests.rag.mineru_worker import (
+    COVERED_ROWS,
     EMPTY_PAGES,
     UNREADABLE,
     FakeClient,
@@ -201,6 +202,75 @@ def test_a_table_becomes_rows_and_cells(fake, page, own, content, text):
     assert block.kind == "table"
     if text is not None:
         assert block.text == text
+
+
+@pytest.mark.parametrize(
+    ("html", "text"),
+    [(reply, text) for reply, text in COVERED_ROWS if reply.startswith("<table")],
+)
+def test_a_row_that_spans_cover_whole_moves_no_cell(fake, page, html, text):
+    fake(at("table", 0), [html])
+    assert [b.text for b in _blocks(page)] == [text]
+
+
+def test_a_table_with_a_row_docling_wouldnt_count_fails(fake, pdf12, monkeypatch):
+    """The guard behind the removal of covered rows."""
+    monkeypatch.setattr(mineru, "_without_covered_rows", lambda text: (text, 3))
+    fake(at("table", 0), ['<table><tr><td rowspan="2">A</td></tr><tr></tr><tr></tr></table>'])
+    _fails(pdf12, UNREAD)
+
+
+TOO_MUCH_MEMORY = (
+    "MinerU can't read this page's shape: it is so long and narrow, or holds so many large "
+    "blocks, that it would need too much memory"
+)
+
+
+@pytest.mark.parametrize(
+    ("size", "layout", "fits"),
+    [
+        ((10_000, 10_000), at("text", 0), True),  # the largest image the worker accepts
+        ((10_000, 10_000), box("text", 0, 0, 1000, 1000), True),
+        ((2400, 3400), "".join(at("text", row) for row in range(9)), True),
+        ((300_000, 100), box("text", 0, 0, 1000, 1000), False),
+        ((100, 300_000), box("table", 0, 0, 1000, 1000), False),
+        ((60_000, 100), box("text", 0, 0, 1000, 1000) * 6, False),  # many boxes add up
+        ((300_000, 100), box("image", 0, 0, 1000, 1000), True),  # a picture isn't cropped
+    ],
+)
+def test_crops_that_would_take_too_much_memory_fail_before_they_are_made(
+    fake, pdf12, monkeypatch, size, layout, fits
+):
+    client = fake(layout, ["words"] * 9)
+    monkeypatch.setattr(mineru, "_render", lambda path, n: SimpleNamespace(size=size, mode="RGB"))
+    if fits:
+        assert [n for n, _ in pdf12()] == [12]
+        return
+    client.prepare_for_extract = lambda image, blocks: pytest.fail("the crops were made")
+    _fails(pdf12, TOO_MUCH_MEMORY)
+
+
+def test_the_page_that_is_rendered_is_the_one_asked_for(tmp_path):
+    mark = "0 0 50 50 re f"
+    path = write_pdf(tmp_path / "a.pdf", ["", mark, ""], (100, 100))
+    dark = [mineru._render(path, n).convert("L").getextrema()[0] < 128 for n in (1, 2, 3)]
+    assert dark == [False, True, False]
+
+
+def test_the_stored_cells_are_the_workers(fake, page):
+    """`_stored` decides what is lost, so it has to agree with what the worker stores."""
+    html = (
+        '<table><tr><td rowspan="2" colspan="2">merged</td><td>b</td></tr><tr><td>c</td></tr>'
+        '<tr><td colspan="3">wide</td></tr><tr><td></td><td rowspan="2">tall</td><td>d</td></tr>'
+        "<tr><td>e</td><td>f</td></tr></table>"
+    )
+    data = mineru._table(html)
+    fake(at("table", 0), [html])
+    [block] = _blocks(page)
+    stored = [block.text[b.start : b.end] for b in block.split_boundaries if b.kind == "cell"]
+    assert data is not None
+    assert [text for text in mineru._stored(data) if text] == stored
+    assert stored == ["merged", "b", "c", "wide", "tall", "d", "e", "f"]
 
 
 @pytest.mark.parametrize("written", ["[G3XA]", "[ G3XA ]"])

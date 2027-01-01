@@ -34,6 +34,12 @@ SCALE = 2.0  # the render scale of a page
 # The library drops the finish reason, so a reply this close to the limit counts as cut.
 _AT_LIMIT = 0.95 * MAX_TOKENS
 
+# The library pads a crop whose sides differ more than 50 times to width x width/50, enlarges one
+# with a side under 28 pixels, and holds every crop of a page at once: 400 million pixels are
+# 1.6 GB. A PDF page at scale 2 is about 2 million and the largest image the worker accepts
+# 100 million, so only a long strip, or many large boxes on top of each other, get here.
+_MAX_CROP_PIXELS = 400_000_000
+
 _LEFT_OUT = frozenset({"header", "footer", "page_number"})
 _PICTURES = frozenset({"image", "chart", "image_block", "unknown"})
 _CONTAINERS = frozenset({"list", "equation_block"})
@@ -109,6 +115,40 @@ def _html_converter() -> "DocumentConverter":
     return DocumentConverter(allowed_formats=[InputFormat.HTML])
 
 
+def _without_covered_rows(text: str) -> tuple[str, int]:
+    """`text` with every row taken out in which no cell starts, and each row span that crossed
+    one shortened; and the number of rows its first table then has. Docling doesn't count such a
+    row, nor a row of `th` cells that all span rows, so its row spans would reach too far down
+    and push later cells to the right: such a row's cells become `td`."""
+    from bs4 import BeautifulSoup
+    from docling.backend.html_backend import HTMLDocumentBackend
+
+    def span(cell: Any) -> int:
+        return HTMLDocumentBackend._get_cell_spans(cell)[1]  # as Docling will read it
+
+    soup = BeautifulSoup(text, "html.parser")  # Docling's parser
+    changed, counts = False, []
+    for table in soup.find_all("table"):
+        for group in table.find_all(["thead", "tbody"], recursive=False):
+            group.unwrap()
+        rows = table.find_all("tr", recursive=False)
+        cells = [row.find_all(["td", "th"], recursive=False) for row in rows]
+        covered = [i for i, own in enumerate(cells) if not own]
+        for i, own in enumerate(cells):
+            for cell in own:
+                if crossed := sum(i < c < i + span(cell) for c in covered):
+                    cell["rowspan"] = str(span(cell) - crossed)
+            if own and all(cell.name == "th" and span(cell) > 1 for cell in own):
+                for cell in own:
+                    cell.name = "td"
+                changed = True
+        for i in covered:
+            rows[i].decompose()
+        changed = changed or bool(covered)
+        counts.append(len(rows) - len(covered))
+    return str(soup) if changed else text, counts[0] if counts else 0
+
+
 def _table(text: str) -> "TableData | None":
     """The first table Docling finds in `text`, with plain cells: a rich cell points into the
     document it was read from."""
@@ -117,12 +157,13 @@ def _table(text: str) -> "TableData | None":
 
     if not text.strip():
         return None
+    text, rows = _without_covered_rows(text)
     # Without the charset Docling guesses the encoding and changes characters such as `²`.
     page = BytesIO(f'<meta charset="utf-8">{text}'.encode())
     tables = (
         _html_converter().convert(DocumentStream(name="table.html", stream=page)).document.tables
     )
-    if not tables:
+    if not tables or tables[0].data.num_rows != rows:  # cells would be moved
         return None
     data = tables[0].data
     cells = [TableCell.model_validate(c.model_dump(exclude={"ref"})) for c in data.table_cells]
@@ -196,6 +237,15 @@ def _unread(helper: Any, layout: str, asked: list[tuple[Any, str, list[str], str
     return False
 
 
+def _crop_pixels(block: Any, width: int, height: int) -> float:
+    """The size of the block's crop after the library's padding and enlarging."""
+    x1, y1, x2, y2 = block.bbox
+    sides = max((x2 - x1) * width, 1), max((y2 - y1) * height, 1)
+    long = max(sides)
+    short = max(min(sides), long / 50)
+    return long * short * max(1.0, 28 / short) ** 2
+
+
 def _read_page(client: "MinerUClient", image: "Image", n: int) -> "DoclingDocument":
     from docling_core.types.doc import DocItemLabel, DoclingDocument
 
@@ -218,6 +268,13 @@ def _read_page(client: "MinerUClient", image: "Image", n: int) -> "DoclingDocume
         raise at_limit
     blocks = helper.parse_layout_output(layout)
     kept = list(blocks)  # the next call can drop some
+    cropped = (block for block in blocks if block.type not in _CONTAINERS | _PICTURES)
+    if sum(_crop_pixels(block, *image.size) for block in cropped) > _MAX_CROP_PIXELS:
+        raise PageFailed(
+            n,
+            "MinerU can't read this page's shape: it is so long and narrow, or holds so many "
+            "large blocks, that it would need too much memory",
+        )
     pictures, prompts, params, indices = helper.prepare_for_extract(image, blocks)
     replies = model.batch_predict(pictures, prompts, params) if indices else []
     # a block's type and token map both change later
