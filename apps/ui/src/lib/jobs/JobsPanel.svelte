@@ -2,8 +2,6 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import TimeTree from "#lib/activity/TimeTree.svelte";
   import { duration, when } from "#lib/activity/words.js";
-  import { api, UNREACHABLE } from "#lib/api/client.js";
-  import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import {
     agentWords,
@@ -12,7 +10,9 @@
     type JobInfo,
     jobQuery,
     jobsQuery,
+    retryJob,
     runWords,
+    stopJob,
   } from "#lib/jobs/queries.js";
   import { said, statusSeen } from "#lib/status/queries.js";
 
@@ -56,14 +56,8 @@
 
   async function act(id: number, action: "cancel" | "retry") {
     delete refused[id];
-    const path = action === "cancel" ? "/api/jobs/{job_id}/cancel" : "/api/jobs/{job_id}/retry";
-    try {
-      const { error } = await api.POST(path, { params: { path: { job_id: id } }, body: {} });
-      if (error) refused[id] = { action, text: message(error, `could not ${action} job ${id}`) };
-    } catch {
-      refused[id] = { action, text: UNREACHABLE };
-    }
-    await client.invalidateQueries({ queryKey: ["jobs"] });
+    const text = await (action === "cancel" ? stopJob : retryJob)(client, id);
+    if (text) refused[id] = { action, text };
   }
 </script>
 

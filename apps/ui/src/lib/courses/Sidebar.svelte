@@ -8,15 +8,13 @@
   import { tick } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { page } from "$app/state";
-  import { api, UNREACHABLE } from "#lib/api/client.js";
-  import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import AddCourse from "#lib/courses/AddCourse.svelte";
   import CourseRow from "#lib/courses/CourseRow.svelte";
   import { importLine, jobsOf, lineOf, newImports } from "#lib/courses/line.js";
   import { seenAt } from "#lib/courses/seen.svelte.js";
   import { standingsQuery } from "#lib/courses/standings.js";
-  import { endedBadly, FINISHED, type JobInfo, jobsQuery } from "#lib/jobs/queries.js";
+  import { endedBadly, FINISHED, type JobInfo, jobsQuery, stopJob } from "#lib/jobs/queries.js";
   import { said, statusSeen } from "#lib/status/queries.js";
   import StatusGroup from "#lib/status/StatusGroup.svelte";
   import { unfinished } from "#lib/practice/session.svelte.js";
@@ -137,17 +135,7 @@
 
   async function stop(id: number) {
     delete refusals[id];
-    let text: string | null = null;
-    try {
-      const { error } = await api.POST("/api/jobs/{job_id}/cancel", {
-        params: { path: { job_id: id } },
-        body: {},
-      });
-      if (error) text = message(error, `could not stop job ${id}`);
-    } catch {
-      text = UNREACHABLE;
-    }
-    await client.invalidateQueries({ queryKey: ["jobs"], exact: true });
+    const text = await stopJob(client, id);
     if (text) refusals[id] = text;
   }
 

@@ -204,17 +204,17 @@ Item 25. **UI:** yes, markup moves but doesn't change.
 - Modify: `lib/jobs/queries.ts`, `lib/jobs/JobsPanel.svelte`, `lib/courses/Sidebar.svelte`, `lib/runs/RunStrip.svelte`, `lib/course/ImportState.svelte`, `lib/course/MaterialTab.svelte`
 - Test: `tests/browser/test_jobs_panel.py`
 
-- [ ] **Step 1: Write the failing test.** `test_a_refused_stop_without_a_cause_says_stop(site, page)` in `test_jobs_panel.py`: with `serve_jobs`, one running job 3; the route `**/api/jobs/3/cancel` answers status 500 with the body `boom`. Open `/settings` and press its button `Cancel`. The job's `alert` has the text `could not stop job 3`. Run it. Expected: it fails with "could not cancel job 3".
-- [ ] **Step 2: Move the helper.** From `MaterialTab.svelte` to `lib/jobs/queries.ts`, with its comment:
+- [x] **Step 1: Write the failing test.** `test_a_refused_stop_without_a_cause_says_stop(site, page)` in `test_jobs_panel.py`: with `serve_jobs`, one running job 3; the route `**/api/jobs/3/cancel` answers status 500 with the body `boom`. Open `/settings` and press its button `Cancel`. The job's `alert` has the text `could not stop job 3`. Run it. Expected: it fails with "could not cancel job 3".
+- [x] **Step 2: Move the helper.** From `MaterialTab.svelte` to `lib/jobs/queries.ts`, with its comment:
   - `act(client: QueryClient, request: () => Promise<{ error?: unknown }>, fallback: string): Promise<string | null>`. It gives Core's refusal, `UNREACHABLE` if the request never arrived, or null. Before it returns it waits for `invalidateQueries({ queryKey: ["jobs"], exact: true })`. Without `exact` the key also matches each job's detail and its "Where time went", and the refusal would wait for those too. The event stream reads the detail of a changed reading, import or run by itself.
   - `stopJob(client, id)` with the fallback `could not stop job ${id}`, and `retryJob(client, id)` with `could not retry job ${id}`. Both give what `act` gives.
-- [ ] **Step 3: Use it in the five places.** Each clears its old refusal before the call and stores the text after it, where it stores it today. The labels of the buttons don't change:
+- [x] **Step 3: Use it in the five places.** Each clears its old refusal before the call and stores the text after it, where it stores it today. The labels of the buttons don't change:
   - `Sidebar.stop`: `refusals[id]`.
   - `RunStrip.stop`: `failed`, with the `stamp` of the moment after the call. Before it, a refusal of a run that just ended would be hidden.
   - `JobsPanel`: `refused[id]` with its `action`, which still decides when the message goes.
   - `ImportState`: `refusal` with `id` and `retry`, both taken before the call.
   - `MaterialTab`: `stop` and `retry` use the two functions; `read` and `choose` use `act`.
-- [ ] **Step 4: Run** the page checks, and `test_jobs_panel.py`, `test_sidebar.py`, `test_status_group.py`, `test_course_tabs.py`, `test_index_choice.py`, `test_runs.py`, `test_settings.py` and `test_low_window.py`. Expected: the new test passes, and `grep -rn "could not cancel" apps/ui/src tests` finds nothing. Commit: `refactor(ui): stop and retry a job in one way (UI-2)`.
+- [x] **Step 4: Run** the page checks, and `test_jobs_panel.py`, `test_sidebar.py`, `test_status_group.py`, `test_course_tabs.py`, `test_index_choice.py`, `test_runs.py`, `test_settings.py` and `test_low_window.py`. Expected: the new test passes, and `grep -rn "could not cancel" apps/ui/src tests` finds nothing. Commit: `refactor(ui): stop and retry a job in one way (UI-2)`.
 
 ### Task 5: Leave the course to the layout's key (UI-4)
 

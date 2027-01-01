@@ -1,11 +1,9 @@
 <script lang="ts">
   import { useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
-  import { api, UNREACHABLE } from "#lib/api/client.js";
-  import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { importLine } from "#lib/courses/line.js";
-  import { endedBadly, type JobInfo } from "#lib/jobs/queries.js";
+  import { endedBadly, type JobInfo, retryJob, stopJob } from "#lib/jobs/queries.js";
 
   /** An import into a course that doesn't exist, where the course's page will be. */
   let { job }: { job: JobInfo } = $props();
@@ -43,15 +41,7 @@
     const { id } = job;
     const retry = failed;
     refusal = null;
-    let text: string | null = null;
-    try {
-      const path = retry ? "/api/jobs/{job_id}/retry" : "/api/jobs/{job_id}/cancel";
-      const { error } = await api.POST(path, { params: { path: { job_id: id } }, body: {} });
-      if (error) text = message(error, `could not ${retry ? "retry" : "stop"} job ${id}`);
-    } catch {
-      text = UNREACHABLE;
-    }
-    await client.invalidateQueries({ queryKey: ["jobs"], exact: true });
+    const text = await (retry ? retryJob : stopJob)(client, id);
     if (text) refusal = { id, retry, text };
   }
 </script>

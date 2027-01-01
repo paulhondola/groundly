@@ -1,6 +1,6 @@
-import { queryOptions } from "@tanstack/svelte-query";
-import { api } from "#lib/api/client.js";
-import { unwrap } from "#lib/api/errors.js";
+import { type QueryClient, queryOptions } from "@tanstack/svelte-query";
+import { api, UNREACHABLE } from "#lib/api/client.js";
+import { message, unwrap } from "#lib/api/errors.js";
 import type { components } from "#lib/api/schema.js";
 import { counted } from "#lib/utils.js";
 
@@ -30,6 +30,38 @@ export const jobQuery = (id: number) =>
       );
     },
   });
+
+/** Core's refusal, or null once it took the request. The job list is read again either way,
+ * and only the list: `exact` keeps a refusal from waiting for job details and time trees. */
+export async function act(
+  client: QueryClient,
+  request: () => Promise<{ error?: unknown }>,
+  fallback: string,
+): Promise<string | null> {
+  let text: string | null = null;
+  try {
+    const { error } = await request();
+    if (error) text = message(error, fallback);
+  } catch {
+    text = UNREACHABLE;
+  }
+  await client.invalidateQueries({ queryKey: ["jobs"], exact: true });
+  return text;
+}
+
+export const stopJob = (client: QueryClient, id: number) =>
+  act(
+    client,
+    () => api.POST("/api/jobs/{job_id}/cancel", { params: { path: { job_id: id } }, body: {} }),
+    `could not stop job ${id}`,
+  );
+
+export const retryJob = (client: QueryClient, id: number) =>
+  act(
+    client,
+    () => api.POST("/api/jobs/{job_id}/retry", { params: { path: { job_id: id } }, body: {} }),
+    `could not retry job ${id}`,
+  );
 
 // A constant: asking Core for the agents would start the services, and a strip only reads the job.
 const AGENTS: Record<string, string> = { claude: "Claude", codex: "Codex" };

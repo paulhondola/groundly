@@ -594,6 +594,19 @@ async def test_a_refusal_stays_at_its_job(site, page):
     await expect(panel(page).get_by_role("alert")).to_have_count(2)
 
 
+async def test_a_refused_stop_without_a_cause_says_stop(site, page):
+    await serve_jobs(page, [listed_job(3, "running")])
+
+    async def refuse(route):
+        await route.fulfill(status=500, body="boom")
+
+    await page.route("**/api/jobs/3/cancel", refuse)
+    await page.goto(f"{site.url}/settings")
+    job = row(page, "#3")
+    await job.get_by_role("button", name="Cancel").click()
+    await expect(job.get_by_role("alert")).to_have_text("could not stop job 3")
+
+
 async def test_long_names_in_a_job_dont_widen_a_phone(site, page):
     course = "Operating_Systems_and_Concurrent_Programming_2026"
     file = "Lecture_03_Process_Synchronization_and_Deadlocks_2026.pdf"

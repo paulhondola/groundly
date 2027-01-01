@@ -1,8 +1,6 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
-  import { api, UNREACHABLE } from "#lib/api/client.js";
-  import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import {
     agentWords,
@@ -12,6 +10,7 @@
     jobQuery,
     jobsQuery,
     runWords,
+    stopJob,
     storedNothing,
   } from "#lib/jobs/queries.js";
   import { said, statusSeen } from "#lib/status/queries.js";
@@ -43,17 +42,7 @@
 
   async function stop(id: number) {
     failed = null;
-    let text: string | null = null;
-    try {
-      const { error } = await api.POST("/api/jobs/{job_id}/cancel", {
-        params: { path: { job_id: id } },
-        body: {},
-      });
-      if (error) text = message(error, `could not stop job ${id}`);
-    } catch {
-      text = UNREACHABLE;
-    }
-    await client.invalidateQueries({ queryKey: ["jobs"] });
+    const text = await stopJob(client, id);
     if (text) failed = { text, stamp };
   }
 
