@@ -295,15 +295,15 @@ One finding is new, in code that #117 added:
 
 **Files:** none. Nothing is committed unless a check finds a fault.
 
-- [ ] **Step 1: Set up.** Make a temporary folder for the home and pick a free port. Put `GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>` in front of every `uv run --locked groundly` command itself. Run `start`, then `status`: it must show your port. If it doesn't, run no further `groundly` command and report it.
-- [ ] **Step 2: A stop.** Ask `http://127.0.0.1:<port>/api/runs/agents` once. This starts the bridge and the sandbox but no run. Note the PIDs of the children of the PID in `<home>/start.json` whose command line holds `groundly_bridge` or `groundly_sandbox`: there is one of each. Run `status` again, see your port, then `stop`. Both processes are gone, and `<home>/traces.db` holds spans of the services `groundly-bridge` and `groundly-sandbox`.
-- [ ] **Step 3: A kill.** Run `start` and `status` again, ask the same address, and note the new PIDs. Send `SIGKILL` to the PID in `<home>/start.json`, and to no other process. Within 10 seconds both services are gone. Delete the temporary folder.
-- [ ] **Step 4: A confined run.** Run `uv run --locked pytest tests/e2e/test_confined_run.py -q -rs`. It uses the fake agent in the real macOS sandbox, in homes of its own.
-- [ ] **Step 5: What must not have changed.** With `BASE=$(git merge-base HEAD origin/main)`:
+- [x] **Step 1: Set up.** Make a temporary folder for the home and pick a free port. Put `GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>` in front of every `uv run --locked groundly` command itself. Run `start`, then `status`: it must show your port. If it doesn't, run no further `groundly` command and report it.
+- [x] **Step 2: A stop.** Ask `http://127.0.0.1:<port>/api/runs/agents` once. This starts the bridge and the sandbox but no run. Note the PIDs of the children of the PID in `<home>/start.json` whose command line holds `groundly_bridge` or `groundly_sandbox`: there is one of each. Run `status` again, see your port, then `stop`. Both processes are gone, and `<home>/traces.db` holds spans of the services `groundly-bridge` and `groundly-sandbox`.
+- [x] **Step 3: A kill.** Run `start` and `status` again, ask the same address, and note the new PIDs. Send `SIGKILL` to the PID in `<home>/start.json`, and to no other process. Within 10 seconds both services are gone. Delete the temporary folder.
+- [x] **Step 4: A confined run.** Run `uv run --locked pytest tests/e2e/test_confined_run.py -q -rs`. It uses the fake agent in the real macOS sandbox, in homes of its own.
+- [x] **Step 5: What must not have changed.** With `BASE=$(git merge-base HEAD origin/main)`:
   - `git diff --name-only $BASE -- services/sandbox/src services/bridge/src` lists only `__main__.py` of each, and `session.py`, `options.py`, `codex.py` and `profiles.py` of the bridge. Read that diff once for a check that went missing.
   - `git diff --name-only $BASE -- '*pyproject.toml' uv.lock apps/ui apps/server apps/cli packages/contracts packages/client .claude .github AGENTS.md docs/superpowers/specs` lists nothing.
   - `uv run --locked pytest tests/architecture/test_openapi_drift.py tests/architecture/test_import_contracts.py tests/relay/test_relay.py -q` passes.
-- [ ] **Step 6: Report** for the PR: each finding AG-1 to AG-18 and each small item as done, dropped or changed, with the reason for the last two; for each deleted or merged test, the test that failed when the behavior was broken, from the commit messages; the results of Steps 2 to 4; and whether the Linux tests ran here or only in CI.
+- [x] **Step 6: Report** for the PR: each finding AG-1 to AG-18 and each small item as done, dropped or changed, with the reason for the last two; for each deleted or merged test, the test that failed when the behavior was broken, from the commit messages; the results of Steps 2 to 4; and whether the Linux tests ran here or only in CI.
 
 ## Coverage
 
