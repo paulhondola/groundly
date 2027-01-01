@@ -14,7 +14,7 @@
 
 **Rule files changed:** `AGENTS.md`, `.claude/rules/architecture.md`, `.claude/rules/conventions.md`, `.github/workflows/ci.yml`, `.github/workflows/publish.yml`
 
-**Shared code:** `tooling/ci_jobs.py` `JOBS`, `tests/architecture/test_ci_matrix.py`, `.github/workflows/ci.yml`, `pyproject.toml`, `services/rag/pyproject.toml`, `uv.lock` and `README.md` with PR 215; `.claude/rules/architecture.md` (another paragraph) and `tests/browser/test_sidebar.py` with PR 204
+**Shared code:** `tooling/ci_jobs.py` `JOBS`, `tests/architecture/test_ci_matrix.py`, `.github/workflows/ci.yml`, `pyproject.toml`, `services/rag/pyproject.toml`, `uv.lock` and `README.md` with PR 215; `.claude/rules/architecture.md` and `tests/browser/test_sidebar.py` with PR 204; `.claude/rules/architecture.md` and perhaps `tooling/ci_jobs.py` with the planned `backup-restore`, each in another paragraph or row
 
 **Lands after:** none
 
@@ -272,7 +272,7 @@ Item 12.
   - `test_another_tag_is_refused`, for `v2.0.0`, `v2.0.0rc2`, `2.0.0rc1` and `v2.0.0rc1-x`: exit 1, with `the tag is <tag>, but this commit's version is 2.0.0rc1`.
   - `test_a_commit_that_is_not_on_main_is_refused`: the right tag on a commit of another branch. Exit 1, with `commit <sha> is not on main`.
   - `test_a_missing_main_is_refused`: without the ref `origin/main`, exit 1. Doubt never publishes.
-  - `test_nothing_runs_before_the_check`: read both workflows with `yaml.safe_load`, which reads the key `on` as `True`. The only trigger of `publish.yml` is a push of tags `v*`. The job `check` runs the script, `ci` needs `check` and uses `./.github/workflows/ci.yml`, and `upload` needs both. No job has an `if`.
+  - `test_nothing_runs_before_the_check`: read both workflows with `yaml.safe_load`, which reads the key `on` as `True`. The only trigger of `publish.yml` is a push of tags `v*`. The job `check` runs the script, `ci` needs `check` and uses `./.github/workflows/ci.yml`, and `upload` needs both. Only `upload` has an `if`, exactly the one in Step 3.
   - `test_only_the_upload_may_identify_itself`: `publish.yml` has the permissions `{"contents": "read"}` at the top. Only `upload` has permissions of its own, `{"id-token": "write"}`, and only it has the environment `pypi`. The text `id-token` isn't in `ci.yml`.
   - `test_the_uploaded_file_is_the_tested_one`: the steps of `upload` have no checkout and no `uv build`. It downloads the artifact that `install` uploads, by the same name. In `install` the upload comes after both clean installs, and only one job in `ci.yml` uploads an artifact.
   - In `test_ci_jobs.py`, `test_a_tag_runs_only_what_a_publish_needs`: with `GITHUB_REF=refs/tags/v1` and `GITHUB_EVENT_NAME=push`, the output's jobs are the publish jobs and `py` is empty. `run_main` must otherwise delete `GITHUB_REF`.
@@ -284,7 +284,7 @@ Item 12.
   - `publish.yml`:
     - `check` on `ubuntu-latest`: checkout with `fetch-depth: 0`, then the script.
     - `ci`, as the tests say.
-    - `upload` on `ubuntu-latest`: `actions/download-artifact` with `name: wheel` and `path: dist`, `astral-sh/setup-uv`, and `uv publish --trusted-publishing always dist/*.whl`. Both actions are pinned to the full commit of their v4 and v6 tag, with the tag in a comment, because this job can publish. Look the commits up with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`.
+    - `upload` on `ubuntu-latest`, with `if: ${{ !cancelled() && needs.check.result == 'success' && needs.ci.result == 'success' }}`. On a tag most jobs of `ci.yml` are skipped, and GitHub's own condition may then skip this one too. If `install` itself was skipped, the missing artifact fails the upload. Its steps: `actions/download-artifact` with `name: wheel` and `path: dist`, `astral-sh/setup-uv`, and `uv publish --trusted-publishing always dist/*.whl`. Both actions are pinned to the full commit of their v4 and v6 tag, with the tag in a comment, because this job can publish. Look the commits up with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`.
 - [ ] **Step 4: Run** the tests again, and `uv run --locked pytest tests/architecture -m "not slow" -q`. Expected: pass.
 - [ ] **Step 5: Commit:** `ci(packaging): publish the tested wheel from a version tag`
 
@@ -321,6 +321,8 @@ Item 13. **Surfaces:** `browser`
   - **Passes three times:** it goes into the job.
   - **The test is at fault**, for example a wait that only suits Chromium: fix the test so that it still proves the same, and repeat the trial.
   - **The page is at fault:** don't change the page. Report the fault to the coordinator, who files the card. That browser stays out of the job, and Task 6 names it and the card in the README.
+
+  This trial runs on a Mac and the job on Ubuntu, so the job's first run on the PR completes it. A failure there goes through the same three cases; never loosen a test to get it green. If a browser drops out then, change the job's matrix, the README's line on browsers and `conventions.md` together.
 - [ ] **Step 6: Add the job `browsers`** to `ci.yml`, a copy of `browser` with a matrix over the browsers that passed, `fail-fast: false`, `playwright install --with-deps ${{ matrix.browser }}`, `GROUNDLY_TEST_BROWSER` from the matrix, and `uv run --locked pytest -m critical -q -n 4 --dist worksteal`. Don't write the folder's name there: a test allows it once.
   - Its row in `JOBS`: no packages, and the paths `apps/ui tests/browser`. Add it to `PUBLISH`.
   - If neither browser passed, add no job and no row.
@@ -381,7 +383,9 @@ Item 11, and the whole of items 8 to 10 on this Mac. **Surfaces:** `browser`
 - [ ] **Step 5: One real Claude run.** Keep the real `HOME`, because Claude's sign-in is there. Open the page in a browser, choose Claude, and start the first map of `demo` from the page. This is the one approved run. Expected: the run succeeds, the map shows topics with passages, and the cited PDF opens from a topic. Check in `groundly jobs` that it succeeded, and that `<check>/home/logs` names no refused read of the tool's folder. If it fails, save the logs, report the cause, and don't start another.
 - [ ] **Step 6: Stop.** `status` must show your port again. Then `groundly stop`, and `ps` must show no process with `<check>` in its command. Delete `<check>`.
 - [ ] **Step 7: The refusal.** Run `tooling/clean_install.py groundly==1.9.0 --version 2.0.0rc1 --start-only`. Expected: exit 1, naming 1.9.0. This is the version that a student gets today without one.
-- [ ] **Step 8: Write the results** below this step and into the PR: the wheel's size, the time of the clean install, the download, the run's outcome, and what CI's jobs `install` and `browsers` said on the PR. `install` must be green on GitHub's Mac before the review ends. Commit: `docs: record the check of the installed wheel`
+- [ ] **Step 8: Write the results** below this step: the wheel's size, the time of the clean install, the download and the run's outcome. Commit: `docs: record the check of the installed wheel`
+
+Once the PR is open, the coordinator confirms before the review ends that CI's jobs `install` and `browsers` are green on it. Item 9 is met only by `install` on GitHub's Mac.
 
 ---
 
