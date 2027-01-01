@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
@@ -121,6 +122,37 @@ jobs:
           default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
       - run: uv run --locked pytest tests/browser -q -n 4 --dist worksteal --durations=15
 
+  browsers:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'browsers')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    env:
+      GROUNDLY_TEST_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          # Restoring 3 GB takes longer than downloading.
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run --locked playwright install --with-deps ${{ matrix.browser }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
+      # Before the workers start: each would download its own copy.
+      - run: >-
+          uv run --locked python -c "from pathlib import Path;
+          from groundly_rag.models.store import default_store;
+          default_store(Path.home() / '.cache' / 'groundly-tests').ensure(['docling'])"
+      - run: uv run --locked pytest -m critical -q -n 4 --dist worksteal
+
   ui:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'ui')
@@ -187,6 +219,49 @@ jobs:
           restore-keys: |
             models-${{ runner.os }}-
       - run: uv run --locked pytest -m models -q --durations=20
+
+  install:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'install')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run --locked pytest tests/packaging -q
+      - run: uv run --locked python tooling/build_wheel.py dist
+      # Never saves: an incomplete set of models under that key would hurt the other jobs.
+      - if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
+      # Outside the repository, so nothing of the workspace can answer for the wheel.
+      - run: |
+          mkdir "$RUNNER_TEMP/clean"
+          cp -r tooling/clean_install.py tests/fixtures/corpus dist/*.whl "$RUNNER_TEMP/clean/"
+      - name: Install the wheel and use it
+        working-directory: ${{ runner.temp }}/clean
+        run: |
+          version=$(ls *.whl | cut -d- -f2)
+          uv run --no-project --python 3.14 python -I clean_install.py *.whl --version "$version" \
+            --corpus corpus --models "$HOME/.cache/groundly-tests/models"
+      - name: Install and start it on the oldest Python
+        working-directory: ${{ runner.temp }}/clean
+        run: |
+          version=$(ls *.whl | cut -d- -f2)
+          uv run --no-project --python 3.14 python -I clean_install.py *.whl --version "$version" \
+            --python 3.11 --start-only
+      # Last, so only a wheel that passed is there.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: ${{ runner.temp }}/clean/*.whl
+          if-no-files-found: error
 
   windows:
     needs: changes

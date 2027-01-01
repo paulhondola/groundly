@@ -2,6 +2,7 @@
 
 import ast
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -368,8 +369,9 @@ def files_of(job: str) -> list[str]:
     return named_in_ci(job)
 
 
-# `ui` runs no Python tests.
-TESTED = [job for job in JOBS if job != "ui"]
+# `ui` runs no Python tests. The spec limits `browsers` to the page's own changes; `browser` covers
+# the rest.
+TESTED = [job for job in JOBS if job not in ("ui", "browsers")]
 
 
 @pytest.mark.parametrize("job", TESTED)
@@ -394,6 +396,39 @@ def test_every_test_folder_has_a_job() -> None:
     for folder in sorted(folders - {"architecture"}):
         jobs = jobs_for([f"tests/{folder}/test_new.py"])
         assert jobs not in ({*JOBS, "quick"}, {"quick"}), folder
+
+
+STARTING = re.compile(
+    r"""Popen|create_subprocess|os\.exec|subprocess\.run|sys\.executable"""
+    r"""|^if __name__ == "__main__\"""",
+    re.MULTILINE,
+)
+
+
+def test_install_runs_when_a_process_starts_differently() -> None:
+    """Only the clean install runs the processes as a student's install starts them."""
+    sources = subprocess.run(
+        [
+            "git",
+            "ls-files",
+            "-z",
+            "--",
+            "apps/*/src/*.py",
+            "packages/*/src/*.py",
+            "services/*/src/*.py",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\0")
+    starts = [
+        file
+        for file in filter(None, sources)
+        if Path(file).name == "__main__.py" or STARTING.search((ROOT / file).read_text("utf-8"))
+    ]
+    assert starts
+    assert [file for file in starts if not covers(JOBS["install"][1], file)] == []
 
 
 def docs_read(files: list[str], root: Path = ROOT) -> set[str]:

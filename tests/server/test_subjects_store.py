@@ -1,3 +1,5 @@
+import errno
+import os
 import sqlite3
 from dataclasses import replace
 
@@ -22,6 +24,7 @@ from groundly_server.modules.subjects import (
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from sqlalchemy import insert
+from sqlalchemy.exc import OperationalError
 
 from tests.server.fakes import InMemorySubjectStore
 from tests.server.material_rows import record_index
@@ -481,3 +484,39 @@ async def test_reread_tells_a_deletion_from_a_switch(sql, tmp_path):
     await store2.switch("imp", "by-line")
     # Default had no outcome, and its row is still present, so reread still succeeds after switch.
     assert [m.relative_path for m in await store2.reread("imp", imp_course)] == ["x"]
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="a mode locks no file here")
+@pytest.mark.parametrize("opened", [False, True])
+async def test_a_subject_db_that_cannot_be_opened_is_a_permission_error(tmp_path, opened):
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
+    await store.save("os", "default", [_m("a", "x.pdf")])
+    if not opened:
+        store = SqlSubjectStore(SubjectDatabase(tmp_path))
+    path = tmp_path / "subjects/os/subject.db"
+    path.chmod(0)
+    try:
+        with pytest.raises(PermissionError) as refused:
+            await store.course("os")
+    finally:
+        path.chmod(0o600)
+    assert refused.value.errno == errno.EACCES and str(tmp_path) not in str(refused.value)
+
+
+async def test_a_readable_subject_db_that_cannot_be_opened_is_an_unnamed_io_error(tmp_path):
+    await SqlSubjectStore(SubjectDatabase(tmp_path)).save("os", "default", [_m("a", "x.pdf")])
+    wal = tmp_path / "subjects/os/subject.db-wal"
+    wal.unlink(missing_ok=True)
+    wal.mkdir()  # SQLite cannot open a folder as its log
+    with pytest.raises(OSError) as refused:
+        await SqlSubjectStore(SubjectDatabase(tmp_path)).course("os")
+    assert refused.value.errno is None and str(tmp_path) not in str(refused.value)
+
+
+async def test_another_database_error_is_not_renamed(tmp_path):
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
+    await store.save("os", "default", [_m("a", "x.pdf")])
+    with sqlite3.connect(tmp_path / "subjects/os/subject.db") as db:
+        db.execute("DROP TABLE materials")
+    with pytest.raises(OperationalError):
+        await store.course("os")

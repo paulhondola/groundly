@@ -1,12 +1,12 @@
 [project]
 name = "groundly-cli"
-version = "2.0.0.dev0"
+version = "2.0.0rc1"
 description = "Groundly launcher and command-line interface"
 license = "MIT"
 requires-python = ">=3.11,<3.15"
 dependencies = [
-    "groundly-client==2.0.0.dev0",
-    "groundly-contracts==2.0.0.dev0",
+    "groundly-client==2.0.0rc1",
+    "groundly-contracts==2.0.0rc1",
     "typer>=0.26",
 ]
 

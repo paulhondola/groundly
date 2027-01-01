@@ -4,6 +4,7 @@ import re
 import uuid
 from dataclasses import replace
 
+import pytest
 from fastmcp import Client
 from playwright.async_api import expect
 
@@ -53,6 +54,7 @@ def _card(page, kind: str):
     return page.locator("article").filter(has_text=re.compile(f"STEMMARK\\d+{mark}x"))
 
 
+@pytest.mark.critical
 async def test_the_result_shows_each_state(site, page):
     tid = await _course(site)
     wrong = await take(site, tid, 5, right=0)
