@@ -11,7 +11,7 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from groundly_contracts.rag import (
     MAX_HEADING_PATH,
@@ -23,7 +23,8 @@ from groundly_contracts.rag import (
     RagTransferExport,
     RagTransferExportRequest,
 )
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic_core import PydanticCustomError
 
 from groundly_rag.chunking import SourceSpan
 from groundly_rag.document import InvalidDocument, Locator
@@ -50,6 +51,14 @@ class TransferRefused(Exception):
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _known_fields(cls, data: Any) -> Any:
+        """One error for all unknown fields: pydantic keeps one for each in memory."""
+        if isinstance(data, dict) and not data.keys() <= cls.model_fields.keys():
+            raise PydanticCustomError("unknown_fields", "Extra inputs are not permitted")
+        return data
+
 
 class _Locator(_Strict):
     page: _Page | None
@@ -75,9 +84,16 @@ class _Line(_Strict):
     heading_path: Annotated[str, Field(max_length=MAX_HEADING_PATH)] | None
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
     ranking_text: str
-    source_spans: list[_Span]
+    # Without `fail_fast` each wrong item of a list becomes an error kept in memory.
+    source_spans: list[_Span] = Field(fail_fast=True)
     token_count: _Count
-    sparse: list[tuple[_Count, Annotated[float, Field(ge=0, allow_inf_nan=False)]]]
+    # After `_known_fields` pydantic checks Python values, and a strict tuple refuses a list.
+    sparse: list[
+        Annotated[
+            tuple[_Count, Annotated[float, Field(ge=0, allow_inf_nan=False)]],
+            Field(strict=False),
+        ]
+    ] = Field(fail_fast=True)
 
 
 @dataclass

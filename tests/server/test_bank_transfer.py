@@ -507,7 +507,7 @@ CAUSES = {
     "nested too deep": "not JSON",
     "unknown key": "line 1: Extra inputs are not permitted",
     "missing key": "page: Field required",
-    "no header": "highest_id: Field required",
+    "no header": "line 1: Extra inputs are not permitted",
     "wrong type": "position: Input should be a valid integer",
     "a bool for a number": "id: Input should be a valid integer",
     "a line over 4 MiB": "over 4 MiB",
@@ -524,7 +524,7 @@ CAUSES = {
     "a topic citing one twice": "a topic cites 1 to 5",
     "an infinite score": "finite number",
     "a score that is no number": "finite number",
-    "a huge score": "finite number",
+    "a huge score": "score: Input should be a valid number",
     "kind code": "aren't supported",
     "unknown kind": "unknown question kind",
     "two keys": "exactly one correct option",
@@ -659,6 +659,20 @@ def test_a_list_of_wrong_items_stops_at_the_first(shape, field):
     with pytest.raises(ValidationError) as refused:
         shape.model_validate_json(json.dumps({field: [1] * 1000}))
     assert len([e for e in refused.value.errors() if e["loc"][0] == field]) == 1
+
+
+def test_a_line_of_unknown_fields_is_one_error():
+    """pydantic keeps one error for each unknown field: hundreds of MB for one line."""
+    unknown = {f"secret_{n}": 1 for n in range(1000)}
+    for model, line, field in (
+        (transfer._Header, unknown, None),
+        (transfer._Topic, {"evidence": [unknown]}, "evidence"),
+    ):
+        with pytest.raises(ValidationError) as refused:
+            model.model_validate_json(json.dumps(line))
+        errors = refused.value.errors()
+        assert len([e for e in errors if field is None or e["loc"][0] == field]) == 1
+        assert "secret" not in transfer._fault(refused.value)
 
 
 async def test_the_refusal_names_the_file_and_line(staged, tmp_path):

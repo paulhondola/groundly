@@ -14,7 +14,14 @@ from pathlib import Path
 from typing import Annotated, Any, TypeVar
 
 from groundly_contracts.rag import MAX_HEADING_PATH, Handle, Sha256, SourceName
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError
 
 from groundly_server.modules.grounding.domain import (
@@ -134,6 +141,14 @@ _List = Annotated[list[_T], Field(fail_fast=True)]
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _known_fields(cls, data: Any) -> Any:
+        """One error for all unknown fields: pydantic keeps one for each in memory."""
+        if isinstance(data, dict) and not data.keys() <= cls.model_fields.keys():
+            raise PydanticCustomError("unknown_fields", "Extra inputs are not permitted")
+        return data
+
 
 class _Header(_Strict):
     highest_id: _Count
@@ -197,8 +212,7 @@ def _fault(error: ValidationError) -> str:
     first = error.errors(include_url=False, include_input=False, include_context=False)[0]
     if first["type"] == "json_invalid":
         return "not JSON Groundly can read"
-    loc = first["loc"][:-1] if first["type"] == "extra_forbidden" else first["loc"]
-    where = ".".join(map(str, loc))
+    where = ".".join(map(str, first["loc"]))
     return f"{where}: {first['msg']}" if where else first["msg"]
 
 
