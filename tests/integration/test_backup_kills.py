@@ -108,9 +108,12 @@ def _kill_backups(tmp_path: Path, drive: Path) -> None:
         assert round_("whole")["ended"] == "done"
         in_folder = _course_in(drive, tmp_path / "read")
         kills = before = after = rounds = 0
-        while kills < KILLS:
+        # Never under 200 kills; on a machine where few fall in the cleanup, more.
+        while kills < KILLS or min(before, after) < 10:
             rounds += 1
-            assert rounds < 3 * KILLS, f"only {kills} of {rounds} rounds were killed in time"
+            assert rounds < 3 * KILLS, (
+                f"{rounds} rounds gave {kills} kills, {before} before the list, {after} in cleanup"
+            )
             # A run grows with what the kills before it left undone, so one is timed again.
             command = "whole" if rounds % 10 == 0 else "kill"
             digest = _held(drive).digest
@@ -130,7 +133,6 @@ def _kill_backups(tmp_path: Path, drive: Path) -> None:
                 before += not new
                 after += new and not reply["cleaned"]
         print(f"{kills} kills in {rounds} rounds: {before} before the list, {after} in cleanup")
-        assert before >= 10 and after >= 10, (before, after)
 
         earlier = _named(drive)
         last = round_("whole")
@@ -215,8 +217,17 @@ def _get(path: str, **params):
     return r.json()
 
 
+def _files(folder: Path) -> dict[str, str]:
+    return {
+        p.relative_to(folder).as_posix(): sha(p.read_bytes())
+        for p in folder.rglob("*")
+        if p.is_file()
+    }
+
+
 def _shown() -> tuple:
-    """Title, map, tests, progress and what search finds: one course or the other, never a mix."""
+    """Title, map, tests, progress, search and the course's copied files: one course or the
+    other, never a mix."""
     base = f"/api/subjects/{SUBJECT}"
     (subject,) = [s for s in _get("/api/subjects")["subjects"] if s["name"] == SUBJECT]
     hits = _get(f"{base}/search", q=QUERY, k=20)["hits"]
@@ -226,6 +237,7 @@ def _shown() -> tuple:
         _get(f"{base}/attempts")["attempts"],
         _get(f"{base}/progress"),
         sorted((hit["uri"], hit["text"]) for hit in hits),
+        _files(Path(os.environ["GROUNDLY_HOME"]) / "subjects" / SUBJECT / "materials"),
     )
 
 
@@ -300,11 +312,20 @@ def test_a_restore_killed_in_a_real_core(tmp_path, monkeypatch):
         job, began = restore()
         assert _finished(job).state == "succeeded"
         whole = time.monotonic() - began
-        assert _shown() == backed
+        # The restored course is the backed-up one, with copies where its folder was linked.
+        restored = _shown()
+        assert restored[:-1] == backed[:-1]
+        assert restored[-1] == {
+            f"backedup/{k}": v for k, v in _files(tmp_path / "backedup").items()
+        }
+        backed = restored
 
     old_left = False
     kills = 0
+    attempts = 0
     while kills < 5:
+        attempts += 1
+        assert attempts <= 40, f"only {kills} of {attempts} restores were killed while running"
         with _core(env) as core:
             start()
             if _shown() == backed:
@@ -313,7 +334,7 @@ def test_a_restore_killed_in_a_real_core(tmp_path, monkeypatch):
                 old = _shown()
             job, began = restore()
             time.sleep(chance.uniform(0, whole))
-            running = _client().job(job).state in ("queued", "running")
+            running = _client().job(job).state == "running"
             core.kill()
             core.wait(20)
         with _core(env):
@@ -323,4 +344,5 @@ def test_a_restore_killed_in_a_real_core(tmp_path, monkeypatch):
         # Only a kill that landed inside the restore counts.
         kills += running
         old_left |= running and after == old
+    print(f"{kills} restores killed in {attempts} attempts; one whole restore takes {whole:.1f} s")
     assert old_left, "no kill came before the restore's commit"
