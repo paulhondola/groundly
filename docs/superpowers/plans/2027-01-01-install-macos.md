@@ -278,7 +278,7 @@ Item 12.
 - Consumes: the job `install` and its artifact `wheel`.
 - Produces: `python3 tooling/check_release.py`, run from the repository's root. It reads `GITHUB_REF_NAME` and the local ref `origin/main`, and needs no install.
 
-- [ ] **Step 1: Write the failing tests** in `test_publish.py`. The first four run the script as a process in a real temporary Git repository with a `pyproject.toml` of version `2.0.0rc1` and a bare `origin`.
+- [x] **Step 1: Write the failing tests** in `test_publish.py`. The first four run the script as a process in a real temporary Git repository with a `pyproject.toml` of version `2.0.0rc1` and a bare `origin`.
   - `test_the_versions_tag_on_main_passes`: `v2.0.0rc1` on a commit of `origin/main`. Exit 0. Also for an older commit of `main`.
   - `test_another_tag_is_refused`, for `v2.0.0`, `v2.0.0rc2`, `2.0.0rc1` and `v2.0.0rc1-x`: exit 1, with `the tag is <tag>, but this commit's version is 2.0.0rc1`.
   - `test_a_commit_that_is_not_on_main_is_refused`: the right tag on a commit of another branch. Exit 1, with `commit <sha> is not on main`.
@@ -287,8 +287,8 @@ Item 12.
   - `test_only_the_upload_may_identify_itself`: `publish.yml` has the permissions `{"contents": "read"}` at the top. Only `upload` has permissions of its own, `{"id-token": "write"}`, and only it has the environment `pypi`. The text `id-token` isn't in `ci.yml`.
   - `test_the_uploaded_file_is_the_tested_one`: the steps of `upload` have no checkout and no `uv build`. It downloads the artifact that `install` uploads, by the same name. In `install` the upload comes after both clean installs, and only one job in `ci.yml` uploads an artifact.
   - In `test_ci_jobs.py`, `test_a_tag_runs_only_what_a_publish_needs`: with `GITHUB_REF=refs/tags/v1` and `GITHUB_EVENT_NAME=push`, the output's jobs are the publish jobs and `py` is empty. `run_main` must otherwise delete `GITHUB_REF`.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/packaging/test_publish.py tests/architecture/test_ci_jobs.py -q`. Expected: fail.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run** `uv run --locked pytest tests/packaging/test_publish.py tests/architecture/test_ci_jobs.py -q`. Expected: fail.
+- [x] **Step 3: Implement.**
   - `check_release.py` reads the version with `tomllib`, compares the tag with `v<version>`, and asks `git merge-base --is-ancestor HEAD origin/main`. Any exit code but 0 refuses.
   - `ci.yml` gets the trigger `workflow_call:` beside the two it has.
   - `ci_jobs.py` gets `PUBLISH = {"install"}`, and Task 5 adds `browsers`. In `main`, a `GITHUB_REF` that starts with `refs/tags/` chooses `PUBLISH` and doesn't compare files.
@@ -296,8 +296,8 @@ Item 12.
     - `check` on `ubuntu-latest`: checkout with `fetch-depth: 0`, then the script.
     - `ci`, as the tests say.
     - `upload` on `ubuntu-latest`, with `if: ${{ !cancelled() && needs.check.result == 'success' && needs.ci.result == 'success' }}`. On a tag most jobs of `ci.yml` are skipped, and GitHub's own condition may then skip this one too. If `install` itself was skipped, the missing artifact fails the upload. Its steps: `actions/download-artifact` with `name: wheel` and `path: dist`, `astral-sh/setup-uv`, and `uv publish --trusted-publishing always dist/*.whl`. Both actions are pinned to the full commit of their v4 and v6 tag, with the tag in a comment, because this job can publish. Look the commits up with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`.
-- [ ] **Step 4: Run** the tests again, and `uv run --locked pytest tests/architecture -m "not slow" -q`. Expected: pass.
-- [ ] **Step 5: Commit:** `ci(packaging): publish the tested wheel from a version tag`
+- [x] **Step 4: Run** the tests again, and `uv run --locked pytest tests/architecture -m "not slow" -q`. Expected: pass.
+- [x] **Step 5: Commit:** `ci(packaging): publish the tested wheel from a version tag`
 
 ---
 

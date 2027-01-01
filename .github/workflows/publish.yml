@@ -1,0 +1,40 @@
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 tooling/check_release.py
+
+  ci:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  upload:
+    needs: [check, ci]
+    # Most jobs of `ci` are skipped on a tag, and GitHub's own condition may then skip this one.
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.ci.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      # The file `install` tested: never built again here.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wheel
+          path: dist
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          enable-cache: false
+      - run: uv publish --trusted-publishing always dist/*.whl

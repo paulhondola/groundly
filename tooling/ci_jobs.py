@@ -136,6 +136,8 @@ JOBS = {
         ),
     ),
 }
+# The jobs a tag runs before its upload; the others ran on `main` for that commit.
+PUBLISH = {"install"}
 # Shared by all jobs.
 EVERYTHING = (
     ".github/workflows/ci.yml tooling/ci_jobs.py pyproject.toml uv.lock .python-version"
@@ -205,8 +207,11 @@ def changed_files(base: str) -> list[str] | None:
 
 def main() -> None:
     """Write the jobs and the `py` matrix to the step's output."""
-    files = changed_files(os.environ["BASE"])
-    jobs = jobs_for(files, on_main=os.environ["GITHUB_EVENT_NAME"] == "push")
+    if os.environ.get("GITHUB_REF", "").startswith("refs/tags/"):
+        files, jobs = [], PUBLISH
+    else:
+        files = changed_files(os.environ["BASE"])
+        jobs = jobs_for(files, on_main=os.environ["GITHUB_EVENT_NAME"] == "push")
     matrix = [
         {"name": name, "src": src, "tests": tests}
         for name, (src, tests) in PY.items()

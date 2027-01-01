@@ -102,6 +102,7 @@ def run_main(files: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
     monkeypatch.setenv("BASE", "HEAD^1")
+    monkeypatch.delenv("GITHUB_REF", raising=False)
     monkeypatch.setattr(ci_jobs, "changed_files", lambda base: files)
     ci_jobs.main()
     pairs = (line.split("=", 1) for line in output.read_text().splitlines())
@@ -124,3 +125,17 @@ def test_no_python_job_leaves_an_empty_matrix(
     out = run_main(["apps/ui/x"], tmp_path, monkeypatch)
     assert "py" not in out["jobs"]
     assert out["py"] == []
+
+
+def test_a_tag_runs_only_what_a_publish_needs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/tags/v1")
+    monkeypatch.setenv("BASE", "")
+    # Nothing is compared: a changed lockfile would run everything.
+    monkeypatch.setattr(ci_jobs, "changed_files", lambda base: ["uv.lock"])
+    ci_jobs.main()
+    assert output.read_text() == 'jobs=["install"]\npy=[]\n'
