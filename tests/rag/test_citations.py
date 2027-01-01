@@ -9,7 +9,7 @@ from itertools import count
 import httpx
 import pytest
 from groundly_rag.app import create_app
-from groundly_rag.chunking import FixedChunker, SourceSpan, StructuralChunker
+from groundly_rag.chunking import FixedChunker, SemanticChunker, SourceSpan, StructuralChunker
 from groundly_rag.citations import Place, StoredPassage, find, rebuild
 from groundly_rag.document import Block, Locator, Page, SplitBoundary
 from groundly_rag.embedder import HashEmbedder
@@ -98,7 +98,20 @@ def _random_page(rng, number):
             for _ in range(rng.randint(1, 3))
         ]
         texts.append("\n".join(lines))
-    return _page(texts, number, kind=rng.choice(["paragraph", "text", "list_item"]))
+    page = _page(texts, number, kind=rng.choice(["paragraph", "text", "list_item"]))
+    blocks, path = [], ()
+    for block in page.blocks:
+        if rng.random() < 0.2:
+            blocks.append(replace(block, kind="heading", heading_path=path, split_boundaries=()))
+            path = (block.text.strip(),)
+        else:
+            blocks.append(replace(block, heading_path=path))
+    return replace(page, blocks=tuple(blocks))
+
+
+def _semantic(tokenizer, size):
+    # With the default minimum of 64 tokens, these short pages would never be cut.
+    return SemanticChunker(tokenizer, HashEmbedder(), size=size, minimum=4)
 
 
 def _chunkers():
@@ -107,6 +120,24 @@ def _chunkers():
     for size, overlap in SMALL:
         yield StructuralChunker(tokenizer, size=size, overlap=overlap)
         yield FixedChunker(tokenizer, size=size, overlap=overlap)
+    yield from (_semantic(tokenizer, size) for size in (12, 30))
+
+
+@pytest.mark.parametrize("size", [12, 30])
+def test_a_citation_of_one_chunker_is_found_in_the_other(size):
+    tokenizer = OfflineTokenizer()
+    default = next(p for p in PRESETS if p.name == "default").build(tokenizer, HashEmbedder())
+    chunkers = (default, _semantic(tokenizer, size))
+    rng = random.Random(113)
+    cut = 0
+    for _ in range(200):
+        page = _random_page(rng, rng.choice([1, None]))
+        one, other = (_stored(chunker, page) for chunker in chunkers)
+        cut += len(other) >= 2
+        for saved, index in ((one, other), (other, one)):
+            cites = [Cite(p.text, p.page, current=True) for p in saved]
+            assert None not in find(index, cites)
+    assert cut >= 50
 
 
 def test_every_presets_pages_rebuild_exactly():
