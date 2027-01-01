@@ -45,6 +45,7 @@ uv run --locked --all-packages pyrefly check
 uv run --locked --all-packages ruff check src apps packages services tests
 uv run --locked ruff format --check .
 uv run --locked pytest tests/packaging  # the wheel, its pins and the publish; CI also installs it on a clean Mac
+GROUNDLY_TEST_BROWSER=firefox uv run --locked pytest -m critical  # the critical page tests, or webkit; CI runs both when the page changes
 ```
 
 ## Working rules

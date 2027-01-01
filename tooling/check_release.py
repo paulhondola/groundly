@@ -16,8 +16,9 @@ def main() -> None:
     if tag != f"v{version}":
         sys.exit(f"the tag is {tag}, but this commit's version is {version}")
     # Any failure refuses, a missing `origin/main` included: doubt never publishes.
+    # The full name, because Git would take a tag named `origin/main` first.
     if subprocess.run(
-        ["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], check=False
+        ["git", "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"], check=False
     ).returncode:
         head = subprocess.run(
             ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False

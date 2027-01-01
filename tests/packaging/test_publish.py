@@ -68,6 +68,17 @@ def test_a_commit_that_is_not_on_main_is_refused(
     assert f"commit {git('rev-parse', 'HEAD')} is not on main" in done.stderr
 
 
+def test_a_tag_named_origin_main_does_not_stand_in_for_main(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("checkout", "-b", "other")
+    git("commit", "--allow-empty", "-m", "three")
+    git("tag", "origin/main")
+    done = check("v2.0.0rc1", monkeypatch)
+    assert done.returncode == 1
+    assert "is not on main" in done.stderr
+
+
 def test_a_missing_main_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     git("update-ref", "-d", "refs/remotes/origin/main")
     done = check("v2.0.0rc1", monkeypatch)

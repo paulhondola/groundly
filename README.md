@@ -4,7 +4,7 @@ Groundly is a local-first study app for indexing course materials, retrieving ci
 
 ## Install
 
-You need a Mac with Apple Silicon, macOS 14 or later, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+You need a Mac with Apple Silicon, macOS 14 or later, and [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.12 or later. To update uv, run `uv self update` if you used its standalone installer, or `brew upgrade uv` if you used Homebrew.
 
 ```sh
 uv tool install --python 3.14 groundly==2.0.0rc1
