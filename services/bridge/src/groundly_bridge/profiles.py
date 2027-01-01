@@ -32,8 +32,9 @@ _SIGN_IN = (
     ".storage-write",
     ".credentials.json",
 )
-# The tools of the Claude Code in claude-agent-acp 0.115.1, their other names included. A
-# tool's name is the agent's writing: a log takes it only if it is one of these.
+# The tools of the Claude Code in claude-agent-acp 0.120.1, their other names included, and
+# those of older adapters a student may still have. A tool's name is the agent's writing: a log
+# takes it only if it is one of these.
 CLAUDE_TOOLS = frozenset(
     """
     Agent Artifact AskUserQuestion Bash ClaudeDesign CronCreate CronDelete CronList Edit
@@ -45,12 +46,16 @@ CLAUDE_TOOLS = frozenset(
     SubagentHandback TaskCreate TaskGet TaskList TaskStop TaskUpdate TodoWrite ToolSearch
     WaitForMcpServers WebFetch WebSearch Workflow Write
     Task KillShell KillBash ListPeers Brief ListMcpResources ReadMcpResource ReadMcpResourceDir
-    ProposeGoal DeferredToolPlaceholder
+    ProposeGoal DeferredToolPlaceholder RefreshMcpTools
     """.split()  # noqa: SIM905
 )
 # Claude's optional traffic, switched off where a run or a check may reach only its provider.
 SWITCHES = {
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    # Not Claude's one switch for all optional traffic: that one also turns off what the limit
+    # is read with.
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    "DISABLE_AUTOUPDATER": "1",
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
     "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
 }
@@ -107,9 +112,13 @@ class Talk:
     call_name: Callable[[Any], str | None]  # takes a tool call update or a permission's call
     # The sentence for a failure it knows; the flag says that a sign-in check came first.
     cause: Callable[[Failure, bool], str | None]
+    general_pool: str  # the quota pool that covers every model
+    paid_pool: str  # the one of paid usage
+    model_pool: str  # what the ID of a pool for one model starts with
     capabilities: dict[str, object] | None = None  # sent with `initialize`
     startup: str | None = None  # the title of the report that Groundly's tools didn't start
     advice: str = ""  # follows the skill in a run's system prompt
+    own_allowance: bool = False  # a model's pool stands in place of the general one
 
 
 def _claude_name(call: Any) -> str | None:
@@ -124,7 +133,16 @@ def _claude_cause(failure: Failure, checked: bool) -> str | None:
     return _ERROR_KINDS.get(kind) if isinstance(kind, str) else None
 
 
-CLAUDE_TALK = Talk(_ADAPTER, "default", CLAUDE_TOOLS, _claude_name, _claude_cause)
+CLAUDE_TALK = Talk(
+    _ADAPTER,
+    "default",
+    CLAUDE_TOOLS,
+    _claude_name,
+    _claude_cause,
+    general_pool="plan",
+    paid_pool="extra_usage",
+    model_pool="seven_day_",
+)
 
 
 @dataclass(frozen=True)
@@ -170,6 +188,8 @@ class Profile:
     session_meta: dict[str, object]
     resolve: Callable[[str], Launch]  # takes PATH; raises Unavailable
     talk: Talk = CLAUDE_TALK
+    # Brings an adapter too old to say its limit up to date; None when there is no newer one.
+    update_command: str | None = None
 
 
 class Unavailable(RuntimeError):
@@ -403,4 +423,5 @@ def claude_profile(platform: str = sys.platform) -> Profile:
             }
         },
         resolve=_claude_linux if platform == "linux" else _claude,
+        update_command=_INSTALL,
     )

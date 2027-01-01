@@ -2,6 +2,7 @@
 
 from groundly_server.modules.runs.application import (
     GetAgentOptions,
+    GetAgentUsage,
     GetRunLog,
     GetRunScope,
     ListAgents,
@@ -14,6 +15,7 @@ from groundly_server.modules.runs.domain import (
     TOOLS,
     ChoiceNotOffered,
     InvalidRunRequest,
+    LimitReached,
     NoAgent,
     NotEligible,
     OptionsUnread,
@@ -27,9 +29,11 @@ __all__ = [
     "TOOLS",
     "ChoiceNotOffered",
     "GetAgentOptions",
+    "GetAgentUsage",
     "GetRunLog",
     "GetRunScope",
     "InvalidRunRequest",
+    "LimitReached",
     "ListAgents",
     "NoAgent",
     "NotEligible",

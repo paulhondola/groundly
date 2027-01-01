@@ -123,6 +123,12 @@ class ChoiceNotOffered(ValueError):
     code = "choice_not_offered"
 
 
+class LimitReached(RuntimeError):
+    """The agent's limit refuses the run; the message is the sentence."""
+
+    code = "limit_reached"
+
+
 class OptionsUnread(RuntimeError):
     """An agent's models could not be read; the message is the cause."""
 

@@ -95,21 +95,29 @@ class Checks:
         self._limit = limit  # how long a `claude` process may run; Codex's sign-in has its own
         self._turns = {SignIn: asyncio.Lock(), CodexSignIn: asyncio.Lock()}
         self._under_way: set[asyncio.Task[str | None]] = set()
+        # The last check of each kind that a reading started, and what it checks.
+        self._readings: dict[type, tuple[AnySignIn, asyncio.Task[str | None]]] = {}
         self._stopping = False
 
-    async def check(self, sign_in: AnySignIn) -> None:
+    async def check(self, sign_in: AnySignIn, *, reading: bool = False) -> None:
         """Raise `NotSignedIn` unless the student's login is one a run may use. Cancelling a
-        waiting check keeps it from starting; a started one goes on."""
+        waiting check keeps it from starting; a started one goes on.
+
+        One run takes a pass from a check that a reading has under way for an equal sign-in."""
         unchecked = CODEX_UNCHECKED if isinstance(sign_in, CodexSignIn) else _UNCHECKED
         turn = self._turns[type(sign_in)]
         try:
             async with asyncio.timeout(self._answer):
+                if not reading and await self._passed_for_a_reading(sign_in):
+                    return
                 await turn.acquire()
                 if self._stopping:
                     turn.release()
                     raise NotSignedIn(unchecked)
                 task = asyncio.create_task(self._run(sign_in))
                 self._under_way.add(task)
+                if reading:
+                    self._readings[type(sign_in)] = (sign_in, task)
                 task.add_done_callback(self._under_way.discard)
                 task.add_done_callback(lambda _: turn.release())
                 sentence = await asyncio.shield(task)
@@ -117,6 +125,18 @@ class Checks:
             raise NotSignedIn(unchecked) from None
         if sentence:
             raise NotSignedIn(sentence)
+
+    async def _passed_for_a_reading(self, sign_in: AnySignIn) -> bool:
+        """Take the check a reading has under way of an equal sign-in, wait for it, and say
+        whether it passed. It is taken by one caller only, so two runs never share a check. Any
+        other end of it leaves the caller to make its own."""
+        checked, task = self._readings.get(type(sign_in), (None, None))
+        if task is None or task.done() or checked != sign_in:
+            return False
+        del self._readings[type(sign_in)]  # no await since the look
+        await asyncio.wait([task])  # cancelling the wait leaves the check
+        passed = not task.cancelled() and not task.exception() and task.result() is None
+        return passed and not self._stopping
 
     async def _run(self, sign_in: AnySignIn) -> str | None:
         try:

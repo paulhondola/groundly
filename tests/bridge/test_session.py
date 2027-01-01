@@ -575,7 +575,9 @@ def test_the_session_code_names_no_agent():
     for source in sources.values():
         for word in ("claude", "codex", "anthropic", "openai", "errorkind"):
             assert word not in source
-    assert '"default"' not in sources[session]
+    # No mode is named. A list of choices leaves out the protocol's own "default".
+    listing = inspect.getsource(session._listed).lower()
+    assert '"default"' not in sources[session].replace(listing, "")
 
 
 async def test_a_profile_decides_how_its_agent_is_spoken_to(tmp_path):

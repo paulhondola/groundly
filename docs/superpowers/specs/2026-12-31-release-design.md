@@ -14,7 +14,7 @@ Groundly 2.0 is released as soon as the core is finished: index a course, search
 | [`install-macos`](https://github.com/paulhondola/groundly/issues/126) (was `install-any-platform`) | One wheel, installed and tested on a clean Mac in CI, and published by a version tag |
 | [`release-2-0`](https://github.com/paulhondola/groundly/issues/127) | The security review, the comparison with v1, the guide, the notes and version 2.0.0 |
 
-**Order.** `install-macos` comes before `release-2-0`. `thesis-results` waits for `mineru-engine`, and neither of the others waits for it.
+**Order.** `install-macos` comes before `release-2-0`. `thesis-results` waits for `mineru-engine` and `semantic-chunking`, and neither of the others waits for it.
 
 **What 2.0 waits for:** `install-macos`, `replace-safety` ([#120](https://github.com/paulhondola/groundly/issues/120)), `sandbox-leftovers` ([#78](https://github.com/paulhondola/groundly/issues/78)), and the bugs [#182](https://github.com/paulhondola/groundly/issues/182), [#185](https://github.com/paulhondola/groundly/issues/185) and [#186](https://github.com/paulhondola/groundly/issues/186).
 
@@ -103,12 +103,13 @@ One thing changes at a time, from the default index:
 | --- | --- | --- | --- |
 | Default | Docling | structural | all five |
 | Fixed | Docling | fixed | all five |
+| Semantic | Docling | [semantic](2027-01-01-semantic-chunking-design.md) | all five |
 | Granite | Granite | structural | `apd`, `pm` |
 | MinerU | MinerU | structural | `apd`, `pm` |
 
 - Both fusion methods, `rrf` and `score-sum`, search every index. That costs searches, not indexing.
 - The other combinations of engine and chunker aren't run. So nothing is said about how the two affect each other, and the record says that.
-- `semantic-chunking` is added later as another row on Docling, with the same method. If it isn't built, the record and the website say so.
+- Semantic is also compared with Fixed, because the two split most slides the same way. Its settings were fixed before the new questions existed, and no result changes them. Decided on 1 January 2027; until then it was to be added in a later session.
 
 ### Courses and queries
 

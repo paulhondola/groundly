@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from groundly_rag.chunking import FixedChunker
 from groundly_rag.document import Block, Locator, Page
 from groundly_rag.embedder import HashEmbedder
@@ -9,6 +10,7 @@ from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.index_store import IndexStore
 from groundly_rag.spool import serialize_source_spans
 
+from bench.retrieval import citations
 from bench.retrieval.citations import survival
 
 SHA = "a" * 64
@@ -62,3 +64,42 @@ def test_survival_counts_what_the_other_index_holds(tmp_path: Path) -> None:
     assert survival(large, small) == {"passages": 3, "found": 2, "with_handle": 1, "identical": 1}
     # Each half of the long passage is held by it, and isn't identical to it.
     assert survival(small, large) == {"passages": 3, "found": 3, "with_handle": 3, "identical": 1}
+
+
+def test_the_timer_counts_calls_texts_and_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = iter((10.0, 12.0, 20.0, 20.5))
+    monkeypatch.setattr(citations.time, "perf_counter", lambda: next(clock))
+    seen: list[list[str]] = []
+    rows = HashEmbedder().encode(["one", "two"])
+
+    class Inner:
+        def encode(self, texts):
+            seen.append(texts)
+            return rows
+
+    timed = citations._Timed(Inner())
+    first = ["one", "two"]
+
+    assert timed.encode(first) is rows
+    assert timed.encode(["three"]) is rows
+    assert seen[0] is first and seen[1] == ["three"]
+    assert (timed.calls, timed.texts, timed.seconds) == (2, 3, 2.5)
+
+
+def _report(**changed: dict[str, int]) -> dict[str, object]:
+    all_found = {"passages": 100, "found": 100, "with_handle": 100, "identical": 100}
+    rows = ("default_in_fixed", "default_in_semantic", "semantic_in_default")
+    return {name: {**all_found, **changed.get(name, {})} for name in rows}
+
+
+def test_a_text_that_is_not_found_fails_the_run() -> None:
+    assert citations.holds(_report())
+    assert citations.holds(_report(default_in_fixed={"with_handle": 97}))
+    assert not citations.holds(_report(default_in_fixed={"with_handle": 96}))
+    assert not citations.holds(_report(default_in_fixed={"found": 99}))
+    for name in ("default_in_semantic", "semantic_in_default"):
+        assert citations.holds(_report(**{name: {"with_handle": 0}}))
+        assert not citations.holds(_report(**{name: {"found": 99}}))
+    for name in ("default_in_fixed", "default_in_semantic", "semantic_in_default"):
+        empty = {"passages": 0, "found": 0, "with_handle": 0, "identical": 0}
+        assert not citations.holds(_report(**{name: empty}))
