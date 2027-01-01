@@ -406,6 +406,11 @@ class JobRunner:
             current is not None and current.subject.casefold() == key and current.state in _ACTIVE
         )
 
+    async def importing(self, subject: str) -> bool:
+        """The job that makes the course busy is an import."""
+        active = self.active(subject)
+        return active is not None and (await self._get(active[1])).kind == "import"
+
     async def end_backups(self, subject: str, cause: str) -> None:
         """Fails every backup of the course with `cause`, to any folder: a waiting one at once,
         the working one when it returns. Waits for that half a second at most."""

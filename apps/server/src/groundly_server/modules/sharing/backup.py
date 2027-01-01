@@ -808,6 +808,11 @@ class RunBackupJobHandler:
             raise BackupFailed(
                 f"the index of {subject} was switched during its backup — its earlier backup stays"
             )
+        # An import reads nothing of the course again, and it may still fail.
+        if await self._admissions.importing(subject):
+            raise BackupFailed(
+                f"{subject} is being replaced by an import — its earlier backup stays"
+            )
         if self._admissions.reading(subject) or (
             first is not None and now.materials != first.materials
         ):

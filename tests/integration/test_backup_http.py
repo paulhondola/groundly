@@ -325,7 +325,7 @@ async def test_remove_and_replace_end_a_backup_within_a_second(
     # An import's index build makes an export give way first, and the course is being read.
     causes = ["was stopped so that apd"]
     if (action, phase) == ("replace", "export"):
-        causes.append("apd was read again")
+        causes.append("apd is being replaced by an import")
     assert any(cause in ended["error"] for cause in causes), ended
 
 

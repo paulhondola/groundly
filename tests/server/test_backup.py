@@ -840,6 +840,46 @@ async def test_a_reread_in_each_phase_keeps_the_earlier_backup(world, phase):
     _list_kept(world, before)
 
 
+@pytest.mark.parametrize("phase", ["before", "export", "gave way", "copying", "after"])
+async def test_an_import_met_in_each_phase_is_named_as_one(world, phase):
+    """An import never reads the course again, and it may still fail: the cause says only
+    that it is under way."""
+    before = await _good_then_change(world)
+    loop = asyncio.get_running_loop()
+
+    def enqueue():
+        return world.runner.enqueue_import("apd", "/x.groundly", True)
+
+    def from_a_thread():
+        asyncio.run_coroutine_threadsafe(enqueue(), loop).result(5)
+
+    if phase in ("export", "gave way"):
+
+        async def during(request):
+            await enqueue()
+
+        world.rag.during = during
+        world.rag.reply = {"cancelled": phase == "gave way"}
+    elif phase == "copying":
+        _once(world, "store", from_a_thread)
+    else:
+        # The folder is read by the request, as the job begins and after its copying.
+        seen = []
+
+        def met(*args):
+            seen.append(1)
+            if len(seen) == (2 if phase == "before" else 3):
+                from_a_thread()
+
+        world.folders.hooks["held"] = met
+
+    cause = await world.failed()
+
+    assert cause == "apd is being replaced by an import — its earlier backup stays"
+    _list_kept(world, before)
+    world.importer.release.set()
+
+
 @pytest.mark.parametrize(
     ("break_it", "cause"),
     [

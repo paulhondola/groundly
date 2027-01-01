@@ -150,6 +150,10 @@ class Admissions(Protocol):
         """An index or import job of the course is waiting or working."""
         ...
 
+    async def importing(self, subject: str) -> bool:
+        """That job is an import."""
+        ...
+
     async def backup_of(self, subject: str, folder: str, confirmed: str | None) -> Job | None: ...
 
     async def enqueue_backup(
