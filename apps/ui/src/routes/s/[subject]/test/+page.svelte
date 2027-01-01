@@ -189,8 +189,8 @@
   }
 
   const current = $derived(test ? test.questions[test.current]! : null);
-  const blank = (id: number): Answer => ({ selected: [], text: "" });
-  const answerOf = (id: number): Answer => test?.answers[id] ?? blank(id);
+  const blank = (): Answer => ({ selected: [], text: "" });
+  const answerOf = (id: number): Answer => test?.answers[id] ?? blank();
 
   const answered = (id: number, kind: Drawn["kind"]) => isAnswered(kind, test?.answers[id]);
 
@@ -339,7 +339,6 @@
   }
 
   const last = $derived(test ? test.current === test.questions.length - 1 : false);
-  const heading = $derived(scopeTitle ?? (test || loading ? "" : ""));
 </script>
 
 <svelte:head>
@@ -352,7 +351,7 @@
   <header class="flex flex-col gap-1 [overflow-wrap:anywhere]">
     <a href={mapHref} class="text-sm text-muted-foreground hover:text-foreground">← Back to {subject}</a>
     <h1 class="text-xl font-semibold">
-      Test{#if scope.topic === null}: whole course{:else if heading}: {heading}{/if}
+      Test{#if scope.topic === null}: whole course{:else if scopeTitle}: {scopeTitle}{/if}
     </h1>
   </header>
 

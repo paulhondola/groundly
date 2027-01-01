@@ -17,7 +17,7 @@
     wide: boolean;
     onclose: () => void;
     returnFocus: () => void;
-    /** What `openCourse` returned, for the run strip. */
+    /** The time kept before this opening, for the run strip. */
     opened?: string | null;
     /** Whether a new run may be offered: not while the course list can't be read. */
     offer: boolean;

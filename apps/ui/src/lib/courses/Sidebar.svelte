@@ -101,9 +101,7 @@
         mastered: standing?.topics ? standing.mastered / standing.topics : 0,
         jobs: own,
         line: lineOf({
-          name,
           course,
-          brokenCourse: !course,
           standing,
           brokenStanding: !!standings.data?.broken.some((b) => b.name === name),
           ready: jobs.data !== undefined && standings.data !== undefined,

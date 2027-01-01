@@ -9,7 +9,7 @@ export function enter(): void {
   entered = Date.now();
 }
 
-/** `opened` is what `openCourse` returned; undefined away from the course page. */
+/** `opened` is the time kept before this opening; undefined away from the course page. */
 export function shows(run: JobInfo, opened: string | null | undefined): boolean {
   if (!FINISHED.has(run.state)) return true;
   const finished = run.finished_at ?? "";

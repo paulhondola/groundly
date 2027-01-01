@@ -74,10 +74,8 @@ export function endedReading(
 }
 
 export interface Facts {
-  name: string;
   /** Undefined when it is under `broken`. */
   course: SubjectInfo | undefined;
-  brokenCourse: boolean;
   standing: Standing | undefined;
   brokenStanding: boolean;
   /** The job list and the standings were each read once. */
@@ -193,7 +191,7 @@ function failureOf({ course, jobs, seen }: Facts): string | null {
 /** The one line under a course: the first that holds. It reads nothing itself. */
 export function lineOf(facts: Facts): Line | null {
   const { course, standing, jobs, seen, open, unfinished } = facts;
-  if (facts.brokenCourse) return { text: "Can't be opened", tone: "trouble" };
+  if (!course) return { text: "Can't be opened", tone: "trouble" };
 
   const job = unfinishedJob(jobs);
   if (job) {

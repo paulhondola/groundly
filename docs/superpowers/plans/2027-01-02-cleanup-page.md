@@ -99,23 +99,23 @@ Item D adds the long lines to Task 7: nine in `tests/browser`. The comment of UI
 - Modify, comments only: `lib/runs/RunButton.svelte`, `lib/map/TopicPanel.svelte`, `lib/runs/visit.svelte.ts`
 - Delete: `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` in `apps/ui/static`
 
-- [ ] **Step 1: Search again.** Look for a user of each name below in `apps/`, `tests/`, `bench/` and `tooling/`, without the built files. If one is used now, keep it and report it.
-- [ ] **Step 2: Button and input (UI-1).**
+- [x] **Step 1: Search again.** Look for a user of each name below in `apps/`, `tests/`, `bench/` and `tooling/`, without the built files. If one is used now, keep it and report it.
+- [x] **Step 2: Button and input (UI-1).**
   - `button.svelte`: remove the variants `secondary` and `link` and the sizes `lg` and `icon-lg`. On the `<a>`, `href` is passed as it is, and `aria-disabled`, `role` and `tabindex` go. The classes in the base string that start with `aria-disabled:` stay, because real buttons use them.
   - `input.svelte`: remove the `type="file"` branch, `files` and the `data-slot` prop.
   - Both `index.ts` files export only `Button` and only `Input`.
   - `app.css`: remove the tokens `--secondary` (light and dark), `--color-secondary`, `--color-secondary-foreground`, `--color-sidebar-foreground` and `--color-card-foreground`.
-- [ ] **Step 3: Fields and functions (UI-8, UI-11).**
+- [x] **Step 3: Fields and functions (UI-8, UI-11).**
   - `storage.ts`: remove `remove`. The `"session"` area stays.
   - `line.ts`: remove `name` and `brokenCourse` from `Facts`; where `brokenCourse` was read, use `!course`. `Sidebar.svelte` stops passing both.
   - `seen.svelte.ts`: remove `openCourse`. The course page calls `seenAt` in its place, still inside `untrack`, because `seenAt` follows every mark. Comments that name `openCourse` say "the time kept before this opening" instead.
-- [ ] **Step 4: Short list.**
+- [x] **Step 4: Short list.**
   - Test page: `heading` is `scopeTitle`, so use that. `blank` takes no parameter.
   - Course page: remove the `{#if alerts.length > 0}` around the `{#each}`.
   - `PastTests.svelte`: remove the `{#if attempts.length > 0}`. Check first that `PracticeTab.svelte` renders it only for a list that isn't empty.
   - `components.json`: remove the alias `hooks`.
   - Delete the three icons. Keep `favicon.ico` and `apple-touch-icon.png`. After the build, `static/` must not hold the three either.
-- [ ] **Step 5: Run** the page checks, and `test_appearance.py`, `test_sidebar.py`, `test_subject_page.py`, `test_taking_a_test.py`, `test_course_tabs.py` and `test_map_practice.py` of `tests/browser`. All pass. `git diff --stat` shows nothing outside this task's files and `static/`. Commit: `refactor(ui): delete what the page doesn't use (UI-1, UI-8, UI-11)`.
+- [x] **Step 5: Run** the page checks, and `test_appearance.py`, `test_sidebar.py`, `test_subject_page.py`, `test_taking_a_test.py`, `test_course_tabs.py` and `test_map_practice.py` of `tests/browser`. All pass. `git diff --stat` shows nothing outside this task's files and `static/`. Commit: `refactor(ui): delete what the page doesn't use (UI-1, UI-8, UI-11)`.
 
 ### Task 2: One direction between the feature folders (UI-40)
 

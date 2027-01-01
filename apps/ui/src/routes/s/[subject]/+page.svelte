@@ -12,7 +12,7 @@
   import PracticeTab from "#lib/course/PracticeTab.svelte";
   import ShareDialog from "#lib/course/ShareDialog.svelte";
   import { endedReading, importOf, jobsOf } from "#lib/courses/line.js";
-  import { markSeen, openCourse } from "#lib/courses/seen.svelte.js";
+  import { markSeen, seenAt } from "#lib/courses/seen.svelte.js";
   import { endedBadly, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
   import { progressQuery, attemptsQuery, treeQuery } from "#lib/practice/queries.js";
   import { stripOf } from "#lib/runs/visit.svelte.js";
@@ -90,7 +90,7 @@
   const name = $derived(params.subject);
   const opened = $derived.by(() => {
     const shown = name;
-    return untrack(() => openCourse(shown));
+    return untrack(() => seenAt(shown));
   });
   $effect(() => {
     void opened; // read before anything is marked
@@ -282,14 +282,12 @@
     </nav>
 
     <div class="flex flex-col gap-4" bind:clientWidth={width}>
-      {#if alerts.length > 0}
-        {#each alerts as alert (alert)}
-          <div class="flex flex-col items-start gap-2">
-            <p class="text-destructive" role="alert">{alert}</p>
-            <Button variant="outline" size="sm" onclick={again}>Try again</Button>
-          </div>
-        {/each}
-      {/if}
+      {#each alerts as alert (alert)}
+        <div class="flex flex-col items-start gap-2">
+          <p class="text-destructive" role="alert">{alert}</p>
+          <Button variant="outline" size="sm" onclick={again}>Try again</Button>
+        </div>
+      {/each}
       {#if tab === "practice"}
         <PracticeTab subject={params.subject} {opened} {waiting} attempts={pastAttempts} />
       {:else if tab === "material"}
