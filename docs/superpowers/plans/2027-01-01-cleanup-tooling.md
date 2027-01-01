@@ -141,7 +141,7 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
 - Modify: `.github/workflows/ci.yml`
 - Test: `tests/architecture/test_ci_matrix.py`, `tests/architecture/test_ci_table.py`, `tests/packaging/test_publish.py` (unchanged)
 
-- [ ] **Step 1: Add three anchors**, each at its first use inside a job. Use no merge key (`<<`) and no new top-level key.
+- [x] **Step 1: Add three anchors**, each at its first use inside a job. Use no merge key (`<<`) and no new top-level key.
 
   | Anchor | Defined at | Used instead of the same block in |
   | --- | --- | --- |
@@ -152,13 +152,13 @@ Item D adds Task 4: 11 Python lines in this card's files are too long. The empty
   `- &setup-uv` and `- &fetch-docling` stand on a line of their own, with the step's keys below: in `- &setup-uv uses: …` the anchor would belong to the key `uses`. An alias of a step is a line `- *setup-uv`; one of a mapping is `with: *model-cache`. At `&setup-uv`, one comment gives both of today's reasons: restoring 3 GB takes longer than downloading, and these caches would push the models' cache out of the repository's limit. The comment "Before the workers start: each would download its own copy." stays at `&fetch-docling` only.
 
   These look alike but differ, so leave them: `macos` has a `docling-` cache key; `macos` and `macos-models` set up uv without `with`; `windows` has `enable-cache: true`. Leave every `needs`, `if`, `strategy`, `name`, one-line `checkout` and `pytest` line as it is, because tests read them as text. If #231 is on the branch, keep its pinned SHAs.
-- [ ] **Step 2: Prove that nothing changed.**
+- [x] **Step 2: Prove that nothing changed.**
   ```sh
   git show "$(git merge-base HEAD origin/main):.github/workflows/ci.yml" > "${TMPDIR:-/tmp}/ci-before.yml"
   uv run --locked python -c "import sys, yaml; a, b = (yaml.safe_load(open(p)) for p in sys.argv[1:]); assert a == b; print('same')" "${TMPDIR:-/tmp}/ci-before.yml" .github/workflows/ci.yml
   ```
   Expected: `same`.
-- [ ] **Step 3: Run** `uv run --locked pytest tests/architecture/test_ci_matrix.py tests/architecture/test_ci_table.py tests/packaging/test_publish.py -q`. Expected: all pass, with no test changed. Commit only this file: `ci: share the steps that are the same in several jobs (TL-4)`. It must stay a commit of its own, so that it can be reverted alone.
+- [x] **Step 3: Run** `uv run --locked pytest tests/architecture/test_ci_matrix.py tests/architecture/test_ci_table.py tests/packaging/test_publish.py -q`. Expected: all pass, with no test changed. Commit only this file: `ci: share the steps that are the same in several jobs (TL-4)`. It must stay a commit of its own, so that it can be reverted alone.
 
 ### Task 3: Leftovers of v1 and Copilot (TL-5, TL-6)
 
