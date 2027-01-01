@@ -288,6 +288,24 @@ UNREADABLE = [
         ("words", "<fcel>Name<lcel><fcel>Credits<nl><ucel><fcel>Algebra<ecel><nl>"),
         library=True,
     ),
+    # a merge mark that no cell covers: the library leaves its place out, and `word` moves left
+    Case(
+        "column mark at a row's start",
+        _PARAGRAPH + at("table", 2),
+        ("words", "<fcel>a<fcel>b<nl><lcel><fcel>word<nl>"),
+        library=True,
+    ),
+    Case(
+        "row mark with no cell above",
+        _PARAGRAPH + at("table", 2),
+        ("words", "<ucel><fcel>word<nl>"),
+        library=True,
+    ),
+    _table(
+        "cell not at its mark",
+        "<lcel><fcel>word<nl>",
+        "<table><tr><td>word</td></tr></table>",
+    ),
     _table(
         "row span of 0",
         '<table><tr><td rowspan="0"></td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>',

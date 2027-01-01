@@ -154,12 +154,41 @@ def _without_covered_rows(text: str) -> tuple[str, int]:
     return str(soup) if changed else text, counts[0] if counts else 0
 
 
-def _too_large(reply: str) -> bool:
-    """Whether the library would expand the reply's cell marks past `_MAX_CELLS`. Rows and cells
-    are counted as it counts them."""
+def _mark_rows(reply: str) -> list[list[str]]:
+    """The reply's rows of cell marks, as the library splits them."""
     marks = itertools.groupby(_CELL_TOKEN.findall(reply), lambda mark: mark == "<nl>")
-    rows = [len(list(cells)) for end, cells in marks if not end]
-    return len(rows) * max(rows, default=0) > _MAX_CELLS
+    return [list(row) for end, row in marks if not end]
+
+
+def _too_large(reply: str) -> bool:
+    """Whether the library would expand the reply's cell marks past `_MAX_CELLS`."""
+    rows = _mark_rows(reply)
+    return len(rows) * max(map(len, rows), default=0) > _MAX_CELLS
+
+
+def _places(cell: Any) -> Iterator[tuple[int, int]]:
+    return itertools.product(
+        range(cell.start_row_offset_idx, cell.end_row_offset_idx),
+        range(cell.start_col_offset_idx, cell.end_col_offset_idx),
+    )
+
+
+def _misplaced(data: "TableData", reply: str) -> bool:
+    """Whether a reply in MinerU's own format, where each mark names its row and column, is not
+    stored so: each cell at its mark and each merge mark inside a cell."""
+    if reply.startswith("<table") and reply.endswith("</table>"):  # the library keeps it as HTML
+        return False
+    rows = _mark_rows(reply)
+    width = max(map(len, rows), default=0)
+    rows = [row + ["<ecel>"] * (width - len(row)) for row in rows]  # as the library pads them
+    # a row in which no cell starts isn't stored
+    rows = [row for row in rows if {"<fcel>", "<ecel>"} & set(row)]
+    marks = {(r, c): mark for r, row in enumerate(rows) for c, mark in enumerate(row)}
+    starts = {(c.start_row_offset_idx, c.start_col_offset_idx) for c in data.table_cells}
+    covered = {place for cell in data.table_cells for place in _places(cell)}
+    return covered != set(marks) or starts != {
+        place for place, mark in marks.items() if mark in ("<fcel>", "<ecel>")
+    }
 
 
 def _contradictory(data: "TableData") -> bool:
@@ -167,11 +196,14 @@ def _contradictory(data: "TableData") -> bool:
     can't be true, which store cells in the wrong column."""
     taken: set[tuple[int, int]] = set()
     for cell in data.table_cells:
-        rows = range(cell.start_row_offset_idx, cell.end_row_offset_idx)
-        cols = range(cell.start_col_offset_idx, cell.end_col_offset_idx)
-        if not rows or not cols or rows.stop > data.num_rows or cols.stop > data.num_cols:
+        if (
+            cell.end_row_offset_idx <= cell.start_row_offset_idx
+            or cell.end_col_offset_idx <= cell.start_col_offset_idx
+            or cell.end_row_offset_idx > data.num_rows
+            or cell.end_col_offset_idx > data.num_cols
+        ):
             return True
-        for place in itertools.product(rows, cols):
+        for place in _places(cell):
             if place in taken:
                 return True
             taken.add(place)
@@ -343,7 +375,7 @@ def _read_page(client: "MinerUClient", image: "Image", n: int) -> "DoclingDocume
         if kind == "table":
             data = _table(text)
             tokens, reply = own.get(id(block), ([], ""))
-            if data is None or _lost_text(data, reply, tokens):
+            if data is None or _lost_text(data, reply, tokens) or _misplaced(data, reply):
                 raise unreadable
             doc.add_table(data=data)
         elif not text.strip():
