@@ -27,7 +27,7 @@ groundly index <course> <folder>
 groundly skill install
 ```
 
-It installs Groundly's skills and prints, for each agent, the command that connects it.
+It installs Groundly's skills and prints how to connect each agent.
 
 ## Supported systems
 
