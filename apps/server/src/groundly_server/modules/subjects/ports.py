@@ -122,6 +122,15 @@ class SubjectRegistry(Protocol):
 
     def write_manifest(self, manifest: Manifest) -> None: ...
 
+    def backup_note(self, subject: str) -> str | None:
+        """The text of the course's `backups.json`, None without one."""
+        ...
+
+    def write_backup_note(self, subject: str, created_at: str, text: str) -> None:
+        """Replace `backups.json` whole and on the disk. Raises SubjectNotFound when the course
+        of that `created_at` is gone, and never makes its folder."""
+        ...
+
     def manifests(self) -> list[Manifest | SourcesFileInvalid | Unreadable]:
         """Sorted by folder; a subject whose files are broken or cannot be read comes back as
         its error, and so does one whose manifest names another folder."""

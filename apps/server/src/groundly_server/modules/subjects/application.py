@@ -226,6 +226,24 @@ class SubjectCatalog:
     def sources(self, subject: str) -> list[Source]:
         return self._registry.sources(subject)
 
+    def linked_folders(self) -> list[Path]:
+        """Groundly's home and every linked folder. A course whose sources can't be read is
+        passed over: what the sandbox closes never is."""
+        folders = [self._registry.home]
+        for name in self.names():
+            try:
+                sources = self._registry.sources(name)
+            except (SourcesFileInvalid, InvalidSourceName, OSError):
+                continue
+            folders += (s.path for s in sources if s.mode == "linked")
+        return folders
+
+    def backup_note(self, subject: str) -> str | None:
+        return self._registry.backup_note(subject)
+
+    def write_backup_note(self, subject: str, created_at: str, text: str) -> None:
+        self._registry.write_backup_note(subject, created_at, text)
+
     def link(self, subject: str, folder: Path, name: str | None, copy: bool = False) -> LinkResult:
         return link_source(self._registry, subject, folder, name, copy)
 

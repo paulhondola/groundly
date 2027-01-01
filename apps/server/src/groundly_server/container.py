@@ -97,6 +97,7 @@ from groundly_server.modules.jobs.application import (
     RetryJobHandler,
 )
 from groundly_server.modules.jobs.ports import (
+    BackupExecutor,
     CopyCheck,
     ImportExecutor,
     IndexExecutor,
@@ -170,6 +171,7 @@ from groundly_server.modules.runs.ports import (
     SubjectFacts,
 )
 from groundly_server.modules.sharing import (
+    BackUp,
     BundleNotFound,
     EnqueueImport,
     ExportBundle,
@@ -178,7 +180,7 @@ from groundly_server.modules.sharing import (
     InvalidBundle,
 )
 from groundly_server.modules.sharing import ports as sharing
-from groundly_server.modules.sharing.adapters import ZipBundles
+from groundly_server.modules.sharing.adapters import FolderBackups, ZipBundles
 from groundly_server.modules.sharing.application import (
     EnqueueImportHandler,
     ExportBundleHandler,
@@ -186,6 +188,13 @@ from groundly_server.modules.sharing.application import (
     GetImportInfoHandler,
     RunImportJob,
     RunImportJobHandler,
+)
+from groundly_server.modules.sharing.backup import (
+    BACKUP_CAUSES,
+    BackUpHandler,
+    RunBackupJob,
+    RunBackupJobHandler,
+    backup_fault,
 )
 from groundly_server.modules.subjects import (
     DeleteIndex,
@@ -511,6 +520,38 @@ class DispatchingImporter:
             raise JobFailed(_import_fault(error)) from None
 
 
+class DispatchingBackups:
+    """Runs backup jobs inside a request-scoped Mediary dispatch."""
+
+    def __init__(self, container: AsyncContainer) -> None:
+        self._container = container
+
+    async def run(
+        self,
+        job_id: int,
+        subject: str,
+        folder: str,
+        created_at: str,
+        confirmed: str | None,
+        on_outcomes: Callable[[Sequence[FileOutcome]], Awaitable[None]],
+        cancel: asyncio.Event,
+        on_progress: Callable[[int, int], None],
+    ) -> bool:
+        try:
+            async with self._container() as scope:
+                mediator = await scope.get(Mediator)
+                return await mediator.send(
+                    RunBackupJob(
+                        subject, folder, created_at, confirmed, on_outcomes, cancel, on_progress
+                    )
+                )
+        except (*BACKUP_CAUSES, JobFailed) as error:
+            raise JobFailed(str(error)) from None
+        except Exception as error:  # noqa: BLE001 - its text must reach no log or job
+            log.warning("a backup failed: %s", type(error).__name__)
+            raise JobFailed(backup_fault(error)) from None
+
+
 class CoreProvider(Provider):
     def __init__(
         self,
@@ -603,6 +644,8 @@ class CoreProvider(Provider):
     source_indexer = provide(SourceIndexer, provides=AnyOf[SourceIndexer, CopyCheck])
     index_executor = provide(DispatchingExecutor, provides=IndexExecutor)
     import_executor = provide(DispatchingImporter, provides=ImportExecutor)
+    backup_executor = provide(DispatchingBackups, provides=BackupExecutor)
+    backup_folders = provide(FolderBackups, provides=sharing.BackupFolders)
 
     @provide
     def job_store(self) -> JobStore:
@@ -627,8 +670,9 @@ class CoreProvider(Provider):
         importer: ImportExecutor,
         runs: RunExecutor,
         events: JobEvents,
+        backups: BackupExecutor,
     ) -> JobRunner:
-        return JobRunner(store, executor, importer, runs=runs, events=events)
+        return JobRunner(store, executor, importer, runs=runs, events=events, backups=backups)
 
     run_executor = provide(DispatchingRunExecutor, provides=RunExecutor)
     subject_facts = provide(CoreSubjectFacts, provides=AnyOf[SubjectFacts, MapPresence])
@@ -744,6 +788,8 @@ def _register(m: Mediator) -> None:
     m.register(GetImportInfo, GetImportInfoHandler)
     m.register(EnqueueImport, EnqueueImportHandler)
     m.register(RunImportJob, RunImportJobHandler)
+    m.register(BackUp, BackUpHandler)
+    m.register(RunBackupJob, RunBackupJobHandler)
 
 
 def providers(

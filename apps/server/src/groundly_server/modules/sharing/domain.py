@@ -8,7 +8,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -683,3 +683,100 @@ class Held:
     cause: str | None  # why the list can't be parsed
     names: Mapping[str, int]  # each file under `files/` with a backup's name, and its size
     temporary: tuple[str, ...]  # left in the course's folder or in `files/`
+
+
+# A course's note of its backups: the lists it may overwrite, newest last, and the index it last
+# wrote. A note that can't be read counts as none, so the student is asked.
+NOTED_LISTS = 100
+_NOTED_KEPT = 10
+
+
+@dataclass(frozen=True)
+class Listed:
+    digest: str
+    own: bool  # this course wrote the list itself
+    kept: tuple[str, ...] | None  # the names that only the list it replaced names
+
+
+@dataclass(frozen=True)
+class Indexed:
+    """The index as it was last written, under the fingerprint of the rows it was made from."""
+
+    fingerprint: str
+    entries: tuple[Entry, ...]
+    pin: Pin
+    kind: str
+    passages: int
+
+
+@dataclass(frozen=True)
+class Note:
+    lists: tuple[Listed, ...] = ()
+    index: Indexed | None = None
+
+    def _of(self, digest: str | None) -> Listed | None:
+        return next((item for item in self.lists if item.digest == digest), None)
+
+    def owns(self, digest: str | None) -> bool:
+        return self._of(digest) is not None
+
+    def wrote(self, digest: str | None) -> bool:
+        found = self._of(digest)
+        return found is not None and found.own
+
+    def kept(self, digest: str) -> tuple[str, ...] | None:
+        found = self._of(digest)
+        return None if found is None else found.kept
+
+    def noted(self, digest: str, kept: tuple[str, ...] | None, own: bool) -> "Note":
+        """With `digest` as the newest list. One this course wrote stays its own."""
+        added = Listed(digest, own or self.wrote(digest), kept)
+        lists = [item for item in self.lists if item.digest != digest] + [added]
+        lists = lists[-NOTED_LISTS:]
+        older = len(lists) - _NOTED_KEPT
+        lists = [replace(item, kept=None) if n < older else item for n, item in enumerate(lists)]
+        return replace(self, lists=tuple(lists))
+
+    def text(self) -> str:
+        return json.dumps(asdict(self))
+
+
+def read_note(text: str) -> Note:
+    try:
+        d = json.loads(text)
+        lists = tuple(
+            Listed(
+                _sha256(item["digest"], "a digest"),
+                item["own"] is True,
+                None if item["kept"] is None else tuple(_sha256(n, "a name") for n in item["kept"]),
+            )
+            for item in d["lists"]
+        )
+        index = None
+        if (found := d["index"]) is not None:
+            pin = found["pin"]
+            index = Indexed(
+                _sha256(found["fingerprint"], "a fingerprint"),
+                _entries(found["entries"], ("index",), DATA_ENTRIES),
+                Pin(
+                    _short(pin["model"], "a model"),
+                    _short(pin["revision"], "a revision"),
+                    _int(pin["dimensions"], "dimensions", 1),
+                ),
+                _short(found["kind"], "a kind"),
+                _int(found["passages"], "passages"),
+            )
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return Note()
+    return Note(lists[-NOTED_LISTS:], index)
+
+
+@dataclass(frozen=True)
+class OtherCopy:
+    """A list in a backup that a course neither wrote nor was restored from. The counts and the
+    time are None when it can't be read."""
+
+    digest: str
+    written_at: str | None
+    questions: int | None
+    tests: int | None
