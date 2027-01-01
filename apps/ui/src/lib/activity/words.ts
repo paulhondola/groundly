@@ -114,6 +114,7 @@ const ERRORS = new Map([
   ["RagStartFailed", "the search service didn't start"],
   ["RagCrashed", "the search service stopped"],
   ["RagFailed", "the search service failed"],
+  ["RagTimedOut", "the search service took too long"],
   ["MapChanged", "the map changed meanwhile"],
   ["TopicChanged", "the topic changed meanwhile"],
   ["MaterialChanged", "a file changed meanwhile"],

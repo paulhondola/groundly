@@ -241,6 +241,7 @@ class Supervisor(Generic[_Health]):
         self._timer: asyncio.TimerHandle | None = None
         self._timer_token: object | None = None
         self._idle_task: asyncio.Task[None] | None = None
+        self._stop_task: asyncio.Task[None] | None = None
         self._closed = False
 
     @property
@@ -395,6 +396,24 @@ class Supervisor(Generic[_Health]):
             if not start_task.cancelled():
                 start_task.exception()
 
+    async def stop_now(self) -> bool:
+        """Stop the worker although it is working. False when it is still starting, which is left
+        alone; that is decided before anything is awaited. The stop runs to its end even when the
+        caller is cancelled."""
+        if self._start_task is not None and not self._start_task.done():
+            return False
+        task = self._stop_task = asyncio.create_task(self._stop_seen(self._proc))
+        task.add_done_callback(_consume_task_exception)
+        await asyncio.shield(task)
+        return True
+
+    async def _stop_seen(self, seen: subprocess.Popen[bytes] | None) -> None:
+        async with self._lock:
+            if seen is None or self._proc is not seen or seen.poll() is not None:
+                return  # it ended by itself, which keeps its own cause
+            self._cancel_timer()
+            await self._stop_locked("did not stop in time", ended="failed")
+
     async def shutdown(self) -> None:
         """Cancel any start in progress and terminate the worker process tree."""
         start_task: _StartTask | None = None
@@ -500,11 +519,13 @@ class Supervisor(Generic[_Health]):
         if self._proc is None:
             await self._retire_client_locked()
 
-    async def _stop_locked(self, cause: str, *, close_stdout: bool = True) -> None:
+    async def _stop_locked(
+        self, cause: str, *, ended: Ended = "asleep", close_stdout: bool = True
+    ) -> None:
         # Clear _proc and record cause synchronously before SIGTERM so lock-free state() never
         # misreports an intentional stop as a SIGTERM crash.
         proc, self._proc = self._proc, None
-        self._record(cause, "asleep")
+        self._record(cause, ended)
         await self._retire_client_locked()
         if proc is not None:
             with traced(f"{self._protocol.name} stop"):

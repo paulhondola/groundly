@@ -117,6 +117,12 @@ class FakeRag:
     async def cancel(self, operation):
         self.cancelled.append(operation)
 
+    async def silent(self):
+        return False
+
+    async def stop_now(self):
+        return True
+
     async def prepare(self):
         return None
 
@@ -548,7 +554,7 @@ async def test_evidence_is_rechecked_once_after_the_outcomes_are_saved(tmp_path)
     saved = []
 
     class Evidence:
-        async def revalidate(self, subject, index):
+        async def revalidate(self, subject, index, cancel=None):
             saved.append(
                 sorted(m.relative_path for m in await w.store.materials(subject, "default"))
             )
@@ -580,7 +586,7 @@ async def test_a_failed_recheck_leaves_the_run_as_it_was_and_is_logged_by_type(t
     w = World(tmp_path)
 
     class Evidence:
-        async def revalidate(self, subject, index):
+        async def revalidate(self, subject, index, cancel=None):
             raise ValueError("course/a.md has a secret")
 
     w.evidence = Evidence()

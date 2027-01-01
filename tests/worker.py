@@ -50,6 +50,8 @@ class FixedWorker(_Fixed):
     def __init__(self, client: httpx.AsyncClient) -> None:
         super().__init__(client, RagUnavailable, "running")
         self.mute = False  # set it, and the health probe gets no answer
+        self.stops = 0  # how often stop_now was asked for
+        self.stopped = True  # what stop_now answers
 
     async def health(self) -> WorkerHealth | None:
         if self.mute:
@@ -64,6 +66,10 @@ class FixedWorker(_Fixed):
             return WorkerHealth.model_validate_json(response.content)
         except ValidationError:
             return None
+
+    async def stop_now(self) -> bool:
+        self.stops += 1
+        return self.stopped
 
     async def unload(self) -> bool:
         return False

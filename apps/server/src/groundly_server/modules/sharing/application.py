@@ -8,17 +8,17 @@ import hashlib
 import secrets
 import shutil
 import threading
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import TypeVar
 from uuid import uuid4
 
 from groundly_contracts.api import FileOutcome
 from groundly_contracts.rag import (
     RagIndexedFile,
-    RagTransferBuild,
     RagTransferBuildRequest,
     RagTransferExport,
     RagTransferExportRequest,
@@ -28,7 +28,7 @@ from mediary.cqrs import Command, Query, command, query
 from opentelemetry import trace
 
 from groundly_server.infra.threads import run_to_end
-from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagTimedOut, RagUnavailable
 from groundly_server.modules.grounding import CitationNotFound, MapCounts, UnexportableEvidence
 from groundly_server.modules.jobs import Job, JobFailed
 from groundly_server.modules.sharing.domain import (
@@ -75,6 +75,8 @@ from groundly_server.modules.subjects import (
     own_spelling,
     refuse_taken,
 )
+
+_T = TypeVar("_T")
 
 
 @query
@@ -366,6 +368,8 @@ class TakeExportHandler:
 
 # A cancel RAG gets before it has registered the build is lost, so it is sent again this often.
 _CANCEL_AGAIN_SECONDS = 0.5
+# How long a cancelled import waits for RAG. Its result is thrown away, so RAG is then stopped.
+_CANCELLED_SECONDS = 30.0
 # A cancel is noticed between two batches of recorded files.
 _RECORDED_AT_ONCE = 500
 # A stopping Core waits half a second for the job; a cancel to RAG must fit in that.
@@ -626,7 +630,11 @@ class RunImportJobHandler:
             kind=manifest.representation_kind,
         )
         try:
-            built = await self._cancellable(request, cmd.cancel)
+            built = await self._cancellable(
+                self._passages.build_index(request),
+                cmd.cancel,
+                lambda: self._stop_build(request.operation),
+            )
         except (RagFailed, RagUnavailable):
             _check(cmd.cancel)  # a build that broke after the cancel was cancelled
             raise
@@ -642,20 +650,44 @@ class RunImportJobHandler:
                 await self._passages.cancel(operation)
 
     async def _cancellable(
-        self, request: RagTransferBuildRequest, cancel: asyncio.Event
-    ) -> RagTransferBuild:
-        build = asyncio.ensure_future(self._passages.build_index(request))
+        self,
+        work: Coroutine[object, object, _T],
+        cancel: asyncio.Event,
+        ask: Callable[[], Awaitable[None]] | None = None,
+    ) -> _T:
+        """The result of `work`, which holds a request to RAG. After the cancel, `ask` is called
+        again and again to have RAG end it. When the time is up, or the request ran out of its
+        own, RAG is stopped and _Stopped raised. `work` is over on every way out."""
+        loop = asyncio.get_running_loop()
+        task = asyncio.ensure_future(work)
         cancelled = asyncio.ensure_future(cancel.wait())
+        stopping = False  # from then on nothing is asked of RAG: that would start a new one
         try:
-            await asyncio.wait([build, cancelled], return_when=asyncio.FIRST_COMPLETED)
-            while not build.done():
-                await self._stop_build(request.operation)
-                await asyncio.wait([build], timeout=_CANCEL_AGAIN_SECONDS)
-            return build.result()
+            await asyncio.wait([task, cancelled], return_when=asyncio.FIRST_COMPLETED)
+            limit = loop.time() + _CANCELLED_SECONDS
+            while not task.done() and not stopping:
+                if loop.time() >= limit:
+                    stopping = True
+                    if not await self._passages.stop_now():
+                        task.cancel()  # RAG is still starting, so the request was never sent
+                    await asyncio.wait([task])
+                    break
+                if ask is not None:
+                    await ask()
+                left = max(0.0, limit - loop.time())
+                await asyncio.wait([task], timeout=min(_CANCEL_AGAIN_SECONDS, left))
+            error = None if task.cancelled() else task.exception()
+            if cancel.is_set() and not stopping and isinstance(error, RagTimedOut):
+                stopping = True
+                await self._passages.stop_now()
+            if stopping:
+                raise _Stopped
+            return task.result()
         except asyncio.CancelledError:
-            await self._stop_build(request.operation)
-            build.cancel()
-            await asyncio.wait([build])
+            if ask is not None and not stopping:
+                await ask()
+            task.cancel()
+            await asyncio.wait([task])
             raise
         finally:
             cancelled.cancel()
@@ -686,7 +718,10 @@ class RunImportJobHandler:
     async def _check_citations(self, cmd: RunImportJob, home: Path, index: str) -> None:
         """Every current citation's text is on the page it names in the built index."""
         try:
-            await self._citations.check_import(home, cmd.subject, index, lambda: _check(cmd.cancel))
+            await self._cancellable(
+                self._citations.check_import(home, cmd.subject, index, lambda: _check(cmd.cancel)),
+                cmd.cancel,
+            )
         except CitationNotFound as e:
             path = quoted(f"{e.source}/{e.relative_path}")
             raise InvalidBundle(

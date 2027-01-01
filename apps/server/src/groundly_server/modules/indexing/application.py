@@ -9,11 +9,11 @@ import os
 import shutil
 import stat
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 from uuid import uuid4
 
 from groundly_contracts.api import CacheWarning, FileOutcome, IndexResult
@@ -29,7 +29,7 @@ from groundly_contracts.rag import (
 from mediary.cqrs import Command, command
 
 from groundly_server.infra.threads import run_to_end
-from groundly_server.infra.workers import RagFailed, RagUnavailable
+from groundly_server.infra.workers import RagFailed, RagTimedOut, RagUnavailable
 from groundly_server.modules.indexing.domain import (
     MAX_RULES_BYTES,
     CopyFailed,
@@ -558,6 +558,79 @@ def _scanned(
 OnOutcome = Callable[[FileOutcome], Awaitable[None]]
 
 
+# A cancelled run stops a RAG that has answered nothing for this long.
+_SILENT_SECONDS = 30.0
+# How often a cancelled run asks RAG's health route.
+_ASK_AGAIN_SECONDS = 1.0
+# What a silent RAG still gets once a cancelled run's request ran out of its own time: one missed
+# answer never stops it.
+_LAST_CHANCE_SECONDS = 5.0
+
+
+class _SilenceWatch:
+    """From the cancel on, stops a RAG that answers nothing, for as long as the run lasts."""
+
+    def __init__(self, rag: RagIndexer, cancel: asyncio.Event | None) -> None:
+        self._rag = rag
+        self._cancel = cancel
+        self._task: asyncio.Task[None] | None = None
+        self._stop: asyncio.Task[bool] | None = None
+        # Since the cancel, RAG has answered or was stopped, or holds nothing up.
+        self._settled = asyncio.Event()
+
+    async def __aenter__(self) -> Self:
+        if self._cancel is not None:
+            self._task = asyncio.create_task(self._watch(self._cancel))
+        return self
+
+    async def __aexit__(self, kind: type[BaseException] | None, *_: object) -> None:
+        # A stopping Core waits for the stop itself, not this run.
+        if self._stop is not None and kind is not asyncio.CancelledError:
+            await asyncio.wait([self._stop])
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.wait([self._task])
+
+    async def _watch(self, cancel: asyncio.Event) -> None:
+        await cancel.wait()
+        loop = asyncio.get_running_loop()
+        heard = loop.time()
+        while True:
+            if not await self._rag.silent():
+                heard = loop.time()
+                self._settled.set()
+            elif loop.time() - heard >= _SILENT_SECONDS:
+                await self._stop_rag()
+                heard = loop.time()
+            await asyncio.sleep(_ASK_AGAIN_SECONDS)
+
+    async def _stop_rag(self) -> None:
+        if self._stop is None or self._stop.done():
+            self._stop = asyncio.ensure_future(self._rag.stop_now())
+        await asyncio.wait([self._stop])
+        self._settled.set()
+
+    async def settle(self) -> None:
+        """After a cancel, wait until RAG has answered or was stopped. Starts nothing."""
+        if self._cancel is not None and self._cancel.is_set():
+            await self._settled.wait()
+
+    async def ended(self, error: Exception) -> bool:
+        """Whether `error` ended a request because the run was cancelled: RAG was stopped for it,
+        or the request ran out of its own time. RAG is then stopped too, unless it has answered
+        since the cancel or does so within a last few questions."""
+        if self._stop is not None and await asyncio.shield(self._stop):
+            return True
+        if self._cancel is None or not self._cancel.is_set() or not isinstance(error, RagTimedOut):
+            return False
+        with suppress(TimeoutError):
+            async with asyncio.timeout(_LAST_CHANCE_SECONDS):
+                await self._settled.wait()
+        if not self._settled.is_set():
+            await self._stop_rag()
+        return True
+
+
 class SourceIndexer:
     def __init__(
         self, catalog: SourceCatalog, rag: RagIndexer, evidence: EvidenceRevalidator
@@ -589,6 +662,23 @@ class SourceIndexer:
         subject.db before it is reported to `on_outcome`; each file the RAG service commits is
         its own unit of work. Setting `cancel` asks the RAG service to stop after its current
         file; the stream is still read to its end."""
+        async with _SilenceWatch(self._rag, cancel) as watch:
+            run = await self._run(subject, index, sources, on_outcome, cancel, mirror, watch)
+            if run.stopped_on_cancel:
+                await watch.settle()
+            return run
+
+    async def _run(
+        self,
+        subject: str,
+        index: str,
+        sources: list[str] | None,
+        on_outcome: OnOutcome | None,
+        cancel: asyncio.Event | None,
+        mirror: Mapping[str, str] | None,
+        watch: _SilenceWatch,
+    ) -> IndexRun:
+        """`run` under the watch of a silent RAG."""
         subject = SubjectName.parse(subject)
         if not self._catalog.exists(subject):
             raise SubjectNotFound(subject)
@@ -607,7 +697,13 @@ class SourceIndexer:
         # lost with the index is indexed again.
         indexed: dict[str, dict[str, str]] = {}
         # Refused here for a preset that isn't offered, before anything changes.
-        inspected = await self._rag.indexed(subject, index)
+        try:
+            inspected = await self._rag.indexed(subject, index)
+        except (RagFailed, RagUnavailable) as exc:
+            if not await watch.ended(exc):
+                raise
+            nothing = IndexResult(subject=subject, linked=None, files=[], unavailable_sources=[])
+            return IndexRun(nothing, stopped_on_cancel=True)
         held = inspected.files
         for f in held:
             indexed.setdefault(f.source, {})[f.relative_path] = f.sha256
@@ -718,10 +814,15 @@ class SourceIndexer:
         stopped = False
         if sent:
             stopped = cancel is not None and cancel.is_set()
-            if not stopped:
-                stopped = await self._prepare(cancel)
-            if not stopped:
-                stopped = await self._index(subject, index, sent, commit, cancel)
+            try:
+                if not stopped:
+                    stopped = await self._prepare(cancel)
+                if not stopped:
+                    stopped = await self._index(subject, index, sent, commit, cancel)
+            except (RagFailed, RagUnavailable) as exc:
+                if not await watch.ended(exc):
+                    raise
+                stopped = True
 
         cache_warnings: list[CacheWarning] = []
         # A run that no cancel stopped is complete, so it cleans up, however late the cancel came.
@@ -742,10 +843,12 @@ class SourceIndexer:
                 log.warning("cache prune failed for %s: %s", subject, type(exc).__name__)
                 if "prune_failed" not in cache_warnings:
                     cache_warnings.append("prune_failed")
+                await watch.ended(exc)
             try:
-                await self._evidence.revalidate(subject, index)
+                await self._evidence.revalidate(subject, index, cancel)
             except Exception as exc:  # noqa: BLE001 - the files are indexed; the next run retries
                 log.warning("evidence recheck failed for %s: %s", subject, type(exc).__name__)
+                await watch.ended(exc)
 
         result = IndexResult(
             subject=subject,

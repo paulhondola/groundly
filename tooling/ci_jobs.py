@@ -113,6 +113,7 @@ JOBS = {
             "tests/bridge tests/cli tests/e2e tests/integration tests/sandbox tests/fixtures"
             " tests/linux_bridge.py tests/rag/test_engine.py tests/rag/test_retrieval.py"
             " tests/rag/test_granite.py tests/rag/test_mineru.py tests/rag/mineru_worker.py"
+            " tests/server/__init__.py tests/server/bundles.py"
             f" tests/rag/real_engine.py tests/presets.py {RUNS} {STUBS}"
         ),
     ),
