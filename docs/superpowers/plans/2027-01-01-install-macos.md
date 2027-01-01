@@ -14,7 +14,7 @@
 
 **Rule files changed:** `AGENTS.md`, `.claude/rules/architecture.md`, `.claude/rules/conventions.md`, `.github/workflows/ci.yml`, `.github/workflows/publish.yml`
 
-**Shared code:** `tooling/ci_jobs.py` `JOBS`, `tests/architecture/test_ci_matrix.py`, `.github/workflows/ci.yml`, `pyproject.toml`, `services/rag/pyproject.toml`, `uv.lock` and `README.md` with PR 215; `.claude/rules/architecture.md` and `tests/browser/test_sidebar.py` with PR 204; `.claude/rules/architecture.md` and perhaps `tooling/ci_jobs.py` with the planned `backup-restore`, each in another paragraph or row
+**Shared code:** `tooling/ci_jobs.py` `JOBS`, `tests/architecture/test_ci_matrix.py`, `.github/workflows/ci.yml`, `pyproject.toml`, `services/rag/pyproject.toml`, `uv.lock` and `README.md` with PR 215; `.claude/rules/architecture.md` and `tests/browser/test_sidebar.py` with PR 204; `.claude/rules/architecture.md` (another paragraph), the root `pyproject.toml` (it changes the import contract "Core module layers") and perhaps `tooling/ci_jobs.py` with the planned `backup-restore`
 
 **Lands after:** none
 
@@ -31,6 +31,10 @@
 - **Limit:** on `main` and before a publish, the clean install downloads the models, which take 2.6 GB once installed. An outage of Hugging Face fails that job.
 - **Limit:** requirements are pinned, so a fix in a dependency reaches students only with a Groundly release. Both OpenCV packages are installed, at one version. The spec accepts both.
 - **Limit:** the README names `2.0.0rc1` from the merge on, but the command works only after Paul pushes the tag. Without a version, uv would install 1.9.0.
+- **Limit:** Task 2 takes `opencv-python-headless` back from 5.1.0.95 to 5.0.0.93, because 5.1.0.95 has no wheel for macOS 14. OCR runs on it, so the text read from scans and pictures can differ a little. The extraction tests must pass on it, but the reading accuracy in the baseline was measured before and isn't measured again here. The version isn't part of the extraction cache's key, so pages that were read already keep their text.
+- **Limit:** nothing here runs on macOS 14 itself: GitHub's `macos-latest` and Paul's Mac are newer. A test of the wheels' tags shows that every package can be installed there, not that Groundly works there.
+- **Limit:** the clean install uses uv's own Python. A student's uv may pick one from Homebrew, which the clean install doesn't cover. The job `macos` runs the workspace's tests on Homebrew's Python today.
+- **Limit:** GitHub runs `publish.yml` as it is in the tagged commit. A `v*` tag on a branch that changed the workflow or `tooling/check_release.py` therefore skips the check for `main`, and the environment `pypi` has no rule of its own today. Only someone who can push a tag can do that.
 - **Limit:** `uv build` at the root still makes a `groundly` wheel that only names the workspace's packages. The development notes say not to publish it, and `publish.yml` never builds.
 
 **Paul's part** (both *Access*, after the merge, item 28): push `v2.0.0rc1`, and set up the publisher on PyPI if it refuses. An agent then does [After the merge](#after-the-merge).
@@ -116,7 +120,7 @@ Item 8, and item 10 (members alone).
 
 **Files:**
 - Create: `tooling/build_wheel.py`, `tests/packaging/__init__.py`, `tests/packaging/test_wheel.py`, `tests/packaging/test_members.py`
-- Modify: `tooling/ci_jobs.py` (`JOBS`), `.github/workflows/ci.yml`, `tests/architecture/test_ci_jobs.py`, `tests/architecture/test_ci_table.py`
+- Modify: `pyproject.toml` (`[tool.uv]`), `uv.lock`, `tooling/ci_jobs.py` (`JOBS`), `.github/workflows/ci.yml`, `tests/architecture/test_ci_jobs.py`, `tests/architecture/test_ci_table.py`
 
 **Interfaces:**
 - Produces, in `tooling.build_wheel`:
@@ -129,17 +133,24 @@ Item 8, and item 10 (members alone).
   - Command: `python tooling/build_wheel.py <folder>`, which prints the wheel's path.
 - Produces: the CI job `install`, which Tasks 3 and 4 extend.
 
-- [ ] **Step 1: Write the failing tests** in `test_wheel.py`. A session fixture `wheel` calls `build(tmp_path_factory.mktemp("wheel"))`.
-  - `test_it_is_one_wheel_for_every_platform`: the folder holds one file, `groundly-<root version>-py3-none-any.whl`.
+- [ ] **Step 1: Make every requirement installable on macOS 14.** `uv.lock` holds `opencv-python-headless` 5.1.0.95. Its only wheel for Apple Silicon needs macOS 15, and so does that of `opencv-python` at this version. Both have one for macOS 13 and later at 5.0.0.93.
+  - In the root's `[tool.uv]`, add `constraint-dependencies = ["opencv-python-headless==5.0.0.93"]`, with a comment that gives the reason: 5.1.0.95 has no wheel for macOS 14.
+  - Run `uv lock`, then `uv sync --locked`. In `git diff uv.lock`, only `opencv-python-headless` and the list of constraints may change.
+  - Run `uv run --locked pytest tests/rag/test_extract_session.py tests/rag/test_engines.py tests/rag/test_engine.py tests/integration/test_core_paths.py -m "not models" -q`, which read the scanned page with the real OCR. Expected: pass. If one fails, report it to the coordinator: don't change what the test expects, and don't try other versions.
+- [ ] **Step 2: Write the failing tests** in `test_wheel.py`. A session fixture `wheel` calls `build(tmp_path_factory.mktemp("wheel"))`.
+  - `test_it_is_one_wheel_for_every_platform`: the output folder holds exactly one file, `groundly-<root version>-py3-none-any.whl`.
   - `test_it_holds_every_tracked_file_and_no_other`: the names outside `*.dist-info/`, without folders, equal what `git ls-files -z` lists below the root's `src/` and each member's `src/`, relative to that `src/`. Each has the same bytes as in the working tree.
   - `test_the_page_and_the_skills_are_in_it`: it contains `groundly_server/static/index.html` and `groundly_contracts/skills/<name>/SKILL.md` for `groundly-map`, `groundly-questions` and `groundly-grade`.
   - `test_it_has_the_command`: `entry_points.txt` has `groundly = groundly_cli.app:main` under `console_scripts`, and no other script.
   - `test_it_requires_none_of_our_own_packages`: no `Requires-Dist` name starts with `groundly`.
   - `test_its_requirements_are_the_lockfiles`, parametrized over `ENVIRONMENTS`: `wanted(metadata, env) == locked(uv_lock, env)`.
   - `test_each_extra_is_the_lockfiles`: `Provides-Extra` equals the root's `optional-dependencies`, none today. For each extra and environment, the same comparison with that extra on.
+  - `test_every_requirement_has_a_wheel_for_macos_14`, for Python 3.11, 3.12, 3.13 and 3.14: take each requirement of `wanted(metadata, env)`, and of each extra, in the environment of macOS arm64 with release `23.0.0`. One of its wheels in `uv.lock` must fit. The tags that fit are `cpython_tags((3, minor), platforms=platforms)` and `compatible_tags((3, minor), f"cp3{minor}", platforms)` from `packaging.tags`, with `platforms = list(mac_platforms((14, 0), "arm64"))`. A wheel's own tags come from `packaging.utils.parse_wheel_filename` on the last part of its URL.
+    - `opencv-python` isn't in the lockfile, so its wheel can't be looked up there. The test has a constant `OPENCV_CHECKED = "5.0.0.93"` and demands that version, with a comment: its `macosx_13_0_arm64` wheel was seen on PyPI on 1 January 2027, and whoever changes the version looks there first.
+  - `test_a_wheel_for_a_newer_macos_does_not_fit`: the same check refuses `x-1-cp37-abi3-macosx_15_0_arm64.whl` and accepts `x-1-cp37-abi3-macosx_13_0_arm64.whl`.
   - `test_a_difference_is_found`, parametrized: with one requirement removed, one version changed and one package added, the comparison no longer holds. This proves that the comparison can fail.
   - `test_an_extra_holds_only_what_it_adds`: `added(["a==1", "b==2 ; python_full_version < '3.12'"], ["a==1", "b==2", "c==3"]) == ["b==2", "c==3"]`. Whole lines are compared, because an extra can widen a marker.
-- [ ] **Step 2: Write the comparison** in `test_wheel.py`, from `uv.lock` itself:
+- [ ] **Step 3: Write the comparison** in `test_wheel.py`, from `uv.lock` itself:
   - `ENVIRONMENTS` updates `packaging.markers.default_environment()`. On macOS arm64 with `platform_release` `23.0.0`: Python 3.11.4, 3.11.9, 3.12, 3.13 and 3.14. On macOS arm64 with release `22.6.0`, on Linux x86_64 and on Windows AMD64: Python 3.14. Set `python_version`, `python_full_version`, `sys_platform`, `platform_system`, `platform_machine`, `platform_release` and `os_name` together.
   - `locked(lock, env, extra="") -> dict[str, str]` walks the `[[package]]` tables from `groundly`. The body isn't obvious, so follow this:
 
@@ -178,28 +189,28 @@ Item 8, and item 10 (members alone).
     ```
 
   - `wanted(metadata, env, extra="")` reads the `Requires-Dist` lines with `packaging.requirements.Requirement`, keeps those whose marker holds with `{**env, "extra": extra}`, and demands exactly one `==` specifier from each.
-- [ ] **Step 3: Write `test_members.py`.** `test_a_member_alone_knows_the_version`, parametrized over the nine members, runs from the repository root:
+- [ ] **Step 4: Write `test_members.py`.** `test_a_member_alone_knows_the_version`, parametrized over the nine members, runs from the repository root:
 
   ```
   uv run --isolated --locked --no-dev --package groundly-<member> python -P -c <code>
   ```
 
   The code imports `VERSION` from `groundly_contracts.runtime` and prints it with the sorted names of installed distributions that start with `groundly`. The version equals the root's, and `groundly` itself isn't among the names, or the test would prove nothing. Import no `groundly_*` module in `tests/packaging`: the table would then run the job for that package's every change.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/packaging -q`. Expected: `test_wheel.py` fails on the missing module, and `test_members.py` passes.
-- [ ] **Step 5: Implement `build_wheel.py`.**
+- [ ] **Step 5: Run** `uv run --locked pytest tests/packaging -q`. Expected: `test_wheel.py` fails on the missing module, and `test_members.py` passes.
+- [ ] **Step 6: Implement `build_wheel.py`.**
   - `exported` runs `uv export --locked --no-dev --no-emit-workspace --no-hashes --no-annotate --no-header [--extra <name>]` in `ROOT`, and keeps the lines that aren't empty. uv's override drops `opencv-python` here, so for each `opencv-python-headless` line it adds the same line under the name `opencv-python`, marker included.
   - `extras` reads the root's `optional-dependencies`, and for each name gives `added(exported(), exported("--extra", name))`.
-  - `build` works in a temporary folder. It copies the files that `git ls-files -z -- <src>` lists for the root and each member to `src/`, and `LICENSE` beside it. It refuses two packages with the same top folder. It writes a `pyproject.toml` with the root's `name`, `version`, `description`, `license` and `requires-python`, the requirements, the extras, the `[project.scripts]` of all members, the root's `[build-system]`, and `[tool.uv.build-backend] module-name = [<every top folder>]`. Strings are written with `json.dumps`, which is valid TOML. Then it runs `uv build --wheel --no-config -o <out>` there.
+  - `build` works in a temporary folder. It copies the files that `git ls-files -z -- <src>` lists for the root and each member to `src/`, and `LICENSE` beside it. It refuses two packages with the same top folder. It writes a `pyproject.toml` with the root's `name`, `version`, `description`, `license` and `requires-python`, the requirements, the extras, the `[project.scripts]` of all members, the root's `[build-system]`, and `[tool.uv.build-backend] module-name = [<every top folder>]`. Strings are written with `json.dumps`, which is valid TOML. Then it runs `uv build --wheel --no-config --no-create-gitignore -o <out>` there. Without that last option uv also puts a `.gitignore` into the output folder.
   - A command that fails ends the script with its error output.
-- [ ] **Step 6: Run** `uv run --locked pytest tests/packaging -q`. Expected: pass. If a comparison fails, find the reason in `uv.lock`; never loosen the test.
-- [ ] **Step 7: Add the job.** In `ci.yml`, after `macos-models`, a job `install` with the same `needs` and `if` lines as the others, on `macos-latest`: checkout, `astral-sh/setup-uv@v6` with `enable-cache: false`, `uv sync --locked`, `uv run --locked pytest tests/packaging -q`, `uv run --locked python tooling/build_wheel.py dist`.
-  - In `JOBS`, the row `"install"` has no packages (`""`). Its paths are `tests/packaging`, `tests/fixtures`, `tooling/build_wheel.py`, `tooling/clean_install.py`, `tooling/check_release.py`, `.github/workflows/publish.yml`, `LICENSE`, the nine `pyproject.toml` files of the members, `packages/contracts/src/groundly_contracts/runtime.py`, and every file that starts a process (next step). Write these out in a constant `STARTS`. The root's `pyproject.toml` and `uv.lock` already run everything.
+- [ ] **Step 7: Run** `uv run --locked pytest tests/packaging -q`. Expected: pass. If a comparison fails, find the reason in `uv.lock`; never loosen the test.
+- [ ] **Step 8: Add the job.** In `ci.yml`, after `macos-models`, a job `install` with the same `needs` and `if` lines as the others, on `macos-latest`: checkout, `astral-sh/setup-uv@v6` with `enable-cache: false`, `uv sync --locked`, `uv run --locked pytest tests/packaging -q`, `uv run --locked python tooling/build_wheel.py dist`.
+  - In `JOBS`, the row `"install"` has no packages (`""`). Its paths are `tests/packaging`, `tests/fixtures`, `tooling/build_wheel.py`, `tooling/clean_install.py`, `tooling/check_release.py`, `.github/workflows/publish.yml`, `LICENSE`, the nine `pyproject.toml` files of the members, `packages/contracts/src/groundly_contracts/runtime.py`, and every file that starts a process or is started as one (next step). The second kind includes `services/rag/src/groundly_rag/extraction/extract_worker.py` and `services/rag/src/groundly_rag/models/fetch.py`, which run with `-m`. Write these out in a constant `STARTS`. The root's `pyproject.toml` and `uv.lock` already run everything.
   - `LICENSE` also stands in `NOTHING`. A row wins over it, so a change there now runs `install` and `quick`.
-- [ ] **Step 8: Test the choice.**
-  - `test_ci_table.py`, `test_install_runs_when_a_process_starts_differently`: each tracked `.py` file under `apps/*/src`, `packages/*/src` and `services/*/src` that is named `__main__.py` or contains `Popen`, `create_subprocess`, `os.exec`, `subprocess.run` or `sys.executable` is covered by the row's paths. Today they lie in the CLI, the MCP relay, Core, the bridge, RAG and the sandbox.
+- [ ] **Step 9: Test the choice.**
+  - `test_ci_table.py`, `test_install_runs_when_a_process_starts_differently`: each tracked `.py` file under `apps/*/src`, `packages/*/src` and `services/*/src` that is named `__main__.py`, has an `if __name__ == "__main__"` block, or contains `Popen`, `create_subprocess`, `os.exec`, `subprocess.run` or `sys.executable` is covered by the row's paths. Today they lie in the CLI, the MCP relay, Core, the bridge, RAG and the sandbox.
   - `test_ci_jobs.py`: add `([".github/workflows/publish.yml"], {"quick", "install"})`, `(["services/rag/pyproject.toml"], ...)` with `install` in it, and `(["apps/cli/src/groundly_cli/app.py"], CLI | {"install"})`. `packages/contracts/src/x.py` now gives `every - {"install"}`.
-- [ ] **Step 9: Run** `uv run --locked pytest tests/architecture -m "not slow" -q`. Expected: pass.
-- [ ] **Step 10: Commit:** `feat(packaging): build one wheel with the lockfile's versions`
+- [ ] **Step 10: Run** `uv run --locked pytest tests/architecture -m "not slow" -q`. Expected: pass.
+- [ ] **Step 11: Commit:** `feat(packaging): build one wheel with the lockfile's versions`
 
 ---
 
@@ -230,7 +241,7 @@ Item 9, and item 10 (the wheel).
   - `test_a_process_left_over_is_found`: start `[sys.executable, "-c", "import time; time.sleep(60)", str(tmp_path)]`. `left_over(tmp_path)` returns one line. After the process is killed and waited for, it returns none.
 - [ ] **Step 2: Run** `uv run --locked pytest tests/packaging/test_clean_install.py -q`. Expected: fail, no such script.
 - [ ] **Step 3: Implement.** Everything lies in one temporary folder: `tools`, `bin`, `home`, `corpus`.
-  1. **Install:** `uv tool install --no-config --python <P> <what>`, in that folder, with `UV_TOOL_DIR` and `UV_TOOL_BIN_DIR` set, and without `VIRTUAL_ENV`, `PYTHONPATH`, `PYTHONHOME` and every `UV_PROJECT*` variable. uv keeps its normal cache. `uv tool list` must show `groundly v<V>`.
+  1. **Install:** `uv tool install --no-config --managed-python --python <P> <what>`, in that folder, with `UV_TOOL_DIR` and `UV_TOOL_BIN_DIR` set, and without `VIRTUAL_ENV`, `PYTHONPATH`, `PYTHONHOME` and every `UV_PROJECT*` variable. uv keeps its normal cache. `--managed-python` makes uv use its own Python. GitHub's Mac has Homebrew's, which uv would take, and `ps` then shows only Homebrew's path for each process, so `left_over` would find nothing while Groundly runs. `uv tool list` must show `groundly v<V>`.
   2. **Environment of every later command**, built anew: `PATH` is `bin` and `/usr/bin:/bin:/usr/sbin:/sbin`, `HOME` is `home`, `GROUNDLY_HOME` is `home/.groundly`, `GROUNDLY_PORT` a free port, plus `TMPDIR` and `LANG`. The current folder is the temporary one.
   3. **Start:** `groundly start`, then the first line of `groundly status` must be `Groundly <V> at http://127.0.0.1:<port>`.
   4. **Own packages:** the tool's Python, with `-P`, finds all nine `groundly_*` modules under `tools`, and `groundly` is the only installed distribution whose name starts with `groundly`.
@@ -317,13 +328,13 @@ Item 13. **Surfaces:** `browser`
   | Taking a test | `test_taking_a_test.py::test_a_whole_test_by_keyboard`, both widths |
   | Seeing its result | `test_result_page.py::test_the_result_shows_each_state` |
 
-- [ ] **Step 5: The trial.** Install both browsers into a scratch folder with `PLAYWRIGHT_BROWSERS_PATH`, and run `uv run --locked pytest -m critical -q` in Chromium, Firefox and WebKit, three times each. Write the results into this plan, below this step. For each browser:
+- [ ] **Step 5: The trial.** Install Chromium (`--only-shell chromium`), Firefox and WebKit into one scratch folder with `PLAYWRIGHT_BROWSERS_PATH`. With the same variable, and for each browser in turn with `GROUNDLY_TEST_BROWSER`, run `CI=1 uv run --locked pytest -m critical -q` three times. Without `CI=1` a browser that isn't found only skips its tests, and the run looks passed. No critical test may be skipped. Write the results into this plan, below this step. Chromium is the comparison: it must pass, and it never enters the new job, because the job `browser` covers it. Only Firefox and WebKit can. For each of those two:
   - **Passes three times:** it goes into the job.
   - **The test is at fault**, for example a wait that only suits Chromium: fix the test so that it still proves the same, and repeat the trial.
   - **The page is at fault:** don't change the page. Report the fault to the coordinator, who files the card. That browser stays out of the job, and Task 6 names it and the card in the README.
 
   This trial runs on a Mac and the job on Ubuntu, so the job's first run on the PR completes it. A failure there goes through the same three cases; never loosen a test to get it green. If a browser drops out then, change the job's matrix, the README's line on browsers and `conventions.md` together.
-- [ ] **Step 6: Add the job `browsers`** to `ci.yml`, a copy of `browser` with a matrix over the browsers that passed, `fail-fast: false`, `playwright install --with-deps ${{ matrix.browser }}`, `GROUNDLY_TEST_BROWSER` from the matrix, and `uv run --locked pytest -m critical -q -n 4 --dist worksteal`. Don't write the folder's name there: a test allows it once.
+- [ ] **Step 6: Add the job `browsers`** to `ci.yml`, a copy of `browser` with a matrix over those of Firefox and WebKit that passed, `fail-fast: false`, `playwright install --with-deps ${{ matrix.browser }}`, `GROUNDLY_TEST_BROWSER` from the matrix, and `uv run --locked pytest -m critical -q -n 4 --dist worksteal`. Don't write the folder's name there: a test allows it once.
   - Its row in `JOBS`: no packages, and the paths `apps/ui tests/browser`. Add it to `PUBLISH`.
   - If neither browser passed, add no job and no row.
   - `test_ci_table.py`: take `browsers` out of `TESTED`, with the comment that the spec limits it to the page's own changes and that `browser` covers the rest.
@@ -376,12 +387,12 @@ Item 11, and the whole of items 8 to 10 on this Mac. **Surfaces:** `browser`
 
 **Files:** none, unless a fault is found. A fix gets its own test and commit.
 
-- [ ] **Step 1: Install as a student does.** Build the wheel. Choose `<check>`, a new folder below the real home such as `~/.cache/groundly-install-check`, and not a temporary one: the sandbox closes temporary folders, and a student's tool lies below the home. Install with `UV_TOOL_DIR=<check>/tools UV_TOOL_BIN_DIR=<check>/bin uv tool install --no-config --python 3.14 <wheel>`. Compare `uv tool list` without these variables before and after: nothing of Paul's may change.
+- [ ] **Step 1: Install as a student does.** Build the wheel. Choose `<check>`, a new folder below the real home such as `~/.cache/groundly-install-check`, and not a temporary one: the sandbox closes temporary folders, and a student's tool lies below the home. Install with `UV_TOOL_DIR=<check>/tools UV_TOOL_BIN_DIR=<check>/bin uv tool install --no-config --managed-python --python 3.14 <wheel>`, with uv's own Python so that Step 6 can see its processes. Compare `uv tool list` without these variables before and after: nothing of Paul's may change.
 - [ ] **Step 2: Start with an empty home.** Put `GROUNDLY_HOME=<check>/home GROUNDLY_PORT=<free port>` in front of every `<check>/bin/groundly` command. After `start`, `status` must show that port and the version 2.0.0rc1. If it doesn't, stop here and ask.
 - [ ] **Step 3: Download the models** with `groundly models install`, and nothing copied in. Expected: all three are `installed` in `groundly models`. Note the time and size.
 - [ ] **Step 4: Index** a copy of `tests/fixtures/corpus` without `expected.json` as `demo`, and search "circular wait deadlock conditions".
 - [ ] **Step 5: One real Claude run.** Keep the real `HOME`, because Claude's sign-in is there. Open the page in a browser, choose Claude, and start the first map of `demo` from the page. This is the one approved run. Expected: the run succeeds, the map shows topics with passages, and the cited PDF opens from a topic. Check in `groundly jobs` that it succeeded, and that `<check>/home/logs` names no refused read of the tool's folder. If it fails, save the logs, report the cause, and don't start another.
-- [ ] **Step 6: Stop.** `status` must show your port again. Then `groundly stop`, and `ps` must show no process with `<check>` in its command. Delete `<check>`.
+- [ ] **Step 6: Stop.** `status` must show your port again, and `ps -axww -o pid=,command=` at least one process with `<check>` in its command. If it shows none, the next check proves nothing: find out why first. Then `groundly stop`, and `ps` must show no such process. Delete `<check>`.
 - [ ] **Step 7: The refusal.** Run `tooling/clean_install.py groundly==1.9.0 --version 2.0.0rc1 --start-only`. Expected: exit 1, naming 1.9.0. This is the version that a student gets today without one.
 - [ ] **Step 8: Write the results** below this step: the wheel's size, the time of the clean install, the download and the run's outcome. Commit: `docs: record the check of the installed wheel`
 
