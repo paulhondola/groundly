@@ -234,7 +234,9 @@ These 100 pages are rendered pictures, so this compares Docling's OCR with Grani
 
 Measured on 1 January 2027 on the same machine as Granite (MacBook Pro, Apple M1 Pro, 16 GB, macOS 27.3, Python 3.14.6), on commit `2f36b7e6`, on AC power. Docling was measured again in the same session. Granite's figures above come from an earlier session, so its times are not compared with these. Not comparable with the v1 rows. An earlier version was measured before the review's fixes; since then MinerU's English F1 moved from 0.9276 to 0.9277 (one page of 100 changed), its Romanian F1 and hit rates didn't move, and its `mrr_within1@8` went from 0.847 to 0.837.
 
-**Packages (`uv.lock`, `--extra research`):** `docling` 2.115.0, `docling-core` 2.110.0, `mlx` 0.32.4, `mlx-vlm` 0.7.12, `mineru-vl-utils` 2.1.2, `pypdfium2` 5.14.0, `transformers` 5.24.1, `torch` 2.15.0, `sentence-transformers` 6.3.0, `huggingface-hub` 1.33.0, `onnxruntime` 1.32.0, `pillow` 12.3.0.
+**Packages (`uv.lock`, `--extra research`):** `docling` 2.115.0, `docling-core` 2.110.0, `mlx` 0.32.4, `mlx-vlm` 0.7.12, `mineru-vl-utils` 2.1.2, `pypdfium2` 5.14.0, `transformers` 5.24.1, `torch` 2.15.0, `sentence-transformers` 6.3.0, `huggingface-hub` 1.33.0, `onnxruntime` 1.32.0, `pillow` 12.3.0, `opencv-python-headless` 5.1.0.95 (the lockfile now has 5.0.0.93).
+
+**A later adapter version.** The figures below are those of `+groundly.2`. `+groundly.3` also refuses a table whose cells contradict each other or aren't where its marks put them, and one too large to expand. Both versions were run on the same fresh replies of the model for 144 measured pages: the 41 pages of apd and passc whose saved extraction holds a table (54 tables, 11 with merge marks), the 3 failed images (no table) and the 100 accuracy pages (24 tables, 15 with merge marks). No stored text or cell differed and no page newly failed. The course pages were chosen by the tables their saved extraction holds, so a table with no text in any cell wouldn't have been found.
 
 **Presets and engines:**
 
