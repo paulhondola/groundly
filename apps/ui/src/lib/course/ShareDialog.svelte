@@ -101,7 +101,7 @@
           {/each}
         </ul>
         {#if missing}
-          <p class="text-sm">{missing} They are not in the bundle.</p>
+          <p class="text-sm">{missing} They are not in the bundle. Passages your map or questions quote from them are.</p>
         {/if}
         <label class="flex items-center gap-2 text-sm">
           <input

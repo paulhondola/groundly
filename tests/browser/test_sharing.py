@@ -114,6 +114,7 @@ async def test_a_shared_course_imports_like_an_exported_one(site, page, tmp_path
         ]
     )
     await expect(shown.get_by_text("Your test history is never included.")).to_be_visible()
+    await expect(shown.get_by_text("Passages your map or questions quote")).to_have_count(0)
     without = shown.get_by_text("Without them, citations show their text but open no page.")
     await expect(include(page)).to_be_checked()
     await expect(without).to_have_count(0)
@@ -161,7 +162,8 @@ async def test_share_names_the_files_it_leaves_out(site, page):
     )
     await expect(
         shown.get_by_text(
-            "2 files are waiting to be indexed and 1 failed. They are not in the bundle."
+            "2 files are waiting to be indexed and 1 failed. They are not in the bundle. "
+            "Passages your map or questions quote from them are."
         )
     ).to_be_visible()
 
