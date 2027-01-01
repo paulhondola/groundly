@@ -233,14 +233,14 @@ Item 9, and item 10 (the wheel).
   It exits 0, or 1 with one line that names the step and the cause. `--corpus` is required without `--start-only`.
 - Produces: `left_over(*folders: Path) -> list[str]`, the command lines of running processes that contain one of these paths.
 
-- [ ] **Step 1: Write the failing tests.** A helper builds a tiny wheel named `groundly` with `uv build`. Its command `groundly` answers `start` with exit 0 and `status` with `Groundly <answer> at http://127.0.0.1:$GROUNDLY_PORT`. Each test runs the script as a process with `--start-only`.
+- [x] **Step 1: Write the failing tests.** A helper builds a tiny wheel named `groundly` with `uv build`. Its command `groundly` answers `start` with exit 0 and `status` with `Groundly <answer> at http://127.0.0.1:$GROUNDLY_PORT`. Each test runs the script as a process with `--start-only`.
   - `test_another_package_version_fails`: the wheel is 1.9.0 and `--version 2.0.0rc1`. Exit 1, and the output names both versions.
   - `test_another_version_that_answers_fails`: the wheel is 2.0.0rc1 but `status` says 1.9.0. Exit 1, and the output names both.
   - `test_our_packages_from_elsewhere_fail`: the version and the answer fit, but the wheel lacks `groundly_server`. Exit 1, and the output names it.
   - `test_it_keeps_out_of_the_students_folders`: with `HOME` set to an empty folder, a run leaves nothing of a tool or of `.groundly` in it.
   - `test_a_process_left_over_is_found`: start `[sys.executable, "-c", "import time; time.sleep(60)", str(tmp_path)]`. `left_over(tmp_path)` returns one line. After the process is killed and waited for, it returns none.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/packaging/test_clean_install.py -q`. Expected: fail, no such script.
-- [ ] **Step 3: Implement.** Everything lies in one temporary folder: `tools`, `bin`, `home`, `corpus`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/packaging/test_clean_install.py -q`. Expected: fail, no such script.
+- [x] **Step 3: Implement.** Everything lies in one temporary folder: `tools`, `bin`, `home`, `corpus`.
   1. **Install:** `uv tool install --no-config --managed-python --python <P> <what>`, in that folder, with `UV_TOOL_DIR` and `UV_TOOL_BIN_DIR` set, and without `VIRTUAL_ENV`, `PYTHONPATH`, `PYTHONHOME` and every `UV_PROJECT*` variable. uv keeps its normal cache. `--managed-python` makes uv use its own Python. GitHub's Mac has Homebrew's, which uv would take, and `ps` then shows only Homebrew's path for each process, so `left_over` would find nothing while Groundly runs. `uv tool list` must show `groundly v<V>`.
   2. **Environment of every later command**, built anew: `PATH` is `bin` and `/usr/bin:/bin:/usr/sbin:/sbin`, `HOME` is `home`, `GROUNDLY_HOME` is `home/.groundly`, `GROUNDLY_PORT` a free port, plus `TMPDIR` and `LANG`. The current folder is the temporary one.
   3. **Start:** `groundly start`, then the first line of `groundly status` must be `Groundly <V> at http://127.0.0.1:<port>`.
@@ -253,16 +253,16 @@ Item 9, and item 10 (the wheel).
   10. **Skills and page:** make `home/.claude`, run `groundly skill install -y`, and `groundly skill` must call all three skills `installed` in both folders. `GET /` and `GET /s/demo` give 200 and HTML, and every `/_app/` address in that HTML gives 200. Use an opener without a proxy.
   11. **Stop:** `left_over(tools, home)` must not be empty now, or the next check would prove nothing. Then `groundly stop` must succeed, and within 10 seconds `left_over` must be empty. It reads `ps -axww -o pid=,command=` and leaves out its own process and its parents.
   - Print one line for each step that passed. On any failure, print the last 20 lines of each log in `home/.groundly/logs`, run `groundly stop`, end what `left_over` still finds, and delete the folder.
-- [ ] **Step 4: Run** the tests. Expected: pass.
-- [ ] **Step 5: Run it for real, once,** on this Mac with a wheel from `build_wheel.py` in a scratch folder, `--corpus tests/fixtures/corpus` and `--models ~/.cache/groundly-tests/models`. Then once with `--python 3.11 --start-only`. Expected: exit 0 both times. A fault of the installed wheel that the workspace hides is fixed in this task, with a test beside the code it changes.
-- [ ] **Step 6: Extend the job `install`**, after the build:
+- [x] **Step 4: Run** the tests. Expected: pass.
+- [x] **Step 5: Run it for real, once,** on this Mac with a wheel from `build_wheel.py` in a scratch folder, `--corpus tests/fixtures/corpus` and `--models ~/.cache/groundly-tests/models`. Then once with `--python 3.11 --start-only`. Expected: exit 0 both times. A fault of the installed wheel that the workspace hides is fixed in this task, with a test beside the code it changes.
+- [x] **Step 6: Extend the job `install`**, after the build:
   - `actions/cache/restore@v4`, only `if: github.event_name == 'pull_request'`, with the path and both keys of the job `macos-models`. It never saves: an incomplete set under that key would hurt the other jobs.
   - Copy `tooling/clean_install.py`, `tests/fixtures/corpus` and `dist/*.whl` to `$RUNNER_TEMP/clean`. Later steps have `working-directory: ${{ runner.temp }}/clean`, outside the repository.
   - The full run with `uv run --no-project --python 3.14 python -I clean_install.py`. The version comes from the wheel's file name. Pass `--models "$HOME/.cache/groundly-tests/models"`; a folder that doesn't exist counts as none.
   - The same wheel with `--python 3.11 --start-only`.
   - `actions/upload-artifact@v4` with `name: wheel`, the path of the wheel in that folder and `if-no-files-found: error`. It is the last step, so only a wheel that passed is there.
-- [ ] **Step 7: Run** `uv run --locked pytest tests/packaging tests/architecture -m "not slow" -q`. Expected: pass.
-- [ ] **Step 8: Commit:** `ci(packaging): install the wheel on a clean Mac and use it`
+- [x] **Step 7: Run** `uv run --locked pytest tests/packaging tests/architecture -m "not slow" -q`. Expected: pass.
+- [x] **Step 8: Commit:** `ci(packaging): install the wheel on a clean Mac and use it`
 
 ---
 

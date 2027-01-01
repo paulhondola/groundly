@@ -200,6 +200,36 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked pytest tests/packaging -q
       - run: uv run --locked python tooling/build_wheel.py dist
+      # Never saves: an incomplete set of models under that key would hurt the other jobs.
+      - if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
+      # Outside the repository, so nothing of the workspace can answer for the wheel.
+      - run: |
+          mkdir "$RUNNER_TEMP/clean"
+          cp -r tooling/clean_install.py tests/fixtures/corpus dist/*.whl "$RUNNER_TEMP/clean/"
+      - name: Install the wheel and use it
+        working-directory: ${{ runner.temp }}/clean
+        run: |
+          version=$(ls *.whl | cut -d- -f2)
+          uv run --no-project --python 3.14 python -I clean_install.py *.whl --version "$version" \
+            --corpus corpus --models "$HOME/.cache/groundly-tests/models"
+      - name: Install and start it on the oldest Python
+        working-directory: ${{ runner.temp }}/clean
+        run: |
+          version=$(ls *.whl | cut -d- -f2)
+          uv run --no-project --python 3.14 python -I clean_install.py *.whl --version "$version" \
+            --python 3.11 --start-only
+      # Last, so only a wheel that passed is there.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: ${{ runner.temp }}/clean/*.whl
+          if-no-files-found: error
 
   windows:
     needs: changes
