@@ -4,6 +4,7 @@ lane, with a fake RAG that records what it is asked."""
 import asyncio
 import inspect
 import json
+import os
 import shutil
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from groundly_server.container import DispatchingImporter
 from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlCitationStore
 from groundly_server.modules.grounding.application import CitationLookup
+from groundly_server.modules.grounding.domain import Passage, PlannedTopic, shape
 from groundly_server.modules.jobs import RestoreRetryRefused
 from groundly_server.modules.jobs.application import RetryJob, RetryJobHandler
 from groundly_server.modules.practice import Review
@@ -40,6 +42,8 @@ from groundly_server.modules.subjects.adapters import files
 from sqlalchemy import text
 
 from tests.ids import present
+from tests.server.practice_bank import _checked
+from tests.server.present_stores import PresentMaps, PresentQuestions
 from tests.server.test_backup import World, _Scope, sha
 from tests.server.test_run_lane import done
 
@@ -852,3 +856,110 @@ async def test_a_drives_own_folder_is_not_listed_as_a_course(pair):
     (old.drive / "@eaDir" / "thumbnail").write_bytes(b"x")
 
     assert list(await new.info()) == ["apd"]
+
+
+# A gate that accepts a passage a restore marked
+
+
+def _stored_passage(machine: Machine, content: str) -> Passage:
+    """The restored citation of `content`, as the index hands it to a gate."""
+    (row,) = machine.fetch(
+        "SELECT e.handle, e.source, e.relative_path, e.sha256, e.page, e.heading_path, e.text, "
+        "o.indexed_at FROM evidence e JOIN materials m USING (source, relative_path) "
+        f"JOIN index_outcomes o ON o.material_id = m.id WHERE e.text = '{content}'"
+    )
+    return Passage(*row[:7], indexed_at=row[7])
+
+
+async def _through_a_gate(machine: Machine, gate: str, passage: Passage, stem: str) -> None:
+    maps = PresentMaps(machine.database)
+    (topic,) = await maps.read("apd")
+    if gate == "topic":
+        planned = PlannedTopic(topic.id, topic.title, topic.summary, (passage,), ())
+        await maps.replace("apd", "default", [planned], shape([topic]))
+    else:
+        draft = _checked(0, "open", stem, [passage])
+        await PresentQuestions(machine.database).add("apd", "default", topic.id, [draft])
+
+
+@pytest.mark.parametrize("gate", ["topic", "question"])
+async def test_a_gate_that_accepts_a_marked_passage_removes_its_mark(pair, gate):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    search = _looking(new, TOPIC_TEXT, QUESTION_TEXT)
+    await new.restore()
+    marked = "SELECT text FROM evidence JOIN evidence_confirmations ON evidence_id = evidence.id"
+    assert new.fetch(marked) == [(TOPIC_TEXT,), (QUESTION_TEXT,)]
+
+    await _through_a_gate(new, gate, _stored_passage(new, TOPIC_TEXT), "another")
+
+    assert new.fetch(marked) == [(QUESTION_TEXT,)], "only the accepted passage loses its mark"
+    search.lacks = {QUESTION_TEXT}
+    await new.citations.revalidate("apd", "default")
+    _, (topic,) = await SqlBankStore(new.database).overview("apd")
+    if gate == "topic":
+        assert topic.source_changed is False
+    else:
+        assert [q.source_changed for q in topic.questions] == [True, False]
+
+
+async def test_a_rejected_question_leaves_the_mark(pair):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    _looking(new, TOPIC_TEXT)
+    await new.restore()
+
+    # The stem the course already has.
+    await _through_a_gate(new, "question", _stored_passage(new, TOPIC_TEXT), "q")
+
+    assert new.fetch(MARKS) == [("", None)]
+
+
+@pytest.mark.parametrize("gate", ["topic", "question"])
+async def test_a_gate_keeps_a_real_confirmation(pair, gate):
+    old, new = pair
+    await _full(old)
+    await old.succeeds()
+    _looking(new)
+    await new.restore()
+    # Found again in a later revision, before the file went back to the passage's own.
+    new.sql(
+        "INSERT INTO evidence_confirmations (evidence_id, sha256, page) "
+        f"SELECT id, '{'1' * 64}', 1 FROM evidence WHERE text = '{TOPIC_TEXT}'"
+    )
+
+    await _through_a_gate(new, gate, _stored_passage(new, TOPIC_TEXT), "another")
+
+    assert new.fetch(MARKS) == [("1" * 64, 1)]
+
+
+async def test_a_drives_folder_that_cannot_be_opened_is_no_course(pair):
+    old, new = pair
+    await old.course(files=FILES)
+    await old.succeeds()
+    if os.geteuid() == 0:
+        pytest.skip("root reads everything")
+    (old.drive / "#recycle").mkdir()
+    (old.drive / "#recycle").chmod(0)
+    try:
+        assert list(await new.info()) == ["apd"]
+        assert (await old.back_up()).left == ()
+    finally:
+        (old.drive / "#recycle").chmod(0o700)
+
+
+async def test_a_course_folder_that_cannot_be_opened_is_named(pair):
+    old, new = pair
+    await old.course(files=FILES)
+    await old.succeeds()
+    if os.geteuid() == 0:
+        pytest.skip("root reads everything")
+    shutil.rmtree(old.home / "subjects" / "apd")
+    (old.drive / "apd").chmod(0)
+    try:
+        assert (await new.info())["apd"].cause
+        assert (await old.back_up()).left == ("apd",)
+    finally:
+        (old.drive / "apd").chmod(0o700)

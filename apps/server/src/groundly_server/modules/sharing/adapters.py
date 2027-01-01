@@ -60,7 +60,7 @@ from groundly_server.modules.sharing.domain import (
     readable_list,
 )
 from groundly_server.modules.sharing.ports import BackupFolders
-from groundly_server.modules.subjects import within
+from groundly_server.modules.subjects import SubjectName, within
 
 try:
     import fcntl
@@ -793,8 +793,10 @@ class FolderBackups:
                         try:
                             with root.child(name) as course:
                                 listed = course.lookup("bundle.json") is not None
-                        except OSError:  # it may hold one: its cause is `held`'s to name
-                            listed = True
+                        except OSError:
+                            # A course may hold one: its cause is `held`'s to name. Another
+                            # folder, such as a drive's recycle bin, is not the backup's.
+                            listed = SubjectName.valid(name)
                         found.append(Found(shown, link=False, listed=listed))
                 return found
         except (_Link, NotADirectoryError):

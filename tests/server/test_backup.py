@@ -1629,3 +1629,41 @@ async def test_a_file_gone_before_the_list_is_written_fails_and_keeps_the_earlie
 
     assert "went missing from the folder" in await world.failed()
     assert world.raw() == before
+
+
+# What a job keeps, writes again and leaves behind
+
+
+async def test_an_unreadable_list_deletes_no_stored_file(world):
+    await world.course()
+    await world.succeeds()
+    other = world.drive / "apd" / "files" / ("f" * 64)
+    other.write_bytes(b"another copy's")
+    world.plant_list(b"not a list")
+
+    await world.succeeds(_yes(world))
+
+    assert other.exists()
+
+
+async def test_passages_lost_from_the_folder_are_exported_again(world):
+    await world.course()
+    await world.succeeds()
+    passages = next(e.sha256 for e in world.listed().entries if e.path == "index/passages.jsonl")
+    (world.drive / "apd" / "files" / passages).unlink()
+
+    await world.succeeds()
+
+    assert len(world.rag.asked) == 2 and passages in world.stored()
+
+
+async def test_no_backup_leaves_anything_in_staging(world):
+    await world.course()
+    await world.add_test()
+    await world.succeeds()
+    await world.unchanged()
+    world.rag.error = RagFailed("no")
+    world.reread()
+    await world.failed()
+
+    assert list((world.home / "transfers").iterdir()) == []

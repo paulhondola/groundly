@@ -498,14 +498,6 @@ def _course_name(name: str) -> str:
         raise BackupFailed(f"{quoted(name)} is not a course's name") from None
 
 
-def _is_course_name(name: str) -> bool:
-    try:
-        SubjectName.parse(name)
-    except ValueError:
-        return False
-    return True
-
-
 async def _readable(count: Awaitable[int]) -> int | None:
     """A damaged course here is the one to replace, so not reading it refuses nothing."""
     try:
@@ -534,7 +526,7 @@ class GetRestoreInfoHandler:
         courses = []
         for entry in found:
             # A drive's own folder, such as Synology's '@eaDir', is no course of the backup.
-            if not (entry.link or entry.listed or _is_course_name(entry.name)):
+            if not (entry.link or entry.listed or SubjectName.valid(entry.name)):
                 continue
             try:
                 if entry.link:

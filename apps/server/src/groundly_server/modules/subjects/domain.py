@@ -145,6 +145,10 @@ class SubjectName:
             raise InvalidSubjectName(raw)
         return raw
 
+    @staticmethod
+    def valid(raw: str) -> bool:
+        return _NAME.fullmatch(raw) is not None
+
 
 def own_spelling(subject: str, recorded: object) -> str:
     """The manifest's spelling of a validated subject name, for building a path or a file name.
