@@ -3,10 +3,10 @@
   import { Dialog } from "bits-ui";
   import { Button } from "#lib/components/ui/button/index.js";
   import type { TopicNode } from "#lib/map/filter.js";
-  import Passages from "#lib/map/Passages.svelte";
   import { questionCount } from "#lib/map/questions.js";
   import { lengths, masteryLabel, type TopicProgress } from "#lib/practice/mastery.js";
   import RunButton from "#lib/runs/RunButton.svelte";
+  import Passages from "#lib/subjects/Passages.svelte";
 
   interface Props {
     subject: string;

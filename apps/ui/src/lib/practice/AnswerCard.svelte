@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Passages from "#lib/map/Passages.svelte";
+  import Passages from "#lib/subjects/Passages.svelte";
   import type { components } from "#lib/api/schema.js";
 
   type Result = components["schemas"]["AnswerResult"];

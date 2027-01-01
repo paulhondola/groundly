@@ -1,3 +1,4 @@
+import type { Tone } from "#lib/components/Mark.svelte";
 import { endedBadly, FINISHED, type JobInfo, lastFirst, storedNothing } from "#lib/jobs/queries.js";
 import type { components } from "#lib/api/schema.js";
 import type { Unfinished } from "#lib/practice/session.svelte.js";
@@ -90,7 +91,7 @@ export interface Facts {
 
 export interface Line {
   text: string;
-  tone: "calm" | "live" | "waiting" | "news" | "trouble";
+  tone: Tone;
   /** The job that Stop or Cancel acts on. */
   job?: JobInfo;
 }

@@ -1,9 +1,12 @@
+<script lang="ts" module>
+  export type Tone = "calm" | "live" | "waiting" | "news" | "trouble";
+</script>
+
 <script lang="ts">
   import Clock from "@lucide/svelte/icons/clock";
-  import type { Line } from "#lib/courses/line.js";
 
   interface Props {
-    tone: Line["tone"];
+    tone: Tone;
     /** The share of the course's topics that are mastered, 0 to 1. */
     mastered: number;
     /** On a test page: nothing moves and no news is shown. */

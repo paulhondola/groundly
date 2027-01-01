@@ -5,8 +5,15 @@
   import { api, UNREACHABLE } from "#lib/api/client.js";
   import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { runWords } from "#lib/events/stream.js";
-  import { agentWords, countWords, FINISHED, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
+  import {
+    agentWords,
+    countWords,
+    FINISHED,
+    type JobInfo,
+    jobQuery,
+    jobsQuery,
+    runWords,
+  } from "#lib/jobs/queries.js";
   import { said, statusSeen } from "#lib/status/queries.js";
 
   const CANCELLABLE = new Set(["queued", "running"]);

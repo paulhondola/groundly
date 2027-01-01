@@ -3,7 +3,7 @@
   import Activity from "@lucide/svelte/icons/activity";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import Mark from "#lib/courses/Mark.svelte";
+  import Mark from "#lib/components/Mark.svelte";
   import { down, type Status, statusQuery } from "#lib/status/queries.js";
 
   interface Props {

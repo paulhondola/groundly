@@ -40,6 +40,24 @@ export function agentWords({ agent, model, model_label, effort }: RunInfo): stri
   return parts.filter(Boolean).join(" · ");
 }
 
+const STEP_WORDS = new Map([
+  ["outline", "Reading the course outline"],
+  ["search", "Searching the course"],
+  ["get_page", "Reading a page"],
+  ["submit_tree", "Saving the topic map"],
+  ["topic", "Reading the topic"],
+  ["progress", "Checking your progress"],
+  ["submit_questions", "Saving questions"],
+  ["answers_to_review", "Reading your answers"],
+  ["review_answers", "Saving the reviews"],
+]);
+
+/** The page's sentence for a step. A tool's name comes from the agent and is never shown. */
+export function runWords(tool: string, state: string): string {
+  const words = STEP_WORDS.get(tool) ?? "Using a tool";
+  return state === "failed" ? `${words} did not work` : words;
+}
+
 /** What Core counted under the run's token; null while it has counted nothing. `state` is the
  * job's: a working run shows no counts until it has stored something. */
 export function countWords(run: RunInfo, state?: string): string | null {

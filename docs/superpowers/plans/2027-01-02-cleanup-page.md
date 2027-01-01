@@ -125,7 +125,7 @@ Item 25. **UI:** yes, markup moves but doesn't change.
 - Move: `lib/courses/Mark.svelte` → `lib/components/Mark.svelte`; `lib/map/Passages.svelte` → `lib/subjects/Passages.svelte`
 - Modify: `lib/courses/line.ts`, `lib/courses/CourseRow.svelte`, `lib/status/StatusGroup.svelte`, `lib/map/TopicPanel.svelte`, `lib/practice/AnswerCard.svelte`, `lib/practice/Question.svelte`, `lib/events/stream.ts`, `lib/jobs/queries.ts`, `lib/jobs/JobsPanel.svelte`, `lib/runs/RunStrip.svelte`, `apps/ui/vite.config.ts`
 
-- [ ] **Step 1: Add the rule and see it fail.** In `vite.config.ts`, keep `"import/no-cycle": "error"` and add to `lint`:
+- [x] **Step 1: Add the rule and see it fail.** In `vite.config.ts`, keep `"import/no-cycle": "error"` and add to `lint`:
   ```ts
   // Each folder of src/lib may import itself and the folders before it, so none form a circle.
   // A new folder is refused until it has its place here.
@@ -156,12 +156,12 @@ Item 25. **UI:** yes, markup moves but doesn't change.
   ],
   ```
   Run `pnpm exec vp lint` in `apps/ui`. Expected: exactly four files fail: `AnswerCard.svelte` and `Question.svelte` (`map/Passages`), `StatusGroup.svelte` (`courses/Mark`) and `JobsPanel.svelte` (`events/stream`). If others fail, code came to `main` since: report it before moving anything that isn't listed here.
-- [ ] **Step 2: Move the three pieces.**
+- [x] **Step 2: Move the three pieces.**
   - `Mark.svelte` exports its own type from a module script, `export type Tone = "calm" | "live" | "waiting" | "news" | "trouble"`. `Line.tone` in `line.ts` uses it.
   - `Passages.svelte` keeps its content.
   - `STEP_WORDS` and `runWords` go to `lib/jobs/queries.ts` with their comment. `stream.ts` keeps nothing of them.
-- [ ] **Step 3: Run** the page checks. Expected: the lint passes.
-- [ ] **Step 4: Plant the violations.** One at a time, with `pnpm exec vp lint`, the command of CI. Each must exit with an error that names the file and says "This folder may not import that one", because `import/no-cycle` alone proves nothing about this rule. Each is undone before the next:
+- [x] **Step 3: Run** the page checks. Expected: the lint passes.
+- [x] **Step 4: Plant the violations.** One at a time, with `pnpm exec vp lint`, the command of CI. Each must exit with an error that names the file and says "This folder may not import that one", because `import/no-cycle` alone proves nothing about this rule. Each is undone before the next:
 
   | File | Planted import |
   | --- | --- |
@@ -172,7 +172,7 @@ Item 25. **UI:** yes, markup moves but doesn't change.
   | `lib/planted/one.ts`, a new folder | `api` from `#lib/api/client.js` |
 
   Delete `lib/planted`. `git diff` shows none of them.
-- [ ] **Step 5: Run** `test_sidebar.py`, `test_status_group.py`, `test_jobs_panel.py`, `test_runs.py`, `test_result_page.py`, `test_taking_a_test.py` and `test_subject_page.py`. Commit: `refactor(ui): feature folders depend in one direction, and the lint holds it (UI-40)`, with the five plants in the message.
+- [x] **Step 5: Run** `test_sidebar.py`, `test_status_group.py`, `test_jobs_panel.py`, `test_runs.py`, `test_result_page.py`, `test_taking_a_test.py` and `test_subject_page.py`. Commit: `refactor(ui): feature folders depend in one direction, and the lint holds it (UI-40)`, with the five plants in the message.
 
 ### Task 3: One function for what is written again and again (UI-3, UI-6, UI-9, UI-10)
 

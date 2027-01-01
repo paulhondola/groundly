@@ -1,8 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
+  import Mark from "#lib/components/Mark.svelte";
   import type { Line } from "#lib/courses/line.js";
-  import Mark from "#lib/courses/Mark.svelte";
 
   interface Props {
     name: string;
