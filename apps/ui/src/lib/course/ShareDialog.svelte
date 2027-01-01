@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
   import { Dialog } from "bits-ui";
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { api } from "#lib/api/client.js";
   import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -19,6 +19,7 @@
   let preparing = $state(false);
   let failure = $state<string | null>(null);
   let downloading = $state<string | null>(null);
+  let failureLine = $state<HTMLElement | null>(null);
   // Raised by each press and by leaving. A reply to an older number downloads and says nothing.
   // The request isn't aborted: the client would take that for a lost Core.
   let latest = 0;
@@ -69,6 +70,9 @@
       failure = message(error, fallback);
     }
     preparing = false;
+    // A long cause can end outside the dialog's visible area.
+    await tick();
+    failureLine?.scrollIntoView({ block: "nearest" });
   }
 </script>
 
@@ -120,7 +124,7 @@
         {/if}
         <p class="text-sm text-muted-foreground">Your test history is never included.</p>
         {#if failure}
-          <p class="text-sm text-destructive" role="alert">{failure}</p>
+          <p bind:this={failureLine} class="text-sm text-destructive" role="alert">{failure}</p>
         {/if}
         <!-- aria-disabled, so the button that was pressed keeps the focus. -->
         <Button

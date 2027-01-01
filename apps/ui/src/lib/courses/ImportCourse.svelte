@@ -32,6 +32,7 @@
   let keepButton = $state<HTMLElement | null>(null);
   let confirmation = $state<HTMLElement | null>(null);
   let replaceBox = $state<HTMLInputElement | null>(null);
+  let failureLine = $state<HTMLElement | null>(null);
 
   const taken = $derived(!!found?.exists && name === found.target);
   const closed = $derived(taken && !ticked);
@@ -48,6 +49,12 @@
     found = null;
     blocked = false;
     name = "";
+  }
+
+  /** A cause stands below the buttons, so it can be out of view. Call after any focus move. */
+  async function reveal() {
+    await tick();
+    failureLine?.scrollIntoView({ block: "nearest" });
   }
 
   /** Asks what the bundle holds. False if a newer question was asked meanwhile. */
@@ -78,6 +85,7 @@
       }
     }
     looking = false;
+    void reveal();
     return true;
   }
 
@@ -154,6 +162,7 @@
       await tick();
       if (document.activeElement === importButton) replaceBox?.focus();
     }
+    void reveal();
   }
 
   const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -271,7 +280,7 @@
   {/if}
 
   {#if failure}
-    <p class="text-destructive" role="alert">{failure}</p>
+    <p bind:this={failureLine} class="text-destructive" role="alert">{failure}</p>
   {/if}
   <p role="status">
     {#if started}The import of {started} was started. The sidebar shows how it goes.{/if}

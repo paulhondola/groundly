@@ -198,6 +198,20 @@ async def test_a_refused_share_shows_its_cause_and_downloads_nothing(site, page)
         await download_button(page).click()
 
 
+async def test_a_long_share_refusal_is_scrolled_into_view(site, page):
+    names = [f"lecture-{i:02d}-parallel-algorithms-and-synchronisation-notes.md" for i in range(12)]
+    await index(site, "demo", **{n: f"# A{i}\n\n{LEDGER} {i}\n" for i, n in enumerate(names)})
+    await map_course(site, "demo", draft(LEDGER))
+    for n in names:
+        (site.folder / n).unlink()
+    await page.set_viewport_size({"width": 375, "height": 667})
+    await page.goto(f"{site.url}/s/demo")
+    shown = await open_share(page)
+    await download_button(page).click()
+    # Scrolled to a fraction of a pixel, the last line of the cause is not clipped to the eye.
+    await expect(shown.get_by_role("alert")).to_be_in_viewport(ratio=0.99)
+
+
 async def test_a_busy_course_says_so_until_its_job_ends(site, page):
     await mapped(site)
     busy = {"now": True}
@@ -773,6 +787,60 @@ async def test_a_refused_replacement_keeps_the_dialog_and_path(site, page, tmp_p
     await expect(shown).to_be_visible()
     await expect(course_form(None, shown)).to_have_value(str(bundle))
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "refusal"),
+    [(1280, 720, "import"), (1280, 720, "replace"), (1280, 720, "name"), (375, 667, "import")],
+)
+async def test_a_refusals_cause_is_scrolled_into_view(site, page, tmp_path, width, height, refusal):
+    bundle = sound_bundle(tmp_path)
+    if refusal == "replace":
+        await imported(site, bundle)
+    await page.set_viewport_size({"width": width, "height": height})
+    if width < 768:
+        await page.goto(site.url)
+        shown = page.get_by_role("main").or_(page.get_by_role("navigation", name="Courses"))
+    else:
+        shown = await open_add(site, page)
+    await look(shown, bundle)
+    press = button(shown, "Import")
+    if refusal == "replace":
+        await shown.get_by_role("checkbox", name="Replace apd").check()
+        await press.click()
+        press = button(shown, "Delete and import")
+    elif refusal == "name":
+        await name_field(shown).fill("apd-2")
+    await press.scroll_into_view_if_needed()
+    bundle.unlink()
+    await press.click()
+    alert = shown.get_by_role("alert")
+    await expect(alert).to_be_in_viewport(ratio=1)
+    if refusal == "import":
+        # The same cause again, from where the button only just shows.
+        await expect(button(shown, "Import")).to_be_enabled()
+        await button(shown, "Import").evaluate("e => e.scrollIntoView({block: 'end'})")
+        await expect(alert).not_to_be_in_viewport(ratio=1)
+        await button(shown, "Import").click()
+        await expect(alert).to_be_in_viewport(ratio=1)
+
+
+async def test_a_cause_taller_than_the_dialog_shows_its_start(site, page, tmp_path):
+    bundle = sound_bundle(tmp_path)
+
+    async def refuse(route):
+        await route.fulfill(status=409, json={"detail": "refused " * 900})
+
+    await page.route("**/api/import", refuse)
+    await page.set_viewport_size({"width": 1280, "height": 720})
+    dialog_ = await open_add(site, page)
+    await look(dialog_, bundle)
+    await button(dialog_, "Import").click()
+    await expect(button(dialog_, "Import")).to_be_enabled()
+    await expect(dialog_.get_by_role("alert")).to_be_in_viewport()
+    top = (await dialog_.get_by_role("alert").bounding_box())["y"]
+    edge = await dialog_.bounding_box()
+    assert edge["y"] - 1 <= top < edge["y"] + 40
 
 
 async def test_import_stands_wherever_a_course_can_be_added(site, page, tmp_path, monkeypatch):
