@@ -256,7 +256,8 @@ flowchart TB
 | Several representations at once, switching the active one, and deleting one index (`POST /subjects/{subject}/representations/{representation}/drop`) | [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | Retrieval profiles, fusion methods `rrf` and `score-sum`, scores from each channel | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) |
 | Engine table for PDFs and images, Granite-Docling adapter, optional models and job refusals | [`granite-engine`](../superpowers/specs/2026-12-27-v2-extraction-design.md) |
-| MinerU2.5 adapter, offering engines to students, experimental semantic chunker | 5d–5e |
+| MinerU2.5 adapter behind `groundly[research]`, for benchmarks only | [`mineru-engine`](../superpowers/specs/2026-12-27-v2-extraction-design.md) |
+| Offering engines to students, experimental semantic chunker | 5d–5e |
 
 A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker, fusion, chunker, extractor) and registries by name in Phase 5; fusion methods are registered by name, engines in the engine table, and chunkers and engines as presets.
 
@@ -395,7 +396,7 @@ flowchart TB
 | Questions in `subject.db` | 6b |
 | The table of citation handles, `evidence_handles`, one per citation and index, and confirmations without a handle, in `subject.db` (schema 7) | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) |
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
-| Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/` (cleared at the next start; what a stopped replace set aside is put back first; a set-aside course whose name was taken again is deleted only when the course there records that it replaced it, and one an earlier Groundly set aside only when an import took it) | 9a |
+| Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/`, where a bundle prepared for the page waits until it is downloaded, 10 minutes at most (cleared at the next start; what a stopped replace set aside is put back first; a set-aside course whose name was taken again is deleted only when the course there records that it replaced it, and one an earlier Groundly set aside only when an import took it) | 9a |
 | General configuration commands | 9b |
 | A backup folder the student chose, outside the home: `groundly-backup.json` marks it, and each course has `bundle.json`, its list, and `files/<sha256>`. `backups.json` in a course's folder notes the lists the course wrote or was restored from; no export or backup holds it. Backup and restore stage under `transfers/` | [`backup-restore`](../superpowers/specs/2026-12-26-v2-backup-and-sharing-design.md) |
 | `remote.db` | 9c |
@@ -569,9 +570,10 @@ The [board](https://github.com/users/paulhondola/projects/6) has the delivery st
 | [`index-presets`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Choose the chunker of a course's index by preset. |
 | [`citations-by-text`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep a citation while its exact text is in its file, however an index splits it. |
 | [`granite-engine`](../superpowers/specs/2026-12-27-v2-extraction-design.md) | Read PDFs and images with a preset's engine, add Granite-Docling with an optional model for benchmarks, and measure it against docling. |
+| [`mineru-engine`](../superpowers/specs/2026-12-27-v2-extraction-design.md) | Add MinerU2.5 behind `groundly[research]` as a further engine, for benchmarks only. |
 | [`index-switch`](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes, switch the active one (`POST /api/subjects/{subject}/indexes/{index}/use`) after looking up its citations, and delete an inactive one (`POST /api/subjects/{subject}/indexes/{index}/delete`). |
 | [`search-fusion`](../superpowers/specs/2026-12-25-v2-search-fusion-design.md) | Select and explain an alternative to RRF on a compatible index. |
-| 5d | `mineru-engine` and `engine-choice`: add optional MinerU2.5 in `groundly[research]`, install engine models by name, and let students choose an offered engine. |
+| 5d | `engine-choice`: install engine models by name, and let students choose an offered engine. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
 | 5f | The research lab, a page that compares experiments in one table. |
 | [6a](../superpowers/specs/2026-12-17-v2-phase-6a-topic-map-design.md) | `grounding` module, evidence snapshots and revalidation, topic gate with batched search, one owner for `subject.db`, map on the page. |

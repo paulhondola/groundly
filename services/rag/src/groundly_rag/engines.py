@@ -7,9 +7,10 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from importlib.util import find_spec
 
 from groundly_rag.embedding.mlx_xlmr import mlx_available
-from groundly_rag.extraction import granite
+from groundly_rag.extraction import granite, mineru
 from groundly_rag.extraction.extract_worker import PageReader
 from groundly_rag.models.catalog import ModelSpec
 
@@ -60,9 +61,19 @@ def model_revisions(engine: Engine, specs: Mapping[str, ModelSpec]) -> dict[str,
     return {file.repo: file.revision for file in specs[engine.model].files}
 
 
-def _granite_cannot_run() -> str | None:
+def _cannot_run_a_model(title: str) -> str | None:
     able = mlx_available() if sys.platform == "darwin" else has_nvidia_gpu()
-    return None if able else "Granite needs a Mac with Apple Silicon and macOS 14, or an NVIDIA GPU"
+    return (
+        None if able else f"{title} needs a Mac with Apple Silicon and macOS 14, or an NVIDIA GPU"
+    )
+
+
+def _mineru_cannot_run() -> str | None:
+    if cause := _cannot_run_a_model("MinerU"):
+        return cause
+    if find_spec("mineru_vl_utils") is None:  # it imports nothing
+        return "MinerU isn't part of this install — install `groundly[research]`"
+    return None
 
 
 ENGINES: dict[str, Engine] = {
@@ -73,6 +84,15 @@ ENGINES: dict[str, Engine] = {
         granite.read_pages,
         model="granite",
         settings=granite.settings,
-        cannot_run=_granite_cannot_run,
-    )
+        cannot_run=lambda: _cannot_run_a_model("Granite"),
+    ),
+    "mineru": Engine(
+        "mineru",
+        "MinerU",
+        mineru.version,
+        mineru.read_pages,
+        model="mineru",
+        settings=mineru.settings,
+        cannot_run=_mineru_cannot_run,
+    ),
 }

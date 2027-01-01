@@ -181,6 +181,8 @@ from groundly_server.modules.sharing import (
     GetExportInfo,
     GetImportInfo,
     InvalidBundle,
+    PrepareExport,
+    TakeExport,
 )
 from groundly_server.modules.sharing import ports as sharing
 from groundly_server.modules.sharing.adapters import FolderBackups, FolderBundles, ZipBundles
@@ -189,8 +191,11 @@ from groundly_server.modules.sharing.application import (
     ExportBundleHandler,
     GetExportInfoHandler,
     GetImportInfoHandler,
+    PreparedExports,
+    PrepareExportHandler,
     RunImportJob,
     RunImportJobHandler,
+    TakeExportHandler,
 )
 from groundly_server.modules.sharing.backup import (
     BACKUP_CAUSES,
@@ -618,6 +623,10 @@ class CoreProvider(Provider):
     restores = provide(FolderBundles, provides=sharing.RestoreReader)
 
     @provide
+    def prepared_exports(self) -> PreparedExports:
+        return PreparedExports()
+
+    @provide
     def map_data(self, database: SubjectDatabase, bank: BankStore) -> sharing.MapData:
         return BankTransfer(SqlTransferStore(database), bank)
 
@@ -800,6 +809,8 @@ def _register(m: Mediator) -> None:
     m.register(ClearCache, ClearCacheHandler)
     m.register(GetExportInfo, GetExportInfoHandler)
     m.register(ExportBundle, ExportBundleHandler)
+    m.register(PrepareExport, PrepareExportHandler)
+    m.register(TakeExport, TakeExportHandler)
     m.register(GetImportInfo, GetImportInfoHandler)
     m.register(EnqueueImport, EnqueueImportHandler)
     m.register(RunImportJob, RunImportJobHandler)

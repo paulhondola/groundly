@@ -200,7 +200,7 @@ async def test_a_third_engine_is_built_and_searched_through_core(tmp_path, cache
     for part in ("apps", "packages", "services/bridge", "services/sandbox"):
         for path in (repository / part).rglob("*.py"):
             text = path.read_text(encoding="utf-8").casefold()
-            assert "throwaway" not in text and "granite" not in text, path
+            assert not any(n in text for n in ("throwaway", "granite", "mineru")), path
 
 
 @pytest.mark.parametrize("asked", ["nope", "../x", "fixed size", ""])
