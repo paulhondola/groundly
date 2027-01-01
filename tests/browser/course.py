@@ -4,6 +4,7 @@ given questions through the agent's tool, and tests taken over HTTP like the pag
 import asyncio
 import shutil
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -59,6 +60,29 @@ async def no_sideways_scrolling(page: Page) -> None:
     assert await page.evaluate(
         "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
     )
+
+
+def now(seconds: int = 0) -> str:
+    """A time as Core writes it."""
+    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
+
+
+def index_job(job_id: int, state: str, **fields) -> dict:
+    """A reading or an import as the job list gives it."""
+    live = state in ("queued", "running", "cancelling")
+    return {
+        "id": job_id,
+        "kind": "index",
+        "subject": "demo",
+        "sources": None,
+        "state": state,
+        "created_at": now(),
+        "started_at": now(),
+        "finished_at": None if live else now(),
+        "retry_of": None,
+        "error": None,
+        "reason": None,
+    } | fields
 
 
 def draft(words: str, *subtopics: TopicDraft) -> TopicDraft:

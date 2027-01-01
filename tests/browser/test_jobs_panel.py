@@ -4,7 +4,7 @@ dropped, Core restarted or an event was missed."""
 import asyncio
 import re
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from groundly_contracts.api import JobEvent, RunEvent
@@ -20,7 +20,9 @@ from tests.browser.course import (
     MARKUP,
     asked,
     index,
+    index_job,
     no_sideways_scrolling,
+    now,
 )
 from tests.browser.test_settings import add_job
 from tests.conftest import wait_job
@@ -347,29 +349,6 @@ NO_TIMES = "No times are kept for this one."
 TIMES = "**/api/jobs/7/trace"
 
 
-def moment(ago: timedelta = timedelta()) -> str:
-    """A time as Core writes it."""
-    return (datetime.now(UTC) - ago).isoformat()
-
-
-def listed_job(job_id: int, state: str, **fields) -> dict:
-    """A reading of demo as the job list gives it."""
-    live = state in ("queued", "running", "cancelling")
-    return {
-        "id": job_id,
-        "kind": "index",
-        "subject": "demo",
-        "sources": None,
-        "state": state,
-        "created_at": moment(),
-        "started_at": moment(),
-        "finished_at": None if live else moment(),
-        "retry_of": None,
-        "error": None,
-        "reason": None,
-    } | fields
-
-
 async def serve_jobs(page: Page, jobs: list[dict], items: list[dict] | None = None) -> None:
     """Answers the list and each job's detail from `jobs`, which the test may change."""
 
@@ -434,7 +413,7 @@ async def test_a_finished_job_shows_where_its_time_went(site, page, tmp_path):
 
 
 async def test_a_tree_opened_as_its_job_ends_fills_in(site, page):
-    jobs = [listed_job(7, "running")]
+    jobs = [index_job(7, "running")]
     await serve_jobs(page, jobs)
     answers = [{"trace": None}, {"trace": None}]
     asked: list[str] = []
@@ -451,7 +430,7 @@ async def test_a_tree_opened_as_its_job_ends_fills_in(site, page):
     await page.wait_for_timeout(2500)
     assert asked == []
 
-    jobs[0] = listed_job(7, "succeeded")
+    jobs[0] = index_job(7, "succeeded")
     await announce(site, 7)
     await expect(found.get_by_text("Loading\u2026")).to_be_visible()
     await expect(found.get_by_text(NO_TIMES)).to_have_count(0)
@@ -461,7 +440,7 @@ async def test_a_tree_opened_as_its_job_ends_fills_in(site, page):
 
 async def test_a_tree_that_cant_be_read_says_why(site, page):
     cause = "traces.db is damaged or in use and can't be read"
-    await serve_jobs(page, [listed_job(7, "succeeded")])
+    await serve_jobs(page, [index_job(7, "succeeded")])
     first = [True]
 
     async def times(route):
@@ -480,8 +459,7 @@ async def test_a_tree_that_cant_be_read_says_why(site, page):
 
 
 async def test_a_job_without_times_says_so(site, page):
-    hour = timedelta(hours=1)
-    ended = listed_job(7, "succeeded", started_at=moment(hour), finished_at=moment(hour))
+    ended = index_job(7, "succeeded", started_at=now(-3600), finished_at=now(-3600))
     await serve_jobs(page, [ended])
     asked: list[str] = []
 
@@ -499,14 +477,14 @@ async def test_a_job_without_times_says_so(site, page):
 
 async def test_the_last_read_of_a_tree_comes_after_its_late_steps(site, page):
     """A job that ended 5 seconds ago: the page reads on until its last steps have had time."""
-    jobs = [listed_job(7, "running")]
+    jobs = [index_job(7, "running")]
     await serve_jobs(page, jobs)
     await page.route(TIMES, lambda route: route.fulfill(json={"trace": None}))
     await page.goto(f"{site.url}/settings")
     await listeners(site.app, 1)
     found = await where_time_went(page)
     # The job ends only now, so a slow page load takes nothing from its 10 seconds.
-    jobs[0] = listed_job(7, "succeeded", finished_at=moment(timedelta(seconds=5)))
+    jobs[0] = index_job(7, "succeeded", finished_at=now(-5))
     await announce(site, 7)
     await expect(found.get_by_text("Loading\u2026")).to_be_visible()
     await expect(found.get_by_text(NO_TIMES)).to_be_visible(timeout=12_000)
@@ -552,7 +530,7 @@ async def test_a_jobs_row_shows_when_and_how_long(site, page):
 
 
 async def test_a_refusal_stays_at_its_job(site, page):
-    jobs = [listed_job(3, "running"), listed_job(2, "failed"), listed_job(1, "failed")]
+    jobs = [index_job(3, "running"), index_job(2, "failed"), index_job(1, "failed")]
     await serve_jobs(page, jobs)
     pressed: list[str] = []
 
@@ -577,14 +555,14 @@ async def test_a_refusal_stays_at_its_job(site, page):
     await expect(one.get_by_role("alert")).to_have_text("no: /api/jobs/1/retry (2)")
     await expect(two.get_by_role("alert")).to_have_text("no: /api/jobs/2/retry (1)")
 
-    jobs[0] = listed_job(3, "succeeded")
+    jobs[0] = index_job(3, "succeeded")
     await announce(site, 3)
     await expect(three.get_by_role("alert")).to_have_count(0)
     await expect(panel(page).get_by_role("alert")).to_have_count(2)
 
 
 async def test_a_refused_stop_without_a_cause_says_stop(site, page):
-    await serve_jobs(page, [listed_job(3, "running")])
+    await serve_jobs(page, [index_job(3, "running")])
 
     async def refuse(route):
         await route.fulfill(status=500, body="boom")
@@ -605,7 +583,7 @@ async def test_long_names_in_a_job_dont_widen_a_phone(site, page):
         {"source": "corpus", "relative_path": path, "status": "indexed", "chunks": 3, "error": None}
         for path in (file, nested)
     ]
-    job = listed_job(7, "failed", subject=course, error=error)
+    job = index_job(7, "failed", subject=course, error=error)
     await serve_jobs(page, [job], items)
     await page.route(TIMES, lambda route: route.fulfill(json=kept("job")))
     await page.set_viewport_size({"width": 375, "height": 800})
@@ -660,7 +638,7 @@ async def test_a_runs_row_names_its_choice(site, page):
         6: (run_of("m", long, None), f"Claude · {long}"),
         7: (run_of(None, None, None, agent="other"), "other"),  # one the page doesn't know
     }
-    jobs = [listed_job(n, "succeeded", kind="run", run=run) for n, (run, _) in runs.items()]
+    jobs = [index_job(n, "succeeded", kind="run", run=run) for n, (run, _) in runs.items()]
     await serve_jobs(page, jobs)
     await page.set_viewport_size({"width": 375, "height": 800})
     await page.goto(f"{site.url}/settings")

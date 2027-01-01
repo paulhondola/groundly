@@ -103,12 +103,7 @@ async def test_an_unanswered_question_says_so(site, page):
         else {"question_id": q["id"], "selected": []}
         for q in drawn["questions"]
     ]
-    sent = await site.client.post(
-        "/api/subjects/demo/attempts",
-        json={"token": uuid.uuid4().hex, "bank": drawn["bank"], "answers": answers},
-        headers={"Origin": site.url},
-    )
-    await page.goto(_url(site, sent.json()["id"]))
+    await page.goto(_url(site, await _submit_drawn(site, drawn, answers)))
     await expect(page.get_by_text("You left this unanswered.")).to_have_count(3)
 
 
@@ -129,8 +124,11 @@ async def test_a_question_removed_before_submitting_is_mentioned(site, page):
     ids = await ask(site, LEDGER, tid, count=3)
     drawn = (await site.client.get("/api/subjects/demo/test", params={"topic": tid, "n": 5})).json()
     await remove_questions(site, ids[0])
-    await _submit_drawn(site, drawn)
-    attempt = (await site.client.get("/api/subjects/demo/attempts")).json()["attempts"][0]["id"]
+    answers = [
+        {"question_id": q["id"], "selected": [q["options"][0]["position"]]}
+        for q in drawn["questions"]
+    ]
+    attempt = await _submit_drawn(site, drawn, answers)
     await page.goto(_url(site, attempt))
     await expect(page.locator("main")).to_contain_text(
         "1 question was removed before you submitted and isn't counted"
@@ -139,17 +137,15 @@ async def test_a_question_removed_before_submitting_is_mentioned(site, page):
     await expect(page.get_by_text("2 questions were removed")).to_have_count(0)
 
 
-async def _submit_drawn(site, drawn):
-    answers = [
-        {"question_id": q["id"], "selected": [q["options"][0]["position"]]}
-        for q in drawn["questions"]
-    ]
+async def _submit_drawn(site, drawn, answers) -> int:
+    """Send these answers to the drawn test; returns the attempt's id."""
     sent = await site.client.post(
         "/api/subjects/demo/attempts",
         json={"token": uuid.uuid4().hex, "bank": drawn["bank"], "answers": answers},
         headers={"Origin": site.url},
     )
     assert sent.status_code == 200, sent.text
+    return sent.json()["id"]
 
 
 async def test_a_review_arrives_when_the_window_gets_focus(site, page):
@@ -204,12 +200,7 @@ async def test_answers_and_comments_are_shown_as_text(site, page):
         else {"question_id": q["id"], "selected": [q["options"][0]["position"]]}
         for q in drawn["questions"]
     ]
-    sent = await site.client.post(
-        "/api/subjects/demo/attempts",
-        json={"token": uuid.uuid4().hex, "bank": drawn["bank"], "answers": answers},
-        headers={"Origin": site.url},
-    )
-    attempt = sent.json()["id"]
+    attempt = await _submit_drawn(site, drawn, answers)
     await _review(site, False, MARKUP)
     await page.goto(_url(site, attempt))
     await expect(page.locator("main")).to_contain_text(MARKUP)

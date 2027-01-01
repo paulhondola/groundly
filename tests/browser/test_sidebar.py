@@ -21,13 +21,17 @@ from tests.browser.course import (
     focus,
     held,
     index,
+    index_job,
     map_course,
     no_sideways_scrolling,
+    now,
     open_tab,
     tree,
 )
 from tests.browser.test_appearance import REFUSED
-from tests.browser.test_course_tabs import index_job, start
+from tests.browser.test_course_tabs import (
+    start,
+)
 from tests.browser.test_jobs_panel import (
     hub,
     listeners,
@@ -36,7 +40,6 @@ from tests.browser.test_runs import (
     RAN,
     SLEEP,
     job,
-    now,
 )
 from tests.browser.test_settings import add_job
 from tests.browser.test_sharing import (

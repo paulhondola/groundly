@@ -3,7 +3,6 @@ that run: in Chromium on the committed build, with every part real but the agent
 
 import asyncio
 import re
-from datetime import UTC, datetime, timedelta
 
 import pytest
 from groundly_bridge.profiles import Unavailable
@@ -22,6 +21,7 @@ from tests.browser.course import (
     held,
     index,
     map_course,
+    now,
     open_topic,
     take,
     tree,
@@ -88,11 +88,6 @@ async def record_strips(page: Page) -> None:
             }).observe(document.body, { subtree: true, childList: true, characterData: true });
         }"""
     )
-
-
-def now(seconds: int = 0) -> str:
-    """A time as Core writes it."""
-    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
 
 
 def job(

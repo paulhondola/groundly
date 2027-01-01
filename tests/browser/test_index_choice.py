@@ -15,17 +15,17 @@ from tests.browser.course import (
     asked,
     focus,
     index,
+    index_job,
     no_sideways_scrolling,
+    now,
     open_tab,
 )
 from tests.browser.test_course_tabs import (
     files,
-    index_job,
     read_again,
     search,
 )
 from tests.browser.test_jobs_panel import row as job_row
-from tests.browser.test_runs import now
 from tests.browser.test_sidebar import line as sidebar_line
 from tests.conftest import indexed, wait_job
 from tests.server.bundles import sound_bundle

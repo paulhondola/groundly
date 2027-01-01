@@ -20,8 +20,10 @@ from tests.browser.course import (
     focus,
     held,
     index,
+    index_job,
     map_course,
     no_sideways_scrolling,
+    now,
     open_tab,
     open_topic,
     panel_of,
@@ -43,7 +45,6 @@ from tests.browser.test_runs import (
     go,
     job,
     listed,
-    now,
     strip,
 )
 from tests.conftest import wait_job
@@ -97,24 +98,6 @@ async def search(page: Page, words: str) -> None:
 async def shown(page: Page) -> None:
     """As on a return to the tab, which reads the job list again."""
     await page.evaluate("window.dispatchEvent(new Event('visibilitychange'))")
-
-
-def index_job(job_id: int, state: str, **fields) -> dict:
-    """A reading or an import as the job list gives it."""
-    live = state in ("queued", "running", "cancelling")
-    return {
-        "id": job_id,
-        "kind": "index",
-        "subject": "demo",
-        "sources": None,
-        "state": state,
-        "created_at": now(),
-        "started_at": now(),
-        "finished_at": None if live else now(),
-        "retry_of": None,
-        "error": None,
-        "reason": None,
-    } | fields
 
 
 def locked(folder, name: str = "locked.md"):
