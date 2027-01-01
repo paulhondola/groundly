@@ -33,6 +33,7 @@ from PIL import Image
 from tests.presets import MARK, write_pdf
 from tests.rag.mineru_worker import (
     COVERED_ROWS,
+    EMPTY_1,
     EMPTY_PAGES,
     UNREADABLE,
     FakeClient,
@@ -220,6 +221,29 @@ def test_a_table_with_a_row_docling_wouldnt_count_fails(fake, pdf12, monkeypatch
     _fails(pdf12, UNREAD)
 
 
+@pytest.mark.parametrize(
+    ("reply", "fits"),
+    [
+        ("<ecel>" * 200 + "<nl>" + "<fcel>a<nl>" * 99, True),  # 100 rows of 200
+        ("<ecel>" * 200 + "<nl>" + "<fcel>a<nl>" * 100, False),
+        # rows are counted as the library does: no last `<nl>`, several in a row, any cell mark
+        ("<lcel>" * 200 + "<nl>" + "<ucel><nl>" * 99 + "<xcel>", False),
+        ("<fcel>a" * 200 + "<nl><nl>" + "<ecel><nl><nl>" * 100, False),
+        ("<nl>" * 30_000 + "<fcel>a", True),
+    ],
+    ids=["at the bound", "a row more", "merge marks", "empty lines", "only line ends"],
+)
+def test_a_table_too_large_to_expand_fails_before_the_library_does(fake, pdf12, reply, fits):
+    client = fake(at("table", 0), [reply], contents={0: EMPTY_1})
+    if not fits:
+        client.post_process = lambda blocks: pytest.fail("the table was expanded")
+        _fails(pdf12, UNREAD)
+        return
+    # the bound passes it on: what the fake gives back is judged as any table
+    client.replies = [reply.replace("a", "")]
+    assert [n for n, _ in pdf12()] == [12]
+
+
 TOO_MUCH_MEMORY = (
     "MinerU can't read this page's shape: it is so long and narrow, or holds so many large "
     "blocks, that it would need too much memory"
@@ -376,7 +400,7 @@ def test_the_cache_key_names_what_changes_minerus_output(monkeypatch, runtime, l
         found = key(name, ENGINES["mineru"])
         assert (found.adapter, found.adapter_version) == (
             "mineru",
-            f"docling-1+mineru-vl-utils-1+{library}-1+groundly.2",
+            f"docling-1+mineru-vl-utils-1+{library}-1+groundly.3",
         )
         assert found.model_revisions == {MINERU_MODEL: MINERU_REVISION}
         assert found.settings["runtime"] == runtime

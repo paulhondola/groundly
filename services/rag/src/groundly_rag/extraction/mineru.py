@@ -8,6 +8,7 @@ library until it is called; `ocr_lang` means nothing to this model."""
 
 import functools
 import html
+import itertools
 import os
 import re
 import sys
@@ -40,6 +41,10 @@ _AT_LIMIT = 0.95 * MAX_TOKENS
 # 100 million, so only a long strip, or many large boxes on top of each other, get here.
 _MAX_CROP_PIXELS = 400_000_000
 
+# The library makes an object for each place of a table in MinerU's own format, every row padded
+# to the longest. A full page of text names fewer than 8,000 cells.
+_MAX_CELLS = 20_000
+
 _LEFT_OUT = frozenset({"header", "footer", "page_number"})
 _PICTURES = frozenset({"image", "chart", "image_block", "unknown"})
 _CONTAINERS = frozenset({"list", "equation_block"})
@@ -67,7 +72,7 @@ def _runtime() -> str:
 def version() -> str:
     library = "mlx-vlm" if _runtime() == "mlx" else "transformers"
     found = "+".join(metadata.version(n) for n in ("docling", "mineru-vl-utils", library))
-    return f"{found}+groundly.2"
+    return f"{found}+groundly.3"
 
 
 def settings() -> dict[str, str | int | float]:
@@ -149,6 +154,30 @@ def _without_covered_rows(text: str) -> tuple[str, int]:
     return str(soup) if changed else text, counts[0] if counts else 0
 
 
+def _too_large(reply: str) -> bool:
+    """Whether the library would expand the reply's cell marks past `_MAX_CELLS`. Rows and cells
+    are counted as it counts them."""
+    marks = itertools.groupby(_CELL_TOKEN.findall(reply), lambda mark: mark == "<nl>")
+    rows = [len(list(cells)) for end, cells in marks if not end]
+    return len(rows) * max(rows, default=0) > _MAX_CELLS
+
+
+def _contradictory(data: "TableData") -> bool:
+    """Whether a cell covers no place, reaches outside the table or shares a place: merges that
+    can't be true, which store cells in the wrong column."""
+    taken: set[tuple[int, int]] = set()
+    for cell in data.table_cells:
+        rows = range(cell.start_row_offset_idx, cell.end_row_offset_idx)
+        cols = range(cell.start_col_offset_idx, cell.end_col_offset_idx)
+        if not rows or not cols or rows.stop > data.num_rows or cols.stop > data.num_cols:
+            return True
+        for place in itertools.product(rows, cols):
+            if place in taken:
+                return True
+            taken.add(place)
+    return False
+
+
 def _table(text: str) -> "TableData | None":
     """The first table Docling finds in `text`, with plain cells: a rich cell points into the
     document it was read from."""
@@ -163,7 +192,8 @@ def _table(text: str) -> "TableData | None":
     tables = (
         _html_converter().convert(DocumentStream(name="table.html", stream=page)).document.tables
     )
-    if not tables or tables[0].data.num_rows != rows:  # cells would be moved
+    # cells would be moved
+    if not tables or tables[0].data.num_rows != rows or _contradictory(tables[0].data):
         return None
     data = tables[0].data
     cells = [TableCell.model_validate(c.model_dump(exclude={"ref"})) for c in data.table_cells]
@@ -297,7 +327,7 @@ def _read_page(client: "MinerUClient", image: "Image", n: int) -> "DoclingDocume
         or any(block.type == "table" and id(block) not in own for block in kept)
         or any(kind == "table" and _blank(reply) for _, kind, _, reply in asked)
     )
-    if lost:
+    if lost or any(_too_large(reply) for *_, reply in asked):
         raise unreadable
 
     for block, _, _, reply in asked:

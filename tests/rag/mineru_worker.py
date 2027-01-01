@@ -281,6 +281,33 @@ UNREADABLE = [
     _html("less-than before y", "if x<y then"),
     _html("less-than before col", "if i<col and j>0"),
     _html("superscript", "10<sup>3</sup> m"),
+    # merge marks that contradict each other: the library's table moves `Algebra` a column on
+    Case(
+        "merges that contradict each other",
+        _PARAGRAPH + at("table", 2),
+        ("words", "<fcel>Name<lcel><fcel>Credits<nl><ucel><fcel>Algebra<ecel><nl>"),
+        library=True,
+    ),
+    _table(
+        "row span of 0",
+        '<table><tr><td rowspan="0"></td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>',
+    ),
+    _table(
+        "column span of 0",
+        '<table><tr><td colspan="0"></td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>',
+    ),
+    _table(
+        "row span past the last row",
+        '<table><tr><td rowspan="3">a</td><td>b</td></tr><tr><td>c</td></tr></table>',
+    ),
+    _table(
+        "two cells in one place",
+        '<table><tr><td>a</td><td rowspan="2">b</td></tr><tr><td colspan="2">c</td></tr></table>',
+    ),
+    _table(
+        "text outside the grid",
+        '<table><tr><td rowspan="2">a</td></tr><tr><td>b</td></tr></table>',
+    ),
     Case(
         "table crop under one pixel",
         _PARAGRAPH + box("table", 100, 150, 900, 151),
