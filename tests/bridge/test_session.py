@@ -11,7 +11,6 @@ import pytest
 from groundly_bridge import options, session
 from groundly_bridge.profiles import claude_profile
 from groundly_bridge.session import AgentTransport
-from groundly_bridge.signin import SIGNED_OUT
 from groundly_contracts.skills import skill_text
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
@@ -516,6 +515,15 @@ async def test_the_defaults_set_nothing(tmp_path):
             "Fake no longer offers the effort max — choose another",
             ["model", "effort", "mode"],
         ),
+        # A cause the bridge knows is kept, whatever its code.
+        ({"models": models(error={"code": -32000})}, OPUS, None, _SIGNED_OUT, ["model"]),
+        (
+            {"models": models(error={"code": -32603, "data": {"errorKind": "rate_limit"}})},
+            OPUS,
+            None,
+            _LIMIT,
+            ["model"],
+        ),
     ],
     ids=[
         "refused",
@@ -527,6 +535,8 @@ async def test_the_defaults_set_nothing(tmp_path):
         "effort refused",
         "no efforts",
         "effort not confirmed",
+        "signed out",
+        "at the limit",
     ],
 )
 async def test_a_choice_the_agent_does_not_take_sends_no_prompt(
@@ -542,25 +552,6 @@ async def test_a_choice_the_agent_does_not_take_sends_no_prompt(
     assert [c for c, _ in fake.seen().get("config", [])] == (
         ["model", "effort"] if asked is None else asked
     )
-
-
-@pytest.mark.parametrize(
-    ("error", "cause"),
-    [
-        ({"code": -32000}, SIGNED_OUT),
-        (
-            {"code": -32603, "data": {"errorKind": "rate_limit"}},
-            "Claude's rate or usage limit is reached — try again later",
-        ),
-    ],
-)
-async def test_a_choice_refused_for_the_sign_in_says_so(tmp_path, error, cause):
-    """A cause the bridge knows is kept, whatever its code."""
-    fake = Fake(tmp_path, models=models(error=error), steps=[])
-    async with bridge(fake) as b:
-        events = await b.run(model=OPUS)
-    assert end(events).cause == cause
-    assert fake.seen()["prompts"] == []
 
 
 async def test_a_mode_lost_to_the_model_sends_no_prompt(tmp_path):
