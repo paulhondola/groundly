@@ -273,8 +273,9 @@ def main() -> None:
         began = time.monotonic()
         child = fork(lambda: back_up(work, drive))
         if kill:
-            # Anywhere in a run; the median, so one stalled run does not stretch the draws.
-            time.sleep(chance.uniform(0, statistics.median(took)))
+            # Anywhere in a run, a bit past the median so that longer runs are killed near their
+            # end too; the median, so one stalled run does not stretch the draws.
+            time.sleep(chance.uniform(0, 1.2 * statistics.median(took)))
             os.kill(child, signal.SIGKILL)  # a child that has ended is still there to name
         ended = wait(child)
         if ended == "done":
