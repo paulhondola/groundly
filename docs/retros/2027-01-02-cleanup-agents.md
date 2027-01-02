@@ -51,6 +51,10 @@ The parts follow each other and add up to the whole run. Work that ran beside th
 
 By kind: CI that nothing else ran beside took about 175 minutes, or a third of the run. Tasks took 110, waiting for other PRs to merge 89, and open questions about 95.
 
+**The 89 minutes at the merge lock:** about 15 behind `backup-restore` (PR 244), 70 behind `cleanup-tooling` (PR 265), and 4 until this card's next try. About 30 of the 70 came from PR 268, see cause 1. All of it was time in which this PR was ready.
+
+## What Didn't
+
 ### 1. A merge past the lock cost about 3 h 29 min
 
 Origin: the coordinator of another piece of work, and Servo, which doesn't stop it.
@@ -90,11 +94,20 @@ Origin: this repository.
 - This card waited for that longer job four times. I estimate 40 minutes in all.
 - A rerun of the one failed job took as long as a whole new CI run.
 
+### 5. The plan's new test missed a security check
+
+Origin: `plan`, found by the testing review.
+
+- The test that Task 1 ordered only connects to this computer's own address. A service open to the whole network would have passed it too.
+- It was the only blocker. Fixing it took part of the 8 minutes at 21:41.
+
 ### What could have run at the same time, or not at all
 
 - **Not at all:** the fifth and sixth CI run with their reruns, the unnoticed failure and the question about #269, if PR 263 had waited its turn.
 - **At the same time:** the review of the resolved conflicts beside the fourth CI run (4 minutes), and the missing loopback test beside the browser rerun (up to 7).
-- **Shorter:** Tasks 2 and 7 took 60 of the 110 minutes, mostly tests run without parallel workers. Three of their commands hit the 10-minute limit. `AGENTS.md` has said how to run these folders in parallel since PR 263, so there is nothing more to change.
+- **Shorter:** Tasks 2 and 7 took 60 of the 110 minutes, mostly for running tests, and three of their commands hit the 10-minute limit. There are two reasons:
+  - The tests ran without parallel workers. `AGENTS.md` has said how to run these folders in parallel since PR 263.
+  - In Task 2 the Mac was overloaded, with a load average of 146, while another delivery was testing too. The same 138 tests took 5 min 22 s before the change and 11 min 33 s after it. The worker suspected a hang, and the tests passed. Five deliveries with parallel tests could make this worse.
 - **No change needed:** the coordinator reached its own usage limit at 21:54 and went on at 22:10. CI ran until 22:09, so this cost at most the 5 minutes of the second review.
 
 ## Which questions were asked
@@ -180,13 +193,13 @@ Nothing here has been applied. Each needs Paul's approval, and none may land dur
 
 | | Change | Tier and lever | Would have saved here | Evidence |
 | --- | --- | --- | --- | --- |
-| 1 | **Every merge waits for the merge lock.** A Servo command merges a PR that isn't a delivery's own. While another PR is landing it refuses, and says which one and that a merge now costs it a CI run. Servo's chats use only this command, and ask for a merge by hand only when the lock is free. It can't stop a merge that someone makes on GitHub | 1, `servo`: a command with a test | About 3 h 29 min, and question 3 | PRs 268, 263 and 203 in one night. `servo greenflag --pr` already does this, but only for spec PRs |
+| 1 | **Every merge waits for the merge lock.** A Servo command merges a PR that isn't a delivery's own. While another PR is landing it refuses, and says which one and that a merge now costs it a CI run. Servo's chats use only this command, and ask for a merge by hand only when the lock is free | 1, `servo`: a command with a test | About 3 h 29 min, and question 3 | Three merges past the lock in one night. The command would have stopped PR 263, and the rule about asking would have covered PR 268. Neither stops a merge made on GitHub at any other time, such as PR 203. `servo greenflag --pr` already respects the lock, but only for spec PRs |
 | 2 | **A known flaky test that blocks a PR is fixed without a question.** If a test that the PR doesn't touch fails twice and has an open `flaky` issue, Servo waits for a fix that is already under way. Otherwise it starts one at once, past the limit of one fix run and the pause after a question. It asks only if no cause is found | 1, `servo`: `servo next` with a test, and `servo-deliver` | Questions 2 and 3, and about an hour: the fix could have started at 01:22 instead of 02:21 | #219 and #269, both answered as recommended. Today the second failure always goes to the owner |
 | 3 | **The backup-kill tests get a CI job of their own.** All of them still run | 2, `groundly`: `ci.yml`, `tooling/ci_jobs.py`, its tests, and `slow_jobs` | About 40 min, and about 10 for each later CI run that includes macOS | Four waits here. The next longest job takes 15 to 19 minutes. Check first how many macOS jobs GitHub runs at once for this account: with five deliveries they could queue |
-| 4 | **While a PR is landing, `servo ci --once` says `review` only if a review is due,** and `pending` otherwise. That also lets the review of a resolved conflict run beside CI | 1, `servo`: a code fix with a test | About 24 min | The unnoticed failure, and the review at 00:21 |
+| 4 | **While a PR is landing, `servo ci --once` says `review` only if a review is due,** and `pending` otherwise. As a second part, it reports the early review of a resolved conflict too, which `servo prepare` already allows | 1, `servo`: a code fix with a test | About 20 min, and 4 from the second part | The unnoticed failure, and the review at 00:21 |
 | 5 | **No question about a retrospective after a small fix.** Servo only reports the merge | 1, `servo`: `servo-deliver` and `bot/SOUL.md` | Nothing on this card. Four messages to Paul that night | Four small fixes, four times "No" |
 
-I suggest 1, 3 and 4 first. 1 and 4 are small, and 3 speeds up every card. With five deliveries at once, PRs still land one after the other, so the length of a CI run decides how many can merge in an hour: about two today, about three after change 3.
+I suggest 1 and 2 first, because they answer both of Paul's points, and then 3, which shortens the CI run of every card that needs the macOS job. With five deliveries at once, PRs still land one after the other, so the length of a CI run decides how many can merge in an hour: about two today, about three after change 3.
 
 ## Watch / Check Next Time
 
@@ -194,10 +207,12 @@ I suggest 1, 3 and 4 first. 1 and 4 are small, and 3 speeds up every card. With 
 - `servo watch add "A spec ordered a removal but didn't name what the page then stops showing, so the owner was asked again after the plan" --repo servo --area skills/servo-phase`
 - `servo watch add "The coordinator reached its own usage limit, and nothing took over until the reset" --repo servo --area bot/SOUL.md`
 - `servo watch add "The fix of a review blocker waited for the rerun of an unrelated CI job" --repo servo --area skills/servo-deliver`
+- `servo watch add "Tests took twice as long because several deliveries tested on the same Mac at once" --repo servo --area src/core/resources.ts`
 - Leave the other entries as they are.
 
 Check next time:
 
+- How high was the Mac's load with five deliveries, and did a test fail or time out because of it?
 - Did anything merge while another PR held the lock?
 - How long was the PR ready before it merged?
 - How many questions did Paul get from all chats that day, and how many needed Paul?
