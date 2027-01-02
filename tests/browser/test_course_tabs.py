@@ -519,7 +519,10 @@ async def test_every_submitted_search_is_asked(site, page):
     assert len(requests) == 5, requests
 
 
-async def marked_on_map_alone(site, page, state: str) -> None:
+@pytest.mark.parametrize(
+    "state", ["succeeded", "interrupted"], ids=["stored nothing", "interrupted"]
+)
+async def test_a_tab_marks_a_run_that_ended_badly(site, page, state):
     topic_id = await mapped(site)
     await listed(page, job(94, "write", topic_id, state))
     await page.goto(f"{site.url}/s/demo?tab=material")
@@ -530,14 +533,6 @@ async def marked_on_map_alone(site, page, state: str) -> None:
     # The mark is of the topic's strip too, once that topic is open.
     await open_topic(page, title(LEDGER))
     await expect(tab_of(page, "Map")).to_have_accessible_name(re.compile("ended badly"))
-
-
-async def test_a_tab_marks_a_run_that_stored_nothing(site, page):
-    await marked_on_map_alone(site, page, "succeeded")
-
-
-async def test_a_tab_marks_an_interrupted_run(site, page):
-    await marked_on_map_alone(site, page, "interrupted")
 
 
 async def test_a_course_without_files_says_what_comes_first(site, page):

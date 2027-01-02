@@ -110,8 +110,10 @@ async def test_the_panel_follows_an_index_job_without_polling(site, page, monkey
     corpus(site.folder, 30)
     await page.goto(f"{site.url}/settings")
     await expect(panel(page)).to_contain_text("No jobs.")
+    await listeners(site.app, 1)
     reads = job_reads(page)
     await start_index(site)
+    await expect(row(page, "demo")).to_be_visible(timeout=3000)
     await expect(row(page, "demo", "succeeded")).to_be_visible(timeout=INDEXED)
     # A read the last events left waiting happens within a second.
     await page.wait_for_timeout(1500)

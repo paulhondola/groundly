@@ -436,43 +436,34 @@ async def test_a_refusal_on_one_row_stays_when_another_is_stopped(site, page):
         await expect(causes).to_have_count(count)
 
 
-async def test_opening_a_course_clears_its_failure_for_good(site, page):
+@pytest.mark.parametrize(
+    ("fields", "said", "kept"),
+    [
+        ({"topic": None, "flow": "map"}, "Making the map failed", None),
+        ({"state": "succeeded", "questions": 8}, "8 new questions", PAST),
+    ],
+    ids=["failure", "questions"],
+)
+async def test_opening_a_course_clears_its_news_for_good(site, page, fields, said, kept):
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-    failed = job(90, topic=None, flow="map", finished=now())
+    news = job(90, finished=now(), **fields)
 
     async def jobs(route):
-        await route.fulfill(json={"jobs": [failed]})
+        await route.fulfill(json={"jobs": [news]})
 
     await page.route("**/api/jobs", jobs)
     await page.goto(f"{site.url}/settings")
-    await expect(line(page)).to_have_text("Making the map failed")
+    if kept:
+        await keep(page, "localStorage", "groundly:seen:demo", kept)
+        await page.reload()
+    await expect(line(page)).to_have_text(said)
     await row(page).click()
     await expect(row(page)).to_have_attribute("aria-current", "page")
-    await expect(line(page)).not_to_have_text("Making the map failed")
-    await page.wait_for_function("localStorage.getItem('groundly:seen:demo') !== null")
-    await courses(page).get_by_role("link", name="Settings").click()
-    await page.wait_for_url("**/settings")  # or the reload cancels this navigation
-    await expect(line(page)).to_have_text("No topic map yet")
-    await page.reload()
-    await expect(line(page)).to_have_text("No topic map yet")
-
-
-async def test_opening_a_course_clears_its_new_questions_for_good(site, page):
-    await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-    written = job(90, state="succeeded", finished=now(), questions=8)
-
-    async def jobs(route):
-        await route.fulfill(json={"jobs": [written]})
-
-    await page.route("**/api/jobs", jobs)
-    await page.goto(f"{site.url}/settings")
-    await keep(page, "localStorage", "groundly:seen:demo", PAST)
-    await page.reload()
-    await expect(line(page)).to_have_text("8 new questions")
-    await row(page).click()
-    await page.wait_for_function(f"localStorage.getItem('groundly:seen:demo') !== '{PAST}'")
-    await courses(page).get_by_role("link", name="Settings").click()
-    await page.wait_for_url("**/settings")  # or the reload cancels this navigation
+    await expect(line(page)).not_to_have_text(said)
+    await page.wait_for_function(
+        "was => localStorage.getItem('groundly:seen:demo') !== was", arg=kept
+    )
+    await leave_for_settings(page)
     await expect(line(page)).to_have_text("No topic map yet")
     await page.reload()
     await expect(line(page)).to_have_text("No topic map yet")
@@ -696,10 +687,11 @@ async def test_a_cancelled_import_leaves_no_row(site, page):
         import_job(4, "failed", "read", finished_at=now(-100)),
         index_job(5, "succeeded", subject="read", finished_at=now(-50)),
         import_job(6, "failed", "shown"),
+        import_job(7, "succeeded", "gone"),
     ]
     await page.goto(f"{site.url}/settings")
     await expect(row(page, "shown")).to_be_visible()
-    for name in ("stopped", "again", "read"):
+    for name in ("gone", "stopped", "again", "read"):
         await expect(row(page, name)).to_have_count(0)
 
 
@@ -850,14 +842,6 @@ async def test_of_several_failed_runs_the_last_one_is_named(site, page):
     ]
     await page.goto(f"{site.url}/settings")
     await expect(line(page)).to_have_text("Making the map failed")
-
-
-async def test_an_imported_course_that_was_removed_has_no_row(site, page):
-    world = await World().serve(page)
-    world.jobs = [index_job(4, "succeeded", kind="import", subject="gone")]
-    await page.goto(f"{site.url}/settings")
-    await expect(row(page)).to_be_visible()
-    await expect(row(page, "gone")).to_have_count(0)
 
 
 async def test_a_removed_course_causes_no_reads(site, page):
