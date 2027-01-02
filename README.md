@@ -72,9 +72,10 @@ Switch to it with `groundly indexes use <course> fixed` (or from the course's Ma
 
 ### MinerU (experimental)
 
-MinerU is another way to read PDFs and images. It needs Groundly installed with its `research` extra, `groundly[research]`. Install its model, then build an index with it:
+MinerU is another way to read PDFs and images. It needs a Groundly release newer than 2.0.0rc1, installed with its `research` extra. Put that version in place of `<version>`, install MinerU's model, then build an index with it:
 
 ```sh
+uv tool install --python 3.14 "groundly[research]==<version>"
 groundly models install mineru
 groundly index <course> --index mineru
 ```
