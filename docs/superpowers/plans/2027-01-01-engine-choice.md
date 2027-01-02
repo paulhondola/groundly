@@ -4,7 +4,7 @@
 
 **Goal:** A student installs MinerU's model by name, builds an index with it, switches to it and back, and loses no citation, also through an export, an import or a backup.
 
-**Architecture:** RAG keeps the only list of engines. Installing by name adds one value to an existing request. A citation whose text an index doesn't hold gets a mark, the revision at which it wasn't found. One table in `subject.db` stores that mark, for an import and for a restore alike, a bundle carries it, and the one function that decides a citation's state reads it. MinerU is then offered as experimental by one switch in RAG and the help of `--index`, after both gates and Paul's look. Granite stays for benchmarks only.
+**Architecture:** RAG keeps the only list of engines. Installing by name adds one value to an existing request. A citation whose text an index doesn't hold gets a mark, the revision at which it wasn't found. A new table in `subject.db` stores that mark, every bundle carries it and no backup does, and the one function that decides a citation's state reads it. MinerU is then offered as experimental by one switch in RAG and the help of `--index`, after both gates and Paul's look. Granite stays for benchmarks only.
 
 **Tech Stack:** Python ≥3.11, FastAPI, Mediary, SQLAlchemy Core on SQLite, Pydantic, Typer. No new dependency.
 
@@ -14,26 +14,25 @@
 
 **Rule files changed:** `.claude/rules/architecture.md`, `.claude/rules/grounding-and-privacy.md`
 
-**Shared code:** with `feat/remote-pairing`: both rule files, `docs/v2/architecture-map.md` and `docs/v2/parity.md`. With `fix/markdown-passages`: `.claude/rules/architecture.md`. With PR 286 (`ci/backup-kills-job`): `tooling/ci_jobs.py`, only if `test_ci_table.py` asks for a new entry. No open branch touches the code this plan changes, and none raises the version of `subject.db`.
+**Shared code:** with `feat/backup-hourly-page` (#123), which is being planned: it may change `apps/server/src/groundly_server/modules/sharing/` and read what a restore marked, the empty confirmation that this plan leaves as it is. With `feat/remote-pairing`: both rule files, `docs/v2/architecture-map.md` and `docs/v2/parity.md`. With `fix/markdown-passages`: `.claude/rules/architecture.md`. With PR 286 (`ci/backup-kills-job`): `tooling/ci_jobs.py`, only if `test_ci_table.py` asks for a new entry. No other open branch touches the code this plan changes, and none raises the version of `subject.db`.
 
 **Lands after:** `backup-restore` (#122)
 
-**Approved runs:** none. No task starts a real agent or a paid service. Local model runs: the readings of Task 1 are done and serve to the end. Both gates run once more on `mineru` and on `default`, on the final code. Readings and gates can run again when Task 10, Step 1 or the section after Task 13 orders it. One more reading of both courses takes about 2 hours 45 minutes with MinerU and 7 minutes with `default`. Granite isn't read again, and its gates don't run again.
+**Approved runs:** none. No task starts a real agent or a paid service. Local model runs: the readings of Task 1 are done and serve to the end. Both gates run once more on `mineru` and on `default`, on the final code, and the accuracy benchmark runs once on `docling` and `mineru` (about 25 minutes). Readings, gates and accuracy can run again when Task 10, Step 1 or the section after Task 13 orders it. One more reading of both courses takes about 2 hours 45 minutes with MinerU and 7 minutes with `default`. Granite isn't read again, and its gates don't run again.
 
 **Removed guards and accepted limits:**
 
-- **An engine that missed limits of the gates is offered.** Today: no engine is offered, and the rule is that both gates pass first. After this change: MinerU is offered, as experimental, if it reaches at least 46 of 47 `passc` topics and 76 of 80 real questions and every other limit. The limits stay. Spec: orders it, in Choosing an engine.
-- **Citations in a bundle.** A citation that is current in the exported course can arrive as "changed", and a question that rests only on such citations is then not drawn. Today: the import refuses the whole bundle. After this change: it imports, and the export says how many citations it marked. Spec: orders it, in Saved citations.
-- **A confirmation left out of a bundle.** A confirmation at the very revision where the text wasn't found isn't written, because it would make the marked citation current again. The citation then shows the page of its snapshot. Today: every confirmation is written but the empty one of a restore. After this change: all but those at the mark's revision. Spec: doesn't say.
-- **The empty confirmation of a restore goes.** Today: a restore that doesn't find a citation's text stores a confirmation without a revision. The citation then reads "changed" at every revision, until a run or a switch finds its text. After this change: the restore stores a mark at the file's revision. The citation reads "changed" there until a run or a switch finds its text. If its file later returns to another revision, at which the text was taken or confirmed, it reads current again. An upgrade turns existing empty confirmations into marks. Spec: doesn't say; item 29 says "nothing marked", which holds for every file without an empty confirmation.
-- **A backup carries stored marks.** Today: it leaves the empty confirmation out, and the next restore looks the citation up again. After this change: the mark travels, and the restore leaves that citation "changed" without looking it up. The backup holds the same index, so the answer would be the same. Only after a run that was cut off can that index already hold the text; the next completed run then finds it. Spec: orders it for bundles ("Marks that are already stored travel in every bundle"), and doesn't name backups.
-- **An older Groundly refuses a bundle or backup that holds a mark,** because it refuses unknown fields. Today: it refuses such a bundle because of the citation itself, and it takes a backup of such a course, because nothing says what wasn't found. After this change: it refuses both because of the field. A bundle or backup without marks is still readable. Spec: doesn't say.
-- **An export takes longer.** Today: an export asks RAG once. After this change: it also asks once for each file in the bundle that has current citations without a handle, 500 citations at a time, while the course is held. Spec: orders it, in Saved citations.
-- **Files an engine failed on.** Today: a bundle leaves failed files out, their citations read "removed" after an import, and nothing says so for citations. After this change: the same, and the export and the page say how many. An engine fails on more files (in the baseline 13 of 200 for Granite, 3 for MinerU). Spec: orders it, in Saved citations.
-- **The size of a model that isn't listed.** The spec orders that `groundly models` never lists the model of an engine that isn't offered, but says nothing about the disk total. Today: an installed one is listed. After this change: it isn't, while the total still counts it and uninstall still deletes it. Spec: doesn't say.
-- **A bundle from an engine that isn't offered.** Today: a bundle whose index has such a preset is refused. After this change: the same for `granite`, and for `mineru` if it gets Paul's no. Spec: doesn't say.
-- **The test that no code outside RAG names an engine.** Item 31 orders help that names MinerU, but not a narrower test. Today: `test_a_third_engine_is_built_and_searched_through_core` refuses "granite" or "mineru" in any Python file of `apps` and `packages`. After this change: one file, which holds only the help of `--index`, is exempt. Spec: doesn't say.
-- **Cancelling, failed files and removing one model.** Today: no student can use an engine. After this change: a cancel waits for the current file, a run reads a failed file again, and uninstall removes every model. Spec: accepts it, in items 35 to 37 (Later).
+- **An engine that missed limits of the gates is offered.** Today: no engine is offered, and the rule is that both gates pass first. After this change: MinerU is offered, as experimental, if it reaches at least 46 of 47 `passc` topics and 76 of 80 real questions and every other limit. The limits stay. Spec: the extraction spec orders it, in Choosing an engine.
+- **Citations in a bundle.** A citation that is current in the exported course can arrive as "changed", and a question that rests only on such citations is then not drawn. Today: the import refuses the whole bundle, also that of a restored course with a citation the restore didn't find. After this change: it imports, and the export says how many citations it marked. Spec: orders it, in Saved citations of the extraction spec. It doesn't name restored courses.
+- **A confirmation left out of a bundle.** A confirmation at the very revision where the text wasn't found isn't written, because it would make the marked citation current again. The citation then shows the page of its snapshot. Today: every confirmation is written but the empty one of a restore. After this change: all but those and the ones at the mark's revision. Spec: follows from the extraction spec's rule that a citation is "changed" while "no confirmation at it exists". It doesn't name the missing line.
+- **A backup leaves marks out.** Today: there are no marks, and the empty confirmation of a restore isn't in a backup either. After this change: a backup holds neither, and the next restore asks RAG again. A marked citation comes back unmarked if its file is no longer in the index by then. Spec: the backup and sharing spec orders it, under "A current citation whose text isn't on the page it names".
+- **An older Groundly refuses a bundle that holds a mark,** because it refuses unknown fields. Today: it refuses such a bundle because of the citation itself. After this change: it refuses it because of the field. A bundle without marks is still readable, and so is every backup. Spec: follows from the backup and sharing spec, which refuses a line with an unknown field, and from the extraction spec, which keeps the format number.
+- **An export takes longer.** Today: an export asks RAG once. After this change: it also asks once for each file in the bundle that has current citations without a handle, 500 citations at a time, while the course is held. Spec: the extraction spec orders the lookup, in Saved citations.
+- **Files an engine failed on.** Today: a bundle leaves failed files out, their citations read "removed" after an import, and nothing says so for citations. After this change: the same, and the export and the page say how many. An engine fails on more files (in the baseline 13 of 200 for Granite, 3 for MinerU). Spec: the extraction spec orders it, in Saved citations.
+- **The size of a model that isn't listed.** Today: an installed one is listed. After this change: it isn't, while the total still counts it and uninstall still deletes it. Spec: the extraction spec orders that it is never listed and that uninstall removes it with the rest. No spec says what the total counts.
+- **A bundle from an engine that isn't offered.** Today: a bundle whose index has such a preset is refused. After this change: the same for `granite`, and for `mineru` if it gets Paul's no. Spec: the spec on several indexes orders it, in its item 32.
+- **The test that no code outside RAG names an engine.** Item 31 orders help that names MinerU, but not a narrower test. Today: `test_a_third_engine_is_built_and_searched_through_core` refuses "granite" or "mineru" in any Python file of `apps` and `packages`. After this change: one file, which holds only the help of `--index`, is exempt. Spec: no spec names this test. The extraction spec orders the help, in item 31.
+- **Cancelling, failed files and removing one model.** Today: no student can use an engine. After this change: a cancel waits for the current file, a run reads a failed file again, and uninstall removes every model. Spec: the extraction spec accepts it, in items 35 to 37 (Later).
 
 **Paul's part:** item 42, *Judgment*, before MinerU is offered: look at ten pages of `apd` beside what MinerU read (Task 10).
 
@@ -66,8 +65,8 @@
 
 | File | Change |
 | --- | --- |
-| `S/infra/subject_db.py` | Version 8, table `evidence_marks`; empty confirmations become marks |
-| `S/modules/grounding/domain/evidence.py` | The state rule reads the mark; `NOT_FOUND` goes |
+| `S/infra/subject_db.py` | Version 8, table `evidence_marks` |
+| `S/modules/grounding/domain/evidence.py` | The state rule reads the mark |
 | `S/modules/grounding/adapters/{evidence,questions,citations,transfer}.py` | Read, clear, write and load marks |
 | `S/modules/grounding/application/{citations,transfer}.py` | Find what to mark; the bundle's field |
 | `S/modules/sharing/` | The export writes marks; both counts |
@@ -150,42 +149,43 @@ A table of its own, because evidence rows are written once and never updated. `S
 
 ---
 
-### Task 3: One way to store "not found", and a bundle that carries it
+### Task 3: A bundle's citation can carry a mark, and a backup's doesn't
 
-**Files:** modify `S/infra/subject_db.py`, `S/modules/grounding/domain/{evidence,__init__}.py`, `S/modules/grounding/adapters/{evidence,citations,transfer}.py`, `S/modules/grounding/application/transfer.py`, `S/modules/grounding/ports.py` (the snapshot's `evidence`), `S/modules/sharing/ports.py` (`MapData.dump`). Test in `tests/server/test_subject_db.py`, `test_citation_store.py`, `test_citation_lookup.py`, `test_restore.py`, `test_bank_transfer.py`.
+**Files:** modify `S/modules/grounding/adapters/transfer.py`, `S/modules/grounding/application/transfer.py`, `S/modules/grounding/ports.py` (the snapshot), `S/modules/sharing/ports.py` (`MapData.dump`), `S/modules/sharing/application.py` (`ExportBundleHandler._gather`). Test in `tests/server/test_bank_transfer.py`, `test_export.py`, `test_restore.py`.
 
 **Given by Task 2:** the table `evidence_marks(evidence_id, sha256)`. A citation reads "changed" while its file is at the mark's revision and no confirmation at that revision exists.
 
-**Part A: the empty confirmation goes.** A restore (`check_import` with `mark_missing=True`) marks a citation today with a confirmation whose revision is empty, `NOT_FOUND`. `transfer.py` leaves it out of every dump. So an export of a restored course writes the citation as current, and its import refuses the whole bundle. A mark says the same and can travel, so only the mark stays. This needs no version beyond 8, because no released Groundly has version 8.
-
-- `_store`, for an answer with `mark`: write a mark at `file.sha256`, in place of any other the citation has, and delete its confirmation if that names `file.sha256`, because a confirmation there would win. A confirmation at another revision stays. Then the handle goes, as today.
-- Remove `NOT_FOUND` from the domain and its exports, `evidence_state`, the SQL of `_wanted`, `marked` in `wanted` (now: the mark is at the file's revision and the confirmation isn't), the two deletes that name it (`_store`, and `store_evidence` in `adapters/evidence.py`), and `_evidence_row`. Correct the comments that explain it. `evidence_state` is then the five rules of Task 2. In `_store`, the early return for a text on another page of the citation's own revision stays.
-- `check_import` doesn't change: in a restore too, it leaves out a citation that arrives marked. The backup holds the index the mark was decided on, so looking again would say the same.
-- **Upgrade,** in `engine()`, only for version 7, because no earlier version has such rows: for each confirmation with an empty `sha256`, insert a mark at its file's revision in `materials`, or at the citation's own if the file has no row there, and delete the confirmation. It is in the same transaction as the rest.
-
-**Part B: the bundle's field.**
+**Two ways to store "not found", and both stay:** the empty confirmation of a restore (`NOT_FOUND`) holds at every revision until a lookup finds the text, and a mark holds at one revision only. Change nothing about the first: not the restore, not the upgrade, not its tests, among them `tests/security/test_backup_restore.py` and `test_restore.py::test_a_gate_that_accepts_a_marked_passage_removes_its_mark`.
 
 **Format.** An evidence line gets one optional field `"not_found_at": "<sha256>"`. It is written only when there is a mark, so that a bundle without marks keeps its exact bytes and an older Groundly can read it. The format number stays. `_Evidence` gets `not_found_at: Sha256 | None = None`.
 
-**Dump.** `BankTransfer.dump(subject, folder, parts, marks=None)` and `MapData.dump` take `marks: Mapping[str, str] | None`, from an evidence row's `handle` (its key) to the revision at which its text wasn't found. For each row, the mark is `marks[handle]` if given, else the stored one. A key in `marks` that no row has is ignored. Only the export gives `marks` (Task 4). A backup calls `dump` without them and so carries the stored ones. If the row's confirmation is at the mark's revision, write `"confirmation": null`: a confirmation there would make the citation current again. A confirmation at another revision stays. Nothing is stored in the dumped course.
+**Dump.** `BankTransfer.dump(subject, folder, parts, marks=None)` and `MapData.dump` take `marks: Mapping[str, str] | None`, from an evidence row's `handle` (its key) to the revision at which its text wasn't found.
+
+- **`None` is a backup.** No mark is written, also none stored in `evidence_marks`, and every line is as today. Both calls in `sharing/backup.py` stay as they are. The next restore asks RAG about the citation again, as the backup spec says.
+- **A mapping is an export,** also an empty one. `ExportBundleHandler._gather` always passes one: `{}` in this task, and from Task 4 what it looked up. Then the mark of a row is the first of these that exists:
+  1. `marks[handle]`;
+  2. for a row with an empty confirmation: its file's present revision, if the file is in the bundle. That means the last scan found it and the course's active index holds it at that revision, which is how an export picks its files. The snapshot gets a method `lost() -> Mapping[str, str]` with these keys and revisions, and `_dump` reads it. If the file isn't in the bundle, no mark is written, and the citation reads "removed" after the import;
+  3. the stored mark, whatever its revision.
+
+A key in `marks` that no row has is ignored. If the row's confirmation is at the mark's revision, write `"confirmation": null`: a confirmation there would make the citation current again. A confirmation at another revision stays. An empty confirmation itself is never written, as today. Nothing is stored in the dumped course.
+
+Without step 2, an export of a restored course writes such a citation without a mark and as current, and the import refuses the whole bundle. It needs no RAG, so it also works for an export without the part `index`: the restore's answer is already stored, and stored answers travel in every bundle.
 
 **Load.** `_Writer.evidence` inserts a row into `evidence_marks` when the line has the field. `_load` refuses a line whose mark and confirmation name the same revision, with "a confirmation names the revision at which the text was not found". A mark that names neither the passage's revision nor the file's is accepted, because it has no effect.
 
-- [ ] **Step 1: Part A, the failing tests.**
-  - `test_subject_db.py::test_an_upgrade_turns_an_empty_confirmation_into_a_mark`, over version 7 only. Three citations with an empty confirmation: one whose file is at its own revision, one whose file is at a later one, and one whose file has no row. Each gets a mark, at the file's revision or its own, and no confirmation. A real confirmation beside them stays. `test_each_earlier_version_upgrades_and_reads_back_equal` keeps its assertion that nothing is marked.
-  - `test_restore.py`: `MARKS` (line 217) becomes `SELECT sha256 FROM evidence_marks`. Where it is compared with `[("", None)]` (lines 744, 761, 778, 810, 993), it is one row with the file's revision, and no confirmation at that revision exists. In `test_a_later_run_that_finds_the_text_makes_it_current` no mark is left, and the confirmations are as today, in a query of their own. So are those of `test_a_gate_keeps_a_real_confirmation` (line 1011). Look at every other use of `MARKS`.
-  - `test_restore.py::test_a_restore_keeps_a_confirmation_at_another_revision`: the mark is at the file's revision, and the older confirmation is still there.
-  - `test_citation_store.py`: the case `(NOT_FOUND, "s1", None, "changed")` (line 353) goes. `test_a_citation_a_restore_did_not_find_is_wanted_despite_a_handle` stores a mark instead, and expects the same.
-- [ ] **Step 2:** See them fail, implement part A, and run the four files of part A, `tests/server/test_topic_gate.py`, `test_import.py`, `test_backup.py` and the checks. `grep -rn NOT_FOUND apps tests` finds nothing of it any more. **Commit** `refactor(grounding): store in one way that a citation's text was not found`.
-- [ ] **Step 3: Part B, the failing tests** in `test_bank_transfer.py`, and the last one in `test_restore.py`:
-  - `test_a_dump_without_marks_has_the_same_bytes`: compare with lines written out in the test, without the new field.
+- [ ] **Step 1: Write the failing tests,** in `test_bank_transfer.py` unless named otherwise.
+  - `test_a_dump_without_marks_has_the_same_bytes`: with `None` and with `{}`, compare with lines written out in the test, without the new field.
   - `test_a_given_mark_is_written_and_the_course_keeps_its_rows`: the line has the field, and every table of the dumped `subject.db` reads as before.
   - `test_a_mark_drops_only_the_confirmation_at_its_revision`.
-  - `test_a_stored_mark_travels_without_being_given`: for dumps with and without `marks`.
+  - `test_a_stored_mark_travels_in_a_bundle_and_not_in_a_backup`: written with `{}`, and with a mapping that names another citation. With `None` the field is missing.
+  - `test_an_empty_confirmation_becomes_a_mark_in_a_bundle`: at its file's present revision, also when that isn't the citation's own. None for a file the scan didn't find, for one that waits or failed in the active index, and none with `None`. The course keeps its empty confirmation.
   - `test_a_loaded_mark_makes_the_citation_changed`.
   - `test_a_mark_that_contradicts_a_confirmation_is_refused`, and a mark that is no sha256 is refused without quoting it.
-  - In `test_restore.py::test_a_restored_course_with_a_changed_citation_is_backed_up_and_restored`: the second backup's list holds the field, the third computer's RAG isn't asked about that citation, and a further backup of the unchanged course is "unchanged".
-- [ ] **Step 4:** See them fail, implement part B, and run `tests/server/test_bank_transfer.py tests/server/test_import.py tests/server/test_export.py tests/server/test_backup.py tests/server/test_restore.py` and the checks.
+  - `test_export.py::test_a_stored_mark_is_in_every_bundle`: through the export handler, with and without the part `index`.
+  - `test_restore.py::test_a_course_with_a_stored_mark_is_backed_up_and_looked_up_again`: the list in the folder has no such field. The restore asks RAG about the citation (let `Search` there record its requests). If RAG finds the text, it is current. If not, it reads "changed" through the empty confirmation. `evidence_marks` is empty both times.
+- [ ] **Step 2:** Run them and see them fail.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run `tests/server/test_bank_transfer.py tests/server/test_import.py tests/server/test_export.py tests/server/test_backup.py tests/server/test_restore.py tests/security/test_backup_restore.py` and the checks.
 - [ ] **Step 5: Commit** `feat(grounding): carry a citation's mark in a bundle`.
 
 ---
@@ -194,17 +194,17 @@ A table of its own, because evidence rows are written once and never updated. `S
 
 **Files:** modify `S/modules/grounding/application/citations.py`, `S/modules/grounding/application/transfer.py`, `S/modules/grounding/adapters/transfer.py`, `S/modules/grounding/ports.py`, `C/api.py`, `S/modules/sharing/{ports,domain,application}.py`, `S/container.py`, `S/hosts/api.py`, `packages/client/src/groundly_client/__init__.py` (`export`), `apps/cli/src/groundly_cli/app.py`, `apps/ui/openapi.json` and `apps/ui/src/lib/api/schema.d.ts` (generated). Test in `tests/server/test_citation_lookup.py`, `test_bank_transfer.py`, `test_export.py`, `tests/integration/test_export_http.py`, `test_import_http.py`, `tests/client/test_client.py`, `tests/cli/test_cli.py`.
 
-**Given by Tasks 2 and 3:** `Wanted` has `key`, `current` and `own_page`. `MapData.dump(subject, folder, parts, marks)` takes `marks`, from a citation's key to the revision at which its text wasn't found.
+**Given by Tasks 2 and 3:** `Wanted` has `key`, `current` and `own_page`. `MapData.dump(subject, folder, parts, marks)` takes `marks`, from a citation's key to the revision at which its text wasn't found. An export always passes a mapping, and then stored marks and the empty confirmations of a restore are written as marks too.
 
 **Lookup.** A new method of `CitationLookup`, `missing(subject, index) -> dict[str, str]`: the current citations without a handle that `index` doesn't hold, by key, with their file's revision. It asks only about citations whose file is searchable in `index`. That is what `files` and `wanted` return, and it is exactly the files of a bundle. So a citation from a file the index failed to read is never looked up or marked. It pages through `files` and `wanted` as `_look_up` does, leaves out those that aren't current, and asks RAG with `current=True`. It stores nothing, sends no request without a citation, and lets every error through. Share the request-building with `_look_up`.
 
 `sharing/ports.py` gets a protocol `CitationMarks` with this method, and `container.py` adds it to the `AnyOf[...]` that already provides `CitationLookup`.
 
-**Export.** In `ExportBundleHandler._gather`, under the course's admission, after `_export_passages` and before `dump`: if both `index` and `map` are in `parts`, call `missing` and pass its answer to `dump`. Otherwise pass nothing: stored marks still travel. If the lookup fails, the error goes up as it is. The existing `except BaseException` removes the staging folder, and the API already maps those errors.
+**Export.** In `ExportBundleHandler._gather`, under the course's admission, after `_export_passages` and before `dump`: if both `index` and `map` are in `parts`, call `missing` and pass its answer to `dump`. Otherwise keep passing `{}`: stored marks and a restore's empty confirmations still travel. `missing` never asks about a citation with an empty confirmation, because it isn't current. `dump` marks it by itself, so the two never name the same one. If the lookup fails, the error goes up as it is. The existing `except BaseException` removes the staging folder, and the API already maps those errors.
 
 **Two counts,** never added up, both on `MapCounts` with the default 0 and `compare=False`, like `highest_topic` and `highest_question` there:
 
-- `marked`: how many rows `dump` wrote with a mark from `marks`. Counting what `missing` returned would be too high, because `--parts index,map` leaves out evidence that only questions cite. Stored marks don't count, because their citations weren't current.
+- `marked`: how many rows `dump` wrote with a mark from `marks` or for an empty confirmation. Counting what `missing` returned would be too high, because `--parts index,map` leaves out evidence that only questions cite. Marks stored in `evidence_marks` don't count: they came with an earlier bundle, and that export counted them.
 - `unread`: how many rows `dump` wrote whose citation is current (`evidence_state`, with its mark) and whose file the course's active index failed to read: the outcome of that index at the file's present revision is `failed`. A waiting, skipped or missing file doesn't count. It needs neither RAG nor the part `index`. The snapshot gets a method `unread() -> Collection[str]` that returns the keys of such citations, and `_dump` counts the written rows among them.
 
 Both go through `Exported` and `Prepared` (`PreparedExports.keep` copies them), as `marked: int` and `unread: int`:
@@ -223,9 +223,9 @@ For `unread`: `<n> citations come from files this index could not read. Those fi
 - [ ] **Step 1: Write the failing tests.**
   - `test_citation_lookup.py::test_missing_names_only_current_citations_not_found`: of a found, a not found, an already changed and a marked citation, only the second is in the answer, and RAG is asked only about the first two. One from a file the index failed to read isn't asked about. More than 500 citations take two requests. The store gets no write.
   - `test_export.py::test_an_export_marks_citations_its_index_does_not_hold`: `marked` is 1, and the exported course's rows are unchanged.
-  - `test_bank_transfer.py::test_only_written_marks_are_counted`: with the parts `index,map` and one marked citation of a topic and one that only a question cites, `marked` is 1.
+  - `test_bank_transfer.py::test_only_written_marks_are_counted`: with the parts `index,map` and one marked citation of a topic and one that only a question cites, `marked` is 1. With a third citation of a topic that has an empty confirmation, it is 2, and a mark stored in `evidence_marks` adds nothing.
   - `test_bank_transfer.py::test_citations_from_files_that_could_not_be_read_are_counted_apart`: `unread` counts a current citation of a failed file, also one that is current through a confirmation. It doesn't count one of a waiting file, of a file the scan didn't find, of a file that failed only in another index, or one that is already changed. The same number comes without the part `index`, and `marked` doesn't include them.
-  - `test_export.py::test_an_export_without_index_or_map_asks_nothing`.
+  - `test_export.py::test_an_export_without_index_or_map_asks_nothing`. Without `index`, a citation with an empty confirmation is still marked and counted.
   - `test_export.py::test_a_failed_lookup_fails_the_export_and_leaves_no_file`, for `RagFailed`, `RagUnavailable` and `IndexNotBuilt`: the error's cause is kept and no staging folder is left.
   - `test_export_http.py::test_both_counts_are_in_the_headers_and_in_a_prepared_bundle`, and `test_client.py`: the client returns both, and 0 without the headers.
   - `test_cli.py::test_export_says_both_counts`: each for 0 (no line), 1 and 3, and both together in two lines.
@@ -240,18 +240,18 @@ For `unread`: `<n> citations come from files this index could not read. Those fi
 
 ### Task 5: A backed up course restores, and a restored course can be exported
 
-A backup of a course on another engine already restores: the restore marks what the index lacks. And since Task 3 an export of a restored course carries those marks. This task proves both through Core. It changes no backup code.
+A backup of a course on another engine already restores: the restore gives each citation that the index lacks an empty confirmation. And since Task 3 an export of a restored course writes those as marks. This task proves both through Core. It changes no backup code.
 
 **Files:** create `tests/integration/test_engine_choice.py`, which Task 7 extends. Modify product code only to fix what a test finds.
 
-**Given:** `BackUpHandler` and `RunBackupJobHandler` call `dump` without `marks`. A restore runs `check_import(..., mark_missing=True)`, which stores a mark for each current citation whose text the backup's index lacks. An export writes stored marks as `not_found_at`, and those it finds itself.
+**Given:** `BackUpHandler` and `RunBackupJobHandler` call `dump` without `marks`, so a backup holds no mark. A restore runs `check_import(..., mark_missing=True)`, which stores an empty confirmation for each current citation whose text the backup's index lacks. An export writes those as `not_found_at`, and counts them in `marked`.
 
 **Setup.** `tests/presets.py` has an engine `THROWAWAY` with the preset `THROWAWAY_PRESET`, and `tests/rag/engine_worker.py` is its reader; `tests/integration/test_index_presets.py` (line 172) shows how a RAG gets them. One course with a PDF, a note, a map and questions that cite both, and one taken test, built on `default`, then on `throwaway`, and switched to it. The engine reads the PDF with other words, so the citations of the PDF aren't in its index and those of the note are. The second home needs a RAG with the same preset and engine: `_home` in `test_backup_http.py` passes neither, so give it an optional argument for more `create_app` arguments. `_backed_up` and `_restored` there fit as they are.
 
 - [ ] **Step 1: Write the tests.**
   - `test_a_backup_of_a_switched_course_restores`: back the course up and restore it in the second home. The job succeeds. Every citation of the PDF reads `changed` with its text, and every citation of the note, every question, topic and attempt reads as before. The course that was backed up is unchanged, and a second backup of it says `unchanged`.
-  - `test_a_restored_course_is_exported_and_imported`: export that restored course and import the bundle under another name. The import succeeds. The same citations read `changed` with their text, and all others as before. The export's `marked` is 0, because none of them was current.
-- [ ] **Step 2:** Run them. Both should pass at once. Prove that they can fail: once without `mark_missing` in the restore, once without the stored mark in `_evidence_row`, and put each back.
+  - `test_a_restored_course_is_exported_and_imported`: export that restored course and import the bundle under another name. The import succeeds. The same citations read `changed` with their text, and all others as before. The export's `marked` is the number of the PDF's citations. Repeat it for an export without the part `index`: the same citations read `changed` and `marked` is the same.
+- [ ] **Step 2:** Run them. Both should pass at once. Prove that they can fail: once without `mark_missing` in the restore, once without `lost` in the export, and put each back.
 - [ ] **Step 3:** Run `tests/integration/test_engine_choice.py`, `test_backup_core.py` and `test_backup_http.py`, and the checks.
 - [ ] **Step 4: Commit** `test(sharing): back up, restore and export a course on another engine`.
 
@@ -374,7 +374,7 @@ Item 30. It has no limit.
 
 ---
 
-### Task 10: The gates on the final code, and ten pages for Paul
+### Task 10: Gates and accuracy on the final code, and ten pages for Paul
 
 **Files:** none in the repository.
 
@@ -390,19 +390,24 @@ Item 30. It has no limit.
 
   After a new reading, or after a change to how passages are split, two results are old:
   - **Item 30's counts.** Run Task 9, Step 3 again on current indexes. A new reading saves a home with a current index. After a change to splitting alone, a saved home isn't enough: its `index.db` keeps the old splitting, because a benchmark builds the new index only in its own copy. Then make a copy with a new index for each preset, as Task 9, Step 3 does for `mineru`.
-  - **The times and the peak memory,** only after a new reading. The help (Task 11) and the baseline (Task 12) take them from the new one.
+  - **The times, the peak memory and the accuracy** (Step 3), only after a new reading. The help (Task 11) and the baseline (Task 12) take them from the new runs.
 - [ ] **Step 2:** Run `bench.topic_gate` and `bench.question_gate` on `mineru` and on `default`, each with `--preset <preset> --home /Users/paulhondola/Developer/groundly/bench/results/homes/<preset>-engine-choice`. Note the counts, the longest wait, the `failures` in each result file, and the commit. Granite's gates don't run.
   - `default` must pass both. If not, **stop** and tell Paul through the coordinator.
   - `mineru` is expected to end with exit code 1, because the limits stay. Judge it by `failures`. Only these two may be there: `passc: <n> passed, needs 47` with n at least 46, and `<n> of 80 real questions passed, needs 78` with n at least 76. With any other failure, or a lower number, `mineru` isn't offered: **stop** and tell Paul through the coordinator, with the numbers.
-- [ ] **Step 3:** Prepare the pages of MinerU. Write a script outside the repository that:
+- [ ] **Step 3: Accuracy.** The figures of 1 January in the baseline were measured before the lockfile went back from `opencv-python-headless` 5.1.0.95 to 5.0.0.93, which changes a little of what Docling reads from pictures. So run once, with nothing beside it, about 25 minutes, detached as in Task 1:
+  ```sh
+  uv run --locked --all-packages --extra research python -m bench.accuracy.run --sources /Users/paulhondola/Developer/groundly/bench/reference/accuracy --engine docling --engine mineru
+  ```
+  Keep the result under the main checkout's `bench/results/`. Note F1 for each engine and language, the difference to Docling with its interval, the failed and empty pages, and the commit. It has no limit. If a figure differs from the one of 1 January by more than 0.02, tell the coordinator.
+- [ ] **Step 4:** Prepare the pages of MinerU. Write a script outside the repository that:
   - works on copies of the two `index.db` files of `apd` in a temporary folder;
   - takes every PDF or image file of `apd` that both indexes hold, and each page that either index has text for. It joins each index's passages of that page; a page that one index lacks counts as empty text there, so that a page the engine read as nothing isn't hidden;
   - ranks the pages by `difflib.SequenceMatcher` over the two lists of words, lowest first, and takes the first ten;
   - writes one HTML file under the main checkout's `bench/results/engine-choice/`: for each page its picture, Docling's text and MinerU's text side by side. Every text is escaped. No network address and no script is in the file.
-- [ ] **Step 4:** Open the file once and check that all pictures and texts show. It stays on this Mac.
-- [ ] **Step 5: Stop and ask Paul through the coordinator:** "Is the text that MinerU read good enough to study from?", with the file's path and the gate results. Wait for the answer. After a no, `mineru` isn't offered and stays for benchmarks only: ask Paul what the card still delivers before going on.
+- [ ] **Step 5:** Open the file once and check that all pictures and texts show. It stays on this Mac.
+- [ ] **Step 6: Stop and ask Paul through the coordinator:** "Is the text that MinerU read good enough to study from?", with the file's path and the gate results. Wait for the answer. After a no, `mineru` isn't offered and stays for benchmarks only: ask Paul what the card still delivers before going on.
 
-**Done when:** `mineru` and `default` have gate results on the final code, and Paul has said yes.
+**Done when:** `mineru` and `default` have gate results on the final code, the accuracy run is done, and Paul has said yes.
 
 ---
 
@@ -420,7 +425,7 @@ Only after Task 10 is done. Granite's `offered=False` stays.
   2. what it missed: that it missed checks the standard index passes, one topic of 47 in one course, and two more of 80 questions than the standard index. The numbers come from Task 10's gates: topics as 47 minus what `mineru` passed in `passc`, questions as the difference to `default`. If a count is no longer missed, the help doesn't claim it;
   3. how many times as long the first reading took as the standard one, as a range over `apd` and `passc`, from `first` in the `prepared.json` of `mineru-engine-choice` and of `default-engine-choice-repeat`. That gives 28 to 35 times. `default-engine-choice` isn't used for this, because another worktree's tests ran during its reading. After a new reading, use that one;
   4. the peak memory while reading a course, from the same `mineru` reading: about 10 GB, on a Mac with 16 GB;
-  5. the accuracy on pictures of pages, each next to Docling's, from the baseline: MinerU 0.93 in English and 0.96 in Romanian, Docling 0.97 and 0.94. It says with them that they come from clean pages and don't hold for bad scans, photos or handwriting, and that MinerU's makers don't list Romanian among its languages;
+  5. the accuracy on pictures of pages, each next to Docling's: F1 in English and in Romanian from Task 10's accuracy run, to two decimals. On 1 January they were 0.93 and 0.96 for MinerU, 0.97 and 0.94 for Docling; don't use these. It says with them that they come from clean pages and don't hold for bad scans, photos or handwriting, and that MinerU's makers don't list Romanian among its languages;
   6. that the standard index copies the text of a digital PDF, where MinerU reads a picture of it and can get a word wrong;
   7. that it needs `groundly[research]`, and the command for its model: `groundly models install mineru`.
 
@@ -453,8 +458,8 @@ Only after Task 10 is done. Granite's `offered=False` stays.
 **Files:** modify `.claude/rules/grounding-and-privacy.md`, `.claude/rules/architecture.md`, `docs/v2/baseline.md`, `docs/v2/engine-costs.md`, `docs/v2/architecture-map.md`, `docs/development.md`, `docs/v2/parity.md`, `README.md`. No spec.
 
 - [ ] **Step 1: The rules** (item 34). `main` already has the sentence on MinerU's exception in `grounding-and-privacy.md` and the one on `groundly[research]` in `architecture.md`: leave both.
-  - Under Evidence in `grounding-and-privacy.md`, add: a citation stays valid at the revision it was taken from, also when another engine reads the file differently; an export marks a current citation whose file is in the bundled index but whose text that index doesn't hold, and after an import it isn't current until a completed run or the lookup before a switch finds the text.
-  - There too, the line that begins "A restore keeps a course with a current citation" becomes: "A restore keeps a course with a current citation whose file the backup's index holds but whose text it lacks, and marks that citation at its file's revision, as an import does: it reads as changed there, until a completed run or the lookup before a switch finds its text. A stored mark travels in every bundle and backup."
+  - Under Evidence in `grounding-and-privacy.md`, add: a citation stays valid at the revision it was taken from, also when another engine reads the file differently; an export marks a citation whose file is in the bundle but whose text the bundled index doesn't hold, or a restore didn't find, and after an import it isn't current until a completed run or the lookup before a switch finds the text. A stored mark travels in every bundle and never in a backup.
+  - The line that begins "A restore keeps a course with a current citation" stays as it is, and stays true.
   - In `architecture.md`, "never by `groundly models install` or an index job" becomes "never by `groundly models install` without a name or by an index job".
 
   Change nothing else in either file.
@@ -462,6 +467,7 @@ Only after Task 10 is done. Granite's `offered=False` stays.
   - Both gates beside their limits: `mineru` and `default` from Task 10, `granite` from Task 1 (commit `5c6bddf8`).
   - What item 21 asks, for both engines. MinerU missed one topic of `passc`, whose passage stands under its page's true heading while `default` carried over the heading of the slide before, and two questions, for which one page became five passages. It is offered as experimental by Paul's decision of 2 January 2027. Granite missed six topics of `passc`, because three PDFs each failed on one page, and two more questions than `default`. It also loses text on a page without reporting it, and isn't offered. Correct the numbers if Task 10 gave others. Name no topic and no file.
   - The times and peak memory of each preset's reading in Task 1, or of a later one, and both readings of `default`. Say that another worktree's tests ran during the first one, and that macOS's cleanup kept three files of `passc` from being embedded in `mineru`'s.
+  - Accuracy of `docling` and `mineru` from Task 10, in the form of the table of 1 January, with the OpenCV version of each. Beside the older tables, say which run the help uses.
   - Item 30's counts from the latest run.
 
   Replace "The gates on `granite` belong to `engine-choice`" (line 229) and "The gates on `mineru` belong to `engine-choice` and were not run." (line 295) with a link to the new section.
@@ -490,12 +496,12 @@ Use a temporary home and a free port, `GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>
 
   Report how many citations have no handle, and how many passed each check; the numbers must be equal, apart from images for the link (for questions, drawn of all that rest on one). Switch back and compare: everything equals what was saved.
 - [ ] **Step 3: Bundle.** Switch to the engine again. Export with `groundly export`. It says how many citations it marked and, apart from those, how many come from files the engine failed on. Compare both with what the API says of the course. If no cited file failed, add a generated PDF that the engine can't read and that a topic cites, or report that the second count was 0 and is covered by Task 7. Share the same course on the page: it says the same two numbers beside the file name. Import the bundle under another name: the first number of citations read "changed", the second "removed", and the others as before. A search and both gates answer. Index the import with `default`: the marked ones become current. Export and import once more.
-- [ ] **Step 4: Backup.** Back up the course into a temporary folder while the engine's index is active, and restore it into another home. It succeeds. The citations whose text that index doesn't hold read "changed", as many as the export marked, and every other one as before. A second backup of the first course says it is unchanged. Export the restored course and import the bundle under another name: it succeeds, with the same citations "changed".
+- [ ] **Step 4: Backup.** Back up the course into a temporary folder while the engine's index is active, and restore it into another home. It succeeds. The citations whose text that index doesn't hold read "changed", as many as the export marked, and every other one as before. A second backup of the first course says it is unchanged. Export the restored course and import the bundle under another name: it succeeds, with the same citations "changed", and the export says as many.
 - [ ] **Step 5: The page.** Open the address in a browser: the course, its map, a test and Material with both indexes show as before.
 - [ ] **Step 6:** `groundly models uninstall -y` shows the new message. Stop the server, check that it is gone, and delete the temporary homes, the bundle and the backup.
 - [ ] **Step 7:** Fix what failed, with a test, in a commit of its own. Report counts only, no course text and no file names.
 
-**Run both gates again** on `mineru` and `default` (Task 10, Step 2, with the same numbers to reach) after any later change to code that reads, splits, embeds, stores or searches passages, or to the gates. That covers a fix, a review's included, and a merge from `main`. Then correct the counts in the baseline, and what MinerU missed in the help of `--index` and in its test. After a merge from `main`, run `uv sync --locked --all-packages --extra research` before any gate or reading. If the change touched how MinerU or Docling reads (`bench.prepared._check` refuses the home, or a locked version or a model's revision changed, as Task 10, Step 1 says), delete only that preset's `<preset>-engine-choice` home, read it again as in Task 1, prepare the ten pages again and ask Paul again. After a new reading or a change to splitting, also run Task 9, Step 3 again on current indexes, as Task 10, Step 1 says, and correct the counts in the baseline. After a new reading, correct the times and the peak memory in the baseline, in the help and in its test. If MinerU then does worse than Task 10 allows, or gets a no, it isn't offered: stop and tell Paul.
+**Run both gates again** on `mineru` and `default` (Task 10, Step 2, with the same numbers to reach) after any later change to code that reads, splits, embeds, stores or searches passages, or to the gates. That covers a fix, a review's included, and a merge from `main`. Then correct the counts in the baseline, and what MinerU missed in the help of `--index` and in its test. After a merge from `main`, run `uv sync --locked --all-packages --extra research` before any gate or reading. If the change touched how MinerU or Docling reads (`bench.prepared._check` refuses the home, or a locked version or a model's revision changed, as Task 10, Step 1 says), delete only that preset's `<preset>-engine-choice` home, read it again as in Task 1, run the accuracy benchmark again (Task 10, Step 3), prepare the ten pages again and ask Paul again. After a new reading or a change to splitting, also run Task 9, Step 3 again on current indexes, as Task 10, Step 1 says, and correct the counts in the baseline. After a new reading, correct the times, the peak memory and the accuracy in the baseline, in the help and in its test. If MinerU then does worse than Task 10 allows, or gets a no, it isn't offered: stop and tell Paul.
 
 **After the last merge from `main` and the last review fix, right before the merge:** the coordinator has an agent delete the prepared homes and `bench/results/engine-choice/`. Not earlier, because a merge from `main` can need them again. That covers the homes this plan made (`default-engine-choice`, `default-engine-choice-repeat`, `granite-engine-choice`, `mineru-engine-choice`) and the older ones in `bench/results/homes/` (`default`, `default-mineru-engine`, `granite`, `mineru`). Look at the folder first and delete only these. Files with results stay.
 
@@ -507,14 +513,14 @@ Use a temporary home and a free port, `GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>
 | 22, 23 | 6: `test_models.py`, `test_index_presets.py`; 13, Step 1 |
 | 24 | 7: `test_switching_to_an_engine_and_back_changes_nothing`; 13, Step 2 on `apd`, every citation without a handle |
 | 25 | 4, 7 (`test_a_course_on_an_engine_round_trips`) and 8; 13, Step 3 |
-| 26 | 3: stored marks travel; 7: the run that clears a mark, the second round trip |
+| 26 | 3: stored marks travel in every bundle; 7: the run that clears a mark, the second round trip |
 | 27 | 4: unmarked refused, older bundle imports, failed lookup |
 | 28 | 7: `test_a_bundle_of_an_engine_that_cannot_run_here` |
-| 29 | 2: `test_subject_db.py` over every earlier version; 3: a version 7 file with an empty confirmation |
+| 29 | 2: `test_subject_db.py` over every earlier version |
 | 30 | 9, recorded in 12 |
-| 31 | 11: `test_the_help_of_index_states_minerus_cost` |
+| 31 | 10, Step 3: the accuracy; 11: `test_the_help_of_index_states_minerus_cost` |
 | 32 | 4 and 6: drift test; 8: the page and its build; 6 and 11: unchanged `S/static/`; 11: pinned MCP tools |
 | 34 | 12, Step 1 |
-| 42 | 10, Step 5, before Task 11 |
+| 42 | 10, Step 6, before Task 11 |
 
 Items 35 to 37 go into the card's `later` issue when the PR opens.
