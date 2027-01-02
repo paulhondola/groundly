@@ -257,12 +257,12 @@ A backup of a course on another engine already restores: the restore gives each 
 
 **Setup.** `tests/presets.py` has an engine `THROWAWAY` with the preset `THROWAWAY_PRESET`, and `tests/rag/engine_worker.py` is its reader; `tests/integration/test_index_presets.py` (line 172) shows how a RAG gets them. One course with a PDF, a note, a map and questions that cite both, and one taken test, built on `default`, then on `throwaway`, and switched to it. The engine reads the PDF with other words, so the citations of the PDF aren't in its index and those of the note are. The second home needs a RAG with the same preset and engine: `_home` in `test_backup_http.py` passes neither, so give it an optional argument for more `create_app` arguments. `_backed_up` and `_restored` there fit as they are.
 
-- [ ] **Step 1: Write the tests.**
+- [x] **Step 1: Write the tests.**
   - `test_a_backup_of_a_switched_course_restores`: back the course up and restore it in the second home. The job succeeds. Every citation of the PDF reads `changed` with its text, and every citation of the note, every question, topic and attempt reads as before. The course that was backed up is unchanged, and a second backup of it says `unchanged`.
   - `test_a_restored_course_is_exported_and_imported`: export that restored course and import the bundle under another name. The import succeeds. The same citations read `changed` with their text, and all others as before. The export's `marked` is the number of the PDF's citations.
-- [ ] **Step 2:** Run them. Both should pass at once. Prove that they can fail: once without `mark_missing` in the restore, once without `lost` in the export, and put each back.
-- [ ] **Step 3:** Run `tests/integration/test_engine_choice.py`, `test_backup_core.py` and `test_backup_http.py`, and the checks.
-- [ ] **Step 4: Commit** `test(sharing): back up, restore and export a course on another engine`.
+- [x] **Step 2:** Run them. Both should pass at once. Prove that they can fail: once without `mark_missing` in the restore, once without `lost` in the export, and put each back.
+- [x] **Step 3:** Run `tests/integration/test_engine_choice.py`, `test_backup_core.py` and `test_backup_http.py`, and the checks.
+- [x] **Step 4: Commit** `test(sharing): back up, restore and export a course on another engine`.
 
 ---
 

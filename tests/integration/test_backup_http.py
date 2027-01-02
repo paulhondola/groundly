@@ -80,8 +80,8 @@ async def _restored(client, folder, *names, replace=False) -> None:
 
 
 @asynccontextmanager
-async def _home(home, cached_models):
-    """A Core of its own on another home."""
+async def _home(home, cached_models, **more):
+    """A Core of its own on another home. `more` is for its RAG's `create_app`."""
     rag = httpx.AsyncClient(
         transport=httpx.ASGITransport(
             create_rag(
@@ -90,6 +90,7 @@ async def _home(home, cached_models):
                 home=home,
                 embedder=HashEmbedder(),
                 reranker=OverlapReranker(),
+                **more,
             )
         ),
         base_url="http://rag",
