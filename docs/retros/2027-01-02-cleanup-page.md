@@ -2,7 +2,7 @@
 
 A `full` run through `servo`: [PR 276](https://github.com/paulhondola/groundly/pull/276), card #255, merged on 2 January 2027 at 10:56 (`1ed9e8fb`). Written from the run history, commits, CI, the workers' and the coordinator's transcripts, and the owner's answer. Times are local (EET).
 
-**In short:** the owner said it "went smooth", and the work did: ten tasks, one review with fixes and a short second review took 4 h 29 min. Then the finished PR waited 5 h 45 min overnight for one answer. The plan had already named that open point, and the owner was answering two other questions at the time. Two of Servo's rules contradict each other there, and that is the one change I would make first.
+**In short:** the owner said it "went smooth", and the work did: ten tasks, one review with fixes and a short second review took 4 h 29 min. Then the finished PR waited 5 h 45 min overnight for one answer. The plan had already named that open point, and the owner was answering two other questions at the time. Servo's rules pull in different directions there, and that is the one change I would make first.
 
 ## Numbers
 
@@ -45,7 +45,7 @@ In Tasks 1 to 9, at least 96 of 132 minutes were commands that ran tests, some w
 ## What Worked
 
 - **The plan checks** took 14 minutes with their corrections. They found two manual steps that would have failed on correct code, and two limits described wrongly.
-- **Two questions were asked while Task 1 ran,** and held up nothing.
+- **Two questions were asked early,** one during the plan checks and one as Task 1 started. They held up nothing.
 - **Deleted tests were proved first.** For each one, the worker broke the page on purpose and saw the remaining test fail. Merged tests without such a break are named in the PR.
 - **Three reviewers found the same gap in the folder rule** independently. The fix was proved with five planted imports.
 - **The live comparison** of old and new page showed one difference, 2 px on one button.
@@ -55,7 +55,7 @@ In Tasks 1 to 9, at least 96 of 132 minutes were commands that ran tests, some w
 
 ### 1. A finished PR waited 5 h 45 min for a point known since the plan
 
-Origin: `spec` for the wording, then two Servo rules that contradict each other.
+Origin: `spec` for the wording, then Servo's rules and the coordinator.
 
 - Item 26 says "The browser tests pass in all three browsers". CI runs all of them only in Chromium, and the critical ones in Firefox and WebKit.
 - The plan said so, and added that the spec doesn't say which is meant. At 00:39 the coordinator saved it as `Not asked:`. That followed `servo-deliver`: a gap isn't asked if the plan's answer is no worse than today.
@@ -66,7 +66,7 @@ Origin: `spec` for the wording, then two Servo rules that contradict each other.
 
 - By the spec, with the words "the critical ones in Firefox and WebKit".
 - By asking at 00:40. An answer then is a decision and not a waiver, so nothing would have held the PR.
-- The rules also allowed a third way. The blocker broke `none` and wasn't an added bug, so the coordinator could have filed it for later, as it had done at 03:40 with a sentence of another spec (#275). Asking was the more careful choice for a `Must` item.
+- By filing it for later. `servo-deliver` even orders that for a blocker that breaks `none` and isn't an added bug, and such a blocker doesn't hold a PR. The coordinator asked instead. For a `Must` item I find asking the more careful choice, but the playbook doesn't make that exception.
 
 ### 2. The fix waited 8 minutes for a job that had nothing to do with it
 
@@ -115,7 +115,7 @@ Origin: the coordinator.
 
 ### 7. Task 1 investigated a flaky test that was already known
 
-About 8 of its 16 minutes went into running one test again and again, here and on the old version. It was #219, which had an open issue and a fix waiting in PR 266. The worker's brief didn't name it.
+About 8 of its 16 minutes went into running one test again and again, here and on the old version. It was #219, which had an open issue and a fix waiting in PR 266. The plan and the worker's brief named the test, but only as a line that PR 266 also changes, and not as a test that fails by chance.
 
 ## Reviewer Scorecard
 
@@ -185,11 +185,12 @@ Nothing here has been applied. Each needs the owner's approval, and none may lan
 
 | | Change | Lever | Would have saved here | Evidence |
 | --- | --- | --- | --- | --- |
-| 1 | **Unclear wording of a `Must` item is always asked,** in the set of questions after the plan is bound, even if the plan is no worse than today. The review protocol adds that an owner's decision on the wording settles it. A waiver still holds the PR | `servo-deliver` and `review-protocol.md`, with a test of both texts | 5 h 45 min and one question | Once, but severe |
+| 1 | **Unclear wording of a `Must` item is always asked,** in the set of questions after the plan is bound, even if the plan is no worse than today. The review protocol adds that an owner's decision on the wording settles it. If such a point still comes up only in the review, it is asked and not filed for later. A waiver still holds the PR | `servo-deliver` and `review-protocol.md`, with a test of both texts | 5 h 45 min and one question | Once, but severe. `w-d0a3a029` is related: a limit without an owner's decision wasn't asked with the open question |
 | 2 | **`servo prepare` allows the fix as soon as a job has failed** and the review is in, without waiting for the other jobs of that commit | `servo`: code with a test | 8 minutes | `w-fb7647ca`, now seen twice |
 | 3 | **A commit names a check only if its output was read.** A skipped test counts as not run, and a skill whose required files weren't read isn't `applied` | `implementer.md` and the fixers' prompts. No tool can check this | Three correcting commits | `w-1db8abbf`, and four tasks here |
+| 4 | **The spec session compares each acceptance item with what CI and the repository's rules do today,** and words it to match or says that it changes them | `servo-phase` | The same wait as 1, one step earlier | `w-cba182e4`, now seen twice: a spec sentence that didn't fit what already existed, noticed only at the plan |
 
-I suggest 1 first. 2 is small. 3 is a matter of trust in the records, not of time.
+I suggest 1 first, with 4 as its counterpart in the spec. 2 is small. 3 is a matter of trust in the records, not of time.
 
 **Tier 2 (`groundly`):** nothing. The one sentence of the spec belongs to a finished card, and the PR records what it means.
 
@@ -197,11 +198,12 @@ I suggest 1 first. 2 is small. 3 is a matter of trust in the records, not of tim
 
 - `servo watch bump w-fb7647ca`: ready, see change 2.
 - `servo watch bump w-1db8abbf`: ready, see change 3.
+- `servo watch bump w-cba182e4`: ready, see change 4.
 - `servo watch add "The skill audit says verified when a skill was only opened or named, also if a file it requires was never read or arrived cut" --repo servo --area src/core/retro.ts`
 - `servo watch add "A new lint rule was tried only with the usual spellings of an import, and the plan checks didn't notice" --repo servo --area prompts/plan-checker.md`
 - `servo watch add "A reviewer called a fault borderline new, and the PR described it as old" --repo servo --area skills/servo-deliver`
 - `servo watch add "A plan allows dropping a step, but nothing says how to tick it, and the coordinator changed the approved plan" --repo servo --area prompts/implementer.md`
-- `servo watch add "A worker spent half its task on a flaky test that already had an open issue" --repo servo --area src/core/prepare.ts`
+- `servo watch add "A worker spent half its task on a flaky test that already had an open issue, because its brief didn't say that the test fails by chance" --repo servo --area src/core/prepare.ts`
 - Leave the other entries as they are. Nobody tried VoiceOver here, so `w-c8d8bb6b` stays too.
 
 Check next time:
