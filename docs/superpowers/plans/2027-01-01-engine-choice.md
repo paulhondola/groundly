@@ -375,9 +375,9 @@ Item 30. It has no limit.
 - `python -m bench.retrieval.engines_citations --default HOME --other PRESET=HOME [--other …]` takes saved homes. It copies each `index.db` of `apd` and `passc` (`subjects/<course>/representations/<preset>/`, with a `-wal` file if there is one) into a temporary folder, because a saved home is never opened in place. It checks each home with `bench.prepared._check` first.
 - It counts the files whose suffix is in RAG's `PAGED_SUFFIXES` and writes, for each engine and course: passages of `default`, found, with a handle, identical, and how many passages belong to files that the engine's index doesn't hold. Counts only, no name and no text, to the screen and to `bench/results/`.
 
-- [ ] **Step 1: Write the failing tests:** `test_survival_counts_only_the_given_suffixes`, `test_passages_of_a_missing_file_are_counted_apart`, `test_a_saved_home_is_not_changed` (every file's name, size and time is the same) and `test_the_report_names_no_file`.
-- [ ] **Step 2:** Implement, run `tests/bench/test_citation_survival.py` and the checks, and commit `bench: count citations that survive another engine`.
-- [ ] **Step 3:** Run it and keep the result for Task 12. `granite` is counted too, because item 30 asks for each engine.
+- [x] **Step 1: Write the failing tests:** `test_survival_counts_only_the_given_suffixes`, `test_passages_of_a_missing_file_are_counted_apart`, `test_a_saved_home_is_not_changed` (every file's name, size and time is the same) and `test_the_report_names_no_file`.
+- [x] **Step 2:** Implement, run `tests/bench/test_citation_survival.py` and the checks, and commit `bench: count citations that survive another engine`.
+- [x] **Step 3:** Run it and keep the result for Task 12. `granite` is counted too, because item 30 asks for each engine.
   - For `default` and `granite`, use Task 1's homes.
   - **Not for `mineru`:** the index of `passc` in `mineru-engine-choice` lacks three of 15 files. macOS had cleaned the benchmark's temporary home before they were embedded. Their extractions are complete. So copy the home to a folder under the main checkout's `bench/results/`, delete `subjects/*/representations` in the copy, and index both courses there with `mineru`, as `open_home` in `bench/prepared.py` does. That reads only the three images of `apd` again that failed in Task 1. Check that `passc` has 15 of 15 files, stop Groundly, run the step on the copy, which keeps its `prepared.json`, and delete it.
 
