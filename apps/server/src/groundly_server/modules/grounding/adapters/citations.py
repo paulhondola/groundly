@@ -23,6 +23,7 @@ from groundly_server.modules.grounding.domain import (
     Found,
     LookupFile,
     Wanted,
+    changed_by_mark,
     standing,
 )
 
@@ -135,11 +136,7 @@ class SqlCitationStore:
                         row.marked_sha256,
                     )
                     current = state == "current"
-                    # Rule 3 of `evidence_state` decided.
-                    marked = row.marked_sha256 == file.sha256 and row.confirmed_sha256 not in (
-                        NOT_FOUND,
-                        file.sha256,
-                    )
+                    marked = changed_by_mark(row.confirmed_sha256, file.sha256, row.marked_sha256)
                     own_page = current or row.sha256 == file.sha256
                     found.append(
                         Wanted(row.id, row.handle, page, row.text, current, own_page, marked)

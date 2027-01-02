@@ -239,7 +239,8 @@ class RagIndexedFile(_Strict):
 
 
 class RagCitation(_Strict):
-    """`current` is whether the text is known to stand on `page` in the revision asked about."""
+    """`current` is whether only `page` may hold the text: the citation is current there, or was
+    taken from the revision asked about."""
 
     text: str = Field(min_length=1)
     page: int | None = Field(ge=1)

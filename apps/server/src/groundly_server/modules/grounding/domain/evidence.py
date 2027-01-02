@@ -131,6 +131,12 @@ def usable(passage: Passage, files: Files) -> bool:
     return file is not None and file.present and file.indexed and file.sha256 == passage.sha256
 
 
+def changed_by_mark(confirmed: str | None, present: str | None, marked: str | None) -> bool:
+    """Whether the mark is what makes this citation changed: it names the file's present
+    revision, and no confirmation there or empty one decides first."""
+    return present is not None and present == marked and confirmed not in (NOT_FOUND, present)
+
+
 def evidence_state(
     sha256: str, confirmed: str | None, present: str | None, marked: str | None
 ) -> EvidenceState:
@@ -143,7 +149,7 @@ def evidence_state(
         return "changed"
     if present == confirmed:
         return "current"
-    if present == marked:
+    if changed_by_mark(confirmed, present, marked):
         return "changed"
     return "current" if present == sha256 else "changed"
 
