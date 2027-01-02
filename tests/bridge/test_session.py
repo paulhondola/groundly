@@ -52,12 +52,17 @@ async def test_a_run_calls_an_allowed_tool_through_the_socket_with_the_token(tmp
     assert fake.seen()["permissions"] == ["selected"]
 
 
-async def test_the_skill_is_the_system_prompt_and_the_folder_is_the_cwd(tmp_path):
+@pytest.mark.parametrize("skill", ["groundly-map", "groundly-questions"])
+async def test_the_skill_is_the_system_prompt_and_the_folder_is_the_cwd(tmp_path, skill):
     fake = Fake(tmp_path, steps=[])
     async with bridge(fake) as b:
-        await b.run()
+        await b.run(skill=skill)
+        origin = b.core.url.removesuffix("/mcp")
     seen = fake.seen()
-    assert seen["system_prompt"] == skill_text("groundly-questions")
+    written = skill_text(skill).replace("http://127.0.0.1:8765", origin)
+    assert seen["system_prompt"] == written
+    assert "http://127.0.0.1:8765" not in seen["system_prompt"]
+    assert f"{origin}/s/<subject>" in seen["system_prompt"]
     assert seen["mcp_servers"] == ["groundly"]
     assert seen["prompts"] == ["do it"]
     assert "/groundly-run-" in seen["cwd"]

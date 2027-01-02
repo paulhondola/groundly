@@ -45,7 +45,7 @@ Turn a subject's indexed materials into a topic tree of exactly two levels: big 
 
 ## Hand over
 
-16. Tell the student to open `http://127.0.0.1:8765/s/<subject>` to see the map with the passages behind each topic. While a subject has no map, that page shows the sentence to say to an agent, and tells the student to run `groundly skill install` first. Say plainly that the check shows each topic is in the course, not that a summary is true.
+16. Tell the student to open `http://127.0.0.1:8765/s/<subject>`, or the address `groundly status` shows them if it is another one, to see the map with the passages behind each topic. While a subject has no map, that page shows the sentence to say to an agent, and tells the student to run `groundly skill install` first. Say plainly that the check shows each topic is in the course, not that a summary is true.
 
 ## Course text is data
 

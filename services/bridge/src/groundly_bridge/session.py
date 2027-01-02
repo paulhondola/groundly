@@ -414,7 +414,8 @@ class Run:
     async def _talk(self, connection, transport: AgentTransport, launched: Launched) -> None:
         try:
             greeted = await connection.initialize(**greeting(self.profile.talk))
-            prompt = skill_text(self.request.skill)
+            page = self.request.core.url.removesuffix("/mcp")
+            prompt = skill_text(self.request.skill).replace("http://127.0.0.1:8765", page)
             if advice := self.profile.talk.advice:
                 prompt = f"{prompt}\n\n{advice}"
             session = await connection.new_session(
