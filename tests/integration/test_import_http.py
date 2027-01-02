@@ -612,7 +612,7 @@ def _rewritten(source, target, name: str, change) -> None:
 
 def _without_marks(lines: bytes) -> bytes:
     rows = [json.loads(line) for line in lines.splitlines()]
-    assert any(row.pop("not_found_at", None) for row in rows)
+    assert [m for row in rows if (m := row.pop("not_found_at", None))]
     return "".join(json.dumps(row) + "\n" for row in rows).encode()
 
 
