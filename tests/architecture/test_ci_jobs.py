@@ -11,7 +11,8 @@ from tooling.ci_jobs import JOBS, changed_files, jobs_for
 
 every = {*JOBS, "quick"}
 TELEMETRY = jobs_for(["packages/telemetry/x.py"])
-CLI = {"quick", "py (cli)", "workspace", "browser", "macos", "macos-models", "windows"}
+MACS = {"macos", "macos-models", "macos-kills"}
+CLI = {"quick", "py (cli)", "workspace", "browser", "windows"} | MACS
 SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "linux-sandbox"}
 
 
@@ -28,10 +29,13 @@ SERVER = CLI | {"py (mcp)", "py (server)", "py (contracts)", "py (rag)", "ui", "
         (["tests/browser/conftest.py"], {"quick", "browser", "browsers"}),
         (
             ["services/bridge/src/x.py"],
-            {"quick", "workspace", "browser", "macos", "macos-models", "linux-sandbox", "windows"}
-            | {"py (bridge)", "py (cli)"},
+            {"quick", "workspace", "browser", "linux-sandbox", "windows", "py (bridge)", "py (cli)"}
+            | MACS,
         ),
-        (["tests/bridge/test_real_codex.py"], {"quick", "py (bridge)", "macos", "linux-sandbox"}),
+        (
+            ["tests/bridge/test_real_codex.py"],
+            {"quick", "py (bridge)", "macos", "macos-kills", "linux-sandbox"},
+        ),
         (["docs/a.md", "packages/telemetry/ă b.py"], TELEMETRY),
         # Links that no import shows: processes started by name, and the committed page build.
         (["apps/cli/src/x.py"], CLI),

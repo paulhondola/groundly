@@ -56,7 +56,8 @@ def test_the_jobs_a_review_does_not_wait_for_exist() -> None:
     slow = tomllib.loads((ROOT / ".servo/config.toml").read_text())["ci"]["slow_jobs"]
     jobs = reported()
     sandboxes = {name for name in jobs if name.startswith("linux-sandbox (")}
-    alone = {"workspace", "browser", "macos", "macos-models", "windows", "py (bridge)"}
+    alone = {"workspace", "browser", "windows", "py (bridge)"}
+    alone |= {"macos", "macos-models", "macos-kills"}
     assert set(slow) == alone | sandboxes
     assert set(slow) <= jobs
 
@@ -79,11 +80,20 @@ def test_a_run_always_starts() -> None:
 
 
 def test_the_macos_jobs_share_out_every_slow_test() -> None:
-    """They select by marker alone, so no `slow` or `models` test can fall between them."""
-    halves = {"macos": '"slow and not models"', "macos-models": "models"}
-    for name, marks in halves.items():
+    """`macos` leaves out only the one file `macos-kills` runs whole, and the markers share out
+    the rest, so no `slow` or `models` test can fall between them."""
+    kills = "tests/integration/test_backup_kills.py"
+    shares = {
+        "macos": f'-m "slow and not models" --ignore={kills}',
+        "macos-models": "-m models",
+        "macos-kills": kills,
+    }
+    for name, share in shares.items():
         commands = re.findall(r"pytest (.*)", blocks()[name])
-        assert commands == [f"-m {marks} -q --durations=20"], name
+        assert commands == [f"{share} -q --durations=20"], name
+        assert "    runs-on: macos-latest\n" in blocks()[name], name
+    assert (ROOT / kills).exists()
+    assert JOBS["macos-kills"] == JOBS["macos"]
 
 
 def test_the_macos_job_installs_the_extra() -> None:
