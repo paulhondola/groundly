@@ -14,7 +14,6 @@ from playwright.async_api import Page, expect
 from tests.browser.course import (
     LEDGER,
     UNREACHABLE,
-    ask,
     asked,
     draft,
     focus,
@@ -261,19 +260,6 @@ async def test_a_strip_has_no_title_until_the_map_was_read(run_site, page):
     answer.clear()
     await page.get_by_role("button", name="Try again").click()
     await expect(run).to_contain_text("Removed topic")
-
-
-async def test_a_refused_stop_shows_on_a_strip_above_the_map(run_site, page):
-    rc = run_site
-    topic_id, _ = await _mapped(rc)
-    await listed(page, job(9, topic=topic_id, state="running"))
-    refusal = {"status": 409, "json": {"detail": "the job can't be stopped now"}}
-    await page.route("**/api/jobs/9/cancel", lambda route: route.fulfill(**refusal))
-    await page.goto(f"{rc.url}/s/demo")
-    await button(page, "Stop run").click()
-    await expect(strip(page, "Question").get_by_role("alert")).to_have_text(
-        "the job can't be stopped now"
-    )
 
 
 async def test_a_strip_above_the_topics_keeps_the_focus(run_site, page):
@@ -568,18 +554,6 @@ async def test_a_working_runs_counts_reach_the_list(run_site, page):
     assert 1 in counts
 
 
-async def test_create_topic_map_runs_and_the_map_appears_without_a_reload(run_site, page):
-    rc = run_site
-    await rc.course()
-    topic = await _topic(rc)
-    rc.script(_submit_tree(topic), summary="Mapped it.")
-    await page.goto(f"{rc.url}/s/demo")
-    await page.evaluate("window.loaded = true")
-    await create(page).click()
-    await expect(page.get_by_role("button", name=topic["title"]).first).to_be_visible(timeout=RAN)
-    assert await page.evaluate("window.loaded") is True
-
-
 async def test_write_questions_shows_waiting_working_a_step_and_the_counts(run_site, page, gate):
     rc = run_site
     gate.set()
@@ -673,16 +647,6 @@ async def test_the_strip_keeps_the_focus_in_a_phone_sheet(run_site, page):
     await expect(sheet.get_by_role("status")).to_contain_text(NOTHING, timeout=RAN)
     assert await page.evaluate("document.activeElement.closest('[role=dialog]') !== null")
     assert await page.evaluate("document.activeElement !== document.body")
-
-
-async def test_the_button_fits_a_phone(run_site, page):
-    rc = run_site
-    await rc.course()
-    await page.set_viewport_size({"width": 390, "height": 844})
-    await page.goto(f"{rc.url}/s/demo")
-    await expect(create(page)).to_be_visible()
-    inner = await create(page).bounding_box()
-    assert inner and inner["x"] >= 0 and inner["x"] + inner["width"] <= 390, inner
 
 
 async def test_a_second_click_is_refused_with_the_first_jobs_cause(run_site, page):
@@ -794,17 +758,6 @@ async def test_a_failed_write_run_shows_its_counts_and_nothing_the_agent_said(ru
     await expect(run).to_contain_text("the agent left its sandbox rules", timeout=RAN)
     await expect(run).to_contain_text("Stored 2 questions, 0 rejected")
     await expect(run).not_to_contain_text("Two so far.")
-
-
-async def test_a_run_that_stored_nothing_says_so(run_site, page):
-    rc = run_site
-    await _mapped(rc)
-    rc.script()
-    await open_panel(page, rc)
-    await button(page, "Write questions").click()
-    await expect(strip(page, "Question")).to_contain_text(
-        "Stored 0 questions, 0 rejected", timeout=RAN
-    )
 
 
 async def test_an_ended_strip_survives_closing_and_reopening_the_topic_panel(run_site, page):
@@ -933,43 +886,14 @@ async def test_where_runs_cant_start_the_sentence_and_the_cause_are_shown(site, 
     await expect(button(page, "Write questions")).to_have_count(0)
 
 
-async def test_the_result_page_says_why_a_grade_run_cant_start(site, page):
-    await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-    await map_course(site, "demo", draft(LEDGER))
-    topic_id = (await tree(site))[0]["id"]
-    await ask(site, LEDGER, topic_id, "open")
-    attempt = await take(site, topic_id)
-    await page.goto(f"{site.url}/s/demo/attempts/{attempt}")
-    await expect(page.get_by_text("grade my test")).to_be_visible()
-    await expect(page.get_by_text("this test has no sandbox")).to_be_visible()
-    await expect(button(page, "Grade now")).to_have_count(0)
-
-
-async def test_a_subject_with_nothing_indexed_keeps_its_no_map_box(site, page):
-    (site.folder / "broken.pdf").write_bytes(b"not a pdf")
-    r = await site.client.post("/api/subjects/demo/index", json={"path": str(site.folder)})
-    assert r.status_code == 202, r.text
-    agents = asked(page, "/api/runs/agents")
-    await page.goto(f"{site.url}/s/demo")
-    await expect(page.get_by_text("The files have to be read first.")).to_be_visible()
-    await expect(page.get_by_text("map my demo course")).to_have_count(0)
-    await page.wait_for_timeout(1500)
-    await expect(page.get_by_text("this test has no sandbox")).to_have_count(0)
-    assert agents == []
-
-
 @pytest.mark.parametrize(
     ("answer", "shown"),
     [
         (
             {"status": 503, "json": {"detail": "the agent bridge isn't answering"}},
-            ["the agent bridge isn't answering"],
+            "the agent bridge isn't answering",
         ),
-        ({"status": 500, "body": "boom"}, [UNREACHABLE]),
-        (
-            {"json": unavailable("Claude Code needs its adapter", "npm install -g the-adapter")},
-            ["Claude Code needs its adapter", "npm install -g the-adapter"],
-        ),
+        ({"status": 500, "body": "boom"}, UNREACHABLE),
     ],
 )
 async def test_the_cause_comes_from_the_agents_answer(site, page, answer, shown):
@@ -977,8 +901,7 @@ async def test_the_cause_comes_from_the_agents_answer(site, page, answer, shown)
     await page.route(AGENTS, lambda route: route.fulfill(**answer))
     await page.goto(f"{site.url}/s/demo")
     await expect(page.get_by_text("map my demo course")).to_be_visible()
-    for text in shown:
-        await expect(page.get_by_text(text)).to_be_visible()
+    await expect(page.get_by_text(shown)).to_be_visible()
     await expect(create(page)).to_have_count(0)
 
 

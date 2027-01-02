@@ -322,7 +322,7 @@ No case, input or assertion goes in this task, and no file of the page changes.
 - Modify: `tests/browser/test_runs.py`, `tests/browser/test_agent_picker.py`, `tests/browser/test_course_tabs.py`, `tests/browser/test_status_group.py`
 - Break only: `apps/ui/src`
 
-- [ ] **Step 1: Move the assertions first.**
+- [x] **Step 1: Move the assertions first.**
   - `test_the_end_of_a_map_run_stays_beside_the_new_map`: set `window.loaded = true` on `page` after its `goto`. After the topic's button shows, `window.loaded` is still `True`.
   - `test_agent_picker.py::test_every_place_says_why_no_run_can_start`: after the last `says_why()`, on the result page, `button(page, "Grade now")` has count 0.
   - `test_course_tabs.py::test_a_course_without_files_says_what_comes_first`: before the click on "Go to Material", wait 1.5 s. Then "this test has no sandbox" has count 0 and no request for the agents was made. The check at the end stays.
@@ -330,7 +330,7 @@ No case, input or assertion goes in this task, and no file of the page changes.
   - Merge `test_a_change_of_query_string_keeps_an_ended_strip` into `test_a_stopped_run_keeps_its_strip_on_this_visit`. After "Stopped": wait 200 ms, `go(page, "/s/demo?from=here")`, wait 500 ms, still "Stopped". Keep the comment that the run shows by the visit alone, with no time kept before this opening. Then `marked(…)`, `focus(page)` from `tests/browser/course.py`, wait 500 ms, still "Stopped". This order keeps the first case's start, where no wait for a kept time came before. The first of the two tests goes with this merge.
 
   Run the four files. Commit: `test(browser): move the checks of repeated run tests (UI-20)`.
-- [ ] **Step 2: Break and delete.** For each test, the remaining one must fail on the break:
+- [x] **Step 2: Break and delete.** For each test, the remaining one must fail on the break:
 
   | Delete from `test_runs.py` | Break in the page | Must fail |
   | --- | --- | --- |
@@ -343,7 +343,7 @@ No case, input or assertion goes in this task, and no file of the page changes.
   | the third case of `test_the_cause_comes_from_the_agents_answer` | no `install_command` in the cause of `RunButton.svelte` | `test_runs.py::test_a_missing_adapter_is_named_with_its_install_command` |
 
   For the merged test, `beforeNavigate` in `apps/ui/src/routes/+layout.svelte` calls `enter()` at every navigation: `test_runs.py::test_a_stopped_run_keeps_its_strip_on_this_visit` must fail after the change of the query string.
-- [ ] **Step 3: Run** the five files, `uv run --locked pytest tests/architecture/test_parity_matrix.py -q` and the Python checks. `git diff` shows nothing in `apps/`. None of the deleted names stands in `docs/v2/parity.md`. Commit: `test(browser): delete run tests that another contains (UI-20)`, with each break.
+- [x] **Step 3: Run** the five files, `uv run --locked pytest tests/architecture/test_parity_matrix.py -q` and the Python checks. `git diff` shows nothing in `apps/`. None of the deleted names stands in `docs/v2/parity.md`. Commit: `test(browser): delete run tests that another contains (UI-20)`, with each break.
 
 ### Task 9: The other repeated tests (UI-25, UI-27 to UI-31, Also fix)
 
