@@ -183,6 +183,7 @@ async def test_a_check_that_gives_up_leaves_the_next_one_free(tmp_path, monkeypa
         with pytest.raises(NotSignedIn, match=UNCHECKED):
             await checks.check(bad.sign_in)
         assert time.monotonic() - asked < 5
+        checks._limit = 8  # the next one is not about the limit, and may start slowly
         async with asyncio.timeout(2):
             while psutil.Process().num_fds() > fds:  # our end of its output is let go
                 await asyncio.sleep(0.02)
@@ -195,25 +196,38 @@ async def test_a_check_that_gives_up_leaves_the_next_one_free(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("how", ["stop", "killed", "service-stop"])
-async def test_the_folder_is_gone_after_every_outcome(tmp_path, how):
+async def test_the_folder_is_gone_after_every_outcome(tmp_path, monkeypatch, how):
+    # A check that is killed may not have run far enough to record itself.
+    made = check_folders(monkeypatch)
+    pids: list[int] = []
+    real = asyncio.create_subprocess_exec
+
+    async def recording(*args, **kwargs):
+        process = await real(*args, **kwargs)
+        pids.append(process.pid)
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", recording)
     claude = StandIn(tmp_path / "claude", sleep=30 if how == "killed" else 1)
     options = {"checks": Checks(limit=0.5)} if how == "killed" else {}
     async with bridge(
         launching(Fake(tmp_path / "fake", steps=[]), sign_in=claude.sign_in), **options
     ) as b:
         await b.start()
-        (given,) = await claude.until("start")
+        if how != "killed":
+            await claude.until("start")
         if how == "stop":
             await b.client.post("/runs/1/stop")
             await claude.until("end")
             async with asyncio.timeout(10):
-                while folders_left([given]):
+                while os.path.exists(made[0]):
                     await asyncio.sleep(0.02)
         elif how == "killed":
             ended = end(await b.ended())
             assert (ended.outcome, ended.cause) == ("failed", UNCHECKED)
-            assert not psutil.pid_exists(given["pid"])
-    assert not folders_left([given])
+            (pid,) = pids
+            assert not psutil.pid_exists(pid)
+    assert len(made) == 1 and not os.path.exists(made[0])
     assert bool(claude.entries("end")) == (how != "killed")
 
 
