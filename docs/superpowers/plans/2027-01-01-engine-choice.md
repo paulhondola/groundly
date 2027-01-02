@@ -134,7 +134,7 @@ A table of its own, because evidence rows are written once and never updated. `S
 - `_store`, when the answer is found: delete the citation's mark, whatever its revision. Write a confirmation only if the citation isn't current and `row.sha256 != file.sha256`. Then store the handle as today.
 - `_store`, when nothing is found: no mark is written. A run or a switch never marks.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_subject_db.py`: add `SCHEMA_7` and rows for it (the present schema) to `SCHEMAS`, so every test over `EARLIER` covers 7. Its handle is under an index other than the one `_file_handles` would choose, and `representation` is a foreign key, so `indexes` needs two rows: `default`, not active, with the handle, and `fixed`, active, with the outcomes. Adapt `_index_of`, and let `JOINED` take the active index (`SELECT name FROM indexes WHERE active`). For version 7, `test_each_earlier_version_upgrades_and_reads_back_equal` expects both rows of `indexes`, and `SHOWN` gives the handle under `default`. The test must also assert that `evidence_marks` is empty and that version 7's handles are the same rows as before. `test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable` needs a third `halfway`: for version 7 it is `CREATE TABLE evidence_marks`, because that upgrade inserts nothing. SQLAlchemy starts a `CREATE TABLE` with a line break, so compare `statement.lstrip()`.
   - `test_citation_store.py::test_the_state_of_a_citation`, parametrized over the five rules, plus: a mark at an older revision than the file's has no effect.
   - `test_citation_store.py::test_a_marked_citation_is_wanted_and_reads_changed`: `evidence_by_owner` and `read_questions` both show `changed`, no handle, and the snapshot's page; `wanted` returns it with `current=False, own_page=True, marked=True`. With the mark at another revision, `marked` is false.
@@ -143,10 +143,10 @@ A table of its own, because evidence rows are written once and never updated. `S
   - `test_citation_lookup.py::test_an_import_asks_nothing_about_a_marked_citation`: beside an unmarked one, the request and `store` hold only the unmarked one. Alone, neither is called. More than 500 marked ones followed by a current one that isn't found: the import is still refused.
   - `test_citation_store.py::test_an_import_check_leaves_a_marked_citation_changed`: the real store and the real `CitationLookup`, with a fake RAG that would find the text on another page. The citation was taken at an older revision and is marked at the file's. After `check_import` it reads `changed`, its mark is there, there is no confirmation, and RAG got no request. After `revalidate` it is current on the other page.
   - `test_citation_lookup.py::test_a_run_that_does_not_find_a_text_marks_nothing`.
-- [ ] **Step 2:** Run them and see them fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the five files, `tests/server/test_bank_transfer.py`, `tests/integration/test_citations_by_text.py` and the checks.
-- [ ] **Step 5: Commit** `feat(grounding): store where a citation's text was not found`.
+- [x] **Step 2:** Run them and see them fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run the five files, `tests/server/test_bank_transfer.py`, `tests/integration/test_citations_by_text.py` and the checks.
+- [x] **Step 5: Commit** `feat(grounding): store where a citation's text was not found`.
 
 ---
 

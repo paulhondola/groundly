@@ -10,6 +10,7 @@ from groundly_server.infra.subject_db import (
     current_outcome_of,
     evidence_confirmations_table,
     evidence_handles_table,
+    evidence_marks_table,
     evidence_table,
     index_outcomes_table,
     indexes_table,
@@ -33,6 +34,7 @@ from groundly_server.modules.subjects import unread_cause
 
 _evidence = evidence_table.c
 _confirmed = evidence_confirmations_table.c
+_marks = evidence_marks_table.c
 _materials = materials_table.c
 _handles = evidence_handles_table.c
 _outcomes = index_outcomes_table.c
@@ -113,8 +115,8 @@ def store_evidence(
     conn: Connection, passages: list[Passage], profile: str, index: str
 ) -> dict[str, int]:
     """Each passage's row id by handle. The caller accepted every one at its file's present
-    revision. A snapshot already stored is reused as it is, less a `NOT_FOUND` mark: the gate has
-    just proved its text is there. Its handle in `index` is recorded unless the file was indexed
+    revision. A snapshot already stored is reused as it is, less its mark and a `NOT_FOUND`
+    confirmation: the gate has just proved its text is there. Its handle in `index` is recorded unless the file was indexed
     again since the passage was read."""
     now = datetime.now(UTC).isoformat()
     for p in passages:
@@ -167,6 +169,7 @@ def store_evidence(
             _confirmed.evidence_id.in_(ids.values()), _confirmed.sha256 == NOT_FOUND
         )
     )
+    conn.execute(delete(evidence_marks_table).where(_marks.evidence_id.in_(ids.values())))
     return ids
 
 
@@ -198,6 +201,7 @@ def evidence_by_owner(
             _evidence.text,
             _confirmed.sha256.label("confirmed_sha256"),
             _confirmed.page.label("confirmed_page"),
+            _marks.sha256.label("marked_sha256"),
             _handles.handle.label("counting_handle"),
             _materials.sha256.label("file_sha256"),
             _materials.available,
@@ -206,6 +210,7 @@ def evidence_by_owner(
         .select_from(
             link.join(evidence_table)
             .outerjoin(evidence_confirmations_table)
+            .outerjoin(evidence_marks_table)
             .outerjoin(materials_table, SAME_FILE)
             .outerjoin(index_outcomes_table, current_outcome_of(index))
             .outerjoin(evidence_handles_table, COUNTING)
@@ -219,7 +224,12 @@ def evidence_by_owner(
         indexed = row.status == "indexed"
         found_at = row.file_sha256 if row.available else None
         state, page = standing(
-            row.sha256, row.page, row.confirmed_sha256, row.confirmed_page, found_at
+            row.sha256,
+            row.page,
+            row.confirmed_sha256,
+            row.confirmed_page,
+            found_at,
+            row.marked_sha256,
         )
         found.setdefault(row.owner_id, []).append(
             Evidence(

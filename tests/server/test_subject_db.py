@@ -249,6 +249,25 @@ INSERT INTO indexes VALUES ('fixed', 'Fixed-size', 't', 1);
 PRAGMA user_version = 6;
 """
 )
+# Version 7 added the handles. Its one is under the active index, not under the one an upgrade
+# would file it under again.
+SCHEMA_7 = (
+    SCHEMA_6.replace("PRAGMA user_version = 6;", "")
+    + """
+CREATE TABLE evidence_handles (
+    evidence_id INTEGER NOT NULL,
+    representation TEXT NOT NULL,
+    handle TEXT NOT NULL,
+    indexed_at TEXT NOT NULL,
+    PRIMARY KEY (evidence_id, representation),
+    FOREIGN KEY(evidence_id) REFERENCES evidence (id) ON DELETE CASCADE,
+    FOREIGN KEY(representation) REFERENCES indexes (name) ON DELETE CASCADE
+);
+INSERT INTO indexes VALUES ('default', 'Standard', 't', 0);
+PRAGMA user_version = 7;
+"""
+).replace("    handle TEXT,\n    PRIMARY KEY (evidence_id),", "    PRIMARY KEY (evidence_id),")
+HANDLE_7 = "INSERT INTO evidence_handles VALUES (1, 'default', 'h1', 't');"
 SCHEMAS = {
     1: SCHEMA_1,
     2: SCHEMA_2,
@@ -256,12 +275,13 @@ SCHEMAS = {
     4: SCHEMA_4,
     5: SCHEMA_5 + ROWS_5,
     6: SCHEMA_6 + ROWS_5,
+    7: SCHEMA_7 + ROWS_5.replace("'s2', 3, 'h2'", "'s2', 3") + HANDLE_7,
 }
 EARLIER = sorted(SCHEMAS)
 
 
 def _index_of(version):
-    return "fixed" if version == 6 else "default"
+    return "fixed" if version >= 6 else "default"
 
 
 # id, source, relative_path, sha256, size, mtime_ns, status, available, pages, chunks, error,
@@ -289,6 +309,7 @@ NEW_TABLES = {
     "index_outcomes",
     "indexes",
     "evidence_handles",
+    "evidence_marks",
 }
 
 
@@ -352,7 +373,7 @@ JOINED = """
 SELECT m.id, m.source, m.relative_path, m.sha256, m.size, m.mtime_ns, o.status, m.available,
     o.pages, o.chunks, o.error, o.indexed_at
 FROM materials m JOIN index_outcomes o
-    ON o.material_id = m.id AND o.representation = (SELECT name FROM indexes)
+    ON o.material_id = m.id AND o.representation = (SELECT name FROM indexes WHERE active)
     AND o.sha256 = m.sha256
 ORDER BY m.id
 """
@@ -387,8 +408,13 @@ def test_each_earlier_version_upgrades_and_reads_back_equal(tmp_path, version):
     outcomes = _query(path, "SELECT * FROM index_outcomes") if version >= 5 else None
     SubjectDatabase(tmp_path).engine("os")
     index = _index_of(version)
-    title = "Fixed-size" if version == 6 else "Standard"
-    assert _query(path, "SELECT * FROM indexes") == [(index, title, "t", 1)]
+    title = "Fixed-size" if version >= 6 else "Standard"
+    unused = [("default", "Standard", "t", 0)] if version == 7 else []
+    assert _query(path, "SELECT * FROM indexes ORDER BY active DESC") == [
+        (index, title, "t", 1),
+        *unused,
+    ]
+    assert _query(path, "SELECT * FROM evidence_marks") == []
     if outcomes is not None:
         assert _query(path, "SELECT * FROM index_outcomes") == outcomes
     assert _state(path)[0] == subject_db.SCHEMA_VERSION
@@ -398,7 +424,8 @@ def test_each_earlier_version_upgrades_and_reads_back_equal(tmp_path, version):
     if study is not None:
         assert _study(path) == study
     # the citation's file is at the revision of its passage, not of its confirmation
-    assert _query(path, SHOWN) == ([] if version == 1 else [("h1", index, "h1", "t")])
+    held = "default" if version == 7 else index
+    assert _query(path, SHOWN) == ([] if version == 1 else [("h1", held, "h1", "t")])
     after = _others(path)
     for table, rows in before.items():
         if table == "evidence_confirmations":
@@ -497,9 +524,12 @@ def test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable(tmp_path, vers
         assert _state(path) == before, failing
         SubjectDatabase(home).engine("os")
         assert _query(path, JOINED) == MATERIALS
-    assert failing > 8, "the upgrade ran too few statements to have been made to fail"
-    halfway = "INSERT INTO evidence_handles" if version == 6 else "INSERT INTO indexes"
-    assert any(statement.startswith(halfway) for statement in failed_at)
+    assert failing > (3 if version == 7 else 8), (
+        "the upgrade ran too few statements to have been made to fail"
+    )
+    halfway = {6: "INSERT INTO evidence_handles", 7: "CREATE TABLE evidence_marks"}
+    expected = halfway.get(version, "INSERT INTO indexes")
+    assert any(statement.lstrip().startswith(expected) for statement in failed_at)
 
 
 def _sql(path):

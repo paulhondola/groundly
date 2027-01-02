@@ -87,6 +87,10 @@ class CitationLookup:
         after = 0
         while wanted := await store.wanted(subject, index, file, after, _BATCH):
             after = wanted[-1].id
+            if home is not None:  # an import check leaves a marked citation as it is
+                wanted = [w for w in wanted if not w.marked]
+                if not wanted:
+                    continue
             if check is not None:
                 check()
             places = await self._rag.find_citations(
@@ -100,7 +104,7 @@ class CitationLookup:
                         sha256=file.sha256,
                     ),
                     citations=[
-                        RagCitation(text=w.text, page=w.page, current=w.current) for w in wanted
+                        RagCitation(text=w.text, page=w.page, current=w.own_page) for w in wanted
                     ],
                 )
             )

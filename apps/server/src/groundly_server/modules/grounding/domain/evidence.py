@@ -108,6 +108,8 @@ class Wanted:
     page: int | None  # where it stands now if current, else the snapshot's
     text: str
     current: bool
+    own_page: bool  # current, or taken from the file's present revision: only `page` counts
+    marked: bool  # a mark at the file's revision is what makes it read as changed
 
 
 @dataclass(frozen=True)
@@ -129,15 +131,21 @@ def usable(passage: Passage, files: Files) -> bool:
     return file is not None and file.present and file.indexed and file.sha256 == passage.sha256
 
 
-def evidence_state(sha256: str, confirmed: str | None, present: str | None) -> EvidenceState:
+def evidence_state(
+    sha256: str, confirmed: str | None, present: str | None, marked: str | None
+) -> EvidenceState:
     """`sha256` is the revision a passage was taken from, `confirmed` a later one in which its
-    exact text was found again, and `present` the file's revision, None for a file the last scan
-    didn't find."""
+    exact text was found again, `present` the file's revision, None for a file the last scan
+    didn't find, and `marked` the revision at which the text wasn't found in an index."""
     if present is None:
         return "removed"
     if confirmed == NOT_FOUND:
         return "changed"
-    return "current" if present in (sha256, confirmed) else "changed"
+    if present == confirmed:
+        return "current"
+    if present == marked:
+        return "changed"
+    return "current" if present == sha256 else "changed"
 
 
 def standing(
@@ -146,9 +154,10 @@ def standing(
     confirmed: str | None,
     confirmed_page: int | None,
     present: str | None,
+    marked: str | None,
 ) -> tuple[EvidenceState, int | None]:
     """A stored passage's state and the page it is on today: the confirmed one only while the
     file is at the revision that was confirmed."""
-    state = evidence_state(sha256, confirmed, present)
+    state = evidence_state(sha256, confirmed, present, marked)
     moved = state == "current" and confirmed == present
     return state, confirmed_page if moved else page
