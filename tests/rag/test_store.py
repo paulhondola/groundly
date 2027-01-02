@@ -404,3 +404,19 @@ def test_an_optional_model_is_listed_as_optional_until_installed(tmp_path):
     assert store.uninstall() > 0
     assert not (tmp_path / "extra").exists()
     assert [state for _, state, _ in states()] == ["missing", "optional"]
+
+
+def test_an_optional_model_shows_as_downloading_while_it_is_fetched(tmp_path):
+    specs = {"slow-extra": replace(_spec("slow-extra"), engine_title="Extra")}
+    store = ModelStore(tmp_path, specs, STUB_FETCHER)
+    (tmp_path / "slow-extra.hold").touch()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        fetch = pool.submit(store.ensure, ["slow-extra"])
+        _wait_for_file(tmp_path / "slow-extra.started")
+        [listed] = store.listing().models
+        left_out = store.listing({"slow-extra"}).models
+        (tmp_path / "slow-extra.hold").unlink()
+        fetch.result(timeout=10)
+
+    assert (listed.state, listed.total) == ("downloading", specs["slow-extra"].total)
+    assert left_out == []

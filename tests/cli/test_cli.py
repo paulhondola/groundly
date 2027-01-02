@@ -2487,3 +2487,27 @@ def test_the_uninstall_question_says_an_optional_model_comes_back_by_name(fake, 
         "The next index or search will download the required models again; "
         "an optional model has to be installed again by name."
     ) in said.output
+
+
+@pytest.mark.parametrize("name", ["", "x" * 101])
+def test_a_name_core_cannot_read_is_refused_without_a_traceback(monkeypatch, name):
+    sent = []
+
+    def answer(request):
+        sent.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": [], "disk": 0})
+        return httpx.Response(422, json={"detail": [{"msg": "bad name"}]})
+
+    transport = httpx.MockTransport(answer)
+    monkeypatch.setattr(
+        cli, "Client", lambda base_url=None: Client("http://127.0.0.1:1", transport=transport)
+    )
+    monkeypatch.setattr(cli, "POLL_SECONDS", 0.01)
+
+    said = CliRunner().invoke(app, ["models", "install", name])
+
+    assert said.exit_code == 1, said.output
+    assert isinstance(said.exception, SystemExit), said.exception
+    assert ("POST", "/api/models/install") in sent
+    assert "is installed" not in said.output

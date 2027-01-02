@@ -22,7 +22,6 @@ from groundly_contracts.api import (
     IndexBody,
     IndexInfo,
     IndexList,
-    InstallModelsBody,
     JobDetail,
     JobInfo,
     JobList,
@@ -202,7 +201,8 @@ class Client:
         return self._call(ModelList, "GET", "/api/models")
 
     def install_models(self, name: str | None = None) -> ModelList:
-        body = InstallModelsBody(name=name).model_dump(exclude_none=True)
+        # Core alone judges a name, so one it can't read is refused there in words.
+        body = {} if name is None else {"name": name}
         return self._call(ModelList, "POST", "/api/models/install", json=body, timeout=None)
 
     def uninstall_models(self) -> Uninstalled:
