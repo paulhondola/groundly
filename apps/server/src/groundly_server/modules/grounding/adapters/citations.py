@@ -215,7 +215,9 @@ def _store(conn: Connection, index: str, file: LookupFile, answer: Found) -> Non
         if own_revision:
             # A passage's own revision needs no confirmation, and `load` refuses one.
             conn.execute(
-                delete(evidence_confirmations_table).where(_confirmed.evidence_id == row.id)
+                delete(evidence_confirmations_table).where(
+                    _confirmed.evidence_id == row.id, _confirmed.sha256 == NOT_FOUND
+                )
             )
         elif state != "current":
             _confirm(conn, row.id, file.sha256, answer.page)

@@ -441,3 +441,16 @@ async def test_a_citation_a_restore_did_not_find_is_wanted_despite_a_handle(data
     with database.engine("os").begin() as conn:
         conn.exec_driver_sql("INSERT INTO evidence_confirmations SELECT id, '', NULL FROM evidence")
     assert await _keys(store) == ["h1"]
+
+
+async def test_clearing_a_mark_keeps_a_confirmation_at_another_revision(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1")))
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql("INSERT INTO evidence_confirmations SELECT id, 's2', 3 FROM evidence")
+        conn.exec_driver_sql("DELETE FROM evidence_handles")
+    _mark(database, "s1")
+    file, _ = await _one(store)
+    await store.store("os", "default", file, [Found("h1", True, 1, "n1")])
+    assert _rows(database, "evidence_marks") == []
+    assert await _shown(maps) == [("current", 1, "n1")]
+    assert [row[1:] for row in _rows(database, "evidence_confirmations")] == [("s2", 3)]

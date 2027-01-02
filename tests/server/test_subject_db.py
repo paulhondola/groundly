@@ -249,8 +249,8 @@ INSERT INTO indexes VALUES ('fixed', 'Fixed-size', 't', 1);
 PRAGMA user_version = 6;
 """
 )
-# Version 7 added the handles. Its one is under the active index, not under the one an upgrade
-# would file it under again.
+# Version 7 added the handles. Its one is under `default`, which isn't the active index, so an
+# upgrade that filed handles again would add a second one.
 SCHEMA_7 = (
     SCHEMA_6.replace("PRAGMA user_version = 6;", "")
     + """
