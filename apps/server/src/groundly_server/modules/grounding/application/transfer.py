@@ -99,7 +99,6 @@ def _marked(
         line = dict(row)
         stored = line.pop("not_found_at", None)
         key = line["handle"]
-        # A stored mark alone came with an earlier bundle, whose export counted it.
         tally["marked"] += key in lost or (marks is not None and key in marks)
         tally["unread"] += key in unread
         if marks is not None and (mark := marks.get(key) or lost.get(key) or stored):

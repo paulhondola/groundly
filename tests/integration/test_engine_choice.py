@@ -328,11 +328,20 @@ async def test_switching_to_an_engine_and_back_changes_nothing(tmp_path, cached_
         assert after[key] == before[key], key
 
 
-async def _round_trip(client, tmp_path, subject: str, name: str) -> None:
-    """Exports `subject` and imports it as `name`."""
-    bundle, _ = await _export(client, tmp_path, subject)
+async def _round_trip(client, tmp_path, subject: str, name: str) -> int:
+    """Exports `subject` and imports it as `name`; how many citations the export said it marked."""
+    bundle, prepared = await _export(client, tmp_path, subject)
     job = await _imported(client, bundle, name=name)
     assert job["state"] == "succeeded", job
+    return prepared["marked"]
+
+
+async def _said_marked(client, tmp_path, subject: str) -> int:
+    """The count Share shows, which `groundly export` reads from the other route."""
+    _, prepared = await _export(client, tmp_path, subject)
+    downloaded = await client.get(f"/api/subjects/{subject}/export")
+    assert downloaded.headers["x-groundly-marked"] == str(prepared["marked"])
+    return prepared["marked"]
 
 
 async def test_a_course_on_an_engine_round_trips(tmp_path, cached_models, monkeypatch):
@@ -385,13 +394,16 @@ async def test_a_run_that_holds_a_marked_text_makes_it_current(tmp_path, cached_
             "error-2.pdf": {"removed"},
         }
         assert await _drawn(client, "other") >= asked["slides.pdf"]
+        await _use(client, "other", "default")  # an export takes the active index
+        assert await _said_marked(client, tmp_path, "other") == 0  # the run cleared the marks
 
 
 async def test_a_second_round_trip_keeps_the_marks(tmp_path, cached_models):
     async with _studied_and_switched(tmp_path, cached_models, failing=True) as (app, client):
-        await _round_trip(client, tmp_path, "demo", "other")
+        marked = await _round_trip(client, tmp_path, "demo", "other")
         first = await _read(app, client, "other")
-        await _round_trip(client, tmp_path, "other", "third")
+        assert await _said_marked(client, tmp_path, "other") == marked > 0
+        assert await _round_trip(client, tmp_path, "other", "third") == marked
         second = await _read(app, client, "third")
     assert _by_file(first)["slides.pdf"] == {"changed"}
     for key in ("tree", "cited", "asked", "questions"):

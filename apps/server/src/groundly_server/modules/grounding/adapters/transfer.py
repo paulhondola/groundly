@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, TypeVar
 
-from sqlalchemy import Connection, select, text
+from sqlalchemy import Connection, and_, func, or_, select, text
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.subject_db import (
@@ -132,15 +132,24 @@ class _Snapshot:
 
     def lost(self) -> Mapping[str, str]:
         files = materials_table.c
+        marks = evidence_marks_table.c
         query = (
             select(_evidence.handle, files.sha256)
             .select_from(
-                evidence_table.join(evidence_confirmations_table)
-                .join(materials_table, SAME_FILE)
+                evidence_table.join(materials_table, SAME_FILE)
                 .join(index_outcomes_table, current_outcome_of(index_name(self._conn)))
+                .outerjoin(evidence_confirmations_table)
+                .outerjoin(evidence_marks_table)
             )
             .where(
-                _confirmed.sha256 == NOT_FOUND,
+                or_(
+                    _confirmed.sha256 == NOT_FOUND,
+                    # a stored mark holds until the file changes or the text is confirmed again
+                    and_(
+                        marks.sha256 == files.sha256,
+                        func.coalesce(_confirmed.sha256, "") != files.sha256,
+                    ),
+                ),
                 files.available,
                 index_outcomes_table.c.status == "indexed",
             )

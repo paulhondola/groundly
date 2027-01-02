@@ -181,7 +181,8 @@ class TransferSnapshot(Protocol):
         ...
 
     def lost(self) -> Mapping[str, str]:
-        """By key, the citations with an empty confirmation whose file the course's index
+        """By key, the citations whose stored facts already say the index lacks their text (an
+        empty confirmation, or a mark that still holds) and whose file the course's index
         searches, each with that file's present revision."""
         ...
 

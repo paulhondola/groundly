@@ -989,9 +989,36 @@ async def test_only_written_marks_are_counted(database, tmp_path):
 
     assert await marked("one") == 1
     _empty_confirmation(database, 3)
-    _store_mark(database, 4, SHA)  # came with an earlier bundle, whose export counted it
-    assert await marked("two") == 2
+    _store_mark(database, 4, SHA)  # came with an earlier bundle, and still holds
+    _store_mark(database, 2, SHA)  # looked up too: one citation, counted once
+    assert await marked("two") == 3
     assert (await _transfer(database).dump("os", tmp_path / "backup", parts)).marked == 0
+
+
+@pytest.mark.parametrize(
+    ("case", "counted"),
+    [
+        ("holds", 1),
+        ("of another revision", 0),
+        ("confirmed again", 0),
+        ("its file could not be read", 0),
+    ],
+)
+async def test_a_stored_mark_is_counted_only_while_it_holds(database, tmp_path, case, counted):
+    await _fill(database)
+    if case == "confirmed again":
+        _sql(
+            database,
+            f"INSERT INTO evidence_confirmations SELECT id, '{SHA}', 9 FROM evidence"
+            f" WHERE handle = '{_handle(4)}'",
+        )
+    _store_mark(database, 4, SHA3 if case == "of another revision" else SHA)
+    if case == "its file could not be read":
+        with database.engine("os").begin() as conn:
+            change_material(conn, "b.pdf", status="failed")
+
+    counts = await _transfer(database).dump("os", tmp_path / "data", BOTH, {})
+    assert counts.marked == counted
 
 
 @pytest.mark.parametrize(
