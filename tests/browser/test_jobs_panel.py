@@ -7,6 +7,7 @@ import threading
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
+import pytest
 from groundly_contracts.api import JobEvent, RunEvent
 from groundly_rag.embedder import HashEmbedder
 from groundly_server.infra.events import EventHub
@@ -520,7 +521,7 @@ async def test_a_refusal_stays_at_its_job(site, page):
     one, two, three = (row(page, f"#{n}") for n in (1, 2, 3))
     await one.get_by_role("button", name="Retry").click()
     await two.get_by_role("button", name="Retry").click()
-    await three.get_by_role("button", name="Cancel").click()
+    await three.get_by_role("button", name="Stop").click()
     await expect(one.get_by_role("alert")).to_have_text("no: /api/jobs/1/retry (1)")
     await expect(two.get_by_role("alert")).to_have_text("no: /api/jobs/2/retry (1)")
     await expect(three.get_by_role("alert")).to_have_text("no: /api/jobs/3/cancel (1)")
@@ -545,8 +546,26 @@ async def test_a_refused_stop_without_a_cause_says_stop(site, page):
     await page.route("**/api/jobs/3/cancel", refuse)
     await page.goto(f"{site.url}/settings")
     job = row(page, "#3")
-    await job.get_by_role("button", name="Cancel").click()
+    await job.get_by_role("button", name="Stop").click()
     await expect(job.get_by_role("alert")).to_have_text("could not stop job 3")
+
+
+@pytest.mark.parametrize(
+    ("state", "kind", "word"),
+    [
+        ("running", "index", "Stop"),
+        ("running", "import", "Stop"),
+        ("running", "backup", "Stop"),
+        ("running", "run", "Stop"),
+        ("queued", "index", "Cancel"),
+        ("queued", "import", "Cancel"),
+        ("queued", "run", "Remove"),
+    ],
+)
+async def test_the_button_says_how_a_job_is_stopped(site, page, state, kind, word):
+    await serve_jobs(page, [index_job(3, state, kind=kind)])
+    await page.goto(f"{site.url}/settings")
+    await expect(row(page, "#3").get_by_role("button", name=word, exact=True)).to_be_visible()
 
 
 async def test_long_names_in_a_job_dont_widen_a_phone(site, page):

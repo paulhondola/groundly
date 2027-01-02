@@ -478,10 +478,13 @@ async def test_a_core_that_was_never_reached_keeps_one_steady_alert(site, page):
 
 async def test_a_failed_action_alone_shows_the_alert(site, page, gate):
     (site.folder / "a.md").write_text(f"# A\n\n{LEDGER}\n")
-    await start(site, path=str(site.folder))
+    job_id = await start(site, path=str(site.folder))
+    async with asyncio.timeout(15):  # the page reads the list once, and a waiting job says Cancel
+        while await state_of(site, job_id) != "running":
+            await asyncio.sleep(0.05)
     await page.route("**/api/events", lambda route: None)  # the stream still looks open
     await page.goto(f"{site.url}/settings")
-    stop = page.get_by_role("region", name="Jobs").get_by_role("button", name="Cancel")
+    stop = page.get_by_role("region", name="Jobs").get_by_role("button", name="Stop")
     await expect(stop).to_be_visible()
     await page.wait_for_load_state("domcontentloaded")
     for path in (STATUS, "**/api/jobs/*/cancel"):
@@ -569,7 +572,7 @@ async def test_a_failed_stop_of_a_reading_is_forgotten_once_it_finished(site, pa
     job_id = await start(site)
     await refuse(page)
     await page.goto(f"{site.url}/settings")
-    await page.get_by_role("region", name="Jobs").get_by_role("button", name="Cancel").click()
+    await page.get_by_role("region", name="Jobs").get_by_role("button", name="Stop").click()
     message = page.get_by_role("region", name="Jobs").get_by_text(REFUSAL)
 
     async def finish():

@@ -49,6 +49,10 @@ export async function act(
   return text;
 }
 
+/** The word on the button that stops a running job or takes a waiting one out of its queue. */
+export const stopWord = (job: Pick<JobInfo, "kind" | "state">) =>
+  job.state !== "queued" ? "Stop" : job.kind === "run" ? "Remove" : "Cancel";
+
 export const stopJob = (client: QueryClient, id: number) =>
   act(
     client,

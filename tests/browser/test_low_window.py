@@ -81,7 +81,7 @@ async def test_a_refused_stop_shows_in_the_topic_panel(run_site, page):
     await expect(alert).to_be_in_viewport(ratio=1)
 
 
-@pytest.mark.parametrize(("state", "name"), [("failed", "Retry"), ("running", "Cancel")])
+@pytest.mark.parametrize(("state", "name"), [("failed", "Retry"), ("running", "Stop")])
 async def test_a_refusal_shows_at_an_open_job(site, page, state, name):
     files = [
         {"source": "corpus", "relative_path": f"{n}.md", "status": "indexed", "chunks": 3}

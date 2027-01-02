@@ -13,6 +13,7 @@
     retryJob,
     runWords,
     stopJob,
+    stopWord,
   } from "#lib/jobs/queries.js";
   import { said, statusSeen } from "#lib/status/queries.js";
 
@@ -94,7 +95,7 @@
             </button>
             {#if CANCELLABLE.has(j.state)}
               <Button size="sm" variant="outline" onclick={() => act(j.id, "cancel")}>
-                {j.kind !== "run" ? "Cancel" : j.state === "queued" ? "Remove" : "Stop"}
+                {stopWord(j)}
               </Button>
             {:else if j.kind !== "run" && RETRYABLE.has(j.state)}
               <Button size="sm" variant="outline" onclick={() => act(j.id, "retry")}>Retry</Button>

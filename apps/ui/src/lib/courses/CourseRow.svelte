@@ -3,6 +3,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import Mark from "#lib/components/Mark.svelte";
   import type { Line } from "#lib/courses/line.js";
+  import { stopWord } from "#lib/jobs/queries.js";
 
   interface Props {
     name: string;
@@ -36,8 +37,10 @@
   const action = $derived.by(() => {
     const job = line?.job;
     if (!job || (job.state !== "queued" && job.state !== "running")) return null;
-    const word = job.state === "queued" ? "Cancel" : "Stop";
-    const what = { index: "reading files", run: "your agent", import: "importing", backup: "the backup" }[job.kind];
+    const word = stopWord(job);
+    // "Remove your agent" would read as taking the agent out of Groundly.
+    const run = word === "Remove" ? "your agent's run" : "your agent";
+    const what = { index: "reading files", run, import: "importing", backup: "the backup" }[job.kind];
     return { id: job.id, word, name: `${word} ${what} in ${label}` };
   });
 

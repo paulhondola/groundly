@@ -293,7 +293,7 @@ async def test_a_cancel_that_never_arrives_says_why(site, page, gate, place):
         press = sidebar(page).get_by_role("button", name="Stop reading files in demo")
         said = sidebar(page).get_by_text(UNREACHABLE)
     elif place == "activity":
-        press = panel(page).get_by_role("button", name="Cancel")
+        press = panel(page).get_by_role("button", name="Stop")
         said = panel(page).get_by_role("alert")
     else:
         press = page.locator("main").get_by_role("button", name="Stop", exact=True)

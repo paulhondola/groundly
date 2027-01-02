@@ -420,6 +420,14 @@ async def test_a_refused_stop_shows_its_cause(site, page, state, kind, name):
     await expect(cause).to_have_count(0)
 
 
+async def test_a_waiting_run_is_removed_from_its_row(site, page):
+    world = await World().serve(page)
+    world.jobs = [job(7, state="queued")]
+    await page.goto(f"{site.url}/settings")
+    stop = courses(page).get_by_role("button", name="Remove your agent's run in demo")
+    await expect(stop).to_have_text("Remove")
+
+
 async def test_a_refusal_on_one_row_stays_when_another_is_stopped(site, page):
     world = await World().serve(page)
     world.subjects = [info("one"), info("two")]
