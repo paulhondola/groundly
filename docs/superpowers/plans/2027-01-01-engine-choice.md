@@ -414,7 +414,7 @@ Item 30. It has no limit.
   - ranks the pages by `difflib.SequenceMatcher` over the two lists of words, lowest first, and takes the first ten;
   - writes one HTML file under the main checkout's `bench/results/engine-choice/`: for each page its picture, Docling's text and MinerU's text side by side. Every text is escaped. No network address and no script is in the file.
 - [x] **Step 5:** Open the file once and check that all pictures and texts show. It stays on this Mac.
-- [ ] **Step 6: Stop and ask Paul through the coordinator:** "Is the text that MinerU read good enough to study from?", with the file's path and the gate results. Wait for the answer. After a no, `mineru` isn't offered and stays for benchmarks only: ask Paul what the card still delivers before going on.
+- [x] **Step 6: Stop and ask Paul through the coordinator:** "Is the text that MinerU read good enough to study from?", with the file's path and the gate results. Wait for the answer. After a no, `mineru` isn't offered and stays for benchmarks only: ask Paul what the card still delivers before going on.
 
 **Done when:** `mineru` and `default` have gate results on the final code, the accuracy run is done, and Paul has said yes.
 
