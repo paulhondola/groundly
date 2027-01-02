@@ -155,7 +155,7 @@ A preset is offered only after both gate benchmarks pass on it with their existi
 - **What it doesn't change.** The limits stay as they are, and the exception isn't a new limit for other engines.
 - **On the final code** both gates run again on `mineru`. It may miss no more than it did: at least 46 `passc` topics and 76 real questions, and every other limit holds as it is. If it does worse, it isn't offered, and the delivery stops and tells Paul. Granite's gates needn't run again.
 
-The help of `--index` says what choosing an engine costs: how much longer reading takes, the reading accuracy measured on pictures of pages in Romanian and in English, each next to Docling's, and that Docling copies the text of a digital PDF where this engine reads a picture of it. It also calls MinerU experimental and says that it missed the checks that the standard index passes: one topic of 47 in one course, and two more of 80 questions than the standard index. Nothing else behaves differently because MinerU is experimental: there is no new flag, no confirmation and no page change.
+The help of `--index` says what choosing an engine costs: how much longer reading takes, the reading accuracy measured on pictures of pages in Romanian and in English, each next to Docling's, the peak memory while reading a course (for MinerU about 10 GB, on a Mac with 16 GB, [measured](../../v2/baseline.md#50-queries-on-apd-first-reading-and-reuse-1) on `apd`), and that Docling copies the text of a digital PDF where this engine reads a picture of it. It also calls MinerU experimental and says that it missed the checks that the standard index passes: one topic of 47 in one course, and two more of 80 questions than the standard index. These numbers come from the last run on the final code. The ones here, from 2 January 2027, stand only if that run gives the same. Nothing else behaves differently because MinerU is experimental: there is no new flag, no confirmation and no page change.
 
 ### Saved citations
 
@@ -306,7 +306,7 @@ The table is in [What one more engine costs](../../v2/engine-costs.md). Each car
 28. `engine-choice`: A bundle with a `mineru` index imports on a computer that can't run MinerU, because of its platform or because `groundly[research]` is missing, and search and both gates work there. An index job on it fails with the cause and changes nothing.
 29. `engine-choice`: A `subject.db` of each earlier version upgrades in place, with map, questions, citations and handles reading back equal and nothing marked. A failed upgrade leaves the old file usable.
 30. `engine-choice`: The baseline says how many of `default`'s passages on PDFs and images each engine's index holds, and how many have a handle there. It has no limit.
-31. `engine-choice`: The help of `--index` states the [cost of MinerU](#choosing-an-engine), with the measured numbers, calls it experimental and says what it missed.
+31. `engine-choice`: The help of `--index` states the [cost of MinerU](#choosing-an-engine), with the measured numbers and the peak memory, calls it experimental and says what it missed in the last run on the final code.
 32. `engine-choice`: The OpenAPI document, the types and the client match. The page changes only in what Share says about the two counts of item 25, and its committed build is rebuilt for that. The MCP tools and their inputs are unchanged.
 
 **Rules**
