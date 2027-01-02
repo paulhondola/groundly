@@ -203,7 +203,7 @@ Both models returned the heading, paragraph and table: Granite's paragraph and t
 | `granite` | `en` | 50 | 0.8906 | 0.9544 | 0.8763 | 0.8626 | 0 / 1 | 0 | 0 | 0 | 2.832 | 3,532 | −0.0787 [−0.1415, −0.0271] |
 | `granite` | `ro` | 50 | 0.8487 | 0.8704 | 0.8342 | 0.8217 | 2,201 / 2,561 (85.9%) | 4 | 4 | 1 | 5.894 | 3,608 | −0.0961 [−0.1793, −0.0269] |
 
-On Romanian, Granite had 4 failed pages (`output limit`, scored 0) and 1 empty (`no text`) page. Both intervals exclude 0.
+On Romanian, Granite had 4 failed pages (`output limit`, scored 0) and 1 empty (`no text`) page. Both intervals exclude 0. The help of `--index` takes Docling's accuracy from the run under [`engine-choice`](#v2-students-choose-the-engine-engine-choice), not from this table.
 
 These 100 pages are rendered pictures, so this compares Docling's OCR with Granite rather than Docling's copying of digital text. The pages are clean digital renders; nothing here says anything about scans, photos or handwriting.
 
@@ -226,7 +226,7 @@ These 100 pages are rendered pictures, so this compares Docling's OCR with Grani
 | Failed files, apd | 0 | 13 (`no text`: 12, `output limit`: 1) |
 | Failed files, passc | 0 | 3 (`output limit`: 3) |
 
-**Prepared-home reuse and gates.** Running `bench.retrieval.run --preset granite` a second time against the saved `granite` home read only the previously failed files (`apd`: 13 read, 187 reused; `passc`: 3 read, 12 reused), produced identical retrieval scores (`0.920` / `0.960` / `0.775`; `search` p50/p95 `567.1` / `819.7` ms) and left the saved home byte-identical (SHA-256 over all 218 relative file paths and bytes before and after: `f52ae2d6d9a1ea22c1ee4ba340b14a85b6c754c86852cd15cb7b377cd70d98d2`). On `default`, both gates from the prepared home (untimed) exited 0 with 233 of 233 topic gate decisions and 688 of 688 question gate decisions equal to Task 1's fresh runs (apd 79 of 80 topics and 78 of 80 questions accepted; passc 47 of 47 topics and 10 of 10 questions accepted). The gates on `granite` belong to `engine-choice`.
+**Prepared-home reuse and gates.** Running `bench.retrieval.run --preset granite` a second time against the saved `granite` home read only the previously failed files (`apd`: 13 read, 187 reused; `passc`: 3 read, 12 reused), produced identical retrieval scores (`0.920` / `0.960` / `0.775`; `search` p50/p95 `567.1` / `819.7` ms) and left the saved home byte-identical (SHA-256 over all 218 relative file paths and bytes before and after: `f52ae2d6d9a1ea22c1ee4ba340b14a85b6c754c86852cd15cb7b377cd70d98d2`). On `default`, both gates from the prepared home (untimed) exited 0 with 233 of 233 topic gate decisions and 688 of 688 question gate decisions equal to Task 1's fresh runs (apd 79 of 80 topics and 78 of 80 questions accepted; passc 47 of 47 topics and 10 of 10 questions accepted). The gates on `granite` are under [`engine-choice`](#v2-students-choose-the-engine-engine-choice).
 
 **NVIDIA GPU check (Colab Tesla T4, generated pages only).** Verified on commit `10f6ee7d` on Linux x86_64 (Tesla T4, 15,360 MiB VRAM, driver `580.82.07`, `torch` 2.15.0+cu132, `transformers` 5.24.1, no locked version changed). Groundly's model fetcher downloaded `granite` (`cfc93c2fafd4-torch`, 12 pinned files verified) in 9.1 s. `pytest tests/rag/test_granite.py` passed 53 of 54 tests (1 skipped, Apple Silicon MLX only), including `test_granite_reads_a_generated_file` (36.2 s, offline through a recording proxy with zero network connections). In an offline probe on two generated pages, cold load took 4.3 s (491 MiB allocated), reading took 5.1 s (heading and paragraph, 934 tokens) and 3.5 s (ruled table, 918 tokens), peak PyTorch CUDA allocation was 2,286 MiB and peak `nvidia-smi` memory was 2,581 MiB (2.5 GiB).
 
@@ -292,7 +292,7 @@ The search latencies and model load come from a second run of each preset on its
 
 The first readings are loaded times: other sessions' test suites were seen in 11 of the 15 half-minute samples of the `default` run and in 29 of the 313 of the `mineru` run. A first attempt at the `mineru` reading was discarded: a model file disappeared from the benchmark's temporary home, most likely through macOS's nightly cleanup. The run reported here, and the accuracy run, kept that home outside the system's temporary folder.
 
-The gates on `mineru` belong to `engine-choice` and were not run.
+The gates on `mineru` are under [`engine-choice`](#v2-students-choose-the-engine-engine-choice). The help of `--index` takes MinerU's accuracy from the run there, not from the table above.
 
 ## v2: a chunker that follows the topic (`semantic-chunking`)
 
@@ -392,3 +392,67 @@ Lines added and removed (`git show --numstat`), without the plan.
 | `68fc74a3`, the benchmark | none | +41 −0 | +89 −31 |
 
 **The claim held.** Of `apps`, `packages` and `services`, only `chunking.py` and `presets.py` of RAG differ from `main`. The registration is `d916a47c`.
+
+## v2: students choose the engine (`engine-choice`)
+
+Measured on 1–2 January 2027 on the same machine (MacBook Pro, Apple M1 Pro, 16 GB, macOS 27.3, Python 3.14.6), from `uv.lock` with `--extra research` (`opencv-python-headless` 5.0.0.93, MinerU adapter `+groundly.3`).
+
+| What | Code measured |
+|---|---|
+| First readings of `default`, `granite` and `mineru`; gates on `granite` | `33e939c2` (recorded in `5c6bddf8`, which changes only the plan) |
+| Gates on `mineru` and `default`; accuracy | `95ccc76d` |
+| Passages of `default` in each engine's index | `db84f861` |
+
+### Both gates on each engine
+
+| Count | `default` apd / passc | `mineru` apd / passc | `granite` apd / passc | Limit |
+|---|---|---|---|---|
+| Topics passed | 79 of 80 / 47 of 47 | 80 of 80 / **46 of 47** | 79 of 80 / **41 of 47** | 79; 47 |
+| Real questions accepted, of 80 | 68 + 10 = 78 | 66 + 10 = **76** | 66 + 10 = **76** | 78 |
+| New questions accepted (apd) | 20 of 20 | 20 of 20 | 20 of 20 | 19 |
+| Wrong citations accepted (apd) | 8 of 350 | 8 of 350 | 8 of 350 | 18 |
+| Longest search wait (s) | 3.5 | 3.2 | 3.2 | 5.0 |
+| Timed call of 50 questions (s) | 1.3 | 1.2 | 1.2 | under 10 |
+
+`default` passes both gates, with apd's topics, passc's topics and the real questions each exactly at the minimum. A control run on the code of the first readings gave the same three counts, so what the engines miss beyond them comes from the engines.
+
+**MinerU** missed one topic of passc and, beyond `default`, two real questions. The topic's passage stands under its page's true heading, while `default` had carried over the heading of the slide before, and passes because of it. For the two questions, one page that `default` holds as one passage became five. One of the two is refused partly because of which passage the benchmark cites; counted otherwise, it would have 77 of 80, still below the limit. MinerU is offered as experimental by Paul's decision of 2 January 2027, although it misses these two limits. No limit changed.
+
+**Granite** missed six topics of passc, because three PDFs each failed on one page and a failed file has no passages, and two more real questions than `default`. It also loses text on a page without reporting the file as failed. It isn't offered.
+
+### First readings
+
+| Preset | apd, 200 files: time (s) / peak footprint (MB) | passc, 15 files: time (s) / peak footprint (MB) | Failed files, apd / passc |
+|---|---|---|---|
+| `default` | 353.2 / 8,758 | 102.4 / 6,993 | 0 / 0 |
+| `default`, again | 232.5 / 8,905 | 93.4 / 7,278 | 0 / 0 |
+| `granite` | 2,043.6 / 5,773 | 1,013.8 / 4,819 | 13 / 3 |
+| `mineru` | 6,517.8 / 9,930 | 3,278.2 / 9,719 | 3 / 3 (see below) |
+
+Another worktree's tests ran during the first reading of `default` and the start of `granite`'s, so those times can be long. The help of `--index` compares MinerU with the second reading of `default`. macOS's cleanup of temporary files removed model files during `mineru`'s reading, which kept three files of passc from being embedded. Their extraction was already cached, and later runs from the saved home index all 15.
+
+### Reading accuracy
+
+`bench.accuracy.run --engine docling --engine mineru`, the same 100 rendered pages and settings as [above](#v2-a-third-engine-mineru-engine). The help of `--index` uses this run.
+
+| Engine | Language | Pages | F1 | Precision | Recall | Pair F1 | Romanian-letter words right | Failed pages | Pages at limit | Empty (`no text`) pages | Median s/page | Peak footprint (MB) | Mean F1 diff vs `docling` (95% CI) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `docling` | `en` | 50 | 0.9707 | 0.9751 | 0.9709 | 0.9352 | 1 / 1 | 0 | 0 | 0 | 1.684 | 5,716 | — |
+| `docling` | `ro` | 50 | 0.9446 | 0.9719 | 0.9225 | 0.9029 | 2,374 / 2,561 (92.7%) | 0 | 0 | 0 | 2.149 | 5,414 | — |
+| `mineru` | `en` | 50 | 0.9277 | 0.9649 | 0.9174 | 0.9018 | 0 / 1 | 0 | 0 | 0 | 10.683 | 7,787 | −0.0429 [−0.0867, −0.0106] |
+| `mineru` | `ro` | 50 | 0.9569 | 0.9622 | 0.9582 | 0.9346 | 2,444 / 2,561 (95.4%) | 0 | 0 | 0 | 16.266 | 8,031 | +0.0123 [−0.0119, +0.0374] |
+
+As before, these are clean rendered pages: nothing here says anything about scans, photos or handwriting.
+
+### Passages of `default` in each engine's index
+
+`bench.retrieval.engines_citations`: the passages `default` holds from PDFs and images, looked up by text in each engine's index. "In missing files" counts those whose file that index doesn't hold. There is no limit.
+
+| Engine | Course | Passages of `default` | Found by text | With a handle | With an identical passage's handle | In missing files |
+|---|---|---|---|---|---|---|
+| `granite` | apd | 1,052 | 146 | 144 | 93 | 17 |
+| `granite` | passc | 553 | 55 | 55 | 42 | 171 |
+| `mineru` | apd | 1,052 | 118 | 110 | 60 | 5 |
+| `mineru` | passc | 553 | 70 | 66 | 42 | 0 |
+
+So a `mineru` index holds the exact text of about one passage in nine of `default`'s. An export from it would therefore mark most citations saved under `default`.

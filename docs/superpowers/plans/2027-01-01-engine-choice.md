@@ -466,13 +466,13 @@ Only after Task 10 is done. Granite's `offered=False` stays.
 
 **Files:** modify `.claude/rules/grounding-and-privacy.md`, `.claude/rules/architecture.md`, `docs/v2/baseline.md`, `docs/v2/engine-costs.md`, `docs/v2/architecture-map.md`, `docs/development.md`, `docs/v2/parity.md`, `README.md`. No spec.
 
-- [ ] **Step 1: The rules** (item 34). `main` already has the sentence on MinerU's exception in `grounding-and-privacy.md` and the one on `groundly[research]` in `architecture.md`: leave both.
+- [x] **Step 1: The rules** (item 34). `main` already has the sentence on MinerU's exception in `grounding-and-privacy.md` and the one on `groundly[research]` in `architecture.md`: leave both.
   - Under Evidence in `grounding-and-privacy.md`, add: a citation stays valid at the revision it was taken from, also when another engine reads the file differently; an export marks a citation whose file is in the bundle but whose text the bundled index doesn't hold, or a restore didn't find, and after an import it isn't current until a completed run or the lookup before a switch finds the text. A stored mark travels in every bundle and never in a backup.
   - The line that begins "A restore keeps a course with a current citation" stays as it is, and stays true.
   - In `architecture.md`, "never by `groundly models install` or an index job" becomes "never by `groundly models install` without a name or by an index job".
 
   Change nothing else in either file.
-- [ ] **Step 2: The baseline.** A section `engine-choice`, with machine and commits:
+- [x] **Step 2: The baseline.** A section `engine-choice`, with machine and commits:
   - Both gates beside their limits: `mineru` and `default` from Task 10, `granite` from Task 1 (commit `5c6bddf8`).
   - What item 21 asks, for both engines. MinerU missed one topic of `passc`, whose passage stands under its page's true heading while `default` carried over the heading of the slide before, and two questions, for which one page became five passages. It is offered as experimental by Paul's decision of 2 January 2027. Granite missed six topics of `passc`, because three PDFs each failed on one page, and two more questions than `default`. It also loses text on a page without reporting it, and isn't offered. Correct the numbers if Task 10 gave others. Name no topic and no file.
   - The times and peak memory of each preset's reading in Task 1, or of a later one, and both readings of `default`. Say that another worktree's tests ran during the first one, and that macOS's cleanup kept three files of `passc` from being embedded in `mineru`'s.
@@ -480,9 +480,9 @@ Only after Task 10 is done. Granite's `offered=False` stays.
   - Item 30's counts from the latest run.
 
   Replace "The gates on `granite` belong to `engine-choice`" (line 229) and "The gates on `mineru` belong to `engine-choice` and were not run." (line 295) with a link to the new section.
-- [ ] **Step 3: `engine-costs.md`.** Fill the three rows from `git show --numstat`: citations (Tasks 2 to 5, and the page in Task 8), installing by name (Task 6), and offering (Task 11), which is MinerU's alone. Name that row so. Add their tests to the last row, and remove the sentence that says rows are open.
-- [ ] **Step 4: The rest.** `architecture-map.md`: the row "Offering engines to students" (line 262), the row of MinerU's adapter above it, which says "for benchmarks only", the row of confirmations in `subject.db` (line 398), which gets one for marks in version 8, and the two rows of `mineru-engine` and `engine-choice` in the list of phases (lines 574 and 577). `parity.md`: the rows of `groundly models` and `models install` (lines 29 and 30). `docs/development.md` line 75: MinerU is offered as experimental, Granite isn't. `README.md`, next to the line about `--index fixed`: that MinerU is experimental, needs `groundly[research]`, how to install its model and build an index, and that `groundly index --help` says what it costs.
-- [ ] **Step 5:** Run `uv run --locked pytest tests/architecture -m "not slow" -q` and commit `docs: record what choosing an engine costs`.
+- [x] **Step 3: `engine-costs.md`.** Fill the three rows from `git show --numstat`: citations (Tasks 2 to 5, and the page in Task 8), installing by name (Task 6), and offering (Task 11), which is MinerU's alone. Name that row so. Add their tests to the last row, and remove the sentence that says rows are open.
+- [x] **Step 4: The rest.** `architecture-map.md`: the row "Offering engines to students" (line 262), the row of MinerU's adapter above it, which says "for benchmarks only", the row of confirmations in `subject.db` (line 398), which gets one for marks in version 8, and the two rows of `mineru-engine` and `engine-choice` in the list of phases (lines 574 and 577). `parity.md`: the rows of `groundly models` and `models install` (lines 29 and 30). `docs/development.md` line 75: MinerU is offered as experimental, Granite isn't. `README.md`, next to the line about `--index fixed`: that MinerU is experimental, needs `groundly[research]`, how to install its model and build an index, and that `groundly index --help` says what it costs.
+- [x] **Step 5:** Run `uv run --locked pytest tests/architecture -m "not slow" -q` and commit `docs: record what choosing an engine costs`.
 
 ---
 
