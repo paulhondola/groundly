@@ -187,17 +187,22 @@ async def test_closing_share_forgets_both_counts(site, page):
     await expect(shown.get_by_role("status")).to_have_text(DOWNLOADING)
 
 
-async def test_both_counts_fit_a_phone(site, page):
+@pytest.mark.parametrize("width", [320, 375])
+async def test_both_counts_fit_a_phone(site, page, width):
     await mapped(site)
     await counts(page, 3, 2)
-    await page.set_viewport_size({"width": 375, "height": 600})
+
+    async def failed(route):  # a course with unread citations has files that failed
+        reply = await route.fetch()
+        await route.fulfill(response=reply, json=await reply.json() | {"failed": 2})
+
+    await page.route(INFO, failed)
+    await page.set_viewport_size({"width": width, "height": 640})
     await page.goto(f"{site.url}/s/demo")
     shown = await open_share(page)
     await downloaded(page)
-    for sentence in (MARKED[3], UNREAD[2]):
-        line = shown.get_by_text(sentence)
-        await line.scroll_into_view_if_needed()
-        await expect(line).to_be_in_viewport(ratio=0.99)
+    for sentence in (MARKED[3], UNREAD[2]):  # brought into view by the dialog itself
+        await expect(shown.get_by_text(sentence)).to_be_in_viewport(ratio=0.99)
     await no_sideways_scrolling(page)
 
 

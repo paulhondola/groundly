@@ -22,6 +22,7 @@
   // The file, with what its import will not keep: one state, so they are cleared together.
   let downloading = $state<{ file: string; marked: number; unread: number } | null>(null);
   let failureLine = $state<HTMLElement | null>(null);
+  let status = $state<HTMLElement | null>(null);
   // Raised by each press and by leaving. A reply to an older number downloads and says nothing.
   // The request isn't aborted: the client would take that for a lost Core.
   let latest = 0;
@@ -70,9 +71,9 @@
       failure = message(error, fallback);
     }
     preparing = false;
-    // A long cause can end outside the dialog's visible area.
+    // A long cause or the counts can end outside the dialog's visible area.
     await tick();
-    failureLine?.scrollIntoView({ block: "nearest" });
+    (failureLine ?? status)?.scrollIntoView({ block: "nearest" });
   }
 </script>
 
@@ -124,7 +125,7 @@
       >
         Download
       </Button>
-      <div class="space-y-2 text-sm" role="status">
+      <div bind:this={status} class="space-y-2 text-sm" role="status">
         {#if preparing}
           <p>Preparing the bundle. A large course can take a while.</p>
         {:else if downloading}
