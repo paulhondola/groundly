@@ -319,7 +319,7 @@ Models: `BAAI/bge-m3` at `5617a9f61b028005a4858fdac845db406aefb181`, `BAAI/bge-r
 | Longest search wait (s) | 4.5 (17 searches) | not timed | 5.0 | yes |
 | Timed call of 50 questions (s) | 1.1 | not timed | under 10 | yes |
 
-The median load was 9.3 during the topic gate and 7.0 during the question gate. The gate counts of `default` and `fixed` [above](#both-gates) were measured with `opencv-python-headless` 5.1.0.95, and no gate was run on either with 5.0.0.93 (see [below](#50-queries-on-apd-1)). So these counts don't show whether the chunker or that change is behind a missed limit.
+The median load was 9.3 during the topic gate and 7.0 during the question gate. The gate counts of `default` and `fixed` [above](#both-gates) were measured with `opencv-python-headless` 5.1.0.95, and no gate was run on either with 5.0.0.93 (see [below](#50-queries-on-apd-1)). So these counts don't show whether the chunker or that change is behind a missed limit. `default` has since passed both gates with 5.0.0.93, see [`engine-choice`](#v2-students-choose-the-engine-engine-choice).
 
 Both limits that were missed come from topics. The topic gate rejected two of apd's topics as below the relevance cutoff. The question gate's map lost them and what was under them (74 of 80 topics kept, and that map was accepted), so 20 real questions had no topic and were not submitted. No real question that was submitted was rejected. passc's map lost nothing. The other course's topics, proposed for a course, were rejected as a tree: apd's in passc 79 of 80, passc's in apd 47 of 47. Nothing was changed or tuned to pass, and `semantic` isn't offered.
 
@@ -429,11 +429,11 @@ Measured on 1–2 January 2027 on the same machine (MacBook Pro, Apple M1 Pro, 1
 | `granite` | 2,043.6 / 5,773 | 1,013.8 / 4,819 | 13 / 3 |
 | `mineru` | 6,517.8 / 9,930 | 3,278.2 / 9,719 | 3 / 3 (see below) |
 
-Another worktree's tests ran during the first reading of `default` and the start of `granite`'s, so those times can be long. The help of `--index` compares MinerU with the second reading of `default`. macOS's cleanup of temporary files removed model files during `mineru`'s reading, which kept three files of passc from being embedded. Their extraction was already cached, and later runs from the saved home index all 15.
+Another worktree's tests ran during the first reading of `default` and the start of `granite`'s, so those times can be long. The help of `--index` compares MinerU with the second reading of `default`. Most likely macOS's cleanup of temporary files removed model files during `mineru`'s reading, which kept three files of passc from being embedded. Their extraction was already cached, and later runs from the saved home index all 15.
 
 ### Reading accuracy
 
-`bench.accuracy.run --engine docling --engine mineru`, the same 100 rendered pages and settings as [above](#v2-a-third-engine-mineru-engine). The help of `--index` uses this run.
+`bench.accuracy.run --engine docling --engine mineru`, the same 100 rendered pages and settings as [above](#v2-a-third-engine-mineru-engine). The help of `--index` uses this run. It used `opencv-python-headless` 5.0.0.93 and MinerU's adapter `+groundly.3`; the run of 1 January used 5.1.0.95 and `+groundly.2`, which is why Docling was measured again.
 
 | Engine | Language | Pages | F1 | Precision | Recall | Pair F1 | Romanian-letter words right | Failed pages | Pages at limit | Empty (`no text`) pages | Median s/page | Peak footprint (MB) | Mean F1 diff vs `docling` (95% CI) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
