@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tarfile
 import textwrap
-import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -59,6 +58,9 @@ if command == "sessions" and "unlisted" in faults and machines:
         machines = {{}}
         print("[colab] No active sessions found on server.")
         sys.exit()
+if command == faults.get("cut_at"):
+    faults["fail"] = [command, "sessions"]
+    (home / "faults.json").write_text(json.dumps(faults))
 if command in faults.get("fail", []):
     sys.exit("[colab] 503 Service Unavailable")
 if command == "new":
@@ -826,12 +828,9 @@ def test_the_job_script_parses() -> None:
 
 
 def test_a_creation_that_can_not_be_checked_says_so(fake: FakeColab) -> None:
-    fake.faults(fail=["new"], slow={"new": 0.5})
-    cut = threading.Timer(0.3, fake.faults, kwargs={"fail": ["new", "sessions"]})
-    with pytest.raises(SystemExit, match="may have been left.*colab sessions"):
-        cut.start()
-        with colab.rented("m1"):
-            pytest.fail("the body ran without a machine")
+    fake.faults(cut_at="new")
+    with pytest.raises(SystemExit, match="may have been left.*colab sessions"), colab.rented("m1"):
+        pytest.fail("the body ran without a machine")
 
 
 def test_a_failed_download_is_tried_again(
