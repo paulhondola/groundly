@@ -125,8 +125,16 @@ def test_a_core_that_takes_no_connection_has_not_stopped():
             for client in waiting:
                 client.setblocking(False)
                 client.connect_ex(("127.0.0.1", port))
-            with pytest.raises(TimeoutError):
-                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            # The clients connect in the background, so one connection can beat them to the queue.
+            for _ in range(20):
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                except TimeoutError:
+                    break
+                except ConnectionResetError:
+                    pass
+            else:
+                pytest.fail("the queue never filled")
             assert not runtime.stopped(_core(port))
         finally:
             for client in waiting:
