@@ -312,8 +312,15 @@ async def test_switching_to_an_engine_and_back_changes_nothing(tmp_path, cached_
         assert cited
         for source in cited:
             assert (source["state"], source["handle"]) == ("current", False), source
-            link = f"/s/demo/materials/{source['source']}/{source['relative_path']}"
-            assert (await client.get(link)).status_code == 200, link
+        # A citation has a link only while the active index can search its file.
+        tree = await _json(client, "/api/subjects/demo/tree")
+        links = {s["relative_path"]: s["uri"] for t in tree["topics"] for s in t["sources"]}
+        assert links["error-2.pdf"] is None
+        assert links["slides.pdf"] == "groundly://demo/notes/slides.pdf#page=1"
+        assert {s["relative_path"]: s["uri"] for s in cited} == {
+            name: uri for name, uri in links.items() if name.endswith(".pdf")
+        }
+        assert (await client.get("/s/demo/materials/notes/slides.pdf")).status_code == 200
         assert await _drawn(client) >= asked["slides.pdf"] | asked["error-2.pdf"]
         await _use(client, "demo", "default")
         after = await _read(app, client)
@@ -321,12 +328,11 @@ async def test_switching_to_an_engine_and_back_changes_nothing(tmp_path, cached_
         assert after[key] == before[key], key
 
 
-async def _round_trip(client, tmp_path, subject: str, name: str) -> dict:
-    """Exports `subject` and imports it as `name`; returns the export's counts."""
-    bundle, prepared = await _export(client, tmp_path, subject)
+async def _round_trip(client, tmp_path, subject: str, name: str) -> None:
+    """Exports `subject` and imports it as `name`."""
+    bundle, _ = await _export(client, tmp_path, subject)
     job = await _imported(client, bundle, name=name)
     assert job["state"] == "succeeded", job
-    return prepared
 
 
 async def test_a_course_on_an_engine_round_trips(tmp_path, cached_models, monkeypatch):
