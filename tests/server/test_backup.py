@@ -40,10 +40,11 @@ from groundly_server.modules.sharing import (
     read_list,
     read_note,
 )
+from groundly_server.modules.sharing import adapters as sharing_adapters
 from groundly_server.modules.sharing.adapters import FolderBackups
 from groundly_server.modules.sharing.backup import BackUpHandler, RunBackupJobHandler
 from groundly_server.modules.subjects import Manifest, Material, Source, SourcesFileInvalid
-from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore, files
 from groundly_server.modules.subjects.application import SubjectCatalog
 from sqlalchemy import text
 
@@ -371,8 +372,16 @@ class World:
         (self.home / "subjects" / name / "backups.json").unlink()
 
 
+def no_flush(monkeypatch) -> None:
+    """A slow disk made a backup outlast `reaches`' wait. The flushing itself is tested in
+    test_backup_folder.py and test_subject_registry.py."""
+    for module in (sharing_adapters, files):
+        monkeypatch.setattr(module, "_sync", lambda fd: None)
+
+
 @pytest.fixture
-async def world(tmp_path):
+async def world(tmp_path, monkeypatch):
+    no_flush(monkeypatch)
     made = await World(tmp_path).start()
     yield made
     await made.runner.shutdown()

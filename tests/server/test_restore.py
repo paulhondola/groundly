@@ -44,7 +44,7 @@ from sqlalchemy import text
 from tests.ids import present
 from tests.server.practice_bank import _checked
 from tests.server.present_stores import PresentMaps, PresentQuestions
-from tests.server.test_backup import World, _Scope, sha
+from tests.server.test_backup import World, _Scope, no_flush, sha
 from tests.server.test_run_lane import done
 
 FILES = {"a.pdf": b"%PDF a", "sub/b.pdf": b"%PDF b"}
@@ -190,7 +190,8 @@ class Machine(World):
 
 
 @pytest.fixture
-async def machines(tmp_path):
+async def machines(tmp_path, monkeypatch):
+    no_flush(monkeypatch)
     made: list[Machine] = []
 
     async def make(name: str, drive=None) -> Machine:
