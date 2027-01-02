@@ -204,7 +204,8 @@ def open_home(
         reuse = folder.is_dir() and any(folder.iterdir())
     if folder is not None and reuse:
         _check(folder, preset)
-        shutil.copytree(folder, home, symlinks=True, dirs_exist_ok=True)
+        # `copy` keeps no dates: macOS removes temporary files that look older than 3 days.
+        shutil.copytree(folder, home, symlinks=True, dirs_exist_ok=True, copy_function=shutil.copy)
         (home / RECORD).unlink()
         for name in COURSES:
             shutil.rmtree(home / "subjects" / name / "representations", ignore_errors=True)
