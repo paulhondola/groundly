@@ -141,5 +141,8 @@ async def page():
                 pytest.fail(missing)
             pytest.skip(missing)
         async with await browser.new_context(viewport={"width": 1280, "height": 800}) as context:
-            yield await context.new_page()
+            page = await context.new_page()
+            yield page
+            # A route handler still at work would fail on the closed context, in the teardown.
+            await page.unroute_all(behavior="ignoreErrors")
         await browser.close()
