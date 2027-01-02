@@ -67,15 +67,22 @@ async def _ask(sign_in: SignIn, folder: str, limit: float) -> str | None:
         start_new_session=True,  # so that what it started is killed with it
     )
     assert process.stdout
-    answer = bytearray()
+    output, answer = process.stdout, bytearray()
+
+    async def read() -> None:
+        while chunk := await output.read(4096):
+            answer.extend(chunk[: _MAX_ANSWER - len(answer)])
+
+    reader = asyncio.create_task(read())
     try:
         async with asyncio.timeout(limit):
-            while chunk := await process.stdout.read(4096):
-                answer += chunk[: _MAX_ANSWER - len(answer)]
-            await process.wait()
+            await exited(process)
+            # What it started may hold the output open, so its end is not waited for long.
+            await asyncio.wait([reader], timeout=1)
     except TimeoutError:
         return _UNCHECKED
     finally:
+        reader.cancel()
         if process.returncode is None:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)

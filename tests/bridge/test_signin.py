@@ -195,6 +195,24 @@ async def test_a_check_that_gives_up_leaves_the_next_one_free(tmp_path, monkeypa
                 os.kill(started["orphan"], signal.SIGKILL)
 
 
+@pytest.mark.parametrize(
+    ("answer", "cause"), [(OK, None), (OK[: len(OK) // 2], UNCHECKED)], ids=["whole", "half"]
+)
+async def test_an_answer_is_used_once_the_program_has_exited(tmp_path, answer, cause):
+    claude = StandIn(tmp_path / "claude", answer, orphan=True)
+    checks = Checks(answer=20, limit=15)
+    refused = pytest.raises(NotSignedIn, match=cause) if cause else contextlib.nullcontext()
+    try:
+        asked = time.monotonic()
+        with refused:
+            await checks.check(claude.sign_in)
+        assert time.monotonic() - asked < 10
+    finally:
+        for started in claude.entries():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(started["orphan"], signal.SIGKILL)
+
+
 @pytest.mark.parametrize("how", ["stop", "killed", "service-stop"])
 async def test_the_folder_is_gone_after_every_outcome(tmp_path, monkeypatch, how):
     # A check that is killed may not have run far enough to record itself.
