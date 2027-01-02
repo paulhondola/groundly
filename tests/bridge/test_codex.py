@@ -46,7 +46,8 @@ async def test_only_codexs_prompt_says_how_to_read_a_large_reply(tmp_path):
     async with bridge(codexs, claudes) as b:
         await b.run(1, "fake")
         await b.run(2, "claude")
-    skill = skill_text("groundly-questions")
+        origin = b.core.url.removesuffix("/mcp")
+    skill = skill_text("groundly-questions").replace("http://127.0.0.1:8765", origin)
     assert codexs.seen()["system_prompt"] == f"{skill}\n\n{codex.TALK.advice}"
     assert claudes.seen()["system_prompt"] == skill
     assert "in separate calls" in codex.TALK.advice

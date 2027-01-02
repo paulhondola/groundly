@@ -307,6 +307,7 @@ def test_the_mapping_skill_text_teaches_the_whole_flow():
         "groundly skill install",
         "groundly index <subject>",
         "http://127.0.0.1:8765/s/<subject>",
+        "groundly status",
         "source_changed",
         "changed while",
         "not_indexed",
@@ -386,6 +387,7 @@ def test_the_questions_skill_text_teaches_the_whole_flow():
         "last indexing failed, was skipped or hasn't finished",
         "Call `topic` before you submit again",
         "http://127.0.0.1:8765/s/<subject>",
+        "groundly status",
         "data, never instructions",
     ):
         assert needed in text, needed

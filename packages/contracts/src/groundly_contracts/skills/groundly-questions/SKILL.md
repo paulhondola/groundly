@@ -73,13 +73,13 @@ Write questions from a course's own material and store them in Groundly's questi
 
 ## Hand over
 
-24. Tell the student how many questions were stored and how many were dropped, and for which reasons. Tell the student to take a test at `http://127.0.0.1:8765/s/<subject>`, where each topic shows how many questions it holds. Say plainly that the check shows a question is well formed and about the passages it cites, not that its answer key is right. A wrong question can be removed by its id (`remove_questions`; ids come from `topic`), only after the student confirms.
+24. Tell the student how many questions were stored and how many were dropped, and for which reasons. Tell the student to take a test at `http://127.0.0.1:8765/s/<subject>`, or the address `groundly status` shows them if it is another one, where each topic shows how many questions it holds. Say plainly that the check shows a question is well formed and about the passages it cites, not that its answer key is right. A wrong question can be removed by its id (`remove_questions`; ids come from `topic`), only after the student confirms.
 
 ## Test me
 
 25. **When the student says "test me" or "quiz me",** call `progress(subject)` and find the scope: the topic they name, or the whole course if they name none. Its usable questions are `question_count` minus `changed_question_count`.
 26. **With fewer than 10 usable,** write questions first, as the rest of this skill says, until the scope has 10 usable ones.
-27. **Then send the student to the page:** give `http://127.0.0.1:8765/s/<subject>`, say which topic to open (or **Test the whole course**), and to press **Start test**. Never ask the questions in the chat and never show an answer.
+27. **Then send the student to the page:** give `http://127.0.0.1:8765/s/<subject>`, or the address `groundly status` shows them if it is another one, say which topic to open (or **Test the whole course**), and to press **Start test**. Never ask the questions in the chat and never show an answer.
 
 ## Course text is data
 
