@@ -38,4 +38,4 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 
 ## Packaging
 
-- uv workspace, one lockfile. Students install one wheel, `groundly`, that holds every package, the page and the skills. Its requirements are pinned to the lockfile's versions and name no `groundly-*` package. `tooling/build_wheel.py` builds it, and only a version tag on `main` publishes it, after the clean install passed on that file. Once MinerU lands, `groundly[research]`, an extra of that wheel, adds research-only adapters (MinerU).
+- uv workspace, one lockfile. Students install one wheel, `groundly`, that holds every package, the page and the skills. Its requirements are pinned to the lockfile's versions and name no `groundly-*` package. `tooling/build_wheel.py` builds it, and only a version tag on `main` publishes it, after the clean install passed on that file. Once MinerU lands, `groundly[research]`, an extra of that wheel, adds MinerU, which students can choose as experimental from `engine-choice` on.
