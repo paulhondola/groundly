@@ -797,3 +797,165 @@ async def test_evidence_a_load_would_refuse_is_not_dumped(database, tmp_path, ch
         )
     with pytest.raises(UnexportableEvidence, match=named):
         await _transfer(database).dump("os", tmp_path / "data", BOTH)
+
+
+# A citation's mark: the revision at which its text wasn't found
+
+MARKS = "SELECT evidence_id, sha256 FROM evidence_marks"
+
+
+def _lines(folder, part="map"):
+    """The part's evidence lines by key."""
+    path = folder / f"{part}/evidence.jsonl"
+    return {line["handle"]: line for line in map(json.loads, path.read_text().splitlines())}
+
+
+def _sql(database, statement):
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql(statement)
+
+
+def _store_mark(database, n, sha256):
+    _sql(
+        database,
+        f"INSERT INTO evidence_marks SELECT id, '{sha256}' FROM evidence"
+        f" WHERE handle = '{_handle(n)}'",
+    )
+
+
+def _empty_confirmation(database, n):
+    _sql(
+        database,
+        "INSERT INTO evidence_confirmations SELECT id, '', NULL FROM evidence"
+        f" WHERE handle = '{_handle(n)}'",
+    )
+
+
+def _tables(database):
+    with database.engine("os").connect() as conn:
+        names = conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type = 'table'").all()
+        return {n: conn.exec_driver_sql(f"SELECT * FROM {n}").all() for (n,) in names}
+
+
+@pytest.mark.parametrize("marks", [None, {}])
+async def test_a_dump_without_marks_has_the_same_bytes(database, tmp_path, marks):
+    _write(tmp_path / "data", _good())
+    await _transfer(database).load(tmp_path / "home", "os", tmp_path / "data", BOTH, "default")
+    _sql(database, "UPDATE evidence SET handle = printf('%016x', id)")
+    await _transfer(database).dump("os", tmp_path / "again", BOTH, marks)
+
+    for part, key in (("map", 1), ("questions", 2)):
+        line = (
+            '{"confirmation": null, "created_at": "2026-01-01T00:00:00+00:00", '
+            f'"handle": "{_handle(key)}", "heading_path": null, "page": 1, '
+            '"profile": "topic-gate-1", "relative_path": "a.pdf", '
+            f'"sha256": "{SHA}", "source": "course", "text": "secret passage"}}\n'
+        )
+        assert (tmp_path / f"again/{part}/evidence.jsonl").read_text() == line
+
+
+async def test_a_given_mark_is_written_and_the_course_keeps_its_rows(database, tmp_path):
+    await _fill(database)
+    before = _tables(database)
+    marks = {_handle(1): SHA, _handle(99): SHA}  # a key no row has is ignored
+    await _transfer(database).dump("os", tmp_path / "data", BOTH, marks)
+
+    lines = _lines(tmp_path / "data")
+    assert lines[_handle(1)]["not_found_at"] == SHA
+    assert [k for k, line in lines.items() if "not_found_at" in line] == [_handle(1)]
+    assert _tables(database) == before
+
+
+@pytest.mark.parametrize("revision", [SHA2, SHA3])
+async def test_a_mark_drops_only_the_confirmation_at_its_revision(database, tmp_path, revision):
+    await _fill(database)
+    with database.engine("os").begin() as conn:
+        change_material(conn, "b.pdf", sha256=SHA2)
+    await confirm(database, {_handle(4): (9, None)})
+    await _transfer(database).dump("os", tmp_path / "data", BOTH, {_handle(4): revision})
+
+    line = _lines(tmp_path / "data")[_handle(4)]
+    assert line["not_found_at"] == revision
+    kept = {"sha256": SHA2, "page": 9, "handle": None}
+    assert line["confirmation"] == (None if revision == SHA2 else kept)
+
+
+async def test_a_stored_mark_travels_in_a_bundle_and_not_in_a_backup(database, tmp_path):
+    await _fill(database)
+    _store_mark(database, 1, SHA3)
+    for name, marks, written in (
+        ("empty", {}, SHA3),
+        ("other", {_handle(2): SHA}, SHA3),
+        ("looked", {_handle(1): SHA2}, SHA2),
+        ("backup", None, None),
+    ):
+        await _transfer(database).dump("os", tmp_path / name, BOTH, marks)
+        assert _lines(tmp_path / name)[_handle(1)].get("not_found_at") == written, name
+
+
+@pytest.mark.parametrize(
+    ("change", "written"),
+    [
+        ({}, SHA),
+        ({"sha256": SHA2}, SHA2),  # the file's present revision, not the citation's own
+        ({"available": False}, None),
+        ({"status": None}, None),
+        ({"status": "failed"}, None),
+    ],
+)
+async def test_an_empty_confirmation_becomes_a_mark_in_a_bundle(
+    database, tmp_path, change, written
+):
+    await _fill(database)
+    _empty_confirmation(database, 1)
+    _store_mark(database, 1, SHA3)  # the empty confirmation goes before it
+    with database.engine("os").begin() as conn:
+        if change == {"status": None}:
+            conn.exec_driver_sql("DELETE FROM index_outcomes")
+        elif change:
+            change_material(conn, "a.pdf", **change)
+
+    await _transfer(database).dump("os", tmp_path / "data", BOTH, {})
+    line = _lines(tmp_path / "data")[_handle(1)]
+    assert line.get("not_found_at") == (written or SHA3)
+    assert line["confirmation"] is None
+
+    await _transfer(database).dump("os", tmp_path / "backup", BOTH)
+    assert "not_found_at" not in _lines(tmp_path / "backup")[_handle(1)]
+    with database.engine("os").connect() as conn:
+        kept = conn.exec_driver_sql("SELECT sha256 FROM evidence_confirmations").all()
+    assert [tuple(row) for row in kept] == [("",)]
+
+
+async def test_a_loaded_mark_makes_the_citation_changed(database, staged, tmp_path):
+    data = _good()
+    data["map/evidence"][0]["not_found_at"] = SHA
+    _write(tmp_path / "data", data)
+    await _move_materials(database, staged)
+    transfer = _transfer(staged)
+    await transfer.load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
+
+    (topic,) = await PresentMaps(staged).read("os")
+    assert [s.state for s in topic.sources] == ["changed"]
+    with staged.engine("os").connect() as conn:
+        assert [r.sha256 for r in conn.exec_driver_sql(MARKS)] == [SHA]
+
+
+@pytest.mark.parametrize(
+    ("changes", "cause"),
+    [
+        (
+            {"not_found_at": SHA2, "confirmation": {"sha256": SHA2, "page": 1, "handle": None}},
+            "a confirmation names the revision at which the text was not found",
+        ),
+        ({"not_found_at": "secret revision"}, "not_found_at"),
+        ({"not_found_at": ""}, "not_found_at"),
+    ],
+)
+async def test_a_mark_that_contradicts_a_confirmation_is_refused(staged, tmp_path, changes, cause):
+    data = _good()
+    data["map/evidence"][0] |= changes
+    _write(tmp_path / "data", data)
+    with pytest.raises(InvalidMapData, match=cause) as refused:
+        await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
+    assert "secret" not in str(refused.value)

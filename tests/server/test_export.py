@@ -18,6 +18,7 @@ from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import MapCounts, UnexportableEvidence
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlTransferStore
 from groundly_server.modules.grounding.application import BankTransfer
+from groundly_server.modules.grounding.domain import Passage, PlannedTopic
 from groundly_server.modules.sharing import (
     DATA_ENTRIES,
     ExportBundle,
@@ -48,6 +49,8 @@ from groundly_server.modules.subjects import (
 from groundly_server.modules.subjects.adapters import FileRegistry
 
 from tests.server.bundles import FILE, PATH, SHA, SOURCE, named_pipe, needs_pipes, sound_bundle
+from tests.server.material_rows import insert_material
+from tests.server.present_stores import PresentMaps
 
 
 def _material(path: str, content: bytes, **over) -> Material:
@@ -117,7 +120,7 @@ class _Course:
     async def counts(self, subject: str) -> MapCounts:
         return MapCounts(2, 1)
 
-    async def dump(self, subject: str, folder: Path, parts) -> MapCounts:
+    async def dump(self, subject: str, folder: Path, parts, marks=None) -> MapCounts:
         self.dumped.append(tuple(parts))
         if self.unexportable:
             raise UnexportableEvidence(self.unexportable)
@@ -648,3 +651,25 @@ async def test_a_taken_bundle_outlives_its_time(tmp_path, monkeypatch):
     assert taken.path.exists()
     taken.close()
     assert not taken.path.exists()
+
+
+@pytest.mark.parametrize("parts", ["index,map", None])
+async def test_a_stored_mark_is_in_every_bundle(tmp_path, parts):
+    database = SubjectDatabase(tmp_path / "bank")
+    FileRegistry(tmp_path / "bank").write_manifest(Manifest("apd", None, "t"))
+    with database.engine("apd").begin() as conn:
+        insert_material(conn, "a.pdf", SHA, source=SOURCE)
+    passage = Passage("a" * 16, SOURCE, "a.pdf", SHA, 1, None, "a passage", 1.0)
+    topic = PlannedTopic(None, "Big", "Big", (passage,), ())
+    await PresentMaps(database).replace("apd", "default", [topic], ())
+    with database.engine("apd").begin() as conn:
+        conn.exec_driver_sql(f"INSERT INTO evidence_marks SELECT id, '{SHA}' FROM evidence")
+    bank = BankTransfer(SqlTransferStore(database), SqlBankStore(database))
+
+    class Marked(_Course):
+        async def dump(self, subject: str, folder: Path, parts, marks=None) -> MapCounts:
+            return await bank.dump(subject, folder, parts, marks)
+
+    exported = await _export(Marked(tmp_path), parts)
+    (line,) = _entries(exported.path)["map/evidence.jsonl"].splitlines()
+    assert json.loads(line)["not_found_at"] == SHA

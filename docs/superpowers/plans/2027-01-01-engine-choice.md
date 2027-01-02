@@ -182,7 +182,7 @@ A bundle with citations always has an index: `map` rests on `index` and `questio
 
 **Load.** `_Writer.evidence` inserts a row into `evidence_marks` when the line has the field. `_load` refuses a line whose mark and confirmation name the same revision, with "a confirmation names the revision at which the text was not found". A mark that names neither the passage's revision nor the file's is accepted, because it has no effect.
 
-- [ ] **Step 1: Write the failing tests,** in `test_bank_transfer.py` unless named otherwise.
+- [x] **Step 1: Write the failing tests,** in `test_bank_transfer.py` unless named otherwise.
   - `test_a_dump_without_marks_has_the_same_bytes`: with `None` and with `{}`, compare with lines written out in the test, without the new field.
   - `test_a_given_mark_is_written_and_the_course_keeps_its_rows`: the line has the field, and every table of the dumped `subject.db` reads as before.
   - `test_a_mark_drops_only_the_confirmation_at_its_revision`.
@@ -192,10 +192,10 @@ A bundle with citations always has an index: `map` rests on `index` and `questio
   - `test_a_mark_that_contradicts_a_confirmation_is_refused`, and a mark that is no sha256 is refused without quoting it.
   - `test_export.py::test_a_stored_mark_is_in_every_bundle`: through the export handler, with the parts `index,map` and with all parts.
   - `test_restore.py::test_a_course_with_a_stored_mark_is_backed_up_and_looked_up_again`: the list in the folder has no such field. The restore asks RAG about the citation (let `Search` there record its requests). If RAG finds the text, it is current. If not, it reads "changed" through the empty confirmation. `evidence_marks` is empty both times.
-- [ ] **Step 2:** Run them and see them fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `tests/server/test_bank_transfer.py tests/server/test_import.py tests/server/test_export.py tests/server/test_backup.py tests/server/test_restore.py tests/security/test_backup_restore.py` and the checks.
-- [ ] **Step 5: Commit** `feat(grounding): carry a citation's mark in a bundle`.
+- [x] **Step 2:** Run them and see them fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `tests/server/test_bank_transfer.py tests/server/test_import.py tests/server/test_export.py tests/server/test_backup.py tests/server/test_restore.py tests/security/test_backup_restore.py` and the checks.
+- [x] **Step 5: Commit** `feat(grounding): carry a citation's mark in a bundle`.
 
 ---
 

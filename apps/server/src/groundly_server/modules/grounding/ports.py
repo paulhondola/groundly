@@ -176,7 +176,13 @@ class TransferSnapshot(Protocol):
     def questions(self) -> Iterable[Row]: ...
 
     def evidence(self, cited_by: Numbered) -> Iterable[Row]:
-        """What topics cite, or what questions cite and no topic does."""
+        """What topics cite, or what questions cite and no topic does. A row with a stored mark
+        has it as `not_found_at`."""
+        ...
+
+    def lost(self) -> Mapping[str, str]:
+        """By key, the citations with an empty confirmation whose file the course's index
+        searches, each with that file's present revision."""
         ...
 
 

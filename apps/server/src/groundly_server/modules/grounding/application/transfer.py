@@ -7,7 +7,7 @@ structural checks, never their searches, and one fault refuses everything. No me
 from a line."""
 
 import secrets
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
@@ -82,10 +82,32 @@ def _importable(rows: Iterable[Row], refused: set[str]) -> Iterator[Row]:
         yield row
 
 
-def _dump(snapshot: TransferSnapshot | None, folder: Path, parts: Sequence[str]) -> MapCounts:
+def _marked(
+    rows: Iterable[Row], marks: Mapping[str, str] | None, lost: Mapping[str, str]
+) -> Iterator[Row]:
+    """Evidence lines with the marks they travel with; none without `marks`, which is a backup. A
+    confirmation at the mark's revision would make the citation current again, so it stays here."""
+    for row in rows:
+        line = dict(row)
+        stored = line.pop("not_found_at", None)
+        key = line["handle"]
+        if marks is not None and (mark := marks.get(key) or lost.get(key) or stored):
+            line["not_found_at"] = mark
+            if line["confirmation"] and line["confirmation"]["sha256"] == mark:
+                line["confirmation"] = None
+        yield line
+
+
+def _dump(
+    snapshot: TransferSnapshot | None,
+    folder: Path,
+    parts: Sequence[str],
+    marks: Mapping[str, str] | None,
+) -> MapCounts:
     counts = {"map": 0, "questions": 0}
     highests = {"map": 0, "questions": 0}
     refused: set[str] = set()
+    lost = {} if snapshot is None or marks is None else snapshot.lost()
     for part, rows_name, table in (
         ("map", "topics", "topics"),
         ("questions", "questions", "questions"),
@@ -101,7 +123,8 @@ def _dump(snapshot: TransferSnapshot | None, folder: Path, parts: Sequence[str])
             highest = highests[part] = snapshot.highest_id(table)
         header = {"highest_id": highest} if highest else None
         counts[part] = write_lines(folder, f"{part}/{rows_name}.jsonl", rows, header)
-        write_lines(folder, f"{part}/evidence.jsonl", _importable(evidence, refused))
+        lines = _importable(_marked(evidence, marks, lost), refused)
+        write_lines(folder, f"{part}/evidence.jsonl", lines)
     if refused:
         raise UnexportableEvidence(sorted(refused))
     return MapCounts(counts["map"], counts["questions"], highests["map"], highests["questions"])
@@ -171,6 +194,7 @@ class _Evidence(Strict):
     profile: _Short
     created_at: _Short
     confirmation: _Confirmation | None
+    not_found_at: Sha256 | None = None  # written only when there is one
 
 
 def _rows(folder: Path, name: str, shape: type[Strict]) -> Iterator[tuple[Line, dict[str, Any]]]:
@@ -285,6 +309,10 @@ def _load(writer: TransferWriter, folder: Path, parts: Sequence[str]) -> MapCoun
             confirmation = row["confirmation"]
             if confirmation is not None and confirmation["sha256"] == row["sha256"]:
                 raise line.refuse("a confirmation names a revision other than the passage's own")
+            if confirmation is not None and confirmation["sha256"] == row["not_found_at"]:
+                raise line.refuse(
+                    "a confirmation names the revision at which the text was not found"
+                )
             ids[row["handle"]] = writer.evidence(row | {"handle": secrets.token_hex(8)})
     for handle, line in cited.items():
         if handle not in ids:
@@ -310,8 +338,18 @@ class BankTransfer:
         self._rows = rows
         self._bank = bank
 
-    async def dump(self, subject: str, folder: Path, parts: Sequence[str]) -> MapCounts:
-        return await self._rows.dump(subject, lambda snapshot: _dump(snapshot, folder, parts))
+    async def dump(
+        self,
+        subject: str,
+        folder: Path,
+        parts: Sequence[str],
+        marks: Mapping[str, str] | None = None,
+    ) -> MapCounts:
+        """`marks`, from a citation's key to the revision at which its text wasn't found, makes an
+        export, which also carries the stored marks; None is a backup, which carries none."""
+        return await self._rows.dump(
+            subject, lambda snapshot: _dump(snapshot, folder, parts, marks)
+        )
 
     async def load(
         self,

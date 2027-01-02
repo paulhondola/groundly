@@ -83,7 +83,15 @@ class SubjectFiles(Protocol):
 
 
 class MapData(Protocol):
-    async def dump(self, subject: str, folder: Path, parts: Sequence[str]) -> MapCounts: ...
+    async def dump(
+        self,
+        subject: str,
+        folder: Path,
+        parts: Sequence[str],
+        marks: Mapping[str, str] | None = None,
+    ) -> MapCounts:
+        """A mapping, also an empty one, writes marks into the evidence lines."""
+        ...
 
     async def load(
         self,

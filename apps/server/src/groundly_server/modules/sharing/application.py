@@ -276,7 +276,7 @@ class ExportBundleHandler:
                 counts = None
                 if "map" in parts:
                     try:
-                        counts = await self._map.dump(subject, folder, parts)
+                        counts = await self._map.dump(subject, folder, parts, {})
                     except UnexportableEvidence as e:
                         cause = f"{e} — leave map out with `--parts`"
                         raise NotExportable(subject, cause) from None
