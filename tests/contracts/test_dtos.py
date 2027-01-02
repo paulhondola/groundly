@@ -209,13 +209,11 @@ def test_a_model_name_is_taken_exactly_for_the_purpose_model():
         {"purpose": "model"},
         {"purpose": "all", "model": "mineru"},
         {"purpose": "index", "model": "mineru"},
-        {"purpose": "model", "model": ""},
-        {"purpose": "model", "model": "x" * 101},
     ]
     for fields in refused:
         with pytest.raises(ValidationError):
             RagInstallRequest.model_validate(fields)
     assert InstallModelsBody().name is None
-    for name in ("", "x" * 101):
-        with pytest.raises(ValidationError):
-            InstallModelsBody(name=name)
+    for name in ("", "x" * 101):  # the service refuses these in the words for any unknown name
+        assert InstallModelsBody(name=name).name == name
+        assert RagInstallRequest(purpose="model", model=name).model == name

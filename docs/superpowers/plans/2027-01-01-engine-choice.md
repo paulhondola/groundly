@@ -275,7 +275,7 @@ A backup of a course on another engine already restores: the restore gives each 
 **Until Task 11, no real engine is offered.** So the tests get one of their own: `create_app(extra_presets=[THROWAWAY_PRESET], extra_engines=[replace(THROWAWAY, model="throwaway")])` with `THROWAWAY_MODEL` in the store, as `test_no_request_fetches_an_optional_model` and `optional_model_core` already do. `THROWAWAY_PRESET` is offered. An engine that isn't offered is the same with `replace(THROWAWAY_PRESET, offered=False)`.
 
 **Contracts.**
-- `RagInstallRequest.purpose` gets the value `"model"`, and the request a field `model: str | None = None` (1 to 100 characters). A validator requires `model` exactly when the purpose is `"model"`.
+- `RagInstallRequest.purpose` gets the value `"model"`, and the request a field `model: str | None = None` (any text, so that an empty or very long name gets the words for an unknown one). A validator requires `model` exactly when the purpose is `"model"`.
 - `InstallModelsBody(name: str | None = None)` with the same bounds replaces `Empty` on `POST /api/models/install`. `{}` stays valid.
 - `ModelInfo.state` gets the value `"optional"`.
 

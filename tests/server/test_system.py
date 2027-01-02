@@ -463,9 +463,13 @@ async def test_a_named_install_passes_the_name_on_and_keeps_the_refusal(
     ):
         refused = await client.post("/api/models/install", json={"name": "mineru"})
         assert (refused.status_code, refused.json()) == (status, {"detail": "the cause"})
-        assert (await client.post("/api/models/install", json={"name": ""})).status_code == 422
+        empty = await client.post("/api/models/install", json={"name": ""})
+        assert empty.status_code == status  # the service answers it, as any name
 
-    assert sent == [b'{"purpose":"model","model":"mineru"}']
+    assert sent == [
+        b'{"purpose":"model","model":"mineru"}',
+        b'{"purpose":"model","model":""}',
+    ]
 
 
 @pytest.fixture

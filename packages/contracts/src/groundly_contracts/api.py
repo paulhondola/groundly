@@ -340,7 +340,7 @@ class ModelList(_Strict):
 class InstallModelsBody(_Strict):
     """Without a name, every model Groundly needs; with one, that engine's optional model."""
 
-    name: str | None = Field(None, min_length=1, max_length=100)
+    name: str | None = None  # any text: the service answers one it doesn't offer in words
 
 
 class Uninstalled(_Strict):

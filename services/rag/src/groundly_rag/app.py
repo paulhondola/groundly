@@ -869,7 +869,8 @@ def create_app(
             if engine is None or engine.model is None:
                 offered = ", ".join(installable)
                 choice = f"use one of: {offered}" if offered else "this Groundly offers none"
-                raise HTTPException(422, f"there is no optional model `{req.model}` — {choice}")
+                named = req.model if len(req.model) <= 100 else f"{req.model[:100]}…"
+                raise HTTPException(422, f"there is no optional model `{named}` — {choice}")
             if cause := engine.cannot_run():
                 raise HTTPException(409, cause)
             needed = [engine.model]

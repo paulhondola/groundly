@@ -400,9 +400,7 @@ class WorkerHealth(_Strict):
 class RagInstallRequest(_Strict):
     purpose: Literal["all", "index", "model"]
     # The optional model asked for by name: given for the purpose "model" and no other.
-    model: str | None = Field(
-        None, min_length=1, max_length=100, exclude_if=lambda name: name is None
-    )
+    model: str | None = Field(None, exclude_if=lambda name: name is None)
 
     @model_validator(mode="after")
     def _a_name_for_a_named_model(self) -> "RagInstallRequest":

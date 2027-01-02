@@ -311,6 +311,11 @@ async def test_a_refused_name_downloads_nothing(tmp_path, offered):
             reply = await client.post("/models/install", json=_named(name))
             cause = f"there is no optional model `{name}` — {ends}"
             assert (reply.status_code, reply.json()["detail"]) == (422, cause)
+        # An empty or very long name gets the same answer, and is not repeated in full.
+        for name, said in (("", ""), ("x" * 5000, "x" * 100 + "…")):
+            reply = await client.post("/models/install", json=_named(name))
+            cause = f"there is no optional model `{said}` — {ends}"
+            assert (reply.status_code, reply.json()["detail"]) == (422, cause)
 
     assert not root.exists()
 
