@@ -70,7 +70,7 @@ The table lives in the script, not in `ci.yml`.
 | `py (telemetry)` | telemetry, contracts |
 | `py (sandbox)` | sandbox, contracts, telemetry |
 | `py (bridge)` | bridge, mcp, sandbox, contracts, telemetry |
-| `workspace`, `browser`, `macos`, `macos-models` | any Python package. `browser` also for `apps/ui` |
+| `workspace`, `browser`, `macos`, `macos-models`, `macos-kills` | any Python package. `browser` also for `apps/ui` |
 | `linux-sandbox`, `windows` | the packages their listed tests use |
 | `ui` | `apps/ui`, server, contracts |
 | `web` | `web/`, `tests/web` |
@@ -102,7 +102,7 @@ The script gets tests of its own: docs only, one package, a shared file, an unkn
 ### Shortening
 
 - **Side by side:** `browser`, `workspace` and `web` run their tests with `pytest-xdist`, starting with 4 workers. It joins the dev dependencies and is turned on only in those CI commands, so a local `pytest` works as before.
-- **`macos` becomes two jobs**, because its tests load real models that may not fit in one machine's memory together. `macos` keeps its name and the sandbox and agent tests. `macos-models` gets the tests that load the real embedding and reranking models. Their run times decide where the rest go. Together they run every `slow` test that `macos` runs today, and a test checks that none is lost.
+- **`macos` becomes two jobs**, because its tests load real models that may not fit in one machine's memory together. `macos` keeps its name and the sandbox and agent tests. `macos-models` gets the tests that load the real embedding and reranking models. Their run times decide where the rest go. Together they run every `slow` test that `macos` runs today, and a test checks that none is lost. Since 2027-01-02 a third job, `macos-kills`, runs the tests that kill a backup or a restore (`tests/integration/test_backup_kills.py`), about 10 minutes, beside `macos`. It starts whenever `macos` does. A full run then needs four of the five macOS jobs GitHub runs at once, `install` included, so some jobs of a second full run at the same time wait.
 - **The factory** starts a review without waiting for its `SLOW_JOBS`. `macos-models` joins that list, and the test that pins it.
 - **No uv cache on Linux x86.** Restoring its 3.1 GB takes about 50 s and the install another 16 s. Jobs without the cache need about 31 s in all.
 - **Old runs are cancelled** when a PR gets a newer commit. Runs on `main` never are.
@@ -133,7 +133,7 @@ Measured on 2026-12-26 and 2026-12-27 on PR 158.
 | `macos-models` | 8.5 min | 9.8 min |
 | `web` | 4.9 min | 5.4 min |
 
-The app target was "about 10 minutes" and is corrected above. There is no room to spare: new tests in `workspace` or `macos` make a full run longer. GitHub runs at most five macOS jobs at once and a full run needs two, so a third full run at the same time waits for a free machine.
+The app target was "about 10 minutes" and is corrected above. There is no room to spare: new tests in `workspace` or `macos` make a full run longer. GitHub runs at most five macOS jobs at once and a full run needed two then, so a third full run at the same time waited for a free machine. Shortening, above, has the number since `macos-kills`.
 
 **Random failures.** Before those five runs, five tests failed at random, each once. All five were timing mistakes in the tests' own setup, and no fix loosened what a test checks. The last fix got one more change after the five runs: each agent writes a file of its own, because agents sharing one could crash each other. More failures can turn up after the merge.
 
