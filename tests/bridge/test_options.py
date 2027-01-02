@@ -1,7 +1,6 @@
 """A reading: what the agent offers, read without a token, a tool or a prompt."""
 
 import asyncio
-import contextlib
 import dataclasses
 import json
 import os
@@ -12,12 +11,12 @@ import time
 import httpx
 import psutil
 import pytest
-import uvicorn
 from groundly_bridge.profiles import claude_profile
 from groundly_bridge.signin import SIGNED_OUT
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.bridge.harness import FAKE_AGENT, SANDBOX_TOKEN, TOKEN, Fake, bridge
+from tests.serving import port_of, serving
 
 _EFFORTS = [["default", "Default"], ["low", "Low"], ["high", "High"]]
 MODELS = [
@@ -72,24 +71,6 @@ def gone(pid: int) -> bool:
         return True
 
 
-@contextlib.asynccontextmanager
-async def served(app):
-    """The bridge on a real port: only there does a client that goes away look as it does to
-    the service."""
-    config = uvicorn.Config(app, port=0, lifespan="off", log_level="warning")
-    server = uvicorn.Server(config)
-    task = asyncio.create_task(server.serve())
-    while not server.started:
-        assert not task.done(), "the server did not start"
-        await asyncio.sleep(0.01)
-    try:
-        yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
-    finally:
-        server.should_exit = True
-        server.force_exit = True
-        await task
-
-
 @pytest.mark.parametrize("grouped", [False, True], ids=["flat", "grouped"])
 async def test_a_reading_lists_each_model_with_its_efforts(tmp_path, grouped):
     async with bridge(Fake(tmp_path, models=MODELS, grouped=grouped)) as b:
@@ -107,17 +88,36 @@ async def test_a_reading_lists_each_model_with_its_efforts(tmp_path, grouped):
     assert unknown.json() == {"detail": "there is no agent named nobody"}
 
 
-async def test_a_reading_gets_no_token_no_tool_and_no_prompt(tmp_path):
-    fake = Fake(tmp_path, models=MODELS)
+@pytest.mark.parametrize(
+    ("what", "script", "config", "asked"),
+    [
+        ("options", {"models": MODELS}, [["model", "opus"], ["model", "haiku"]], 0),
+        (
+            "usage",
+            {
+                "models": [model("opus", name="Opus 5"), model("sonnet", name="Sonnet")],
+                "quota": {"pools": []},
+            },
+            [],
+            1,
+        ),
+    ],
+    ids=["options", "usage"],
+)
+async def test_a_reading_gets_no_token_no_tool_and_no_prompt(tmp_path, what, script, config, asked):
+    fake = Fake(tmp_path, **script)
     options = claude_profile().session_meta
     fake.profile = dataclasses.replace(fake.profile, session_meta=options)
     async with bridge(fake) as b:
-        assert (await b.options()).status_code == 200
+        r = await getattr(b, what)()
         assert await b.sandboxes() == []
+    assert r.status_code == 200, r.text
+    if what == "usage":
+        assert r.json() == {"pools": [], "update_command": None}
     seen = fake.seen()
     assert (seen["mcp_servers"], seen["prompts"], seen["system_prompt"]) == ([], [], None)
     assert seen["meta"] == options
-    assert seen["config"] == [["model", "opus"], ["model", "haiku"]]
+    assert (seen["config"], seen.get("quota_asked", 0)) == (config, asked)
     (launch,) = b.launched
     sent = launch.model_dump_json()
     assert SANDBOX_TOKEN not in sent and TOKEN not in sent
@@ -230,7 +230,13 @@ async def test_a_launch_that_outlasts_the_limit_is_deleted(tmp_path):
 
 
 async def test_a_reading_whose_client_goes_away_leaves_nothing(tmp_path):
-    async with bridge(silent(tmp_path)) as b, served(b.app) as url:
+    # The bridge on a real port: only there does a client that goes away look as it does to
+    # the service.
+    async with (
+        bridge(silent(tmp_path)) as b,
+        serving(b.app, port=0, lifespan="off", force_exit=True) as server,
+    ):
+        url = f"http://127.0.0.1:{port_of(server)}"
         body = {"sandbox": {"url": "http://sandbox", "token": SANDBOX_TOKEN}, "deny": []}
         headers = {"Authorization": "Bearer b"}
         async with httpx.AsyncClient(base_url=url, headers=headers, trust_env=False) as client:

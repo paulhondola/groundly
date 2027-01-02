@@ -12,23 +12,31 @@ from groundly_contracts.api import RunEvent
 from groundly_server.modules.jobs.domain import Job
 from playwright.async_api import Page, expect
 
-from tests.browser.course import LEDGER, MARKUP, ask, draft, index, map_course, open_tab, tree
-from tests.browser.test_appearance import REFUSED
-from tests.browser.test_course_tabs import index_job, start
-from tests.browser.test_jobs_panel import gate, hub, listeners
-from tests.browser.test_runs import RAN, SLEEP, asked, job, now
-from tests.browser.test_settings import add_job
-from tests.browser.test_sharing import (
-    button,
-    course_form,
-    last_job_succeeds,
-    no_wider_than_the_window,
+from tests.browser.course import (
+    LEDGER,
+    MARKUP,
+    ask,
+    asked,
+    draft,
+    focus,
+    held,
+    index,
+    index_job,
+    map_course,
+    no_sideways_scrolling,
+    now,
+    open_tab,
+    tree,
 )
+from tests.browser.test_appearance import REFUSED
+from tests.browser.test_course_tabs import start
+from tests.browser.test_jobs_panel import hub, listeners
+from tests.browser.test_runs import RAN, SLEEP, job
+from tests.browser.test_settings import add_job
+from tests.browser.test_sharing import button, course_form, last_job_succeeds
 from tests.integration.test_import_http import _held_build
 from tests.integration.test_runs import _mapped, _submit_questions
 from tests.server.bundles import sound_bundle
-
-__all__ = ["gate"]
 
 PAST = "2000-01-01T00:00:00+00:00"
 MADE = now(-3600)
@@ -138,10 +146,6 @@ def opener(page: Page):
 
 def folder(page: Page):
     return courses(page).get_by_role("button", name="Fold the sidebar")
-
-
-async def focus(page: Page) -> None:
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
 
 
 # The table of the spec, highest first: the line, and what makes it hold.
@@ -375,6 +379,7 @@ async def test_stop_on_a_row_stops_its_run(run_site, page):
     await page.keyboard.press("Enter")
     assert (await rc.finished(job_id))["state"] == "cancelled"
     await expect(stop).to_have_count(0)
+    await expect(row(page)).to_be_focused()
 
 
 @pytest.mark.parametrize(
@@ -415,6 +420,14 @@ async def test_a_refused_stop_shows_its_cause(site, page, state, kind, name):
     await expect(cause).to_have_count(0)
 
 
+async def test_a_waiting_run_is_removed_from_its_row(site, page):
+    world = await World().serve(page)
+    world.jobs = [job(7, state="queued")]
+    await page.goto(f"{site.url}/settings")
+    stop = courses(page).get_by_role("button", name="Remove your agent's run in demo")
+    await expect(stop).to_have_text("Remove")
+
+
 async def test_a_refusal_on_one_row_stays_when_another_is_stopped(site, page):
     world = await World().serve(page)
     world.subjects = [info("one"), info("two")]
@@ -431,43 +444,34 @@ async def test_a_refusal_on_one_row_stays_when_another_is_stopped(site, page):
         await expect(causes).to_have_count(count)
 
 
-async def test_opening_a_course_clears_its_failure_for_good(site, page):
+@pytest.mark.parametrize(
+    ("fields", "said", "kept"),
+    [
+        ({"topic": None, "flow": "map"}, "Making the map failed", None),
+        ({"state": "succeeded", "questions": 8}, "8 new questions", PAST),
+    ],
+    ids=["failure", "questions"],
+)
+async def test_opening_a_course_clears_its_news_for_good(site, page, fields, said, kept):
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-    failed = job(90, topic=None, flow="map", finished=now())
+    news = job(90, finished=now(), **fields)
 
     async def jobs(route):
-        await route.fulfill(json={"jobs": [failed]})
+        await route.fulfill(json={"jobs": [news]})
 
     await page.route("**/api/jobs", jobs)
     await page.goto(f"{site.url}/settings")
-    await expect(line(page)).to_have_text("Making the map failed")
+    if kept:
+        await keep(page, "localStorage", "groundly:seen:demo", kept)
+        await page.reload()
+    await expect(line(page)).to_have_text(said)
     await row(page).click()
     await expect(row(page)).to_have_attribute("aria-current", "page")
-    await expect(line(page)).not_to_have_text("Making the map failed")
-    await page.wait_for_function("localStorage.getItem('groundly:seen:demo') !== null")
-    await courses(page).get_by_role("link", name="Settings").click()
-    await page.wait_for_url("**/settings")  # or the reload cancels this navigation
-    await expect(line(page)).to_have_text("No topic map yet")
-    await page.reload()
-    await expect(line(page)).to_have_text("No topic map yet")
-
-
-async def test_opening_a_course_clears_its_new_questions_for_good(site, page):
-    await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-    written = job(90, state="succeeded", finished=now(), questions=8)
-
-    async def jobs(route):
-        await route.fulfill(json={"jobs": [written]})
-
-    await page.route("**/api/jobs", jobs)
-    await page.goto(f"{site.url}/settings")
-    await keep(page, "localStorage", "groundly:seen:demo", PAST)
-    await page.reload()
-    await expect(line(page)).to_have_text("8 new questions")
-    await row(page).click()
-    await page.wait_for_function(f"localStorage.getItem('groundly:seen:demo') !== '{PAST}'")
-    await courses(page).get_by_role("link", name="Settings").click()
-    await page.wait_for_url("**/settings")  # or the reload cancels this navigation
+    await expect(line(page)).not_to_have_text(said)
+    await page.wait_for_function(
+        "was => localStorage.getItem('groundly:seen:demo') !== was", arg=kept
+    )
+    await leave_for_settings(page)
     await expect(line(page)).to_have_text("No topic map yet")
     await page.reload()
     await expect(line(page)).to_have_text("No topic map yet")
@@ -691,10 +695,11 @@ async def test_a_cancelled_import_leaves_no_row(site, page):
         import_job(4, "failed", "read", finished_at=now(-100)),
         index_job(5, "succeeded", subject="read", finished_at=now(-50)),
         import_job(6, "failed", "shown"),
+        import_job(7, "succeeded", "gone"),
     ]
     await page.goto(f"{site.url}/settings")
     await expect(row(page, "shown")).to_be_visible()
-    for name in ("stopped", "again", "read"):
+    for name in ("gone", "stopped", "again", "read"):
         await expect(row(page, name)).to_have_count(0)
 
 
@@ -716,10 +721,10 @@ async def test_a_failed_import_on_a_phone(site, page):
     await page.goto(site.url)
     await expect(line(page, "incoming")).to_have_text("Import failed")
     await expect(course_form(page)).to_have_count(0)
-    await no_wider_than_the_window(page)
+    await no_sideways_scrolling(page)
     await row(page, "incoming").click()
     await expect(main(page).get_by_role("button", name="Retry")).to_be_visible()
-    await no_wider_than_the_window(page)
+    await no_sideways_scrolling(page)
 
 
 @pytest.mark.parametrize("late_reply", [False, True])
@@ -847,14 +852,6 @@ async def test_of_several_failed_runs_the_last_one_is_named(site, page):
     await expect(line(page)).to_have_text("Making the map failed")
 
 
-async def test_an_imported_course_that_was_removed_has_no_row(site, page):
-    world = await World().serve(page)
-    world.jobs = [index_job(4, "succeeded", kind="import", subject="gone")]
-    await page.goto(f"{site.url}/settings")
-    await expect(row(page)).to_be_visible()
-    await expect(row(page, "gone")).to_have_count(0)
-
-
 async def test_a_removed_course_causes_no_reads(site, page):
     world = await World().serve(page)
     world.jobs = [
@@ -953,13 +950,7 @@ async def test_folding_during_a_check_loses_nothing(site, page):
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
     await map_course(site, "demo", draft(LEDGER))
     await ask(site, LEDGER, (await tree(site))[0]["id"])
-    release = asyncio.Event()
-
-    async def hold(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route("**/check", hold)
+    release = await held(page, "**/check")
     await page.goto(f"{site.url}/s/demo/test?n=5")
     await page.get_by_role("radio").first.check()
     await page.get_by_role("button", name="Check", exact=True).click()
@@ -968,9 +959,7 @@ async def test_folding_during_a_check_loses_nothing(site, page):
     await page.keyboard.press("Escape")
     await expect(opener(page)).to_be_focused()
     release.set()
-    await expect(
-        page.locator("main").get_by_text(re.compile("^(Correct|Not correct)"))
-    ).to_be_visible()
+    await expect(page.locator("main").get_by_text(re.compile(r"^(Right|Wrong)\."))).to_be_visible()
 
 
 async def test_opening_it_in_a_narrow_window_is_not_kept(site, page):
@@ -1133,9 +1122,8 @@ async def test_no_load_or_focus_starts_a_service(site, page, gate):
     gate.set()
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
     await map_course(site, "demo", draft(LEDGER))
-    agents, models = asked(page), asked(page, "/api/models")
-    searches: list[str] = []
-    page.on("request", lambda r: searches.append(r.url) if "/search?" in r.url else None)
+    agents, models = asked(page, "/api/runs/agents"), asked(page, "/api/models")
+    searches = asked(page, "/search")
     await page.goto(f"{site.url}/s/demo?tab=material")
     await expect(row(page)).to_be_visible()
     box = page.get_by_role("textbox", name="Search in this course")

@@ -7,20 +7,19 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
 import psutil
 import pytest
-from groundly_contracts.sandbox import Launched, Output, SandboxSupport
+from groundly_contracts.sandbox import Launched, SandboxSupport
 from groundly_sandbox import app as sandbox_app
 from groundly_sandbox import policy
 from groundly_sandbox.apart import apart
-from groundly_sandbox.app import create_app
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-SUPPORTED = SandboxSupport(supported=True, cause=None)
+from tests.sandbox import service
+from tests.sandbox.service import SUPPORTED, launch, output
 
 ECHO = (
     "import sys\n"
@@ -47,37 +46,17 @@ DETACHED = (
 
 
 def body(code: str, **kwargs) -> dict:
-    launch = {"argv": [sys.executable, "-c", code], "env": {}, "read": [], "write": [], "deny": []}
-    return launch | kwargs
+    return service.body([sys.executable, "-c", code]) | kwargs
 
 
-@asynccontextmanager
-async def sandbox(**kwargs):
-    app = create_app(
-        token="t",
-        **{"confine": lambda request, folder: request.argv, "supported": SUPPORTED} | kwargs,
-    )
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app),
-            base_url="http://sandbox",
-            headers={"Authorization": "Bearer t"},
-        ) as client,
-    ):
-        yield client
+def sandbox(**kwargs):
+    """Unconfined and supported unless told otherwise."""
+    unconfined = {"confine": lambda request, folder: request.argv, "supported": SUPPORTED}
+    return service.sandbox(**unconfined | kwargs)
 
 
 async def start(client: httpx.AsyncClient, code: str, **kwargs) -> Launched:
-    r = await client.post("/sandboxes", json=body(code, **kwargs))
-    assert r.status_code == 201, r.text
-    return Launched.model_validate_json(r.content)
-
-
-async def output(client: httpx.AsyncClient, run: Launched, after: int) -> Output:
-    r = await client.get(f"/sandboxes/{run.id}/stdout", params={"after": after})
-    assert r.status_code == 200, r.text
-    return Output.model_validate_json(r.content)
+    return await launch(client, **body(code, **kwargs))
 
 
 async def first_line(client: httpx.AsyncClient, run: Launched) -> str:

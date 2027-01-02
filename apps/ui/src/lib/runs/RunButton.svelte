@@ -29,7 +29,7 @@
     label: string;
     /** What the student can tell their own agent where no run can start, shown above the cause. */
     sentence?: string;
-    /** What `openCourse` returned on the course page; absent elsewhere. */
+    /** The time kept before this opening, on the course page; absent elsewhere. */
     opened?: string | null;
   }
 

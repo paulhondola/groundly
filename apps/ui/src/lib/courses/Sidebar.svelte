@@ -8,15 +8,14 @@
   import { tick } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { page } from "$app/state";
-  import { api, UNREACHABLE } from "#lib/api/client.js";
-  import { message } from "#lib/api/errors.js";
+  import DialogFrame from "#lib/components/DialogFrame.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import AddCourse from "#lib/courses/AddCourse.svelte";
   import CourseRow from "#lib/courses/CourseRow.svelte";
   import { importLine, jobsOf, lineOf, newImports } from "#lib/courses/line.js";
   import { seenAt } from "#lib/courses/seen.svelte.js";
   import { standingsQuery } from "#lib/courses/standings.js";
-  import { endedBadly, FINISHED, type JobInfo, jobsQuery } from "#lib/jobs/queries.js";
+  import { endedBadly, FINISHED, type JobInfo, jobsQuery, stopJob } from "#lib/jobs/queries.js";
   import { said, statusSeen } from "#lib/status/queries.js";
   import StatusGroup from "#lib/status/StatusGroup.svelte";
   import { unfinished } from "#lib/practice/session.svelte.js";
@@ -101,9 +100,7 @@
         mastered: standing?.topics ? standing.mastered / standing.topics : 0,
         jobs: own,
         line: lineOf({
-          name,
           course,
-          brokenCourse: !course,
           standing,
           brokenStanding: !!standings.data?.broken.some((b) => b.name === name),
           ready: jobs.data !== undefined && standings.data !== undefined,
@@ -139,17 +136,7 @@
 
   async function stop(id: number) {
     delete refusals[id];
-    let text: string | null = null;
-    try {
-      const { error } = await api.POST("/api/jobs/{job_id}/cancel", {
-        params: { path: { job_id: id } },
-        body: {},
-      });
-      if (error) text = message(error, `could not stop job ${id}`);
-    } catch {
-      text = UNREACHABLE;
-    }
-    await client.invalidateQueries({ queryKey: ["jobs"], exact: true });
+    const text = await stopJob(client, id);
     if (text) refusals[id] = text;
   }
 
@@ -266,18 +253,7 @@
 </nav>
 
 <Dialog.Root bind:open={adding}>
-  <Dialog.Portal>
-    <Dialog.Overlay class="fixed inset-0 z-40 bg-black/40" />
-    <Dialog.Content
-      class="fixed top-1/2 left-1/2 z-50 flex max-h-[85dvh] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-background p-4 [overflow-wrap:anywhere]"
-    >
-      <div class="flex items-center justify-between gap-3">
-        <Dialog.Title class="font-semibold">Add a course</Dialog.Title>
-        <Dialog.Close class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">
-          Close
-        </Dialog.Close>
-      </div>
-      <AddCourse onqueued={closing(openings)} />
-    </Dialog.Content>
-  </Dialog.Portal>
+  <DialogFrame title="Add a course">
+    <AddCourse onqueued={closing(openings)} />
+  </DialogFrame>
 </Dialog.Root>

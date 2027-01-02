@@ -15,7 +15,7 @@ NOT_FOUND = ""
 class MaterialChanged(RuntimeError):
     def __init__(self, relative_path: str) -> None:
         super().__init__(
-            f"{relative_path} changed while the map was being checked — nothing was stored, "
+            f"{relative_path!r} changed while the map was being checked — nothing was stored, "
             "submit the map again"
         )
 

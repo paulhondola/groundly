@@ -23,6 +23,7 @@ from groundly_bridge.profiles import (
     _node,
     _package_root,
     _relay_reads,
+    _version,
     short_env,
 )
 
@@ -234,13 +235,6 @@ async def renew(sign_in: CodexSignIn, folder: str) -> str | None:
     return UNCHECKED if answers is None else _verdict(*answers)
 
 
-def _version(package: Path) -> str | None:
-    try:
-        return str(json.loads((package / "package.json").read_bytes())["version"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
 def version_cause(package: Path) -> str | None:
     """The cause, when the adapter at `package` or the Codex inside it isn't the tested one."""
     if _version(package) != ADAPTER_VERSION:
@@ -325,8 +319,8 @@ def codex_profile(
     renewal_env: dict[str, str] | None = None,
 ) -> Profile:
     def resolve(path_env: str) -> Launch:
-        # No run with a real account has succeeded on Linux yet. The tests there call
-        # `_resolve`, so that what a launch would be stays held to its promises.
+        # Unavailable on Linux until a run with a real account has passed there. The tests there
+        # call `_resolve`, so that what a launch would be stays held to its promises.
         if platform == "linux":
             raise Unavailable("Codex runs on Linux aren't ready yet")
         return _resolve(path_env, platform, settings, renewal_env)

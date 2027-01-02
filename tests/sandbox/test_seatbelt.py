@@ -8,65 +8,35 @@ import subprocess
 import sys
 import tempfile
 import uuid
-from contextlib import asynccontextmanager
 from pathlib import Path
 
-import httpx
 import psutil
 import pytest
-from groundly_contracts.sandbox import Launched, Output
-from groundly_sandbox.app import create_app
+from groundly_contracts.sandbox import Output
+
+from tests.sandbox.service import (
+    PYTHON_READS,
+    launch,
+    printed,
+    python_launch,
+    sandbox,
+    status,
+)
 
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(sys.platform != "darwin", reason="Seatbelt is macOS only"),
 ]
 
-PYTHON_READS = [sys.prefix, sys.base_prefix]
-
-
-@asynccontextmanager
-async def sandbox(**kwargs):
-    app = create_app(token="t", **kwargs)
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app),
-            base_url="http://sandbox",
-            headers={"Authorization": "Bearer t"},
-        ) as client,
-    ):
-        yield client
-
-
-async def launch(client, argv, **kwargs) -> Launched:
-    body = {"argv": argv, "env": {}, "read": [], "write": [], "deny": []} | kwargs
-    r = await client.post("/sandboxes", json=body)
-    assert r.status_code == 201, r.text
-    return Launched.model_validate_json(r.content)
-
-
-async def finish(client, run: Launched) -> str:
-    text, chunk = "", None
-    while chunk is None or chunk.exit_code is None:
-        r = await client.get(f"/sandboxes/{run.id}/stdout", params={"after": len(text)})
-        chunk = Output.model_validate_json(r.content)
-        text += chunk.data
-    return text
-
 
 async def sh(client, script: str, **kwargs) -> list[str]:
-    return (await finish(client, await launch(client, ["/bin/sh", "-c", script], **kwargs))).split()
+    return (
+        await printed(client, await launch(client, ["/bin/sh", "-c", script], **kwargs))
+    ).split()
 
 
 async def python(client, code: str, **kwargs) -> str:
-    kwargs["read"] = [*PYTHON_READS, *kwargs.get("read", [])]
-    return await finish(client, await launch(client, [sys.executable, "-c", code], **kwargs))
-
-
-def status(command: str) -> str:
-    """The command's exit status as `0` or `1`; a confined process's stderr is thrown away."""
-    return f"if {command} >/dev/null; then echo 0; else echo 1; fi"
+    return await printed(client, await python_launch(client, code, **kwargs))
 
 
 async def test_the_real_home_is_closed():
@@ -225,7 +195,7 @@ async def test_only_its_own_socket_can_be_connected():
                 mine.listen()
                 r = await client.post(f"/sandboxes/{run.id}/stdin", json={"data": "go\n"})
                 assert r.status_code == 204
-                assert (await finish(client, run)).split() == ["0", "1"]
+                assert (await printed(client, run)).split() == ["0", "1"]
 
 
 async def test_a_read_allowance_is_readable_and_not_writable(tmp_path):
@@ -438,7 +408,7 @@ async def test_stopping_a_run_ends_a_child_left_behind():
     # from outside.
     async with sandbox() as client:
         run = await launch(client, [sys.executable, "-c", ORPHANED], read=PYTHON_READS)
-        child = psutil.Process(int(await finish(client, run)))
+        child = psutil.Process(int(await printed(client, run)))
         assert child.is_running()
         assert (await client.delete(f"/sandboxes/{run.id}")).status_code == 204
     _, alive = psutil.wait_procs([child], timeout=5)
@@ -452,7 +422,7 @@ async def test_mounting_in_the_run_folder_is_refused():
         run = await launch(client, ["/bin/sh", "-c", f"/bin/mkdir m && {{ {mount}; }}"])
         target = Path(run.folder) / "m"
         try:
-            out = await finish(client, run)
+            out = await printed(client, run)
             assert not os.path.ismount(target)
             assert out.split() == ["1"]
         finally:

@@ -3,6 +3,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import AnswerCard from "#lib/practice/AnswerCard.svelte";
   import { masteryLabel } from "#lib/practice/mastery.js";
+  import { scope, when } from "#lib/practice/PastTests.svelte";
   import { attemptQuery, progressQuery } from "#lib/practice/queries.js";
   import RunButton from "#lib/runs/RunButton.svelte";
   import { down, said, statusSeen } from "#lib/status/queries.js";
@@ -35,12 +36,6 @@
   const removed = $derived(
     data ? Math.max(0, data.drawn - data.answers.length) : 0,
   );
-  const scope = $derived(
-    data?.scope_title ??
-      (data?.scope_topic_id == null ? "Whole course" : "Removed topic"),
-  );
-  const when = (iso: string) =>
-    new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 </script>
 
 <svelte:head>
@@ -53,7 +48,7 @@
   <header class="flex flex-col gap-1 [overflow-wrap:anywhere]">
     <a href={mapHref} class="text-sm text-muted-foreground hover:text-foreground">← Back to {subject}</a>
     <h1 class="text-xl font-semibold">
-      Test result{#if data}: {scope}{/if}
+      Test result{#if data}: {scope(data)}{/if}
     </h1>
     {#if data}
       <p class="text-sm text-muted-foreground">
@@ -87,15 +82,13 @@
             {data.score.awaiting === 1 ? "answer awaits" : "answers await"} review.
           </p>
         {/if}
-        {#key subject}
-          <RunButton
-            {subject}
-            flow="grade"
-            offer={(progress.data?.awaiting_review ?? 0) > 0 || data.score.awaiting > 0}
-            label="Grade now"
-            sentence={data.score.awaiting > 0 ? "grade my test" : undefined}
-          />
-        {/key}
+        <RunButton
+          {subject}
+          flow="grade"
+          offer={(progress.data?.awaiting_review ?? 0) > 0 || data.score.awaiting > 0}
+          label="Grade now"
+          sentence={data.score.awaiting > 0 ? "grade my test" : undefined}
+        />
         {#if removed > 0}
           <p class="text-sm text-muted-foreground">
             {removed === 1 ? "1 question was" : `${removed} questions were`} removed before you submitted

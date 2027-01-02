@@ -3,13 +3,11 @@ No test starts the real one."""
 
 import asyncio
 import contextlib
-import dataclasses
 import json
 import logging
 import os
 import signal
 import socket
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -24,7 +22,7 @@ from groundly_bridge.signin import Checks, NotSignedIn
 from groundly_contracts.acp import Address, BridgeRunRequest
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-from tests.bridge.harness import Fake, bridge, end
+from tests.bridge.harness import Fake, Recorded, bridge, end, failed_turn, launching, span_rows
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a script")
 
@@ -41,7 +39,7 @@ EMAIL = "canary-student@example.com"
 OK = json.dumps({"loggedIn": True, "authMethod": "claude.ai", "email": EMAIL})
 
 
-class StandIn:
+class StandIn(Recorded):
     """A `claude` that appends its start and end to a record, sleeps and answers as told."""
 
     def __init__(
@@ -79,25 +77,6 @@ sys.exit({code})
         self.path.chmod(0o755)
         self.sign_in = SignIn(str(self.path), str(folder / "students-own"))
 
-    def entries(self, at: str = "start") -> list[dict]:
-        if not self.record.exists():
-            return []
-        lines = self.record.read_text().splitlines()
-        return [e for line in lines if (e := json.loads(line))["at"] == at]
-
-    async def until(self, at: str = "start", count: int = 1) -> list[dict]:
-        async with asyncio.timeout(15):
-            while len(found := self.entries(at)) < count:
-                await asyncio.sleep(0.02)
-        return found
-
-
-def checked(fake: Fake, stand_in: StandIn) -> Fake:
-    """The same agent, with a sign-in check before its launch."""
-    launch = dataclasses.replace(fake.profile.resolve(""), sign_in=stand_in.sign_in)
-    fake.profile = dataclasses.replace(fake.profile, resolve=lambda path: launch)
-    return fake
-
 
 def folders_left(entries: list[dict]) -> list[str]:
     return [e["env"]["TMPDIR"] for e in entries if os.path.exists(e["env"]["TMPDIR"])]
@@ -131,7 +110,7 @@ async def test_what_the_check_gives_the_program(tmp_path, monkeypatch):
         "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
     }
     claude = StandIn(tmp_path / "claude")
-    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
+    async with bridge(launching(Fake(tmp_path / "fake", steps=[]), sign_in=claude.sign_in)) as b:
         assert end(await b.run()).outcome == "completed"
     (given,) = claude.entries()
     env, folder = given["env"], given["env"]["TMPDIR"]
@@ -182,7 +161,9 @@ async def test_each_answer_ends_or_starts_the_run(tmp_path, monkeypatch, answer,
     if answer is None:
         claude.path.unlink()
     options = {"checks": Checks(answer=0.5)} if slow else {}
-    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude), **options) as b:
+    async with bridge(
+        launching(Fake(tmp_path / "fake", steps=[]), sign_in=claude.sign_in), **options
+    ) as b:
         ended = end(await b.run())
         launched = len(b.launched)
     expected = ("completed", None, 1) if cause is None else ("failed", cause, 0)
@@ -217,7 +198,9 @@ async def test_a_check_that_gives_up_leaves_the_next_one_free(tmp_path, monkeypa
 async def test_the_folder_is_gone_after_every_outcome(tmp_path, how):
     claude = StandIn(tmp_path / "claude", sleep=30 if how == "killed" else 1)
     options = {"checks": Checks(limit=0.5)} if how == "killed" else {}
-    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude), **options) as b:
+    async with bridge(
+        launching(Fake(tmp_path / "fake", steps=[]), sign_in=claude.sign_in), **options
+    ) as b:
         await b.start()
         (given,) = await claude.until("start")
         if how == "stop":
@@ -242,20 +225,15 @@ async def test_the_email_address_goes_nowhere(tmp_path, caplog, capfd):
         json.dumps({"loggedIn": True, "authMethod": "api_key", "email": EMAIL}),
     )
     fine = StandIn(tmp_path / "fine")
-    one = checked(Fake(tmp_path / "one", id="one", steps=[]), fine)
-    two = checked(Fake(tmp_path / "two", id="two", steps=[]), other)
+    one = launching(Fake(tmp_path / "one", id="one", steps=[]), sign_in=fine.sign_in)
+    two = launching(Fake(tmp_path / "two", id="two", steps=[]), sign_in=other.sign_in)
     setup_tracing("groundly-bridge", db)
     try:
         async with bridge(one, two) as b:
             events = await b.run(1, "one") + await b.run(2, "two")
     finally:
         shutdown_tracing()
-    with sqlite3.connect(db) as conn:
-        spans = [
-            str(row)
-            for (table,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-            for row in conn.execute(f'SELECT * FROM "{table}"')
-        ]
+    spans = span_rows(db)
     assert spans and fine.entries() and other.entries()
     printed = capfd.readouterr()  # a child that keeps the service's own stderr writes here
     seen = [e.model_dump_json() for e in events] + spans + [caplog.text, printed.out, printed.err]
@@ -264,7 +242,7 @@ async def test_the_email_address_goes_nowhere(tmp_path, caplog, capfd):
 
 async def test_two_runs_check_one_after_the_other(tmp_path):
     claude = StandIn(tmp_path / "claude", sleep=0.5)
-    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
+    async with bridge(launching(Fake(tmp_path / "fake", steps=[]), sign_in=claude.sign_in)) as b:
         await b.start(1)
         await b.start(2)
         outcomes = [end(await b.ended(run)).outcome for run in (1, 2)]
@@ -279,7 +257,7 @@ async def test_two_runs_check_one_after_the_other(tmp_path):
 async def test_a_run_shares_the_check_of_a_reading(tmp_path):
     # Two checks in turn would outlast the run's own limit.
     claude = StandIn(tmp_path / "claude", sleep=3)
-    fake = checked(Fake(tmp_path / "fake", steps=[]), claude)
+    fake = launching(Fake(tmp_path / "fake", steps=[]), sign_in=claude.sign_in)
     async with bridge(fake, checks=Checks(answer=5)) as b:
         reading = asyncio.create_task(b.usage())
         await claude.until("start")
@@ -326,7 +304,7 @@ async def test_a_run_takes_no_pass_of_another_sign_in(tmp_path):
 async def test_a_run_checks_again_when_a_readings_check_fails(tmp_path):
     folder = tmp_path / "claude"
     claude = StandIn(folder, answer=json.dumps({"loggedIn": False}), sleep=2)
-    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
+    async with bridge(launching(Fake(tmp_path / "fake", steps=[]), sign_in=claude.sign_in)) as b:
         reading = asyncio.create_task(b.usage())
         await claude.until("start")
         StandIn(folder)  # the same sign-in, which passes from the next check on
@@ -338,7 +316,7 @@ async def test_a_run_checks_again_when_a_readings_check_fails(tmp_path):
 
 async def test_a_stop_during_the_check(tmp_path):
     claude = StandIn(tmp_path / "claude", sleep=2)
-    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
+    async with bridge(launching(Fake(tmp_path / "fake", steps=[]), sign_in=claude.sign_in)) as b:
         await b.start()
         await claude.until("start")
         asked = time.monotonic()
@@ -352,7 +330,7 @@ async def test_a_stop_during_the_check(tmp_path):
 
 async def test_a_waiting_check_of_a_stopped_run_never_starts(tmp_path):
     claude = StandIn(tmp_path / "claude", sleep=1)
-    async with bridge(checked(Fake(tmp_path / "fake", steps=[]), claude)) as b:
+    async with bridge(launching(Fake(tmp_path / "fake", steps=[]), sign_in=claude.sign_in)) as b:
         await b.start(1)
         await claude.until("start")
         await b.start(2)
@@ -474,39 +452,27 @@ async def test_the_check_finishes_when_the_service_stops(tmp_path, sleep, hangin
     assert bool(claude.entries("end")) == (sleep == 3)
 
 
-def _failed_turn() -> dict:
-    update = {
-        "sessionUpdate": "state_update",
-        "state": "idle",
-        "stopReason": "error",
-        "error": {"code": -32000, "message": "SECRET-AGENT-TEXT"},
-    }
-    params = {"sessionId": "fake-session", "update": update}
-    return {"print": json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": params})}
-
-
-@pytest.mark.parametrize("with_check", [True, False], ids=["checked", "unchecked"])
 @pytest.mark.parametrize(
     "script",
     [
         {"mode_error": {"code": -32000}},
         {"prompt_error": {"code": -32000}},
-        {"steps": [_failed_turn(), {"sleep": 30}]},
+        {"steps": [failed_turn(-32000), {"sleep": 30}]},
     ],
     ids=["mode", "prompt", "turn"],
 )
-async def test_a_refused_sign_in_after_a_check(tmp_path, script, with_check):
-    fake = Fake(tmp_path / "fake", **script)
-    if with_check:
-        fake = checked(fake, StandIn(tmp_path / "claude"))
+async def test_a_refused_sign_in_after_a_check(tmp_path, script):
+    fake = launching(
+        Fake(tmp_path / "fake", **script), sign_in=StandIn(tmp_path / "claude").sign_in
+    )
     async with bridge(fake) as b:
         ended = end(await b.run())
-    assert (ended.outcome, ended.cause) == ("failed", REFUSED if with_check else SIGNED_OUT)
+    assert (ended.outcome, ended.cause) == ("failed", REFUSED)
 
 
 async def test_a_reading_checks_the_sign_in_first(tmp_path):
     claude = StandIn(tmp_path / "claude", answer=json.dumps({"loggedIn": False}))
-    async with bridge(checked(Fake(tmp_path / "fake"), claude)) as b:
+    async with bridge(launching(Fake(tmp_path / "fake"), sign_in=claude.sign_in)) as b:
         r = await b.options()
         assert b.launched == []
     assert (r.status_code, r.json()) == (503, {"detail": SIGNED_OUT})

@@ -20,7 +20,7 @@ PACKAGES = {
     "sandbox": "services/sandbox",
 }
 ANY = " ".join(PACKAGES)
-RUNS = "tests/runs.py tests/fake_agent.py"
+RUNS = "tests/runs.py tests/fake_agent.py tests/serving.py"
 STUBS = (
     "tests/rag/conftest.py tests/rag/engine_worker.py"
     " tests/rag/stub_fetcher.py tests/rag/stub_worker.py"
@@ -61,7 +61,7 @@ JOBS = {
     "py (mcp)": (
         "mcp server rag contracts telemetry",
         (
-            "tests/relay tests/fixtures tests/fake_agent.py tests/server/stub_service.py"
+            "tests/relay tests/fixtures tests/server/stub_service.py tests/serving.py"
             " tests/integration/test_agent_calls.py tests/integration/test_run_scope.py"
             " tests/integration/test_topic_map.py"
         ),
@@ -77,16 +77,20 @@ JOBS = {
     "py (sandbox)": ("sandbox contracts telemetry", "tests/sandbox"),
     "py (bridge)": (
         "bridge mcp sandbox contracts telemetry",
-        "tests/bridge tests/fake_agent.py tests/sandbox/test_seatbelt.py tests/sandbox/stand_in.py",
+        (
+            "tests/bridge tests/fake_agent.py tests/serving.py tests/sandbox/service.py"
+            " tests/sandbox/stand_in.py"
+        ),
     ),
     "workspace": (
         ANY,
         (
             f"bench tests/bench tests/integration tests/e2e tests/security tests/fixtures {RUNS}"
             f" {STUBS} tests/linux_bridge.py tests/bridge/harness.py tests/bridge/test_profiles.py"
-            " tests/sandbox/linux.py tests/server/__init__.py tests/server/bundles.py"
-            " tests/server/fakes.py tests/server/stub_service.py tests/server/test_handlers.py"
-            " tests/server/test_scan.py tests/server/test_history_transfer.py tests/presets.py"
+            " tests/sandbox/linux.py tests/sandbox/service.py tests/server/__init__.py"
+            " tests/server/bundles.py tests/server/fakes.py tests/server/stub_service.py"
+            " tests/server/test_handlers.py tests/server/test_scan.py"
+            " tests/server/test_history_transfer.py tests/presets.py"
             " tests/server/material_rows.py tests/server/practice_bank.py"
             " tests/server/present_stores.py"
         ),

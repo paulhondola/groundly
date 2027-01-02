@@ -28,10 +28,10 @@ from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.modules.subjects.application import link_source
 from groundly_server.settings import Settings
 from groundly_telemetry import setup_tracing, shutdown_tracing
-from uvicorn import Config, Server
 
 from tests.conftest import indexed
 from tests.integration.test_topic_map import PDF
+from tests.serving import serving
 from tests.worker import FixedWorker, no_agents
 
 STUB_SERVICE = Path(__file__).parents[1] / "server" / "stub_service.py"
@@ -60,18 +60,14 @@ async def _serving(home: Path, worker):
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
     app = build_app(Settings(home=home, port=port), worker, *no_agents())
-    # Longer than the client keeps an idle connection, as in tests/runs.py.
-    server = Server(Config(app, log_level="warning", timeout_keep_alive=60))
-    task = asyncio.create_task(server.serve(sockets=[sock]))
-    while not server.started:
-        assert not task.done(), "Core did not start"
-        await asyncio.sleep(0.01)
     try:
-        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
+        # Longer than the client keeps an idle connection, as in tests/runs.py.
+        async with (
+            serving(app, sock=sock, timeout_keep_alive=60),
+            httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client,
+        ):
             yield app, client
     finally:
-        server.should_exit = True
-        await task
         sock.close()
 
 

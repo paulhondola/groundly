@@ -52,9 +52,6 @@ _SCHEMA = """create table if not exists spans(
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
     conn.execute(_SCHEMA)
-    cols = {row[1] for row in conn.execute("pragma table_info(spans)")}
-    if "links" not in cols:
-        conn.execute("alter table spans add column links text")
     conn.execute("create index if not exists idx_spans_start_ns on spans(start_ns)")
 
 

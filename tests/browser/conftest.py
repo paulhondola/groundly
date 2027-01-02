@@ -1,4 +1,5 @@
-"""The committed page in a headless browser (Chromium, or `GROUNDLY_TEST_BROWSER`), against a Core served on a real loopback socket."""
+"""The committed page in a headless browser (Chromium, or `GROUNDLY_TEST_BROWSER`), against a Core
+served on a real loopback socket."""
 
 import asyncio
 import os
@@ -64,6 +65,21 @@ async def index_runs_end():
         if thread.name == "rag-index":
             await asyncio.to_thread(thread.join, 60)
             assert not thread.is_alive(), "an index run did not end"
+
+
+@pytest.fixture
+def gate(monkeypatch):
+    """Indexing waits at the embedder while this is clear."""
+    opened = threading.Event()
+    encode = HashEmbedder.encode
+
+    def wait(self, texts):
+        assert opened.wait(60), "the test never opened the gate"
+        return encode(self, texts)
+
+    monkeypatch.setattr(HashEmbedder, "encode", wait)
+    yield opened
+    opened.set()
 
 
 @pytest.fixture

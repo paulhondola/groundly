@@ -4,10 +4,11 @@
   import { onDestroy, tick } from "svelte";
   import { api } from "#lib/api/client.js";
   import { message } from "#lib/api/errors.js";
+  import DialogFrame from "#lib/components/DialogFrame.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { leftOut } from "#lib/course/waiting.js";
   import { exportInfoQuery } from "#lib/subjects/queries.js";
-  import { fileSize } from "#lib/utils.js";
+  import { counted, fileSize } from "#lib/utils.js";
 
   let { subject, title }: { subject: string; title: string | null | undefined } = $props();
 
@@ -31,8 +32,6 @@
     failure = downloading = null;
   }
   onDestroy(leave);
-
-  const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
   const lines = $derived(
     (info.data?.parts ?? []).map(({ name, count, size }) => {
@@ -82,67 +81,55 @@
       <Button {...props} variant="outline" size="sm">Share</Button>
     {/snippet}
   </Dialog.Trigger>
-  <Dialog.Portal>
-    <Dialog.Overlay class="fixed inset-0 z-40 bg-black/40" />
-    <Dialog.Content
-      class="fixed top-1/2 left-1/2 z-50 flex max-h-[85dvh] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-background p-4 [overflow-wrap:anywhere]"
-    >
-      <div class="flex items-start justify-between gap-3">
-        <Dialog.Title class="min-w-0 font-semibold">Share {title || subject}</Dialog.Title>
-        <Dialog.Close class="shrink-0 text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">
-          Close
-        </Dialog.Close>
-      </div>
-
-      {#if info.isError && !info.data}
-        <p class="text-sm text-destructive" role="alert">{info.error.message}</p>
-      {:else if !info.data}
-        <p class="text-sm text-muted-foreground">Loading…</p>
-      {:else}
-        <ul class="list-disc pl-5 text-sm tabular-nums">
-          {#each lines as line (line)}
-            <li>{line}</li>
-          {/each}
-        </ul>
-        {#if missing}
-          <p class="text-sm">{missing} They are not in the bundle. Passages your map or questions quote from them are.</p>
-        {/if}
-        <label class="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            class="size-4 accent-primary"
-            bind:checked={include}
-            disabled={preparing}
-            onchange={() => (failure = null)}
-          />
-          Include the course files
-        </label>
-        {#if !include}
-          <p class="text-sm text-muted-foreground">
-            Without them, citations show their text but open no page.
-          </p>
-        {/if}
-        <p class="text-sm text-muted-foreground">Your test history is never included.</p>
-        {#if failure}
-          <p bind:this={failureLine} class="text-sm text-destructive" role="alert">{failure}</p>
-        {/if}
-        <!-- aria-disabled, so the button that was pressed keeps the focus. -->
-        <Button
-          class="self-start aria-disabled:opacity-50"
-          size="sm"
-          aria-disabled={preparing}
-          onclick={download}
-        >
-          Download
-        </Button>
-        <p class="text-sm" role="status">
-          {#if preparing}
-            Preparing the bundle. A large course can take a while.
-          {:else if downloading}
-            Your browser is downloading {downloading}.
-          {/if}
+  <DialogFrame title={`Share ${title || subject}`}>
+    {#if info.isError && !info.data}
+      <p class="text-sm text-destructive" role="alert">{info.error.message}</p>
+    {:else if !info.data}
+      <p class="text-sm text-muted-foreground">Loading…</p>
+    {:else}
+      <ul class="list-disc pl-5 text-sm tabular-nums">
+        {#each lines as line (line)}
+          <li>{line}</li>
+        {/each}
+      </ul>
+      {#if missing}
+        <p class="text-sm">{missing} They are not in the bundle. Passages your map or questions quote from them are.</p>
+      {/if}
+      <label class="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          class="size-4 accent-primary"
+          bind:checked={include}
+          disabled={preparing}
+          onchange={() => (failure = null)}
+        />
+        Include the course files
+      </label>
+      {#if !include}
+        <p class="text-sm text-muted-foreground">
+          Without them, citations show their text but open no page.
         </p>
       {/if}
-    </Dialog.Content>
-  </Dialog.Portal>
+      <p class="text-sm text-muted-foreground">Your test history is never included.</p>
+      {#if failure}
+        <p bind:this={failureLine} class="text-sm text-destructive" role="alert">{failure}</p>
+      {/if}
+      <!-- aria-disabled, so the button that was pressed keeps the focus. -->
+      <Button
+        class="self-start aria-disabled:opacity-50"
+        size="sm"
+        aria-disabled={preparing}
+        onclick={download}
+      >
+        Download
+      </Button>
+      <p class="text-sm" role="status">
+        {#if preparing}
+          Preparing the bundle. A large course can take a while.
+        {:else if downloading}
+          Your browser is downloading {downloading}.
+        {/if}
+      </p>
+    {/if}
+  </DialogFrame>
 </Dialog.Root>

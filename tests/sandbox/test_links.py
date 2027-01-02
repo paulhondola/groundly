@@ -8,7 +8,7 @@ from pathlib import Path
 import psutil
 import pytest
 
-from tests.sandbox.test_seatbelt import finish, launch, sandbox, status
+from tests.sandbox.service import launch, printed, sandbox, status
 
 pytestmark = [
     pytest.mark.slow,
@@ -70,7 +70,7 @@ async def test_a_link_is_read_and_not_written(home):
             read=[str(signin)],
             links={"codex/auth.json": str(signin)},
         )
-        assert (await finish(client, run)).split() == ["mine", "1", "1"]
+        assert (await printed(client, run)).split() == ["mine", "1", "1"]
     assert everything(signin.parent) == {"auth.json": "mine"}
 
 

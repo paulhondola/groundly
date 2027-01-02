@@ -245,6 +245,11 @@ async def test_a_material_that_changes_during_the_search_is_named(demo):
     assert [t.title for t in await demo.topics()] == ["Kept"]
 
 
+def test_a_changed_file_cannot_break_out_of_its_quotes():
+    name = "a'\nb.pdf"
+    assert str(MaterialChanged(name)).startswith(f"{name!r} changed")
+
+
 async def test_a_file_changed_before_the_commit_stores_nothing(demo):
     """After the gate's second read, so only the check under the write lock can see it."""
     await demo.stored_elsewhere("Kept")
@@ -255,7 +260,7 @@ async def test_a_file_changed_before_the_commit_stores_nothing(demo):
         await replace(*args)
 
     demo.maps.replace = change_then_replace
-    with pytest.raises(MaterialChanged, match="a.pdf changed"):
+    with pytest.raises(MaterialChanged, match="^'a.pdf' changed"):
         await demo.submit(_draft("Processes"))
     assert [t.title for t in await demo.topics()] == ["Kept"]
 

@@ -59,10 +59,12 @@ async def test_an_unknown_agent_is_refused(tmp_path):
 async def test_an_agent_that_answered_another_version_is_listed_unavailable(tmp_path):
     async with bridge(Fake(tmp_path, protocol_version=1)) as b:
         assert (await providers(b))[0].available
-        await b.run()
+        events = await b.run()
         (listed,) = await providers(b)
         r = await b.start(2)
     cause = "the agent speaks ACP v1 — update claude-agent-acp"
+    assert [e.type for e in events] == ["ended"]
+    assert (end(events).outcome, end(events).cause) == ("failed", cause)
     assert (listed.available, listed.cause) == (False, cause)
     assert (r.status_code, r.json()["detail"]) == (503, cause)
 
@@ -103,14 +105,6 @@ async def test_events_wait_and_resume_from_a_sequence(tmp_path):
         assert (await b.client.post("/runs/9/stop")).status_code == 404
 
 
-async def test_a_second_start_of_one_run_is_refused(tmp_path):
-    async with bridge(Fake(tmp_path, steps=SLOW)) as b:
-        first, second = await asyncio.gather(b.start(), b.start())
-        assert sorted([first.status_code, second.status_code]) == [202, 409]
-        assert (await b.start()).status_code == 409
-    # Leaving the app ends the run and its sandbox.
-
-
 def resolving(fake: Fake, first: Callable[[], object]) -> None:
     """The fake agent's profile, which does `first` each time the agent is looked for."""
     found = fake.profile.resolve
@@ -131,6 +125,8 @@ async def test_two_requests_for_one_run_start_it_once(tmp_path):
         await b.until(lambda e: e.type == "started")
         assert len(b.launched) == 1
         assert len(await b.sandboxes()) == 1
+        assert (await b.start()).status_code == 409
+    # Leaving the app ends the run and its sandbox.
 
 
 def held(fake: Fake) -> tuple[threading.Event, threading.Event]:
@@ -265,9 +261,7 @@ async def test_health_names_the_working_runs(tmp_path):
         assert (await b.client.get("/health")).json() == {"working": []}
 
 
-async def test_a_runs_span_is_stored_with_its_run_id_agent_and_outcome_and_no_prompt_text_token_or_path(
-    tmp_path,
-):
+async def test_a_runs_span_holds_its_id_agent_and_outcome_and_nothing_private(tmp_path):
     db = tmp_path / "traces.db"
     setup_tracing("groundly-bridge", db)
     try:

@@ -1,15 +1,23 @@
-"""What every private service's entry point shares: the bearer check, the report of its port to
-Core and the exit when Core's end of stdin closes. No web framework is imported here."""
+"""What every private service's entry point shares: the bearer check, its start-up with the report
+of its port to Core, and the exit when Core's end of stdin closes. No web framework is imported
+here."""
 
+import contextlib
 import hmac
 import json
 import os
 import signal
+import socket
+import sys
 import threading
 import time
+from collections.abc import Iterator
+from pathlib import Path
 from typing import BinaryIO
 
 import psutil
+
+from groundly_telemetry import setup_logging, setup_tracing, shutdown_tracing
 
 
 class BearerToken:
@@ -84,3 +92,33 @@ def exit_at_eof(stream: BinaryIO, grace: float = 5) -> None:
         os._exit(1)
 
     threading.Thread(target=_watch, name="lifeline", daemon=True).start()
+
+
+def _on_signal(_signum, _frame) -> None:
+    """uvicorn re-raises the signal that stopped it once it has shut down; with the default
+    handler that kills the service before it flushes its last span batch."""
+    raise SystemExit(0)
+
+
+@contextlib.contextmanager
+def private_port(service: str, traces_db: Path) -> Iterator[socket.socket]:
+    """A private service's loopback socket, with its port reported to Core, logging and tracing
+    set up, and its end tied to Core's. Take the token before, and build the app inside."""
+    out = os.dup(1)
+    os.dup2(2, 1)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    try:
+        write_port(out, sock.getsockname()[1])
+        setup_logging()
+        setup_tracing(service, traces_db)
+        try:
+            signal.signal(signal.SIGTERM, _on_signal)
+            exit_at_eof(sys.stdin.buffer)
+            yield sock
+        finally:
+            shutdown_tracing()
+    finally:
+        with contextlib.suppress(OSError):
+            sock.close()

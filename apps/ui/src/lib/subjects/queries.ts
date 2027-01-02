@@ -1,14 +1,12 @@
 import { queryOptions } from "@tanstack/svelte-query";
 import { api } from "#lib/api/client.js";
-import { message } from "#lib/api/errors.js";
+import { unwrap } from "#lib/api/errors.js";
 
 export const subjectsQuery = () =>
   queryOptions({
     queryKey: ["subjects"],
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/subjects");
-      if (error) throw new Error(message(error, "could not list subjects"));
-      return data;
+      return unwrap(await api.GET("/api/subjects"), "could not list subjects");
     },
   });
 
@@ -16,11 +14,12 @@ export const outlineQuery = (subject: string) =>
   queryOptions({
     queryKey: ["outline", subject],
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/subjects/{subject}/outline", {
-        params: { path: { subject } },
-      });
-      if (error) throw new Error(message(error, `could not load ${subject}`));
-      return data;
+      return unwrap(
+        await api.GET("/api/subjects/{subject}/outline", {
+          params: { path: { subject } },
+        }),
+        `could not load ${subject}`,
+      );
     },
   });
 
@@ -28,11 +27,12 @@ export const indexesQuery = (subject: string) =>
   queryOptions({
     queryKey: ["indexes", subject],
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/subjects/{subject}/indexes", {
-        params: { path: { subject } },
-      });
-      if (error) throw new Error(message(error, `could not list the indexes of ${subject}`));
-      return data;
+      return unwrap(
+        await api.GET("/api/subjects/{subject}/indexes", {
+          params: { path: { subject } },
+        }),
+        `could not list the indexes of ${subject}`,
+      );
     },
   });
 
@@ -45,11 +45,12 @@ export const exportInfoQuery = (subject: string, open: boolean) =>
     staleTime: 0,
     gcTime: 0,
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/subjects/{subject}/export/info", {
-        params: { path: { subject } },
-      });
-      if (error) throw new Error(message(error, `could not read what ${subject} would share`));
-      return data;
+      return unwrap(
+        await api.GET("/api/subjects/{subject}/export/info", {
+          params: { path: { subject } },
+        }),
+        `could not read what ${subject} would share`,
+      );
     },
   });
 
@@ -62,11 +63,12 @@ export const searchQuery = (subject: string, q: string | null) =>
     queryKey: ["search", subject, q],
     enabled: q !== null,
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/subjects/{subject}/search", {
-        params: { path: { subject }, query: { q: q! } },
-      });
-      if (error) throw new Error(message(error, "search failed"));
-      return data;
+      return unwrap(
+        await api.GET("/api/subjects/{subject}/search", {
+          params: { path: { subject }, query: { q: q! } },
+        }),
+        "search failed",
+      );
     },
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 0,

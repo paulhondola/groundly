@@ -39,7 +39,7 @@ from groundly_sandbox import policy
 from groundly_sandbox.app import create_app as create_sandbox
 
 from tests.bridge.codex_provider import Provider, certificate, ex, is_title, message
-from tests.bridge.harness import SANDBOX_TOKEN, TOKEN, bridge, end, of
+from tests.bridge.harness import SANDBOX_TOKEN, TOKEN, Passes, bridge, end, of
 from tests.bridge.test_signin import check_folders
 from tests.sandbox.stand_in import PUBLIC
 
@@ -399,13 +399,6 @@ async def test_the_javascript_runner_reaches_no_file_and_no_network(student):
     for name in ("fetch", "WebSocket", "require", "process", "Deno"):
         assert found[name] == f"ReferenceError: {name} is not defined"
     assert found["import"] != "ran" and "import" in found["import"].lower(), found["import"]
-
-
-class Passes(Checks):
-    """A check that lets every sign-in through."""
-
-    async def check(self, sign_in) -> None:
-        pass
 
 
 async def test_a_run_finishes_and_never_renews(student):

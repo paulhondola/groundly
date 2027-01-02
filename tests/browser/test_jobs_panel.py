@@ -4,7 +4,7 @@ dropped, Core restarted or an event was missed."""
 import asyncio
 import re
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 import pytest
@@ -12,11 +12,19 @@ from groundly_contracts.api import JobEvent, RunEvent
 from groundly_rag.embedder import HashEmbedder
 from groundly_server.infra.events import EventHub
 from groundly_server.modules.jobs import Job
-from groundly_server.modules.jobs.ports import JobStore
 from groundly_telemetry import setup_tracing, shutdown_tracing
 from playwright.async_api import Page, expect
 
-from tests.browser.course import LEDGER, MARKUP, index
+from tests.browser.course import (
+    LEDGER,
+    MARKUP,
+    asked,
+    held,
+    index,
+    index_job,
+    no_sideways_scrolling,
+    now,
+)
 from tests.browser.test_settings import add_job
 from tests.conftest import wait_job
 from tests.runs import run_core
@@ -27,21 +35,6 @@ STREAM = "**/api/events"
 INDEXED = 60_000
 # A run starts an agent and its relay, each a process of its own.
 RAN = 60_000
-
-
-@pytest.fixture
-def gate(monkeypatch):
-    """Indexing waits at the embedder while this is clear."""
-    opened = threading.Event()
-    encode = HashEmbedder.encode
-
-    def wait(self, texts):
-        assert opened.wait(60), "the test never opened the gate"
-        return encode(self, texts)
-
-    monkeypatch.setattr(HashEmbedder, "encode", wait)
-    yield opened
-    opened.set()
 
 
 def panel(page: Page):
@@ -126,25 +119,17 @@ async def test_the_panel_follows_an_index_job_without_polling(site, page, monkey
     corpus(site.folder, 30)
     await page.goto(f"{site.url}/settings")
     await expect(panel(page)).to_contain_text("No jobs.")
+    await listeners(site.app, 1)
     reads = job_reads(page)
     await start_index(site)
+    await expect(row(page, "demo")).to_be_visible(timeout=3000)
     await expect(row(page, "demo", "succeeded")).to_be_visible(timeout=INDEXED)
     # A read the last events left waiting happens within a second.
     await page.wait_for_timeout(1500)
     assert 0 < len(reads) < 10, reads
     reads.clear()
-    await page.wait_for_timeout(6000)  # longer than the old idle poll
+    await page.wait_for_timeout(6000)  # long enough for a poll to show
     assert reads == []
-
-
-async def test_a_job_started_from_the_cli_appears(site, page):
-    corpus(site.folder)
-    await page.goto(f"{site.url}/settings")
-    await expect(panel(page)).to_contain_text("No jobs.")
-    await listeners(site.app, 1)
-    await start_index(site)
-    await expect(row(page, "demo")).to_be_visible(timeout=3000)
-    await expect(row(page, "demo", "succeeded")).to_be_visible(timeout=INDEXED)
 
 
 async def test_the_panel_recovers_after_core_restarts(site, page, gate):
@@ -202,14 +187,6 @@ async def test_a_finished_index_job_refreshes_the_subjects_files(site, page):
     (site.folder / "later.md").write_text("# Later\n")
     await wait_job(site.client, await start_index(site))
     await expect(files.get_by_text("later.md")).to_be_visible()
-
-
-async def test_a_failed_import_job_offers_retry(site, page):
-    store = await site.app.state.dishka_container.get(JobStore)
-    params = {"path": "/gone.groundly", "replace": False}
-    await store.add(Job("import", "demo", None, state="failed", created_at="t", params=params))
-    await page.goto(f"{site.url}/settings")
-    await expect(row(page, "demo", "failed").get_by_role("button", name="Retry")).to_be_visible()
 
 
 async def test_what_finished_while_the_stream_was_down_is_read_when_it_returns(site, page):
@@ -357,29 +334,6 @@ NO_TIMES = "No times are kept for this one."
 TIMES = "**/api/jobs/7/trace"
 
 
-def moment(ago: timedelta = timedelta()) -> str:
-    """A time as Core writes it."""
-    return (datetime.now(UTC) - ago).isoformat()
-
-
-def listed_job(job_id: int, state: str, **fields) -> dict:
-    """A reading of demo as the job list gives it."""
-    live = state in ("queued", "running", "cancelling")
-    return {
-        "id": job_id,
-        "kind": "index",
-        "subject": "demo",
-        "sources": None,
-        "state": state,
-        "created_at": moment(),
-        "started_at": moment(),
-        "finished_at": None if live else moment(),
-        "retry_of": None,
-        "error": None,
-        "reason": None,
-    } | fields
-
-
 async def serve_jobs(page: Page, jobs: list[dict], items: list[dict] | None = None) -> None:
     """Answers the list and each job's detail from `jobs`, which the test may change."""
 
@@ -420,8 +374,7 @@ async def test_a_finished_job_shows_where_its_time_went(site, page, tmp_path):
     setup_tracing("groundly-server", tmp_path / "home" / "traces.db")
     try:
         await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-        asked: list[str] = []
-        page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/trace") else None)
+        traces = asked(page, "/trace")
         await page.goto(f"{site.url}/settings")
         ended = row(page, "demo", "succeeded")
         await ended.get_by_role("button", name="demo").press("Enter")
@@ -429,7 +382,7 @@ async def test_a_finished_job_shows_where_its_time_went(site, page, tmp_path):
         await expect(button).to_have_attribute("aria-expanded", "false")
         await expect(row(page, "a.md").first).to_be_visible()
         await page.wait_for_load_state("networkidle")
-        assert asked == []
+        assert traces == []
         await button.focus()
         await page.keyboard.press("Enter")
         await expect(button).to_have_attribute("aria-expanded", "true")
@@ -437,7 +390,7 @@ async def test_a_finished_job_shows_where_its_time_went(site, page, tmp_path):
         await expect(steps.first).to_contain_text("job")
         await expect(steps.first).to_contain_text("Core")
         await expect(steps.nth(1)).to_be_visible()
-        assert len(asked) >= 1
+        assert len(traces) >= 1
         await page.keyboard.press("Enter")
         await expect(tree_of(ended)).to_have_count(0)
     finally:
@@ -445,7 +398,7 @@ async def test_a_finished_job_shows_where_its_time_went(site, page, tmp_path):
 
 
 async def test_a_tree_opened_as_its_job_ends_fills_in(site, page):
-    jobs = [listed_job(7, "running")]
+    jobs = [index_job(7, "running")]
     await serve_jobs(page, jobs)
     answers = [{"trace": None}, {"trace": None}]
     asked: list[str] = []
@@ -462,7 +415,7 @@ async def test_a_tree_opened_as_its_job_ends_fills_in(site, page):
     await page.wait_for_timeout(2500)
     assert asked == []
 
-    jobs[0] = listed_job(7, "succeeded")
+    jobs[0] = index_job(7, "succeeded")
     await announce(site, 7)
     await expect(found.get_by_text("Loading\u2026")).to_be_visible()
     await expect(found.get_by_text(NO_TIMES)).to_have_count(0)
@@ -472,7 +425,7 @@ async def test_a_tree_opened_as_its_job_ends_fills_in(site, page):
 
 async def test_a_tree_that_cant_be_read_says_why(site, page):
     cause = "traces.db is damaged or in use and can't be read"
-    await serve_jobs(page, [listed_job(7, "succeeded")])
+    await serve_jobs(page, [index_job(7, "succeeded")])
     first = [True]
 
     async def times(route):
@@ -491,8 +444,7 @@ async def test_a_tree_that_cant_be_read_says_why(site, page):
 
 
 async def test_a_job_without_times_says_so(site, page):
-    hour = timedelta(hours=1)
-    ended = listed_job(7, "succeeded", started_at=moment(hour), finished_at=moment(hour))
+    ended = index_job(7, "succeeded", started_at=now(-3600), finished_at=now(-3600))
     await serve_jobs(page, [ended])
     asked: list[str] = []
 
@@ -510,14 +462,14 @@ async def test_a_job_without_times_says_so(site, page):
 
 async def test_the_last_read_of_a_tree_comes_after_its_late_steps(site, page):
     """A job that ended 5 seconds ago: the page reads on until its last steps have had time."""
-    jobs = [listed_job(7, "running")]
+    jobs = [index_job(7, "running")]
     await serve_jobs(page, jobs)
     await page.route(TIMES, lambda route: route.fulfill(json={"trace": None}))
     await page.goto(f"{site.url}/settings")
     await listeners(site.app, 1)
     found = await where_time_went(page)
     # The job ends only now, so a slow page load takes nothing from its 10 seconds.
-    jobs[0] = listed_job(7, "succeeded", finished_at=moment(timedelta(seconds=5)))
+    jobs[0] = index_job(7, "succeeded", finished_at=now(-5))
     await announce(site, 7)
     await expect(found.get_by_text("Loading\u2026")).to_be_visible()
     await expect(found.get_by_text(NO_TIMES)).to_be_visible(timeout=12_000)
@@ -563,7 +515,7 @@ async def test_a_jobs_row_shows_when_and_how_long(site, page):
 
 
 async def test_a_refusal_stays_at_its_job(site, page):
-    jobs = [listed_job(3, "running"), listed_job(2, "failed"), listed_job(1, "failed")]
+    jobs = [index_job(3, "running"), index_job(2, "failed"), index_job(1, "failed")]
     await serve_jobs(page, jobs)
     pressed: list[str] = []
 
@@ -578,7 +530,7 @@ async def test_a_refusal_stays_at_its_job(site, page):
     one, two, three = (row(page, f"#{n}") for n in (1, 2, 3))
     await one.get_by_role("button", name="Retry").click()
     await two.get_by_role("button", name="Retry").click()
-    await three.get_by_role("button", name="Cancel").click()
+    await three.get_by_role("button", name="Stop").click()
     await expect(one.get_by_role("alert")).to_have_text("no: /api/jobs/1/retry (1)")
     await expect(two.get_by_role("alert")).to_have_text("no: /api/jobs/2/retry (1)")
     await expect(three.get_by_role("alert")).to_have_text("no: /api/jobs/3/cancel (1)")
@@ -588,10 +540,65 @@ async def test_a_refusal_stays_at_its_job(site, page):
     await expect(one.get_by_role("alert")).to_have_text("no: /api/jobs/1/retry (2)")
     await expect(two.get_by_role("alert")).to_have_text("no: /api/jobs/2/retry (1)")
 
-    jobs[0] = listed_job(3, "succeeded")
+    jobs[0] = index_job(3, "succeeded")
     await announce(site, 3)
     await expect(three.get_by_role("alert")).to_have_count(0)
     await expect(panel(page).get_by_role("alert")).to_have_count(2)
+
+
+async def test_a_refused_stop_without_a_cause_says_stop(site, page):
+    await serve_jobs(page, [index_job(3, "running")])
+
+    async def refuse(route):
+        await route.fulfill(status=500, body="boom")
+
+    await page.route("**/api/jobs/3/cancel", refuse)
+    await page.goto(f"{site.url}/settings")
+    job = row(page, "#3")
+    await job.get_by_role("button", name="Stop").click()
+    await expect(job.get_by_role("alert")).to_have_text("could not stop job 3")
+
+
+async def test_a_refused_stop_does_not_wait_for_the_open_job(site, page):
+    items = [
+        {
+            "source": "corpus",
+            "relative_path": "a.md",
+            "status": "indexed",
+            "chunks": 1,
+            "error": None,
+        }
+    ]
+    await serve_jobs(page, [index_job(3, "running")], items)
+    await page.route(
+        "**/api/jobs/3/cancel", lambda r: r.fulfill(status=409, json={"detail": "not now"})
+    )
+    await page.goto(f"{site.url}/settings")
+    job = row(page, "#3")
+    await job.get_by_role("button", name="demo").click()
+    await expect(job).to_contain_text("corpus/a.md")
+    release = await held(page, "**/api/jobs/3")
+    await job.get_by_role("button", name="Stop").click()
+    await expect(job.get_by_role("alert")).to_have_text("not now")
+    release.set()
+
+
+@pytest.mark.parametrize(
+    ("state", "kind", "word"),
+    [
+        ("running", "index", "Stop"),
+        ("running", "import", "Stop"),
+        ("running", "backup", "Stop"),
+        ("running", "run", "Stop"),
+        ("queued", "index", "Cancel"),
+        ("queued", "import", "Cancel"),
+        ("queued", "run", "Remove"),
+    ],
+)
+async def test_the_button_says_how_a_job_is_stopped(site, page, state, kind, word):
+    await serve_jobs(page, [index_job(3, state, kind=kind)])
+    await page.goto(f"{site.url}/settings")
+    await expect(row(page, "#3").get_by_role("button", name=word, exact=True)).to_be_visible()
 
 
 async def test_long_names_in_a_job_dont_widen_a_phone(site, page):
@@ -603,7 +610,7 @@ async def test_long_names_in_a_job_dont_widen_a_phone(site, page):
         {"source": "corpus", "relative_path": path, "status": "indexed", "chunks": 3, "error": None}
         for path in (file, nested)
     ]
-    job = listed_job(7, "failed", subject=course, error=error)
+    job = index_job(7, "failed", subject=course, error=error)
     await serve_jobs(page, [job], items)
     await page.route(TIMES, lambda route: route.fulfill(json=kept("job")))
     await page.set_viewport_size({"width": 375, "height": 800})
@@ -613,8 +620,7 @@ async def test_long_names_in_a_job_dont_widen_a_phone(site, page):
     await found.get_by_role("button", name="Where time went").click()
     await expect(tree_of(found)).to_be_visible()
     await expect(row(page, nested).first).to_be_visible()
-    fits = "document.documentElement.scrollWidth <= window.innerWidth"
-    assert await page.evaluate(fits)
+    await no_sideways_scrolling(page)
 
     # A refusal and a failed read of the list, both quoting the course.
     said = f"{course} is busy"
@@ -632,7 +638,7 @@ async def test_long_names_in_a_job_dont_widen_a_phone(site, page):
     assert box and box["x"] + box["width"] <= 375
     await button.click()
     await expect(panel(page).get_by_role("alert").filter(has_text=said)).to_have_count(2)
-    assert await page.evaluate(fits)
+    await no_sideways_scrolling(page)
 
 
 def run_of(model: str | None, label: str | None, effort: str | None, agent: str = "claude") -> dict:
@@ -659,7 +665,7 @@ async def test_a_runs_row_names_its_choice(site, page):
         6: (run_of("m", long, None), f"Claude · {long}"),
         7: (run_of(None, None, None, agent="other"), "other"),  # one the page doesn't know
     }
-    jobs = [listed_job(n, "succeeded", kind="run", run=run) for n, (run, _) in runs.items()]
+    jobs = [index_job(n, "succeeded", kind="run", run=run) for n, (run, _) in runs.items()]
     await serve_jobs(page, jobs)
     await page.set_viewport_size({"width": 375, "height": 800})
     await page.goto(f"{site.url}/settings")
@@ -668,7 +674,7 @@ async def test_a_runs_row_names_its_choice(site, page):
         await expect(head).to_have_text(re.compile(rf"· Topic map · {re.escape(words)}\s*$"))
     await expect(panel(page).locator("img")).to_have_count(0)
     assert await page.evaluate("window.hacked") is None
-    assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    await no_sideways_scrolling(page)
 
 
 async def test_a_run_keeps_its_choice_after_a_restart(tmp_path, cached_models, page):

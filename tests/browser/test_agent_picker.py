@@ -15,7 +15,9 @@ from tests.browser.course import (
     MARKUP,
     VELVET,
     ask,
+    asked,
     draft,
+    held,
     index,
     map_course,
     open_topic,
@@ -27,6 +29,7 @@ from tests.browser.test_appearance import REFUSED
 from tests.browser.test_runs import (
     AGENTS,
     RAN,
+    button,
     create,
     open_panel,
     strip,
@@ -35,6 +38,7 @@ from tests.browser.test_runs import (
 from tests.integration.test_runs import _mapped
 from tests.runs import run_core
 
+OFFERS = "Reading what Fake Claude offers…"
 MODELS = [
     {"id": "opus", "name": "Opus", "efforts": [["low", "Low"], ["high", "High"]]},
     {"id": "sonnet", "name": "Sonnet", "efforts": [["high", "High"]]},
@@ -110,17 +114,16 @@ async def test_a_choice_starts_the_run(run_site, page):
 
 
 async def test_opening_a_course_reads_no_options(run_site, page):
-    read: list[str] = []
-    page.on("request", lambda r: read.append(r.url) if "/options" in r.url else None)
+    options = asked(page, "/options")
     await ready(run_site, page)
     await said(page, "Fake Claude · Default")
     await page.wait_for_timeout(1000)
-    assert read == []
+    assert options == []
 
     await picker(page).click()
 
     await expect(select(page, "Model").locator("option")).to_have_count(4, timeout=RAN)
-    assert len(read) == 1
+    assert len(options) == 1
 
 
 async def test_the_choice_is_kept_and_shared(run_site, page):
@@ -247,16 +250,10 @@ async def test_the_efforts_follow_the_model(run_site, page):
 async def test_while_the_list_is_read_the_default_starts(run_site, page):
     rc = run_site
     await ready(rc, page)
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route(OPTIONS, held)
+    release = await held(page, OPTIONS)
     await seed(page, stored(OPUS))
     await picker(page).click()
-    await expect(panel(page).get_by_role("status")).to_have_text("Reading what Fake Claude offers…")
+    await expect(panel(page).get_by_role("status")).to_have_text(OFFERS)
     await expect(select(page, "Model").locator("option")).to_have_text(["Agent's default", "Opus"])
     await expect(select(page, "Model")).to_have_value("opus")
 
@@ -319,14 +316,8 @@ async def test_refresh_keeps_its_place_while_unread_agents_are_read_again(run_si
     await rc.course()
     await page.goto(f"{rc.url}/s/demo")
     await picker(page).click()
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
     await page.unroute(AGENTS)
-    await page.route(AGENTS, held)
+    release = await held(page, AGENTS)
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
     await expect(refresh).to_have_attribute("aria-disabled", "true")
@@ -350,17 +341,11 @@ async def test_refresh_says_the_list_is_being_read(run_site, page):
     await expect(panel(page).get_by_role("status")).to_have_count(0)
 
     rc.script(models=MODELS)
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route(OPTIONS, held)
+    release = await held(page, OPTIONS)
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
 
-    await expect(panel(page).get_by_role("status")).to_have_text("Reading what Fake Claude offers…")
+    await expect(panel(page).get_by_role("status")).to_have_text(OFFERS)
     await expect(refresh).to_have_accessible_name("Refresh")
     await expect(refresh).to_have_attribute("aria-disabled", "true")
     await expect(refresh).to_be_focused()
@@ -383,18 +368,12 @@ async def test_refresh_says_the_list_is_being_read_after_an_error(run_site, page
     await expect(panel(page)).to_contain_text(cause)
     await expect(panel(page).get_by_role("status")).to_have_count(0)
 
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
     await page.unroute(OPTIONS)
-    await page.route(OPTIONS, held)
+    release = await held(page, OPTIONS)
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
 
-    await expect(panel(page).get_by_role("status")).to_have_text("Reading what Fake Claude offers…")
+    await expect(panel(page).get_by_role("status")).to_have_text(OFFERS)
     await expect(panel(page)).to_contain_text(cause)
     await expect(refresh).to_have_attribute("aria-disabled", "true")
     await expect(refresh).to_be_focused()
@@ -434,6 +413,7 @@ async def test_every_place_says_why_no_run_can_start(site, page):
     await says_why()
     await page.goto(f"{site.url}/s/demo/attempts/{attempt}")
     await says_why()
+    await expect(button(page, "Grade now")).to_have_count(0)
 
 
 async def tab_to(page: Page, target) -> None:

@@ -1,16 +1,14 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
-  import { api, UNREACHABLE } from "#lib/api/client.js";
-  import { message } from "#lib/api/errors.js";
+  import { api } from "#lib/api/client.js";
   import type { components } from "#lib/api/schema.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import type { FailedFile } from "#lib/course/failed.js";
   import { leftOut } from "#lib/course/waiting.js";
   import { endedReading, jobWords } from "#lib/courses/line.js";
-  import { FINISHED, type JobInfo } from "#lib/jobs/queries.js";
+  import { act, FINISHED, type JobInfo, retryJob, stopJob, stopWord } from "#lib/jobs/queries.js";
   import { isPdf, materialHref } from "#lib/subjects/material.js";
   import { indexesQuery, searchQuery } from "#lib/subjects/queries.js";
   import SourceTree from "#lib/subjects/SourceTree.svelte";
@@ -70,13 +68,7 @@
   let since: string | undefined;
   let sinceIndex: string | undefined;
   let switchRefused = $state<string | null>(null);
-  const choosingFor = new SvelteSet<string>();
-  const choosing = $derived(choosingFor.has(subject));
-  $effect(() => {
-    void subject;
-    switchRefused = null;
-    sinceIndex = undefined;
-  });
+  let choosing = $state(false);
   $effect(() => {
     const latest = finished;
     const currentIndex = active;
@@ -121,11 +113,12 @@
     const control = event.currentTarget;
     const target = subject;
     const index = control.value;
-    if (!choosingFor.has(target)) {
-      choosingFor.add(target);
+    if (!choosing) {
+      choosing = true;
       switchRefused = null;
       try {
-        const refusal = await act(
+        switchRefused = await act(
+          client,
           () =>
             api.POST("/api/subjects/{subject}/indexes/{index}/use", {
               params: { path: { subject: target, index } },
@@ -133,12 +126,10 @@
             }),
           `could not switch the index of ${target}`,
         );
-        if (subject === target) switchRefused = refusal;
         await client.invalidateQueries({ queryKey: indexesQuery(target).queryKey });
       } finally {
-        choosingFor.delete(target);
+        choosing = false;
       }
-      if (subject !== target) return;
     }
     // The browser keeps what was chosen: put back what is active. `active` may not have followed
     // the reread yet, so it is taken from what the reread stored.
@@ -146,25 +137,10 @@
     control.value = list?.items.find((i) => i.active)?.name ?? "";
   }
 
-  /** Core's refusal, or null once it took the request. The job list is read again either way. */
-  async function act(
-    request: () => Promise<{ error?: unknown }>,
-    fallback: string,
-  ): Promise<string | null> {
-    let text: string | null = null;
-    try {
-      const { error } = await request();
-      if (error) text = message(error, fallback);
-    } catch {
-      text = UNREACHABLE;
-    }
-    await client.invalidateQueries({ queryKey: ["jobs"] });
-    return text;
-  }
-
   async function read() {
     readRefused = null;
     readRefused = await act(
+      client,
       () => api.POST("/api/subjects/{subject}/index", { params: { path: { subject } }, body: {} }),
       `could not read ${subject} again`,
     );
@@ -172,19 +148,13 @@
 
   async function stop(id: number) {
     stopRefused = null;
-    const text = await act(
-      () => api.POST("/api/jobs/{job_id}/cancel", { params: { path: { job_id: id } }, body: {} }),
-      `could not stop job ${id}`,
-    );
+    const text = await stopJob(client, id);
     if (text) stopRefused = { id, text };
   }
 
   async function retry(id: number) {
     retryRefused = null;
-    const text = await act(
-      () => api.POST("/api/jobs/{job_id}/retry", { params: { path: { job_id: id } }, body: {} }),
-      `could not retry job ${id}`,
-    );
+    const text = await retryJob(client, id);
     if (text) retryRefused = { id, text };
   }
 </script>
@@ -270,7 +240,7 @@
       <span>{jobWords(reading)}</span>
       {#if reading.state !== "cancelling"}
         <Button variant="outline" size="sm" onclick={() => stop(reading.id)}>
-          {reading.state === "queued" ? "Cancel" : "Stop"}
+          {stopWord(reading)}
         </Button>
       {/if}
     {/if}

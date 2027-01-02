@@ -38,7 +38,8 @@ def old_address():
             return super().translate_path(path.removeprefix("/groundly"))
 
         def do_GET(self) -> None:
-            # GitHub Pages compares contents. This server compares dates, and would keep the old file.
+            # GitHub Pages compares contents. This server compares dates, and would keep the old
+            # file.
             del self.headers["If-Modified-Since"]
             super().do_GET()
 

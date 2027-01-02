@@ -18,8 +18,3 @@ export function markSeen(subject: string, finishedAt: string): void {
   write(key(subject), finishedAt);
   marks += 1;
 }
-
-/** Called when `/s/<subject>` is shown: returns the time kept before this opening. */
-export function openCourse(subject: string): string | null {
-  return read(key(subject));
-}

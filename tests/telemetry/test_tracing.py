@@ -129,46 +129,20 @@ def test_an_attribute_outside_the_list_is_dropped(tmp_path):
     assert json.loads(rows[0][0]) == {"groundly.count": 3, "groundly.subject": "demo"}
 
 
-def test_a_traces_db_from_phase_3_gains_the_links_column(tmp_path):
+def test_spans_are_indexed_by_their_start(tmp_path):
     db = tmp_path / "traces.db"
-    with sqlite3.connect(db) as c:
-        c.execute(
-            "create table spans("
-            "trace_id TEXT, span_id TEXT, parent_id TEXT, name TEXT, service TEXT, kind TEXT, "
-            "start_ns INTEGER, end_ns INTEGER, status TEXT, attributes TEXT)"
-        )
-        c.execute(
-            "insert into spans values (?,?,?,?,?,?,?,?,?,?)",
-            (
-                "0" * 32,
-                "1" * 16,
-                None,
-                "OldSpan",
-                "groundly-server",
-                "INTERNAL",
-                10,
-                20,
-                "OK",
-                "{}",
-            ),
-        )
-
     setup_tracing("groundly-server", db)
-    with traced("NewSpan"):
+    with traced("x"):
         pass
     shutdown_tracing()
 
     with sqlite3.connect(db) as c:
-        cols = {r[1] for r in c.execute("pragma table_info(spans)").fetchall()}
         indexes = [r[1] for r in c.execute("pragma index_list(spans)").fetchall()]
         indexed_cols = {
             col[2] for idx in indexes for col in c.execute(f"pragma index_info({idx})").fetchall()
         }
-        names = [r[0] for r in c.execute("select name from spans order by start_ns").fetchall()]
 
-    assert "links" in cols
     assert "start_ns" in indexed_cols
-    assert names == ["OldSpan", "NewSpan"]
 
 
 def test_prune_deletes_only_spans_older_than_seven_days(tmp_path):

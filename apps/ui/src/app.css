@@ -29,7 +29,6 @@
   --card: #ffffff;
   --muted: #eef0f3;
   --accent: #eef0f3;
-  --secondary: #eef0f3;
   --border: #dfe3e9;
   --edge: #c3c9d3;
   --track: #747d8b;
@@ -50,7 +49,6 @@
   --card: #12151a;
   --muted: #1a1e25;
   --accent: #1a1e25;
-  --secondary: #1a1e25;
   --border: #1f242c;
   --edge: #343c48;
   --track: #6b7482;
@@ -69,7 +67,6 @@
   --color-card: var(--card);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
-  --color-secondary: var(--secondary);
   --color-border: var(--border);
   --color-edge: var(--edge);
   --color-track: var(--track);
@@ -80,10 +77,7 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-destructive: var(--destructive);
-  --color-sidebar-foreground: var(--foreground);
-  --color-card-foreground: var(--foreground);
   --color-accent-foreground: var(--foreground);
-  --color-secondary-foreground: var(--foreground);
   --radius-md: var(--radius);
 }
 

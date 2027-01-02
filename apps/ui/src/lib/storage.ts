@@ -19,11 +19,3 @@ export function write(key: string, value: string, area: Area = "local"): void {
     // Refused or full: the value lasts in memory only.
   }
 }
-
-export function remove(key: string, area: Area = "local"): void {
-  try {
-    storage(area).removeItem(key);
-  } catch {
-    // Nothing stored that could be removed.
-  }
-}

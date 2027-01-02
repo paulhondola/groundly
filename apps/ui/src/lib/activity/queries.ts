@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/svelte-query";
 import { api } from "#lib/api/client.js";
-import { message } from "#lib/api/errors.js";
+import { unwrap } from "#lib/api/errors.js";
 import type { components } from "#lib/api/schema.js";
 
 export type TimeStep = components["schemas"]["TimeStep"];
@@ -24,9 +24,7 @@ export const activityQuery = (down: boolean) =>
   queryOptions({
     queryKey: ["activity"],
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/activity");
-      if (error) throw new Error(message(error, "could not read the agents' calls"));
-      return data;
+      return unwrap(await api.GET("/api/activity"), "could not read the agents' calls");
     },
     refetchInterval: down ? false : 5000,
   });
@@ -36,13 +34,12 @@ export const callTimesQuery = (id: string, ended: number) =>
   queryOptions({
     queryKey: ["activity", id] as (string | number)[],
     queryFn: async (): Promise<Times> => {
-      const { data, error, response } = await api.GET("/api/activity/{call}/trace", {
+      const answer = await api.GET("/api/activity/{call}/trace", {
         params: { path: { call: id } },
       });
       // An answer and no failure, so it takes the place of a tree read before.
-      if (response.status === 404) return { trace: null, gone: true };
-      if (error) throw new Error(message(error, UNREAD));
-      return data;
+      if (answer.response.status === 404) return { trace: null, gone: true };
+      return unwrap(answer, UNREAD);
     },
     refetchInterval: untilWritten(ended),
   });
@@ -51,11 +48,12 @@ export const jobTimesQuery = (id: number, ended: number | null) =>
   queryOptions({
     queryKey: ["jobs", id, "trace"] as (string | number)[],
     queryFn: async (): Promise<Times> => {
-      const { data, error } = await api.GET("/api/jobs/{job_id}/trace", {
-        params: { path: { job_id: id } },
-      });
-      if (error) throw new Error(message(error, UNREAD));
-      return data;
+      return unwrap(
+        await api.GET("/api/jobs/{job_id}/trace", {
+          params: { path: { job_id: id } },
+        }),
+        UNREAD,
+      );
     },
     refetchInterval: untilWritten(ended),
   });

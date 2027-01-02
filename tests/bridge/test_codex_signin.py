@@ -1,7 +1,7 @@
 """Codex's sign-in renewal, with a stand-in for `codex app-server` that records what it was given.
 No test starts the real one."""
 
-# `home` is a fixture of the Codex tests, named again by each test that takes it.
+# `home` is a fixture of the profile tests, named again by each test that takes it.
 # ruff: noqa: F811
 
 import asyncio
@@ -11,7 +11,6 @@ import json
 import logging
 import os
 import signal
-import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -23,9 +22,19 @@ from groundly_bridge.profiles import CodexSignIn
 from groundly_bridge.signin import Checks, NotSignedIn
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-from tests.bridge.harness import Fake, bridge, end
-from tests.bridge.test_codex import fake, home, install, sign_in_at  # noqa: F401
-from tests.bridge.test_signin import StandIn, check_folders, checked, folders_left, service
+from tests.bridge.harness import (
+    ADAPTER_UNTESTED,
+    CODEX_UNTESTED,
+    Fake,
+    Recorded,
+    bridge,
+    end,
+    launching,
+    span_rows,
+)
+from tests.bridge.test_codex import fake, install, sign_in_at
+from tests.bridge.test_profiles import home  # noqa: F401
+from tests.bridge.test_signin import StandIn, check_folders, folders_left, service
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a script")
 
@@ -45,7 +54,7 @@ ERROR = {"id": 2, "error": {"code": -32603, "message": f"no network for {EMAIL}"
 CHATGPT = (account("chatgpt"), method("chatgpt"))
 
 
-class Server:
+class Server(Recorded):
     """A `codex app-server` that records its start and the lines it reads, then answers."""
 
     def __init__(
@@ -111,25 +120,6 @@ note(at="end")
         self.sign_in = CodexSignIn(
             (sys.executable, str(script)), str(self.file), str(self.settings)
         )
-
-    def entries(self, at: str = "start") -> list[dict]:
-        if not self.record.exists():
-            return []
-        lines = self.record.read_text().splitlines()
-        return [e for line in lines if (e := json.loads(line))["at"] == at]
-
-    async def until(self, at: str = "start") -> list[dict]:
-        async with asyncio.timeout(15):
-            while not (found := self.entries(at)):
-                await asyncio.sleep(0.02)
-        return found
-
-
-def renewing(found: Fake, server: Server, **change) -> Fake:
-    """The same agent, with Codex's renewal before its launch."""
-    launch = dataclasses.replace(found.profile.resolve(""), sign_in=server.sign_in, **change)
-    found.profile = dataclasses.replace(found.profile, resolve=lambda path: launch)
-    return found
 
 
 def alive(pid: int) -> bool:
@@ -206,7 +196,7 @@ async def test_each_answer_ends_or_starts_the_run(tmp_path, monkeypatch, name):
     made = check_folders(monkeypatch)
     server = Server(tmp_path / "codex", *script.pop("answers", ()), **script) if script else None
     server = server or Server(tmp_path / "codex")
-    async with bridge(renewing(fake(tmp_path / "fake", steps=[]), server)) as b:
+    async with bridge(launching(fake(tmp_path / "fake", steps=[]), sign_in=server.sign_in)) as b:
         ended = end(await b.run())
         launched = len(b.launched)
     expected = ("completed", None, 1) if cause is None else ("failed", cause, 0)
@@ -217,7 +207,7 @@ async def test_each_answer_ends_or_starts_the_run(tmp_path, monkeypatch, name):
 async def test_a_missing_file_starts_no_program(tmp_path):
     server = Server(tmp_path / "codex")
     server.file.unlink()
-    async with bridge(renewing(fake(tmp_path / "fake", steps=[]), server)) as b:
+    async with bridge(launching(fake(tmp_path / "fake", steps=[]), sign_in=server.sign_in)) as b:
         ended = end(await b.run())
         assert b.launched == []
     assert (ended.cause, server.entries()) == (codex.SIGNED_OUT, [])
@@ -334,7 +324,7 @@ async def test_a_server_with_work_left_after_answering_may_finish_it(tmp_path):
 async def test_nothing_is_left_after_every_outcome(tmp_path, how):
     answers = (ERROR, method("chatgpt")) if how == "error" else ()
     server = Server(tmp_path / "codex", *answers, sleep=1 if how == "service-stop" else 0)
-    async with bridge(renewing(fake(tmp_path / "fake", steps=[]), server)) as b:
+    async with bridge(launching(fake(tmp_path / "fake", steps=[]), sign_in=server.sign_in)) as b:
         await b.start()
         (given,) = await server.until()
         if how != "service-stop":
@@ -349,7 +339,7 @@ async def test_the_email_address_goes_nowhere(tmp_path, caplog, capfd):
     other = Server(tmp_path / "other", account("apiKey"), method("apikey"))
     failed = Server(tmp_path / "failed", ERROR, method("chatgpt"))
     fakes = [
-        renewing(fake(tmp_path / f"agent-{name}", id=name, steps=[]), server)
+        launching(fake(tmp_path / f"agent-{name}", id=name, steps=[]), sign_in=server.sign_in)
         for name, server in (("one", fine), ("two", other), ("three", failed))
     ]
     setup_tracing("groundly-bridge", db)
@@ -358,12 +348,7 @@ async def test_the_email_address_goes_nowhere(tmp_path, caplog, capfd):
             events = [e for n, f in enumerate(fakes, 1) for e in await b.run(n, f.profile.id)]
     finally:
         shutdown_tracing()
-    with sqlite3.connect(db) as conn:
-        spans = [
-            str(row)
-            for (table,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-            for row in conn.execute(f'SELECT * FROM "{table}"')
-        ]
+    spans = span_rows(db)
     assert spans and fine.entries() and other.entries() and failed.entries()
     printed = capfd.readouterr()  # a child that keeps the service's own stderr writes here
     seen = [e.model_dump_json() for e in events] + spans + [caplog.text, printed.out, printed.err]
@@ -372,17 +357,13 @@ async def test_the_email_address_goes_nowhere(tmp_path, caplog, capfd):
 
 async def test_a_reading_renews_first(tmp_path):
     server = Server(tmp_path / "codex", account(None), method(None))
-    async with bridge(renewing(fake(tmp_path / "fake"), server)) as b:
+    async with bridge(launching(fake(tmp_path / "fake"), sign_in=server.sign_in)) as b:
         r = await b.options()
         assert b.launched == []
     assert (r.status_code, r.json()) == (503, {"detail": codex.SIGNED_OUT})
     assert len(server.entries()) == 1
 
 
-ADAPTER_UNTESTED = "Groundly was tested with codex-acp 2.18.0, and another version is installed"
-CODEX_UNTESTED = (
-    "Groundly was tested with Codex 0.180.0 inside codex-acp, and another version is installed"
-)
 AGAIN = f" — run `{codex.INSTALL}`"
 CHANGES = {
     "adapter": ("", ADAPTER_UNTESTED + AGAIN),
@@ -403,7 +384,9 @@ async def test_an_install_that_changes_during_the_renewal_starts_nothing(
     package = home / "p/lib/node_modules/@agentclientprotocol/codex-acp"
     touch = {} if where is None else {str(package / where / "package.json"): '{"version": "9"}'}
     server = Server(tmp_path / "codex", touch=touch)
-    agent = renewing(fake(tmp_path / "fake", steps=[]), server, recheck=resolved.recheck)
+    agent = launching(
+        fake(tmp_path / "fake", steps=[]), sign_in=server.sign_in, recheck=resolved.recheck
+    )
     async with bridge(agent) as b:
         if what == "run":
             ended = end(await b.run())
@@ -421,8 +404,8 @@ async def test_a_slow_check_of_claude_does_not_hold_up_codex(tmp_path):
     claude = StandIn(tmp_path / "claude", sleep=3)
     server = Server(tmp_path / "codex")
     checks = Checks()
-    one = checked(Fake(tmp_path / "one", id="one", steps=[]), claude)
-    two = renewing(fake(tmp_path / "two", id="two", steps=[]), server)
+    one = launching(Fake(tmp_path / "one", id="one", steps=[]), sign_in=claude.sign_in)
+    two = launching(fake(tmp_path / "two", id="two", steps=[]), sign_in=server.sign_in)
     async with bridge(one, two, checks=checks) as b:
         await b.start(1, "one")
         await claude.until("start")
