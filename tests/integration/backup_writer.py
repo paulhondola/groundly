@@ -193,7 +193,7 @@ class Rag:
 
 
 class Folders(FolderBackups):
-    """The real backup folder, which says when a backup's cleanup ended."""
+    """The real backup folder, which says when a backup's cleanup started and ended."""
 
     def __init__(self, work: Path) -> None:
         self.work = work
@@ -202,6 +202,7 @@ class Folders(FolderBackups):
         # A delete before the list, of what a kill left, is not the cleanup.
         (self.work / "cleaned").unlink(missing_ok=True)
         super().replace_list(*args)
+        (self.work / "listed").write_text(str(time.monotonic()))
 
     def delete(self, *args) -> None:
         super().delete(*args)
@@ -268,6 +269,8 @@ def main() -> None:
     number = 0
     # How long the last finished runs took, from the start to the end of the cleanup.
     took: deque[float] = deque(maxlen=10)
+    cleanups: deque[float] = deque(maxlen=10)  # of the same runs, from the new list to the end
+    kills = 0
 
     def changed() -> None:
         assert wait(fork(lambda: change(work, number))) == "done", "the course didn't change"
@@ -277,22 +280,38 @@ def main() -> None:
                 (files / sha(f"leftover {n}".encode())).write_bytes(b"left")
 
     def backed_up(kill: bool = False) -> str:
+        nonlocal kills
         (work / "cleaned").unlink(missing_ok=True)
+        (work / "listed").unlink(missing_ok=True)
         began = time.monotonic()
         child = fork(lambda: back_up(work, drive))
         if kill:
-            # Anywhere in a run, a bit past the median so that longer runs are killed near their
-            # end too; the median, so one stalled run does not stretch the draws.
-            time.sleep(chance.uniform(0, 1.2 * statistics.median(took)))
+            kills += 1
+            if kills % 5:
+                # Anywhere in a run, a bit past the median so that longer runs are killed near
+                # their end too; the median, so one stalled run does not stretch the draws.
+                time.sleep(chance.uniform(0, 1.2 * statistics.median(took)))
+            else:
+                # Aimed at the cleanup, which is too short a part of a run to be hit often enough
+                # by chance. It spins, since a sleep that wakes late would miss it.
+                give_up = time.monotonic() + 10  # a run may never replace its list
+                while not (work / "listed").exists() and time.monotonic() < give_up:
+                    pass
+                until = time.monotonic() + chance.uniform(0, statistics.median(cleanups))
+                while time.monotonic() < until:
+                    pass
             os.kill(child, signal.SIGKILL)  # a child that has ended is still there to name
         ended = wait(child)
         if ended == "done":
-            took.append(float((work / "cleaned").read_text()) - began)
+            cleaned = float((work / "cleaned").read_text())
+            took.append(cleaned - began)
+            cleanups.append(cleaned - float((work / "listed").read_text()))
         return ended
 
     changed()
     assert backed_up() == "done", "the first backup failed"
     took.clear()
+    cleanups.clear()
     for line in sys.stdin:
         number += 1
         changed()
