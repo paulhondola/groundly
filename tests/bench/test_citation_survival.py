@@ -1,6 +1,7 @@
 """The count of citations that another index of the same files holds."""
 
 import json
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -121,21 +122,25 @@ def test_survival_counts_only_the_given_suffixes(tmp_path: Path) -> None:
     assert survival(held, other, frozenset({".pdf"}))["passages"] == 1
 
 
-def _saved_home(folder: Path, preset: str, files: dict[str, tuple[str, ...]]) -> list:
-    """A home as a benchmark saves it, its rows still in the `-wal` file until the returned
-    connections close."""
-    holders = []
+def _saved_home(folder: Path, preset: str, files: dict[str, tuple[str, ...]]) -> Path:
+    """A home whose rows are still in the `-wal` file and that has no `-shm` file, so that
+    opening it in place would make one."""
     for course in prepared.COURSES:
-        path = folder / "subjects" / course / "representations" / preset / "index.db"
-        IndexStore(path).close()
-        holder = sqlite3.connect(path)
+        tail = Path("subjects", course, "representations", preset)
+        built, saved = folder.with_name(f"{folder.name}-built") / tail, folder / tail
+        IndexStore(built / "index.db").close()
+        # While another connection is open, closing the writer leaves its rows in the `-wal`.
+        holder = sqlite3.connect(built / "index.db")
         holder.execute("SELECT count(*) FROM files").fetchone()
-        holders.append(holder)
-        _index_files(path, 40, files)
-        assert Path(f"{path}-wal").stat().st_size
+        _index_files(built / "index.db", 40, files)
+        saved.mkdir(parents=True)
+        for name in ("index.db", "index.db-wal", "manifest.json"):
+            shutil.copy(built / name, saved / name)
+        holder.close()
+        assert (saved / "index.db-wal").stat().st_size
     record = {"preset": preset, "code": prepared._code_digest(preset)}
     (folder / prepared.RECORD).write_text(json.dumps(record))
-    return holders
+    return folder
 
 
 def _state(folder: Path) -> dict[str, tuple[int, int]]:
@@ -152,12 +157,11 @@ COUNTS = {"passages": 2, "found": 1, "with_handle": 1, "identical": 1, "in_missi
 
 
 @pytest.fixture
-def homes(tmp_path: Path):
-    holders = _saved_home(tmp_path / "default", "default", HELD)
-    holders += _saved_home(tmp_path / "granite", "granite", ENGINE)
-    yield tmp_path / "default", tmp_path / "granite"
-    for holder in holders:
-        holder.close()
+def homes(tmp_path: Path) -> tuple[Path, Path]:
+    return (
+        _saved_home(tmp_path / "default", "default", HELD),
+        _saved_home(tmp_path / "granite", "granite", ENGINE),
+    )
 
 
 def _run(homes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
