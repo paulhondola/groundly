@@ -32,6 +32,7 @@ from groundly_contracts.api import (
 from groundly_contracts.runtime import home, read_start, stopped
 from typer.core import TyperGroup
 
+from groundly_cli.index_help import INDEX_HELP
 from groundly_cli.skill import skill_app
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -320,13 +321,7 @@ def index(
     ] = False,
     index_name: Annotated[
         str | None,
-        typer.Option(
-            "--index",
-            help="Which index to build or update; without it, the course's own. `fixed` splits "
-            "text into equal windows: it keeps few of the headings of notes, so a map made from "
-            "them is coarser, and an edit to a file marks a citation changed only when its own "
-            "window was edited.",
-        ),
+        typer.Option("--index", help=INDEX_HELP),
     ] = None,
 ) -> None:
     """Link FOLDER to SUBJECT (if new) and index it; without FOLDER, re-index every source."""

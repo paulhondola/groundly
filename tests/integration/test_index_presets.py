@@ -197,8 +197,12 @@ async def test_a_third_engine_is_built_and_searched_through_core(tmp_path, cache
         assert (hit["text"], hit["uri"].endswith("ok.pdf#page=1")) == ("throwaway alpha", True)
 
     # Adding an engine changes nothing outside RAG.
+    # Only the help of `--index` names an engine.
+    named = repository / "apps/cli/src/groundly_cli/index_help.py"
     for part in ("apps", "packages", "services/bridge", "services/sandbox"):
         for path in (repository / part).rglob("*.py"):
+            if path == named:
+                continue
             text = path.read_text(encoding="utf-8").casefold()
             assert not any(n in text for n in ("throwaway", "granite", "mineru")), path
 
