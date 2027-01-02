@@ -602,6 +602,7 @@ async def test_a_failed_stop_on_a_strip_is_forgotten_once_the_run_finished(run_s
         await open_topic(page, (await tree(rc))[0]["title"])
     await button(page, "Stop run").click()
     message = strip(page, "Question").get_by_text(REFUSAL)
+    await expect(strip(page, "Question").get_by_role("alert")).to_have_text(REFUSAL)
 
     async def finish():
         await page.unroute("**/api/jobs")

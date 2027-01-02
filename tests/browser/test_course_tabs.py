@@ -548,6 +548,9 @@ async def test_a_course_without_files_says_what_comes_first(site, page):
     await expect(page.get_by_text("The files have to be read first.")).to_be_visible()
     await expect(page.get_by_text("map my demo course")).to_have_count(0)
     await expect(button(page, "Create topic map")).to_have_count(0)
+    await page.wait_for_timeout(1500)
+    await expect(page.get_by_text("this test has no sandbox")).to_have_count(0)
+    assert agents == []
     await page.locator("main").get_by_role("link", name="Go to Material").click()
     await expect(unread(page)).to_contain_text("broken.pdf")
     assert agents == []

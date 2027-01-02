@@ -26,7 +26,15 @@ from tests.browser.course import (
     tree,
 )
 from tests.browser.test_appearance import REFUSED
-from tests.browser.test_runs import AGENTS, RAN, create, open_panel, strip, unavailable
+from tests.browser.test_runs import (
+    AGENTS,
+    RAN,
+    button,
+    create,
+    open_panel,
+    strip,
+    unavailable,
+)
 from tests.integration.test_runs import _mapped
 from tests.runs import run_core
 
@@ -405,6 +413,7 @@ async def test_every_place_says_why_no_run_can_start(site, page):
     await says_why()
     await page.goto(f"{site.url}/s/demo/attempts/{attempt}")
     await says_why()
+    await expect(button(page, "Grade now")).to_have_count(0)
 
 
 async def tab_to(page: Page, target) -> None:

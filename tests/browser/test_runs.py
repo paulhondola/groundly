@@ -322,22 +322,6 @@ async def test_an_ended_strip_goes_when_the_course_is_opened_again(run_site, pag
     await expect(strip(page)).to_have_text("")
 
 
-async def test_a_change_of_query_string_keeps_an_ended_strip(run_site, page):
-    rc = run_site
-    await rc.course()
-    rc.script(SLEEP)
-    await page.goto(f"{rc.url}/s/demo")
-    await create(page).click()
-    await expect(strip(page)).to_contain_text("Working", timeout=RAN)
-    # A stopped run shows by the visit alone, with no time kept before this opening.
-    await button(page, "Stop run").click()
-    await expect(strip(page)).to_contain_text("Stopped", timeout=RAN)
-    await page.wait_for_timeout(200)
-    await go(page, "/s/demo?from=here")
-    await page.wait_for_timeout(500)
-    await expect(strip(page)).to_contain_text("Stopped")
-
-
 @pytest.mark.parametrize("refused", [False, True])
 async def test_a_failure_shows_when_nothing_was_stored(run_site, page, refused):
     rc = run_site
@@ -479,8 +463,13 @@ async def test_a_stopped_run_keeps_its_strip_on_this_visit(run_site, page):
     await page.goto(f"{rc.url}/s/demo")
     await create(page).click()
     await expect(strip(page)).to_contain_text("Working", timeout=RAN)
+    # A stopped run shows by the visit alone, with no time kept before this opening.
     await button(page, "Stop run").click()
     await expect(strip(page)).to_contain_text("Stopped", timeout=RAN)
+    await page.wait_for_timeout(200)
+    await go(page, "/s/demo?from=here")
+    await page.wait_for_timeout(500)
+    await expect(strip(page)).to_contain_text("Stopped")
     await marked(page, (await rc.client.get("/api/jobs")).json()["jobs"][0]["finished_at"])
     await focus(page)
     await page.wait_for_timeout(500)
@@ -750,8 +739,10 @@ async def test_the_end_of_a_map_run_stays_beside_the_new_map(run_site, page):
     second = await page.context.new_page()
     await second.goto(f"{rc.url}/s/demo")
     await page.goto(f"{rc.url}/s/demo")
+    await page.evaluate("window.loaded = true")
     await create(page).click()
     await expect(page.get_by_role("button", name=topic["title"]).first).to_be_visible(timeout=RAN)
+    assert await page.evaluate("window.loaded") is True
     for tab in (page, second):
         await expect(strip(tab)).to_contain_text("Done", timeout=RAN)
         await expect(strip(tab)).to_contain_text("Stored the map")
