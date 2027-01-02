@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastmcp import Client
+from groundly_cli import index_help
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.models.store import ModelStore
@@ -198,7 +199,7 @@ async def test_a_third_engine_is_built_and_searched_through_core(tmp_path, cache
 
     # Adding an engine changes nothing outside RAG.
     # Only the help of `--index` names an engine.
-    named = repository / "apps/cli/src/groundly_cli/index_help.py"
+    named = Path(index_help.__file__)
     for part in ("apps", "packages", "services/bridge", "services/sandbox"):
         for path in (repository / part).rglob("*.py"):
             if path == named:
