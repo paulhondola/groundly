@@ -378,9 +378,9 @@ Items 24 and 26. **Surfaces:** browser
 
 **Files:** none. A fault found here gets a failing test and a fix in the files of the task it belongs to, as a commit of its own.
 
-- [ ] **Step 1: The build is the source's.** In `apps/ui`, `pnpm run gen:api`, then the page checks and the build. `git status --short` is empty.
-- [ ] **Step 2: Chromium, everything, once.** `uv run --locked pytest tests/browser -q -n 4 --dist worksteal`. All pass.
-- [ ] **Step 3: Firefox and WebKit.** If one is missing, `uv run --locked playwright install firefox webkit`; a skipped test is not a passed one. With `GROUNDLY_TEST_BROWSER=firefox` and then `webkit` in front of each command, run `uv run --locked pytest tests/browser -q -m critical`, and these focus tests:
+- [x] **Step 1: The build is the source's.** In `apps/ui`, `pnpm run gen:api`, then the page checks and the build. `git status --short` is empty.
+- [x] **Step 2: Chromium, everything, once.** `uv run --locked pytest tests/browser -q -n 4 --dist worksteal`. All pass.
+- [x] **Step 3: Firefox and WebKit.** If one is missing, `uv run --locked playwright install firefox webkit`; a skipped test is not a passed one. With `GROUNDLY_TEST_BROWSER=firefox` and then `webkit` in front of each command, run `uv run --locked pytest tests/browser -q -m critical`, and these focus tests:
   ```sh
   uv run --locked pytest -q \
     tests/browser/test_runs.py::test_stop_and_remove_work_by_keyboard \
@@ -391,18 +391,18 @@ Items 24 and 26. **Surfaces:** browser
     tests/browser/test_sharing.py::test_share_works_by_keyboard_on_a_phone
   ```
   CI doesn't run these six there today. If one fails, run it in that browser on the merge base too. If it fails there as well, report it with both results: it is not this card's. WebKit may not stop at links or buttons with Tab.
-- [ ] **Step 4: Start a Groundly of its own.** In a folder from `mktemp -d` outside the repository, write a throwaway script that puts the repository root on `sys.path` and uses `Core` from `tooling/real_run.py`. `Core(Path(<folder>))` chooses a home in that folder and a free port, and its `groundly(verb)` passes both on every command, with the stub extractor and the hash embedder, so nothing is downloaded.
+- [x] **Step 4: Start a Groundly of its own.** In a folder from `mktemp -d` outside the repository, write a throwaway script that puts the repository root on `sys.path` and uses `Core` from `tooling/real_run.py`. `Core(Path(<folder>))` chooses a home in that folder and a free port, and its `groundly(verb)` passes both on every command, with the stub extractor and the hash embedder, so nothing is downloaded.
   - Run the script as `PATH=<repository>/.venv/bin:/usr/bin:/bin <full path of uv> run --locked python <script>`, so that the page finds no agent. Press no button that starts one.
   - `start`, then `status` must show that port. If it doesn't, run no further `groundly` command and ask.
   - `prepare("grade")` makes `real-grade`, a course with a map, a question and a submitted test. `prepare("map")` makes `real-map`, a course without a map.
   - For a reading to stop, add a file named `hang-1.md` to the folder of `real-map` and index it again: the stub waits 60 s at it.
-- [ ] **Step 5: Look at it in Chromium,** at 1280 px and 375 px, in light and in dark. Take the same pictures of the merge base, from a worktree outside this one on a home of its own, and compare:
+- [x] **Step 5: Look at it in Chromium,** at 1280 px and 375 px, in light and in dark. Take the same pictures of the merge base, from a worktree outside this one on a home of its own, and compare:
   - sidebar with its marks; Map, Practice and Material of both courses; a topic's panel with its passages; the test page; the result; Settings with Activity; both dialogs. *Look for:* nothing differs except "Add a course", whose Close stands about 2 px higher.
   - By keyboard only, stop the reading of `real-map` from its row in the sidebar: the focus goes to the row's link. Start it again, and stop it on Material and then in Activity.
   - Open and close both dialogs by keyboard: Escape closes, and the focus returns to the button that opened them.
   - Open Material of the first course, press the second in the sidebar, open Share on its Map, and press the browser's Back: the first course shows with no dialog. Press Forward: the second shows with no dialog. Share's overlay covers the sidebar, so don't try to change course there while it is open.
   - Search on Material of the second course, press the first in the sidebar and open its Material: no search or refusal of the second is left.
   - In the accessibility tree of both versions, the roles and names of `status` and `alert` are the same.
-- [ ] **Step 6: Clean up.** `status` must show your port again, then `stop`, for both servers. Delete the folder and the worktree. `git status --short` is empty.
-- [ ] **Step 7: What didn't change (item B).** `git diff --stat "$(git merge-base HEAD origin/main)" -- apps/ui/openapi.json apps/ui/src/lib/api/schema.d.ts apps/ui/package.json apps/ui/pnpm-lock.yaml uv.lock apps/cli apps/mcp packages services docs/superpowers/specs docs/v2 AGENTS.md CLAUDE.md .claude .github .servo` is empty. Under `apps/server` only `static/` changed.
-- [ ] **Step 8: Write down for the PR:** the table under "Findings checked again" with what really happened; each deleted test with the test that failed on its break, and what was broken (item A); the five planted imports (item 25); the runs of Steps 2 and 3 with their counts; and that no test which `docs/v2/parity.md` names went (item C).
+- [x] **Step 6: Clean up.** `status` must show your port again, then `stop`, for both servers. Delete the folder and the worktree. `git status --short` is empty.
+- [x] **Step 7: What didn't change (item B).** `git diff --stat "$(git merge-base HEAD origin/main)" -- apps/ui/openapi.json apps/ui/src/lib/api/schema.d.ts apps/ui/package.json apps/ui/pnpm-lock.yaml uv.lock apps/cli apps/mcp packages services docs/superpowers/specs docs/v2 AGENTS.md CLAUDE.md .claude .github .servo` is empty. Under `apps/server` only `static/` changed.
+- [x] **Step 8: Write down for the PR:** the table under "Findings checked again" with what really happened; each deleted test with the test that failed on its break, and what was broken (item A); the five planted imports (item 25); the runs of Steps 2 and 3 with their counts; and that no test which `docs/v2/parity.md` names went (item C).
