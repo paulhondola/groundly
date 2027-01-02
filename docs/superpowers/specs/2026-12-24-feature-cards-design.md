@@ -204,7 +204,7 @@ The 5b2 spec, `2026-12-22-v2-phase-5b2-several-indexes-design.md`, is approved a
 
 **`engine-choice`: Build and switch to an index made with another OCR engine.** A student installs an engine's model, builds an index with it, switches and switches back.
 
-- Presets for both engines, each offered only after both gate benchmarks pass on it. Installing one optional model by name.
+- Presets for both engines, each offered only after both gate benchmarks pass on it, with [one exception, MinerU as experimental](2026-12-27-v2-extraction-design.md#choosing-an-engine). Installing one optional model by name.
 - It waits for `mineru-engine`, so that one card registers both engines and runs their gate benchmarks. It needs no page change, because the choice on Material lists every index that was built.
 - **Settle in the spec:** whether an engine reads every page or only those that need OCR, what a valid citation is when another engine's text lacks it, and what happens when an engine fails the gate benchmarks.
 - **Needs Paul:** both gate benchmarks, and a check on a copy of a real course.

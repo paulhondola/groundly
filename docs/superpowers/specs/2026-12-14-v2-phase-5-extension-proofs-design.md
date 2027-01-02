@@ -46,7 +46,7 @@ We chose persistent subject-local indexes over rebuilding a single index or keep
 
 The [5b2 design](2026-12-22-v2-phase-5b2-several-indexes-design.md) defines the presets, building, switching and deleting, and how a saved citation is found in another index. In short: a subject has at most one index per preset, `default` (structural) and `fixed` (fixed-size); one is active and serves searches, both gates and exports; plain indexing updates only that one; and a citation is valid while its exact text is still in its file, whichever way an index splits it.
 
-A preset is offered to students only after both gate benchmarks pass on it. Until then only the benchmarks can use it. This also holds for the engines of 5d. The chunker of 5e [stays for benchmarks only](2027-01-01-semantic-chunking-design.md#decisions).
+A preset is offered to students only after both gate benchmarks pass on it. Until then only the benchmarks can use it. This also holds for the engines of 5d, with [one exception, MinerU as experimental](2026-12-27-v2-extraction-design.md#choosing-an-engine). The chunker of 5e [stays for benchmarks only](2027-01-01-semantic-chunking-design.md#decisions).
 
 ## Files left out of search, from 5b1
 

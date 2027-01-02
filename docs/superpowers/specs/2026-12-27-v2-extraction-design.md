@@ -2,8 +2,6 @@
 
 **Approved by Paul · 27 December 2026** · [Component](https://github.com/paulhondola/groundly/issues/99) · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) · [Phase 5a](2026-12-14-v2-phase-5a-pipeline-design.md) · [Indexes](2026-12-22-v2-phase-5b2-several-indexes-design.md)
 
-**Not approved yet:** three changes of 1 January 2027, to [Models](#models), [Choosing an engine](#choosing-an-engine) and [Saved citations](#saved-citations), wait for Paul's approval with their PR.
-
 **Rule files changed:** `.claude/rules/architecture.md`, `.claude/rules/grounding-and-privacy.md`, `.github/workflows/ci.yml`
 
 ## Intent and scope
@@ -77,7 +75,7 @@ Reading happens in the extraction child process. The child alone imports the eng
 | `granite` | Granite | `granite` |
 | `mineru` | MinerU | `mineru` |
 
-Neither is offered until `engine-choice`. Until then only the benchmark variable from `index-presets` makes them available.
+Neither is offered until `engine-choice`, which offers only `mineru`. While a preset isn't offered, only the benchmark variable from `index-presets` makes it available.
 
 **Which engine reads a file.** PDFs and images go to the preset's engine. Every other type goes to `docling`, on every preset, under the same cache key as today. So an index built with another engine reuses those extractions.
 
@@ -130,17 +128,34 @@ Only an index job is refused. Search, page reads, both gates, export and import 
 
 *`engine-choice`:*
 
-- `groundly models install granite` downloads that one model. The names are those of the engines whose preset is offered. Any other name is refused as unknown, listing the offered ones, also when it is an engine for benchmarks only. Benchmarks still fetch any engine's model themselves. A model is also refused if its engine can't run here for a reason other than the missing model, before anything is downloaded.
+- `groundly models install mineru` downloads that one model. The names are those of the engines whose preset is offered. Any other name is refused as unknown, listing the offered ones, also when it is an engine for benchmarks only. Benchmarks still fetch any engine's model themselves. A model is also refused if its engine can't run here for a reason other than the missing model, such as MinerU without `groundly[research]`, before anything is downloaded.
 - `groundly models` also lists the optional models that aren't installed, as "optional". It never lists the model of an engine whose preset isn't offered, even if it is installed. Without a name, `groundly models install` still installs only the required ones.
 - After `groundly models uninstall`, the message says that optional models have to be installed again by name.
 
 ## Choosing an engine
 
-*`engine-choice`.* `groundly index apd --index granite` builds the index and `groundly indexes use apd granite` switches to it. Everything else is what `index-switch` built. For this the page needs no change, because Material lists every index that was built. It changes only in [what Share says about citations](#saved-citations).
+*`engine-choice`.* `groundly index apd --index mineru` builds the index and `groundly indexes use apd mineru` switches to it. MinerU needs `groundly[research]` and a computer [it can run on](#where-an-engine-runs). Everything else is what `index-switch` built. For this the page needs no change, because Material lists every index that was built. It changes only in [what Share says about citations](#saved-citations).
 
-Each preset is offered only after both gate benchmarks pass on it with their existing limits, and after Paul has looked at what the engine read (item 42). An engine that fails one stays for benchmarks only. The other can still be offered.
+A preset is offered only after both gate benchmarks pass on it with their existing limits, and after Paul has looked at what the engine read (item 42). An engine that fails one stays for benchmarks only.
 
-The help of `--index` says what choosing an engine costs: how much longer reading takes, the reading accuracy measured on pictures of pages in Romanian and in English, each next to Docling's, and that Docling copies the text of a digital PDF where this engine reads a picture of it.
+**MinerU is the one exception.** Both engines missed limits of both gate benchmarks. On 2 January 2027 Paul allowed MinerU all the same, as **experimental**. Granite isn't offered and stays for benchmarks only. Measured on commit `5c6bddf8`, with the missed limits in bold:
+
+| Count | Limit | `default` | `mineru` | `granite` |
+| --- | --- | --- | --- | --- |
+| Topics passed, `apd` | 79 of 80 | 79 | 80 | 79 |
+| Topics passed, `passc` | 47 of 47 | 47 | **46** | **41** |
+| Real questions accepted | 78 of 80 | 78 | **76** | **76** |
+| New questions accepted | 19 of 20 | 20 | 20 | 20 |
+| Wrong citations accepted | at most 18 of 350 | 8 | 8 | 8 |
+| Longest search wait | 5 s | 3.1 s | 3.0 s | 3.2 s |
+
+- **What MinerU missed.** The passage for the topic stands under its page's true heading. `default` carried over the heading of the slide before, and passes because of it. For the two questions, one page became five passages.
+- **What Granite missed.** Three PDFs each failed on one page, which took six topics with them. It also loses text on a page without reporting it.
+- **What the exception costs.** On a `mineru` index the gates can refuse a few more good topics and questions than on `default`. They accepted no more wrong citations.
+- **What it doesn't change.** The limits stay as they are, and the exception isn't a new limit for other engines.
+- **On the final code** both gates run again on `mineru`. It may miss no more than it did: at least 46 `passc` topics and 76 real questions, and every other limit holds as it is. If it does worse, it isn't offered, and the delivery stops and tells Paul. Granite's gates needn't run again.
+
+The help of `--index` says what choosing an engine costs: how much longer reading takes, the reading accuracy measured on pictures of pages in Romanian and in English, each next to Docling's, the peak memory while reading a course (for MinerU about 10 GB, on a Mac with 16 GB, [measured](../../v2/baseline.md#50-queries-on-apd-first-reading-and-reuse-1) on `apd`), and that Docling copies the text of a digital PDF where this engine reads a picture of it. It also calls MinerU experimental and says that it missed the checks that the standard index passes: one topic of 47 in one course, and two more of 80 questions than the standard index. These numbers come from the last run on the final code. The ones here, from 2 January 2027, stand only if that run gives the same. Nothing else behaves differently because MinerU is experimental: there is no new flag, no confirmation and no page change.
 
 ### Saved citations
 
@@ -163,7 +178,7 @@ The export says how many citations it marked and, apart from those, how many cur
 
 The same rule for marks covers a Groundly update that changes how Docling reads a file, which the indexes spec left open.
 
-**After an edit** a citation is looked up in the text the indexing engine read. One saved under Docling can therefore read "changed" after a run of `granite`, although its page wasn't touched. Updating the Docling index finds it again and makes it current for every index.
+**After an edit** a citation is looked up in the text the indexing engine read. One saved under Docling can therefore read "changed" after a run of `mineru`, although its page wasn't touched. Updating the Docling index finds it again and makes it current for every index.
 
 **What changes in Core for this**
 
@@ -210,7 +225,7 @@ The 100 pages come from the corpus list: 50 Romanian and 50 English digital page
 - **Main measure, fixed now:** F1 over words of three or more letters, per language. For each new engine, the mean difference to Docling with its 95% interval, from 10,000 resamples of the pages with a fixed seed. If the interval includes 0, the result is "not distinguishable on 50 pages".
 - **Also reported:** word precision, which drops when text is invented, word recall, F1 over pairs of words, how many words with Romanian letters were read right, pages that failed, pages at the output limit, median seconds per page, and peak memory.
 - A failed page scores 0.
-- It decides nothing by itself. Whether a preset is offered depends on the gates.
+- It decides nothing by itself. Whether a preset is offered depends on [the gates and Paul](#choosing-an-engine).
 
 **What this doesn't show.** The pages are pictures, so it compares Docling's OCR with the new engines. In a normal digital PDF Docling copies the text instead of reading it, and about 85% of the pages of the reference courses are like that. This benchmark says nothing about those. The pages are also clean, so the result doesn't hold for bad scans, photos or handwriting. The thesis, the baseline and the help say both.
 
@@ -246,7 +261,7 @@ The table is in [What one more engine costs](../../v2/engine-costs.md). Each car
 
 **Until `engine-choice`**
 
-- A student can't build an index with a new engine. `--index granite` is refused as a preset that isn't offered, with the ones that are. The benchmarks turn the presets on for themselves.
+- A student can't build an index with a new engine. `--index mineru` is refused as a preset that isn't offered, with the ones that are. The benchmarks turn the presets on for themselves.
 - The cause of a missing model names no command, because none installs it. `groundly models` doesn't list optional models that aren't installed.
 - An export doesn't mark anything. A bundle of a course whose engine changed could be refused by the import check. Only a benchmark can have such a course, and no benchmark exports one. After a Groundly update that changes how Docling reads a file it can happen to a student, as today.
 - An index from a new engine left over from development behaves like one whose preset is no longer offered: it can be searched and exported, and a run on it is refused.
@@ -281,17 +296,17 @@ The table is in [What one more engine costs](../../v2/engine-costs.md). Each car
 
 **Choosing an engine**
 
-21. `engine-choice`: Both gate benchmarks run on `granite` and on `mineru`, on the final code, before the commit that offers a preset. If one fails, no limit is changed, that preset isn't offered, and the baseline says why. If neither passes, the delivery stops and tells Paul.
-22. `engine-choice`: `groundly models install granite` installs only that model. An unknown name, the name of an engine whose preset isn't offered, a wrong platform and a missing extra are refused before any download, and the first two get the same answer, which lists the offered ones. `groundly models` shows optional models that aren't installed, but never the model of an engine whose preset isn't offered, and without a name nothing optional is installed.
+21. `engine-choice`: Both gate benchmarks have run on `granite` and on `mineru`, and run again on `mineru` on the final code, before the commit that offers it. There `mineru` passes at least 46 of 47 `passc` topics and 76 of 80 real questions, and every other limit as it is ([the exception](#choosing-an-engine)). If it does worse, it isn't offered, and the delivery stops and tells Paul. No limit is changed. `granite` isn't offered. The baseline says what each engine missed.
+22. `engine-choice`: `groundly models install mineru` installs only that model. An unknown name, the name of an engine whose preset isn't offered, a wrong platform and a missing extra are refused before any download, and the first two get the same answer, which lists the offered ones. `groundly models` shows optional models that aren't installed, but never the model of an engine whose preset isn't offered, and without a name nothing optional is installed.
 23. `engine-choice`: A job whose model isn't installed fails, naming the model and the command. After that command, a retry works.
-24. `engine-choice`: On `apd` with a map, questions and a test: build an engine's index, switch to it and back. No question, topic, test or citation changes. Each citation without a handle in the new index is still current, its link opens, and its question can be drawn.
-25. `engine-choice`: A course whose active index came from another engine, with citations that index doesn't hold and citations from a file it failed to read, survives an export and an import. `groundly export` and the page each say how many were marked and, apart from those, how many come from such files. In the imported course the marked ones read "changed" and those from such files "removed". All keep their text, every other citation from a file in the bundle is as it was, and both gates work. The exported course is unchanged.
+24. `engine-choice`: On `apd` with a map, questions and a test: build the `mineru` index, switch to it and back. No question, topic, test or citation changes. Each citation without a handle in the new index is still current, its link opens, and its question can be drawn.
+25. `engine-choice`: A course whose active index came from another engine, such as `mineru`, with citations that index doesn't hold and citations from a file it failed to read, survives an export and an import. `groundly export` and the page each say how many were marked and, apart from those, how many come from such files. In the imported course the marked ones read "changed" and those from such files "removed". All keep their text, every other citation from a file in the bundle is as it was, and both gates work. The exported course is unchanged.
 26. `engine-choice`: After such an import, a completed run whose index holds a marked text makes that citation current again. A second export and import keeps the marks that still hold.
 27. `engine-choice`: The import check isn't weaker. A bundle with an unmarked current citation whose text isn't on its page in the bundled index is refused, with nothing placed. A bundle from before the card imports. If the lookup fails, the export fails and leaves no file.
-28. `engine-choice`: A bundle with a `granite` index imports on a computer that can't run Granite, and search and both gates work there. An index job on it fails with the cause and changes nothing.
+28. `engine-choice`: A bundle with a `mineru` index imports on a computer that can't run MinerU, because of its platform or because `groundly[research]` is missing, and search and both gates work there. An index job on it fails with the cause and changes nothing.
 29. `engine-choice`: A `subject.db` of each earlier version upgrades in place, with map, questions, citations and handles reading back equal and nothing marked. A failed upgrade leaves the old file usable.
 30. `engine-choice`: The baseline says how many of `default`'s passages on PDFs and images each engine's index holds, and how many have a handle there. It has no limit.
-31. `engine-choice`: The help of `--index` states the [cost of each offered engine](#choosing-an-engine), with the measured numbers.
+31. `engine-choice`: The help of `--index` states the [cost of MinerU](#choosing-an-engine), with the measured numbers and the peak memory, calls it experimental and says what it missed in the last run on the final code.
 32. `engine-choice`: The OpenAPI document, the types and the client match. The page changes only in what Share says about the two counts of item 25, and its committed build is rebuilt for that. The MCP tools and their inputs are unchanged.
 
 **Rules**
@@ -313,7 +328,7 @@ These go into the card's `later` issue when its PR opens.
 
 40. `granite-engine`: Granite on an NVIDIA GPU, on Colab, with generated pages only. *Access:* it needs a Google sign-in. Until it is done, `README.md` calls that path untested.
 41. `mineru-engine`: The same for MinerU. *Access.*
-42. `engine-choice`: Whether the text of an engine is good enough to study from: ten pages of `apd` beside what each offered engine read, chosen where it differs most from Docling. *Judgment.* An agent prepares them, on the Mac only, before the preset is offered. After a no, that preset stays for benchmarks only.
+42. `engine-choice`: Whether MinerU's text is good enough to study from: ten pages of `apd` beside what MinerU read, chosen where it differs most from Docling. *Judgment.* An agent prepares them, on the Mac only, before `mineru` is offered. After a no, it isn't offered and stays for benchmarks only.
 43. `granite-engine`: Reading the 85 accuracy pages that come from Paul's other courses, on the Mac only. *Access:* they aren't part of the reference courses. After a no, the benchmark uses 50 pages of the reference courses in English and 50 generated pages in Romanian, and the baseline says that the Romanian text is made up.
 
 Agents run everything else, one benchmark at a time with nothing else using the GPU, and never on the student's own data in `~/.groundly`.
