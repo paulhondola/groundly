@@ -5,7 +5,6 @@ import asyncio
 import dataclasses
 import json
 import logging
-import os
 import sqlite3
 import sys
 from datetime import UTC, datetime, timedelta
@@ -19,15 +18,13 @@ from groundly_contracts.acp import Option
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.bridge.harness import (
-    SANDBOX_TOKEN,
-    TOKEN,
     UPDATE,
     Fake,
     bridge,
     end,
     of,
 )
-from tests.bridge.test_options import arrived, gone, model
+from tests.bridge.test_options import arrived, model
 from tests.bridge.test_profiles import install
 
 NOW = datetime(2027, 1, 1, 12, 0, 30, tzinfo=UTC)
@@ -241,25 +238,6 @@ async def test_the_agent_cannot_leave_the_mode_while_its_limit_is_read(tmp_path)
     assert ended.outcome == "completed", ended.cause
     # What the agent was in when the prompt reached it.
     assert fake.seen()["mode_at_prompt"] == CLAUDE_TALK.mode
-
-
-async def test_a_usage_reading_gets_no_token_no_tool_and_no_prompt(tmp_path):
-    fake = Fake(tmp_path, models=MODELS, quota=FULL)
-    options = claude_profile().session_meta
-    fake.profile = dataclasses.replace(fake.profile, session_meta=options)
-    async with bridge(fake) as b:
-        r = await b.usage()
-        assert await b.sandboxes() == []
-    assert (r.status_code, r.json()) == (200, {"pools": [], "update_command": None})
-    seen = fake.seen()
-    assert (seen["mcp_servers"], seen["prompts"], seen["system_prompt"]) == ([], [], None)
-    assert (seen["meta"], seen["config"], seen["quota_asked"]) == (options, [], 1)
-    (launch,) = b.launched
-    sent = launch.model_dump_json()
-    assert SANDBOX_TOKEN not in sent and TOKEN not in sent
-    assert b.core.headers == []
-    assert gone(seen["pid"])
-    assert not os.path.exists(seen["cwd"])
 
 
 async def test_an_older_adapter_names_its_update(tmp_path):

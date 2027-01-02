@@ -99,12 +99,13 @@ def test_a_denied_folder_inside_an_allowance_is_denied_and_not_refused(home, tmp
 
 
 def test_closed_folders_are_written_with_the_last_denials(home, tmp_path):
-    request = policy.closing(launch(deny=["/opt/course"]), [home / ".groundly"])
-    assert request.deny == ["/opt/course", str(home / ".groundly")]
-    last = [line for line in policy.seatbelt_profile(request, home, tmp_path).splitlines()]
-    denials = next(line for line in last if "/opt/course" in line)
-    assert str(home / ".groundly") in denials
-    assert last.index(denials) > max(i for i, line in enumerate(last) if "(allow file-" in line)
+    request = launch(read=["/opt/a"], write=["/opt/b"], deny=["/opt/course", "/opt/a/c"])
+    request = policy.closing(request, [home / ".groundly"])
+    assert request.deny == ["/opt/course", "/opt/a/c", str(home / ".groundly")]
+    lines = policy.seatbelt_profile(request, home, tmp_path).splitlines()
+    denials = next(line for line in lines if "/opt/course" in line)
+    assert "/opt/a/c" in denials and str(home / ".groundly") in denials
+    assert lines.index(denials) > max(i for i, line in enumerate(lines) if "(allow file-" in line)
 
 
 def test_a_folder_placeholder_in_the_environment_is_filled(tmp_path):
@@ -178,13 +179,6 @@ def test_a_written_file_takes_its_temporary_siblings(home, tmp_path):
                 x for x in text.splitlines() if x.startswith(f"(allow {operation} (literal")
             )
             assert f'(regex "{quoted}")' in text, line
-
-
-def test_denials_come_after_every_allowance(home, tmp_path):
-    request = launch(read=["/opt/a"], write=["/opt/b"], deny=["/opt/a/c"])
-    lines = policy.seatbelt_profile(request, home, tmp_path).splitlines()
-    denial = next(i for i, line in enumerate(lines) if "/opt/a/c" in line)
-    assert denial > max(i for i, line in enumerate(lines) if line.startswith("(allow file-"))
 
 
 def test_nothing_is_writable_but_the_write_paths_and_the_run_folder(home, tmp_path):

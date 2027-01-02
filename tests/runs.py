@@ -7,7 +7,6 @@ fake profile are handed over here; nothing else can select either.
 The Linux sandbox gives a run no path to write, so there the agent leaves nothing behind and is
 given its script alone; what it found is in the run's summary (the script's "report")."""
 
-import asyncio
 import json
 import socket
 import sys
@@ -30,10 +29,10 @@ from groundly_sandbox.app import create_app as create_sandbox
 from groundly_server.app import build_app
 from groundly_server.infra.workers import BridgeUnavailable, SandboxUnavailable
 from groundly_server.settings import Settings
-from uvicorn import Config, Server
 
 from tests.conftest import indexed, wait_job
 from tests.ids import number
+from tests.serving import serving
 from tests.worker import FixedService, FixedWorker
 
 __all__ = ["RunCore", "run_core", "wait_job"]
@@ -188,24 +187,17 @@ async def run_core(
     url = f"http://127.0.0.1:{port}"
     # ASGITransport runs no lifespan. Core stops first, then the bridge, then the sandbox.
     async with box.router.lifespan_context(box), bridge_app.router.lifespan_context(bridge_app):
-        # The client drops an idle connection after 5 s. A server that gives up at the same moment
-        # can close it under a request.
-        config = Config(
-            app, log_level="warning", timeout_graceful_shutdown=1, timeout_keep_alive=60
-        )
-        server = Server(config)
-        task = asyncio.create_task(server.serve(sockets=[sock]))
         try:
-            while not server.started:
-                assert not task.done(), "Core did not start"
-                await asyncio.sleep(0.01)
-            async with httpx.AsyncClient(base_url=url, timeout=60) as client:
+            # The client drops an idle connection after 5 s. A server that gives up at the same
+            # moment can close it under a request.
+            async with (
+                serving(app, sock=sock, timeout_graceful_shutdown=1, timeout_keep_alive=60),
+                httpx.AsyncClient(base_url=url, timeout=60) as client,
+            ):
                 found = RunCore(app, client, url, home, courses, agent, bridge, sandbox, launches)
                 found.script(**(script or {}))
                 if codex is not None:
                     found.script(agent="codex", **codex)
                 yield found
         finally:
-            server.should_exit = True
-            await task
             sock.close()

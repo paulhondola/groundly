@@ -2,18 +2,20 @@
 agent, the real relay and a stand-in Core that records what each request carried."""
 
 import asyncio
+import dataclasses
 import json
+import sqlite3
 import sys
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-import uvicorn
 from fastmcp import FastMCP
 from groundly_bridge import codex
 from groundly_bridge.app import create_app
 from groundly_bridge.profiles import CLAUDE_TALK, Launch, Profile, Talk
+from groundly_bridge.signin import Checks
 from groundly_contracts.acp import (
     Address,
     BridgeEvent,
@@ -24,11 +26,30 @@ from groundly_contracts.acp import (
 from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
 from groundly_sandbox.app import create_app as create_sandbox
 
+from tests.serving import port_of, serving
+
 FAKE_AGENT = Path(__file__).parents[1] / "fake_agent.py"
 SEARCH = {"call": "search", "arguments": {"subject": "apd", "query": "q"}}
 TOKEN = "run-token-SECRET"
 UPDATE = "npm install -g fake-adapter"
 SANDBOX_TOKEN = "sandbox-token-SECRET"
+ADAPTER_UNTESTED = "Groundly was tested with codex-acp 2.18.0, and another version is installed"
+CODEX_UNTESTED = (
+    "Groundly was tested with Codex 0.180.0 inside codex-acp, and another version is installed"
+)
+
+
+def failed_turn(code: int, data: object = None) -> dict:
+    """A step in which the agent's turn ends in an error of this code and data."""
+    error = {"code": code, "message": "SECRET-AGENT-TEXT", "data": data}
+    update = {
+        "sessionUpdate": "state_update",
+        "state": "idle",
+        "stopReason": "error",
+        "error": error,
+    }
+    params = {"sessionId": "fake-session", "update": update}
+    return {"print": json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": params})}
 
 
 class Core:
@@ -63,19 +84,9 @@ async def core(more: Callable[[FastMCP], object] | None = None):
             found.headers.append(dict(scope["headers"]).get(b"authorization", b"").decode())
         await app(scope, receive, send)
 
-    server = uvicorn.Server(uvicorn.Config(recording, port=0, log_level="warning"))
-    task = asyncio.create_task(server.serve())
-    while not server.started:
-        assert not task.done(), "the server did not start"
-        await asyncio.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    found.url = f"http://127.0.0.1:{port}/mcp"
-    try:
+    async with serving(recording, port=0, force_exit=True) as server:
+        found.url = f"http://127.0.0.1:{port_of(server)}/mcp"
         yield found
-    finally:
-        server.should_exit = True
-        server.force_exit = True
-        await task
 
 
 class Fake:
@@ -114,6 +125,48 @@ class Fake:
 
     def seen(self) -> dict:
         return json.loads(self.seen_file.read_text())
+
+
+def launching(found: Fake, **change) -> Fake:
+    """The same agent, with these fields of its launch replaced."""
+    launch = dataclasses.replace(found.profile.resolve(""), **change)
+    found.profile = dataclasses.replace(found.profile, resolve=lambda path: launch)
+    return found
+
+
+class Passes(Checks):
+    """A check that lets every sign-in through."""
+
+    async def check(self, sign_in, *, reading: bool = False) -> None:
+        pass
+
+
+class Recorded:
+    """The record a stand-in program appends to, one JSON object a line."""
+
+    record: Path
+
+    def entries(self, at: str = "start") -> list[dict]:
+        if not self.record.exists():
+            return []
+        lines = self.record.read_text().splitlines()
+        return [e for line in lines if (e := json.loads(line))["at"] == at]
+
+    async def until(self, at: str = "start", count: int = 1) -> list[dict]:
+        async with asyncio.timeout(15):
+            while len(found := self.entries(at)) < count:
+                await asyncio.sleep(0.02)
+        return found
+
+
+def span_rows(db: Path) -> list[str]:
+    """Every row of every table, as text."""
+    with sqlite3.connect(db) as conn:
+        return [
+            str(row)
+            for (table,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            for row in conn.execute(f'SELECT * FROM "{table}"')
+        ]
 
 
 class Gate:

@@ -10,16 +10,8 @@ import pytest
 from groundly_sandbox import app as sandbox_app
 from groundly_sandbox import proxy
 
-from tests.sandbox.linux import (
-    SUPPORTED,
-    body,
-    nothing_left,
-    python,
-    python_launch,
-    run_folders,
-    sandbox,
-    until,
-)
+from tests.sandbox.linux import nothing_left, python, run_folders, until
+from tests.sandbox.service import SUPPORTED, body, python_launch, sandbox
 from tests.sandbox.stand_in import PUBLIC, StandIn
 
 pytestmark = [
@@ -143,7 +135,9 @@ async def test_the_limits_hold_in_the_sandbox(monkeypatch, caplog):
         print(read(held[-1]).split(b"\\r\\n")[0])
     """)
     heads = inside("""
-        s, status = ask(b"CONNECT canary.test:443 HTTP/1.1\\r\\nX: " + b"a" * 9000 + b"\\r\\n\\r\\n")
+        s, status = ask(
+            b"CONNECT canary.test:443 HTTP/1.1\\r\\nX: " + b"a" * 9000 + b"\\r\\n\\r\\n"
+        )
         print(status)
         s = connect()
         s.sendall(b"CONNECT ")

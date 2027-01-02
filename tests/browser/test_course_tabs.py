@@ -388,6 +388,7 @@ async def test_failed_files_say_so_when_the_job_cannot_be_read(site, page):
     await page.route(
         detail, lambda r: r.fulfill(status=500, json={"detail": "the job could not be read"})
     )
+    await page.route("**/api/events", lambda r: None)  # no stream, so only the button reads again
     await page.goto(f"{site.url}/s/demo?tab=material")
     await expect(page.get_by_role("alert")).to_have_text("the job could not be read")
     await page.unroute(detail)

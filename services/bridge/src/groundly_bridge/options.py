@@ -38,6 +38,7 @@ from groundly_bridge.session import (
     greeting,
     launch_agent,
     select_option,
+    settled,
 )
 from groundly_bridge.signin import Checks, NotSignedIn
 from groundly_bridge.usage import has_limit, pools_of
@@ -121,14 +122,7 @@ class Reading:
 
     async def _while_wanted(self, work: Coroutine[Any, Any, _T]) -> _T:
         """`work`'s result, or the end of the reading, whichever comes first."""
-        task = asyncio.create_task(work)
-        given_up = asyncio.create_task(self._given_up.wait())
-        try:
-            await asyncio.wait([task, given_up], return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            task.cancel()  # nothing, when it has finished
-            given_up.cancel()
-            await asyncio.gather(task, given_up, return_exceptions=True)
+        task = await settled(work, self._given_up)
         if task.cancelled():
             raise Unread(502, _GAVE_UP)
         return task.result()

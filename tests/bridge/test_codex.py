@@ -1,7 +1,7 @@
 """A run with Codex, on the fake agent's Codex form: how its calls are named, what ends a run,
 and its sentences."""
 
-# `versions` is a fixture of the profile tests, named again by each test that takes it.
+# `home` and `versions` are fixtures of the profile tests, named again by each test that takes them.
 # ruff: noqa: F811
 
 import dataclasses
@@ -16,12 +16,22 @@ from pathlib import Path
 import pytest
 from groundly_bridge import codex, options, profiles
 from groundly_bridge.profiles import Failure, Launch, Unavailable, provider
-from groundly_bridge.signin import Checks
 from groundly_contracts.skills import skill_text
 
-from tests.bridge.harness import SEARCH, TOKEN, Fake, bridge, end, of
-from tests.bridge.test_profiles import native, program, versions  # noqa: F401
-from tests.sandbox.test_seatbelt import finish, launch, sandbox, status
+from tests.bridge.harness import (
+    ADAPTER_UNTESTED,
+    CODEX_UNTESTED,
+    SEARCH,
+    TOKEN,
+    Fake,
+    Passes,
+    bridge,
+    end,
+    launching,
+    of,
+)
+from tests.bridge.test_profiles import adapter_in, home, native, program, versions  # noqa: F401
+from tests.sandbox.service import launch, printed, sandbox, status
 
 SECRET = "SECRET-AGENT-TEXT"
 SUBMIT = {"call": "submit_tree", "arguments": {"subject": "apd"}}
@@ -29,18 +39,6 @@ SUBMIT = {"call": "submit_tree", "arguments": {"subject": "apd"}}
 
 def fake(folder, **script) -> Fake:
     return Fake(folder, talk=codex.TALK, **script)
-
-
-def signed_in(found: Fake) -> Fake:
-    """The same fake, launched after a sign-in check."""
-    launch = dataclasses.replace(found.profile.resolve(""), sign_in=object())
-    found.profile = dataclasses.replace(found.profile, resolve=lambda path: launch)
-    return found
-
-
-class Passes(Checks):
-    async def check(self, sign_in) -> None:
-        pass
 
 
 async def test_only_codexs_prompt_says_how_to_read_a_large_reply(tmp_path):
@@ -152,7 +150,7 @@ async def test_each_failure_has_codexs_sentence(tmp_path, caplog, name, checked)
     failure = {"code": code, "category": category, "message": message}
     agent = fake(tmp_path, failure=failure)
     if checked:
-        signed_in(agent)
+        launching(agent, sign_in=object())
     async with bridge(agent, checks=Passes()) as b:
         events = await b.run()
     assert end(events).outcome == "failed"
@@ -214,31 +212,14 @@ PACKAGE = "@agentclientprotocol/codex-acp"
 
 def install(prefix: Path, adapter: str = "2.18.0", nested: str | None = "0.180.0") -> str:
     """An npm prefix holding the adapter with its Codex, and a node; returns its PATH."""
-    package = prefix / "lib" / "node_modules" / PACKAGE
-    entry = program(package / "dist" / "index.js", "#!/usr/bin/env node\n")
-    (package / "package.json").write_text(
-        json.dumps({"name": PACKAGE, "version": adapter, "bin": {"codex-acp": "dist/index.js"}})
-    )
-    (entry.parent / "package.json").write_text('{"type": "module"}')
+    package = adapter_in(prefix, PACKAGE, adapter)
     if nested:
         inner = package / "node_modules" / "@openai" / "codex"
         program(inner / "bin" / "codex.js", "#!/usr/bin/env node\n")
         (inner / "package.json").write_text(
             json.dumps({"name": "@openai/codex", "version": nested})
         )
-    (prefix / "bin").mkdir(parents=True, exist_ok=True)
-    (prefix / "bin" / "codex-acp").symlink_to(entry)
-    program(prefix / "bin" / "node")
     return str(prefix / "bin")
-
-
-@pytest.fixture
-def home(tmp_path, monkeypatch) -> Path:
-    home = Path(os.path.realpath(tmp_path)) / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.delenv("CODEX_HOME", raising=False)
-    return home
 
 
 def sign_in_at(folder: Path, settings: str | None = None) -> Path:
@@ -269,10 +250,6 @@ def test_codex_is_found_in_its_tested_versions(home):
 NOT_FOUND = "Codex isn't installed"
 NEEDS = "Codex is installed — it needs the codex-acp adapter"
 NOT_THE_PACKAGE = f"the codex-acp on your PATH isn't the {PACKAGE} package"
-ADAPTER_UNTESTED = "Groundly was tested with codex-acp 2.18.0, and another version is installed"
-CODEX_UNTESTED = (
-    "Groundly was tested with Codex 0.180.0 inside codex-acp, and another version is installed"
-)
 ELSEWHERE = (
     "Codex's sign-in isn't kept in a file — set cli_auth_credentials_store = \"file\" in "
     "Codex's config.toml, then run codex login"
@@ -456,7 +433,7 @@ async def test_codexs_launch_reads_the_sign_in_and_nothing_else_of_the_students(
             write=list(found.write),
             links=found.links,
         )
-        out = (await finish(client, run)).split()
+        out = (await printed(client, run)).split()
     assert dict(zip(commands, out, strict=True)) == (
         dict.fromkeys(refused, "1") | dict.fromkeys(control, "0")
     )
