@@ -407,7 +407,7 @@ async def test_a_job_on_granite_is_refused_as_not_offered(tmp_path):
         reply = await client.post("/indexed", json={"subject": "s", "representation": "granite"})
     assert (reply.status_code, reply.json()["detail"]) == (
         409,
-        "the preset `granite` isn't offered — use one of: default, fixed",
+        "the preset `granite` isn't offered — use one of: default, fixed, mineru",
     )
 
 

@@ -77,15 +77,34 @@ def models_core(tmp_path, monkeypatch):
                 os.kill(info.pid, signal.SIGKILL)
 
 
+_REQUIRED = ("bge-m3", "bge-reranker-v2-m3", "docling")
+
+
+def _by_kind(listed: str) -> tuple[list[str], str]:
+    """The lines of `groundly models`: the three required models, and MinerU's."""
+    lines = {line.split()[0]: line for line in listed.splitlines()}
+    return [lines[name] for name in _REQUIRED], lines["mineru"]
+
+
+def test_the_offered_names_are_minerus_alone(models_core):
+    groundly, _env, _home, models_dir = models_core
+    for name in ("nope", "granite"):
+        refused = groundly("models", "install", name)
+        assert refused.returncode == 1, refused.stdout
+        assert "use one of: mineru" in refused.stderr
+    assert not models_dir.exists() or not any(models_dir.iterdir())
+
+
 def test_install_then_list_then_uninstall(models_core):
     groundly, _env, _home, _models_dir = models_core
 
     initial = groundly("models")
     assert initial.returncode == 0, initial.stdout + initial.stderr
     assert initial.output if hasattr(initial, "output") else True
-    lines = initial.stdout.splitlines()
-    assert len(lines) == 3
-    assert all("missing" in line for line in lines)
+    required, mineru = _by_kind(initial.stdout)
+    assert len(initial.stdout.splitlines()) == 4
+    assert all("missing" in line for line in required)
+    assert "optional" in mineru
 
     installed = groundly("models", "install")
     assert installed.returncode == 0, installed.stdout + installed.stderr
@@ -97,8 +116,10 @@ def test_install_then_list_then_uninstall(models_core):
 
     listed = groundly("models")
     assert listed.returncode == 0
-    assert len(listed.stdout.splitlines()) == 3
-    assert all("installed" in line for line in listed.stdout.splitlines())
+    required, mineru = _by_kind(listed.stdout)
+    assert len(listed.stdout.splitlines()) == 4
+    assert all("installed" in line for line in required)
+    assert "optional" in mineru
 
     uninstalled = groundly("models", "uninstall", "-y")
     assert uninstalled.returncode == 0, uninstalled.stdout + uninstalled.stderr
@@ -107,7 +128,9 @@ def test_install_then_list_then_uninstall(models_core):
 
     after = groundly("models")
     assert after.returncode == 0
-    assert all("missing" in line for line in after.stdout.splitlines())
+    required, mineru = _by_kind(after.stdout)
+    assert all("missing" in line for line in required)
+    assert "optional" in mineru
 
 
 def test_ctrl_c_leaves_the_download_running(models_core):
@@ -138,7 +161,9 @@ def test_ctrl_c_leaves_the_download_running(models_core):
     assert info is not None
     client = Client(info.url)
     _until(
-        lambda: all(m.state == "installed" for m in client.models().models),
+        lambda: (
+            {m.name for m in client.models().models if m.state == "installed"} >= set(_REQUIRED)
+        ),
         "all models to finish installing after Ctrl-C",
     )
 

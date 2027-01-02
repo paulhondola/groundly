@@ -214,7 +214,8 @@ async def test_an_unoffered_name_is_refused_before_anything_changes(presets_core
     r = await client.post("/api/subjects/demo/index", json=body)
     assert r.status_code == 422, r.text
     assert (
-        r.json()["detail"] == f"there is no index `{asked}` — use one of: default, fixed, by-line"
+        r.json()["detail"]
+        == f"there is no index `{asked}` — use one of: default, fixed, mineru, by-line"
     )
     await nothing_was_made(client, tmp_path)
 
@@ -558,7 +559,7 @@ async def test_an_import_of_an_unoffered_preset_places_nothing(core, tmp_path, r
     job = await _imported(client, path, replace=replaced)
 
     assert job["state"] == "failed", job
-    assert job["error"] == "the preset `by-line` isn't offered — use one of: default, fixed"
+    assert job["error"] == "the preset `by-line` isn't offered — use one of: default, fixed, mineru"
     if replaced:
         assert {p: p.read_bytes() for p in subject.rglob("*.json*")} == before
         assert _indexes(tmp_path, "apd") == [("default", 1)]

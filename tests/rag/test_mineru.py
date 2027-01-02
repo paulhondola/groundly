@@ -477,15 +477,14 @@ async def test_a_job_is_refused_with_the_first_cause(tmp_path, monkeypatch):
         monkeypatch.setattr(engines, "has_nvidia_gpu", lambda: True)
         await refused(NO_EXTRA)
         monkeypatch.setattr(engines, "find_spec", lambda name: object())
-        await refused("MinerU's model isn't installed")
+        await refused("MinerU's model isn't installed — run `groundly models install mineru`")
 
 
 async def test_installing_mineru_is_refused_where_it_cannot_run(tmp_path, monkeypatch):
     stub = Path(__file__).parent / "stub_fetcher.py"
     monkeypatch.setenv("GROUNDLY_RAG_FETCHER", str(stub))
     monkeypatch.setattr(engines.sys, "platform", "linux")
-    [preset] = [p for p in PRESETS if p.name == "mineru"]
-    async with _rag(tmp_path, extra_presets=[replace(preset, offered=True)]) as client:
+    async with _rag(tmp_path) as client:
 
         async def refused(cause):
             asked = {"purpose": "model", "model": "mineru"}
@@ -505,17 +504,19 @@ def test_an_engines_model_is_named_like_the_engine():
     assert all(e.model in (None, name) and e.name == name for name, e in ENGINES.items())
 
 
-async def test_minerus_preset_is_not_offered(tmp_path):
+async def test_minerus_preset_is_offered(tmp_path, monkeypatch):
+    engine = replace(ENGINES["mineru"], cannot_run=lambda: None)
+    monkeypatch.setitem(ENGINES, "mineru", engine)
     [preset] = [p for p in PRESETS if p.name == "mineru"]
     [default] = [p for p in PRESETS if p.name == "default"]
-    assert (preset.title, preset.offered, preset.built_with.engine) == ("MinerU", False, "mineru")
+    assert (preset.title, preset.offered, preset.built_with.engine) == ("MinerU", True, "mineru")
     assert preset.built_with.settings == default.built_with.settings
     assert (preset.built_with.chunker, preset.built_with.version) == ("structural", 1)
     async with _rag(tmp_path) as client:
         reply = await client.post("/indexed", json=_named())
     assert (reply.status_code, reply.json()["detail"]) == (
         409,
-        "the preset `mineru` isn't offered — use one of: default, fixed",
+        "MinerU's model isn't installed — run `groundly models install mineru`",
     )
 
 

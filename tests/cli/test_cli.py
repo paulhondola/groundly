@@ -2057,6 +2057,34 @@ def test_the_help_states_both_limits():
     )
 
 
+def test_the_help_of_index_states_minerus_cost():
+    output = CliRunner().invoke(app, ["index", "--help"]).output
+    help_text = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", output).replace("\u2502", " ").split())
+    for sentence in (
+        "`mineru` (experimental) reads PDFs and images with the MinerU model.",
+        (
+            "It missed checks that the standard index passes: one topic of 47 in one course, "
+            "and two more of 80 questions than the standard index."
+        ),
+        "A first reading took 28 to 35 times as long as the standard one,",
+        "and at its peak about 10 GB of memory, on a Mac with 16 GB.",
+        (
+            "Accuracy on pictures of pages, where 1.00 is perfect: "
+            "English 0.93 (Docling 0.97), Romanian 0.96 (Docling 0.94)."
+        ),
+        "These come from clean pages and don't hold for bad scans, photos or handwriting,",
+        "and MinerU's makers don't list Romanian among its languages.",
+        (
+            "The standard index copies the text of a digital PDF, where MinerU reads a picture "
+            "of it and can get a word wrong."
+        ),
+        "It needs `groundly[research]`; get its model with `groundly models install mineru`.",
+    ):
+        assert sentence in help_text
+    assert "granite" not in help_text.lower()
+    assert "\\" not in help_text
+
+
 def _index_info(name="by-line", title="By line", waiting=1, active=True, searchable=1, failed=1):
     return IndexInfo(
         name=name,

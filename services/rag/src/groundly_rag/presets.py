@@ -63,7 +63,6 @@ PRESETS: tuple[Preset, ...] = (
         "MinerU",
         BuiltWith("structural", 1, {"size": 512, "overlap": 64}, engine="mineru"),
         lambda tokenizer, _embedder: StructuralChunker(tokenizer, size=512, overlap=64),
-        offered=False,
     ),
     # Only benchmarks use it.
     Preset(

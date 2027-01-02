@@ -134,7 +134,7 @@ def test_the_presets_are_pinned():
         ),
         (
             mineru,
-            ("mineru", "MinerU", replace(DEFAULT, engine="mineru"), False),
+            ("mineru", "MinerU", replace(DEFAULT, engine="mineru"), True),
             StructuralChunker,
         ),
     ):
@@ -236,17 +236,17 @@ async def test_the_list_holds_only_offered_presets(tmp_path):
     async with _client(tmp_path, extra_presets=[hidden]) as c:
         assert (await c.get("/presets", headers={"Authorization": ""})).status_code == 401
         listed = (await c.get("/presets")).json()
-    offered = [
-        {"name": "default", "title": "Standard"},
-        {"name": "fixed", "title": "Fixed-size"},
-    ]
-    assert listed == {"items": offered}
+    default = {"name": "default", "title": "Standard"}
+    fixed = {"name": "fixed", "title": "Fixed-size"}
+    mineru = {"name": "mineru", "title": "MinerU"}
+    assert listed == {"items": [default, fixed, mineru]}
     async with _client(tmp_path, extra_presets=[hidden], all_presets=True) as c:
         listed = (await c.get("/presets")).json()
     assert listed["items"] == [
-        *offered,
+        default,
+        fixed,
         {"name": "granite", "title": "Granite"},
-        {"name": "mineru", "title": "MinerU"},
+        mineru,
         {"name": "semantic", "title": "Semantic"},
         {"name": "by-line", "title": "By line"},
     ]
@@ -276,7 +276,7 @@ async def test_an_unoffered_preset_is_refused(tmp_path, route, name):
         reply = await c.post(route, json=bodies[route])
         assert (reply.status_code, reply.json()["detail"]) == (
             409,
-            f"the preset `{name}` isn't offered — use one of: default, fixed",
+            f"the preset `{name}` isn't offered — use one of: default, fixed, mineru",
         )
         assert not (home / "subjects").exists()
         assert not (home / "transfers").exists()
