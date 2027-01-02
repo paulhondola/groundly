@@ -351,7 +351,7 @@ No case, input or assertion goes in this task, and no file of the page changes.
 - Modify: `tests/browser/test_subject_page.py`, `test_jobs_panel.py`, `test_sidebar.py`, `test_activity.py`, `test_status_group.py`, `test_course_tabs.py`
 - Break only: `apps/ui/src`
 
-- [ ] **Step 1: Merge.**
+- [x] **Step 1: Merge.**
   - `test_jobs_panel.py::test_the_panel_follows_an_index_job_without_polling` (UI-27): wait for `listeners(site.app, 1)` before it starts to record reads. After the start, the row of `demo` shows within 3,000 ms, before the wait for `succeeded`.
   - `test_activity.py::test_a_tree_and_the_calls_fit_a_phone` (UI-29): before the row is opened, `rows(page)` contains the 64-character course, `agents(page)` the 64-character agent, and nothing scrolls sideways.
   - `test_sidebar.py` (UI-28): `test_opening_a_course_clears_its_failure_for_good` and `test_opening_a_course_clears_its_new_questions_for_good` become `test_opening_a_course_clears_its_news_for_good`, with the ids `failure` and `questions`. Each case keeps its job, its line, and its start: `questions` seeds `groundly:seen:demo` with `PAST` and reloads. Both check `aria-current`, that the line is gone on the open page, that the kept time changed from what the case started with, and the line "No topic map yet" after Settings and after a reload. `leave_for_settings` already does the way to Settings.
@@ -359,7 +359,7 @@ No case, input or assertion goes in this task, and no file of the page changes.
   - `test_course_tabs.py`: `test_a_tab_marks_a_run_that_stored_nothing` and `test_a_tab_marks_an_interrupted_run` become `test_a_tab_marks_a_run_that_ended_badly`, parametrized over `succeeded` (id `stored nothing`) and `interrupted`, with the body of `marked_on_map_alone`.
 
   **Break** for UI-31: `newImports` in `lib/courses/line.ts` keeps succeeded imports; the merged test must fail on `gone`. Run the four files and `uv run --locked pytest tests/architecture/test_parity_matrix.py -q`. Commit: `test(browser): merge repeated cases (UI-27, UI-28, UI-29, UI-31)`.
-- [ ] **Step 2: Break and delete.**
+- [x] **Step 2: Break and delete.**
 
   | Delete | Break in the page | Must fail |
   | --- | --- | --- |
@@ -370,7 +370,7 @@ No case, input or assertion goes in this task, and no file of the page changes.
   | cases `row` and `material` of `test_status_group.py::test_a_failed_stop_of_a_reading_is_forgotten_once_it_finished` (UI-30) | first, `refusedOf` in `Sidebar.svelte` ignores that a job finished; then, a refused stop in `MaterialTab.svelte` stays | `test_sidebar.py::test_a_refused_stop_shows_its_cause`; then `test_course_tabs.py::test_a_refused_read_again_says_why_and_a_refused_stop_goes` |
 
   The remaining case `activity` of UI-30 has no parameter and no branches. Remove helpers and imports that only the deleted tests used. Run the changed files, `test_one_alert.py`, `test_settings.py`, `tests/architecture/test_parity_matrix.py` and the Python checks. `git diff` shows nothing in `apps/`. Commit: `test(browser): delete tests that another contains (UI-25, UI-27, UI-29, UI-30)`, with each break.
-- [ ] **Step 3: Also fix.** In `test_sidebar.py::test_folding_during_a_check_loses_nothing` the expression `^(Correct|Not correct)` becomes `^(Right|Wrong)\.`, the words of `lib/practice/Question.svelte`. **Break:** the page writes "Done." in place of both; the test must fail, although "Correct answer" still shows. Run it. Commit: `test(browser): look for the words the page says`.
+- [x] **Step 3: Also fix.** In `test_sidebar.py::test_folding_during_a_check_loses_nothing` the expression `^(Correct|Not correct)` becomes `^(Right|Wrong)\.`, the words of `lib/practice/Question.svelte`. **Break:** the page writes "Done." in place of both; the test must fail, although "Correct answer" still shows. Run it. Commit: `test(browser): look for the words the page says`.
 
 ### Task 10: All three browsers, and check it for real
 

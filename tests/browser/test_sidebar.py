@@ -951,9 +951,7 @@ async def test_folding_during_a_check_loses_nothing(site, page):
     await page.keyboard.press("Escape")
     await expect(opener(page)).to_be_focused()
     release.set()
-    await expect(
-        page.locator("main").get_by_text(re.compile("^(Correct|Not correct)"))
-    ).to_be_visible()
+    await expect(page.locator("main").get_by_text(re.compile(r"^(Right|Wrong)\."))).to_be_visible()
 
 
 async def test_opening_it_in_a_narrow_window_is_not_kept(site, page):
