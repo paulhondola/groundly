@@ -17,8 +17,10 @@ from tests.browser.course import (
     UNREACHABLE,
     ask,
     draft,
+    held,
     index,
     map_course,
+    no_sideways_scrolling,
     reindex,
     take,
 )
@@ -75,24 +77,6 @@ def sent(page: Page) -> list[str]:
     page.on("request", keep)
     page.on("download", lambda download: seen.append(download.url))
     return seen
-
-
-async def held_prepare(page: Page) -> asyncio.Event:
-    """Core's reply to Download waits until the event is set."""
-    release = asyncio.Event()
-
-    async def hold(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route(PREPARE, hold)
-    return release
-
-
-async def no_wider_than_the_window(page: Page) -> None:
-    assert await page.evaluate(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
-    )
 
 
 @pytest.mark.parametrize("files", [True, False])
@@ -170,7 +154,7 @@ async def test_share_names_the_files_it_leaves_out(site, page):
 
 async def test_share_says_it_is_preparing(site, page):
     await mapped(site)
-    release = await held_prepare(page)
+    release = await held(page, PREPARE)
     await page.goto(f"{site.url}/s/demo")
     shown = await open_share(page)
     await download_button(page).click()
@@ -280,7 +264,7 @@ async def test_a_failed_reread_keeps_share_on_screen(site, page, refused):
 async def test_closing_share_while_it_prepares_downloads_nothing(site, page, leave):
     await mapped(site)
     await mapped(site, "other")
-    release = await held_prepare(page)
+    release = await held(page, PREPARE)
     seen = sent(page)
     if leave == "back":
         await page.goto(f"{site.url}/settings")
@@ -316,14 +300,14 @@ async def test_share_works_by_keyboard_on_a_phone(site, page):
     await page.set_viewport_size({"width": 375, "height": 600})
     await page.goto(f"{site.url}/s/demo")
     await expect(page.get_by_role("link", name="Test the whole course")).to_be_visible()
-    await no_wider_than_the_window(page)
+    await no_sideways_scrolling(page)
     await share(page).focus()
     await page.keyboard.press("Enter")
     await expect(download_button(page)).to_be_visible()
     await include(page).focus()
     await page.keyboard.press("Space")
     await expect(include(page)).not_to_be_checked()
-    await no_wider_than_the_window(page)
+    await no_sideways_scrolling(page)
     close = dialog(page).get_by_role("button", name="Close")
     for control in (close, include(page), download_button(page)):
         await control.scroll_into_view_if_needed()
@@ -350,9 +334,9 @@ async def test_a_long_title_fits_a_phone(site, page):
     await page.goto(f"{site.url}/s/demo")
     await expect(page.get_by_role("heading", level=1)).to_contain_text("second year")
     await expect(page.get_by_role("link", name="Test the whole course")).to_be_visible()
-    await no_wider_than_the_window(page)
+    await no_sideways_scrolling(page)
     shown = await open_share(page)
-    await no_wider_than_the_window(page)
+    await no_sideways_scrolling(page)
     close = shown.get_by_role("button", name="Close")
     assert (await close.bounding_box())["height"] < 30, "Close broke mid-word"
 
@@ -768,13 +752,7 @@ async def test_a_refused_replacement_keeps_the_dialog_and_path(site, page, tmp_p
     await button(shown, "Import").press("Enter")
 
     # The bundle is asked about again: the focus stays in the form while that runs.
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route("**/api/import/info", held)
+    release = await held(page, "**/api/import/info")
     async with page.expect_request("**/api/import/info"):
         await button(shown, "Delete and import").press("Enter")
     await expect(button(shown, "Import")).to_be_focused()
@@ -878,7 +856,7 @@ async def test_import_stands_in_the_phones_empty_list(site, page, tmp_path, monk
         async with page.expect_response("**/api/import"):
             await button(page, "Import").click()
         assert [(j["kind"], j["subject"]) for j in await jobs(site)] == [("import", "apd")]
-        await no_wider_than_the_window(page)
+        await no_sideways_scrolling(page)
         release.set()
         await last_job_succeeds(site, 1)
 
@@ -890,7 +868,7 @@ async def test_a_long_path_in_a_refusal_fits_the_phones_empty_list(site, page):
     await page.get_by_label("Path of the bundle").fill(path)
     await button(page, "Show what it holds").click()
     await expect(page.get_by_role("alert")).to_contain_text(path)
-    await no_wider_than_the_window(page)
+    await no_sideways_scrolling(page)
 
 
 async def test_import_works_by_keyboard_on_a_phone(site, page, tmp_path):
@@ -911,7 +889,7 @@ async def test_import_works_by_keyboard_on_a_phone(site, page, tmp_path):
             await page.keyboard.press("Tab")
         await expect(control).to_be_focused()
         await expect(control).to_be_in_viewport(ratio=1)
-        await no_wider_than_the_window(page)
+        await no_sideways_scrolling(page)
 
     await reach(course_form(None, shown))
     await page.keyboard.type(str(bundle))

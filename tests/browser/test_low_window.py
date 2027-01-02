@@ -9,12 +9,12 @@ import re
 import pytest
 from playwright.async_api import Page, expect
 
-from tests.browser.course import ask, panel_of, take, tree
+from tests.browser.course import ask, index_job, panel_of, take, tree
 from tests.browser.test_agent_limit import limit, meter, pool
 from tests.browser.test_agent_picker import MODELS, RUNS, picker, select
-from tests.browser.test_jobs_panel import kept, listed_job, row, serve_jobs, tree_of
+from tests.browser.test_jobs_panel import kept, row, serve_jobs, tree_of
 from tests.browser.test_runs import RAN, button, courses, job, listed, open_panel
-from tests.browser.test_sidebar import World, index_job, info
+from tests.browser.test_sidebar import World, info
 from tests.browser.test_taking_a_test import _course, _to_submit, _url
 from tests.integration.test_runs import _mapped
 
@@ -81,14 +81,14 @@ async def test_a_refused_stop_shows_in_the_topic_panel(run_site, page):
     await expect(alert).to_be_in_viewport(ratio=1)
 
 
-@pytest.mark.parametrize(("state", "name"), [("failed", "Retry"), ("running", "Cancel")])
+@pytest.mark.parametrize(("state", "name"), [("failed", "Retry"), ("running", "Stop")])
 async def test_a_refusal_shows_at_an_open_job(site, page, state, name):
     files = [
         {"source": "corpus", "relative_path": f"{n}.md", "status": "indexed", "chunks": 3}
         | {"error": None}
         for n in range(40)
     ]
-    await serve_jobs(page, [listed_job(n, state) for n in (9, 8, 7)], files)
+    await serve_jobs(page, [index_job(n, state) for n in (9, 8, 7)], files)
     await page.route("**/api/jobs/*/trace", lambda route: route.fulfill(json=kept("job")))
     await refuse(page, re.compile(r"/api/jobs/8/(retry|cancel)$"))
     await page.goto(f"{site.url}/settings")

@@ -3,7 +3,7 @@
   import { unreached } from "#lib/api/client.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { standingsQuery } from "#lib/courses/standings.js";
-  import { questionCount } from "#lib/map/questions.js";
+  import { counted } from "#lib/utils.js";
   import { progressQuery } from "#lib/practice/queries.js";
   import { unfinished } from "#lib/practice/session.svelte.js";
 
@@ -65,7 +65,7 @@
     next.title,
     next.last_practised_at
       ? `Last practised ${ago(next.last_practised_at)}`
-      : `${questionCount(count)}, not practised yet`,
+      : `${counted(count, "question")}, not practised yet`,
     `${test}?topic=${next.id}&n=10`,
     "Start a test",
   )}

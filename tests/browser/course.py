@@ -1,14 +1,17 @@
 """Helpers the page tests share: a course indexed from text, mapped through the agent's gate,
 given questions through the agent's tool, and tests taken over HTTP like the page does."""
 
+import asyncio
 import shutil
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastmcp import Client
 from groundly_server.modules.grounding import SubmitTree, TopicDraft
 from mediary import Mediator
-from playwright.async_api import expect
+from playwright.async_api import Page, expect
 
 from tests.conftest import indexed
 from tests.ids import number, present_tree, tagged
@@ -24,6 +27,62 @@ CEDAR = "cedar anvil sparrow mosaic ribbon"
 PDFS = Path(__file__).parents[1] / "fixtures/corpus/Lectures"
 UNREACHABLE = "Groundly isn't reachable — check that it is running: groundly start"
 MARKUP = '<img src=x onerror="window.hacked=1">'
+
+
+async def held(page: Page, path: str) -> asyncio.Event:
+    """A request to `path` waits until the returned event is set."""
+    release = asyncio.Event()
+
+    async def hold(route):
+        await release.wait()
+        await route.continue_()
+
+    await page.route(path, hold)
+    return release
+
+
+async def focus(page: Page) -> None:
+    """The window is focused again, which reads again what may be stale."""
+    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+
+
+def asked(page: Page, path: str) -> list[str]:
+    """The addresses of all requests from now on whose path, without the query, ends with `path`."""
+    urls: list[str] = []
+    page.on(
+        "request",
+        lambda r: urls.append(r.url) if urlsplit(r.url).path.endswith(path) else None,
+    )
+    return urls
+
+
+async def no_sideways_scrolling(page: Page) -> None:
+    assert await page.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    )
+
+
+def now(seconds: int = 0) -> str:
+    """A time as Core writes it."""
+    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
+
+
+def index_job(job_id: int, state: str, **fields) -> dict:
+    """A reading or an import as the job list gives it."""
+    live = state in ("queued", "running", "cancelling")
+    return {
+        "id": job_id,
+        "kind": "index",
+        "subject": "demo",
+        "sources": None,
+        "state": state,
+        "created_at": now(),
+        "started_at": now(),
+        "finished_at": None if live else now(),
+        "retry_of": None,
+        "error": None,
+        "reason": None,
+    } | fields
 
 
 def draft(words: str, *subtopics: TopicDraft) -> TopicDraft:
@@ -101,7 +160,8 @@ async def ask(
     site, text: str, topic_id: int | str, kind="single", count=1, mark="", suffix="", **extra
 ) -> list[int]:
     """Store `count` questions on the first passage that `text` finds, through the agent's
-    tool; returns their numbers, as the page takes them. `suffix` ends each stem; `extra` (code, options) overrides fields."""
+    tool; returns their numbers, as the page takes them. `suffix` ends each stem;
+    `extra` (code, options) overrides fields."""
     # The page's topics have numbers; the tool takes the ID that carries the course's tag.
     if isinstance(topic_id, str):
         topic_id = number(topic_id)

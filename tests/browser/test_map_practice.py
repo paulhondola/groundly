@@ -1,7 +1,6 @@
 """Mastery, tests and their repairs on the subject page, in Chromium against the committed
 build. Answers are prepared through the HTTP routes the page uses."""
 
-import asyncio
 import re
 import sqlite3
 from dataclasses import replace
@@ -22,8 +21,11 @@ from tests.browser.course import (
     all_kinds,
     ask,
     draft,
+    focus,
+    held,
     index,
     map_course,
+    no_sideways_scrolling,
     open_tab,
     open_topic,
     panel_of,
@@ -76,13 +78,7 @@ async def test_each_mastery_form_shows_on_the_map_and_in_the_panel(site, page):
     await take(site, other, 10, right=7)
     await take(site, ids[title(JUNIPER)], 5, right=3)
 
-    hold = asyncio.Event()
-
-    async def slow(route):
-        await hold.wait()
-        await route.continue_()
-
-    await page.route("**/api/subjects/demo/progress", slow)
+    hold = await held(page, "**/api/subjects/demo/progress")
     await page.goto(f"{site.url}/s/demo")
     started = title(VELVET)
     await expect(page.get_by_role("button", name=started)).to_be_visible()
@@ -114,7 +110,7 @@ async def test_each_mastery_form_shows_on_the_map_and_in_the_panel(site, page):
         "**/api/subjects/demo/progress",
         lambda route: route.fulfill(status=500, json={"detail": "no progress today"}),
     )
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await expect(page.get_by_role("alert")).to_have_text("no progress today")
     await expect(await open_topic(page, seven)).not_to_contain_text("7 of last 10 correct")
     await expect(page.locator(f"#topic-{ids[seven]}")).not_to_contain_text("7 of last 10 correct")
@@ -268,7 +264,7 @@ async def test_the_map_updates_when_the_window_gets_focus(site, page):
     await expect(button).not_to_contain_text("mastered")
 
     attempt = await take(site, topic["id"], 10)
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
 
     await expect(button).to_contain_text("mastered")
     await open_tab(page, "Practice")
@@ -293,9 +289,7 @@ async def test_the_panel_is_never_below_the_map(site, page, width):
         assert panel["x"] >= found["x"] + found["width"], (panel, found)
     else:
         await expect(page.get_by_role("dialog")).to_be_visible()
-    assert await page.evaluate(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
-    )
+    await no_sideways_scrolling(page)
 
 
 async def test_the_open_topic_is_marked_by_more_than_color(site, page):
@@ -413,6 +407,6 @@ async def test_a_404_attempts_refresh_clears_cached_past_tests(site, page):
         "**/api/subjects/demo/attempts",
         lambda route: route.fulfill(status=404, json={"detail": "subject demo not found"}),
     )
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await expect(page.get_by_role("alert")).to_contain_text("subject demo not found")
     await expect(past_link).to_have_count(0)

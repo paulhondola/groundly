@@ -1,8 +1,8 @@
 import type { components } from "#lib/api/schema.js";
+import { counted } from "#lib/utils.js";
 
 export type AgentCall = components["schemas"]["AgentCall"];
 
-const many = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 /** ` · words` for a count Core kept, and nothing for one it didn't. */
 const also = (n: number | null, words: (n: number) => string) =>
   n === null ? "" : ` · ${words(n)}`;
@@ -16,7 +16,7 @@ const TOOLS = new Map<string, Sentence>([
   [
     "search",
     {
-      done: (c, course) => `Searched ${course}${also(c.count, (n) => many(n, "passage"))}`,
+      done: (c, course) => `Searched ${course}${also(c.count, (n) => counted(n, "passage"))}`,
       failed: "Search failed",
     },
   ],
@@ -39,8 +39,8 @@ const TOOLS = new Map<string, Sentence>([
       done: (c, course) =>
         `Sent a topic map for ${course}` +
         (c.count === 0
-          ? ` · refused${c.rejected === null ? "" : `, ${many(c.rejected, "fault")}`}`
-          : also(c.count, (n) => `${many(n, "topic")} stored`)),
+          ? ` · refused${c.rejected === null ? "" : `, ${counted(c.rejected, "fault")}`}`
+          : also(c.count, (n) => `${counted(n, "topic")} stored`)),
       failed: "Sending a topic map failed",
     },
   ],
@@ -62,7 +62,7 @@ const TOOLS = new Map<string, Sentence>([
     "remove_questions",
     {
       done: (c, course) =>
-        `Removed ${c.count === null ? "questions" : many(c.count, "question")} from ${course}`,
+        `Removed ${c.count === null ? "questions" : counted(c.count, "question")} from ${course}`,
       failed: "Removing questions failed",
     },
   ],
@@ -77,7 +77,7 @@ const TOOLS = new Map<string, Sentence>([
     "answers_to_review",
     {
       done: (c, course) =>
-        `Read answers to grade in ${course}${also(c.count, (n) => many(n, "answer"))}`,
+        `Read answers to grade in ${course}${also(c.count, (n) => counted(n, "answer"))}`,
       failed: "Reading answers to grade failed",
     },
   ],

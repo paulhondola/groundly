@@ -15,8 +15,10 @@ from tests.browser.course import (
     all_kinds,
     ask,
     draft,
+    held,
     index,
     map_course,
+    no_sideways_scrolling,
     remove_questions,
     title,
     tree,
@@ -77,7 +79,7 @@ async def test_a_whole_test_by_keyboard(site, page, width):
 
     for kind in ("single", "multiple"):
         await _show(page, kind)
-        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        await no_sideways_scrolling(page)
         await expect(check).to_be_disabled()
         await page.keyboard.press("1")
         if kind == "multiple":
@@ -96,7 +98,7 @@ async def test_a_whole_test_by_keyboard(site, page, width):
         await expect(page.get_by_role("status")).to_contain_text(re.compile("Right|Wrong"))
         await expect(page.get_by_text("Correct answer").first).to_be_visible()
         await expect(page.get_by_role("list", name="Passages")).to_be_visible()
-        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        await no_sideways_scrolling(page)
         await expect(page.locator("input").first).to_be_disabled()
         await page.keyboard.press("3" if kind == "multiple" else "2")  # locked: nothing changes
         await expect(page.locator("input:checked")).to_have_count(2 if kind == "multiple" else 1)
@@ -114,12 +116,12 @@ async def test_a_whole_test_by_keyboard(site, page, width):
     await expect(page.get_by_text(re.compile("Question \\d of 3"))).to_be_visible()
     assert await _kind(page) == "open"
     await box.fill("my written answer")
-    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    await no_sideways_scrolling(page)
     await _show(page, "open")
     await page.get_by_role("button", name="Submit").click()
     await expect(page).to_have_url(re.compile(r"/s/demo/attempts/\d+$"))
     await expect(page.get_by_role("heading", name="Your answers")).to_be_visible()
-    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    await no_sideways_scrolling(page)
     attempt = (await site.client.get("/api/subjects/demo/attempts")).json()["attempts"][0]["id"]
     result = (await site.client.get(f"/api/subjects/demo/attempts/{attempt}")).json()
     assert await _stored(page, tid) is None
@@ -175,10 +177,7 @@ async def test_unanswered_questions_are_asked_about_first(site, page):
     await expect(
         nav.get_by_text("answered", exact=False).filter(has_text=re.compile("^, answered"))
     ).to_have_count(0)
-    for _ in range(3):
-        if await page.get_by_role("button", name="Submit").count():
-            break
-        await page.keyboard.press("ArrowRight")
+    await _to_last(page)
     await page.get_by_role("button", name="Submit").click()
     dialog = page.get_by_role("dialog")
     await expect(dialog).to_contain_text("3 questions are unanswered (1, 2, 3)")
@@ -213,10 +212,7 @@ async def test_a_failed_submit_keeps_every_answer(site, page):
             await route.continue_()
 
     await page.route("**/api/subjects/demo/attempts", lose_reply)
-    for _ in range(3):
-        if await page.get_by_role("button", name="Submit").count():
-            break
-        await page.keyboard.press("ArrowRight")
+    await _to_last(page)
     submit = page.get_by_role("button", name="Submit")
     await submit.click()
     await page.get_by_role("button", name="Submit anyway").click()
@@ -240,17 +236,21 @@ async def test_a_failed_submit_keeps_every_answer(site, page):
     await page.keyboard.press("2")
     assert (await _stored(page, tid))["answers"] == expected
     await expect(page.locator("input:checked")).to_have_count(1)
-    while not await page.get_by_role("button", name="Submit").count():
-        await page.keyboard.press("ArrowRight")
+    await _to_last(page)
     await page.get_by_role("button", name="Submit").click()
     await expect(page).to_have_url(re.compile(r"/attempts/\d+$"))
     assert len((await site.client.get("/api/subjects/demo/attempts")).json()["attempts"]) == 1
     assert len(calls) == 2 and calls[0] == calls[1]
 
 
-async def _to_submit(page):
+async def _to_last(page):
+    """Go on to the question that shows Submit."""
     while not await page.get_by_role("button", name="Submit").count():
         await page.keyboard.press("ArrowRight")
+
+
+async def _to_submit(page):
+    await _to_last(page)
     await page.get_by_role("button", name="Submit").click()
     confirm = page.get_by_role("button", name="Submit anyway")
     if await confirm.count():
@@ -381,7 +381,8 @@ async def test_the_browsers_own_keys_still_work(site, page):
     await page.goto(_url(site, tid))
     await expect(page.get_by_text("Question 1 of 3")).to_be_visible()
     await page.evaluate(
-        "window.__prevented = []; window.addEventListener('keydown', e => window.__prevented.push(e.defaultPrevented))"
+        "window.__prevented = []; "
+        "window.addEventListener('keydown', e => window.__prevented.push(e.defaultPrevented))"
     )
     await page.keyboard.press("ArrowRight")
     await expect(page.get_by_text("Question 2 of 3")).to_be_visible()
@@ -427,9 +428,10 @@ async def test_a_test_fits_a_phone(site, page):
     await page.set_viewport_size({"width": 375, "height": 800})
     await page.goto(_url(site, tid))
     await expect(page.get_by_text("Question 1 of 1")).to_be_visible()
-    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    await no_sideways_scrolling(page)
     assert await page.evaluate(
-        "(() => { const c = document.querySelector('[data-code]'); return c.scrollWidth > c.clientWidth })()"
+        "(() => { const c = document.querySelector('[data-code]'); "
+        "return c.scrollWidth > c.clientWidth })()"
     )
     await expect(page.get_by_role("button", name="Submit")).to_be_visible()
 
@@ -623,13 +625,7 @@ async def test_a_stored_test_opens_when_the_standings_cannot_be_read(site, page,
 
 async def test_a_stored_test_opens_while_the_course_list_hangs(site, page):
     token = await _answered(site, page)
-    release = asyncio.Event()
-
-    async def hang(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route("**/api/subjects", hang)
+    release = await held(page, "**/api/subjects")
     await page.reload()
     try:
         await _opens_the_stored_test(page, token)

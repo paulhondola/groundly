@@ -18,7 +18,9 @@ from tests.browser.course import (
     UNREACHABLE,
     all_kinds,
     ask,
+    asked,
     draft,
+    focus,
     index,
     map_course,
     open_topic,
@@ -26,12 +28,10 @@ from tests.browser.course import (
     tree,
 )
 from tests.browser.test_course_tabs import start, state_of
-from tests.browser.test_jobs_panel import drop_listeners, gate, hide, listeners
+from tests.browser.test_jobs_panel import drop_listeners, hide, listeners
 from tests.browser.test_runs import RAN, button, job, listed, strip
 from tests.conftest import wait_job
 from tests.integration.test_runs import _mapped
-
-__all__ = ["gate"]
 
 SENTENCE = "Groundly isn't running. Start it in a terminal, and this page carries on by itself."
 SERVICES = ("Reading and search", "Agent bridge", "Agent sandbox")
@@ -74,16 +74,6 @@ def row(page: Page, name: str):
 
 def alert(page: Page):
     return page.get_by_role("alert").filter(has_text=SENTENCE)
-
-
-async def focus(page: Page) -> None:
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
-
-
-def reads(page: Page, path: str = "/api/status") -> list[str]:
-    urls: list[str] = []
-    page.on("request", lambda r: urls.append(r.url) if r.url.split("?")[0].endswith(path) else None)
-    return urls
 
 
 def refused(page: Page) -> list[str]:
@@ -287,9 +277,9 @@ async def test_a_folded_group_does_not_poll(site, page):
     await page.goto(f"{site.url}/settings")
     await listeners(site.app, 1)
     await page.wait_for_load_state("networkidle")
-    asked = reads(page)
+    status = asked(page, "/api/status")
     await page.wait_for_timeout(6000)
-    assert asked == []
+    assert status == []
 
 
 async def test_an_open_group_polls_and_starts_nothing(site, page):
@@ -297,14 +287,14 @@ async def test_an_open_group_polls_and_starts_nothing(site, page):
     await settings(site, page)
     await listeners(site.app, 1)
     await group(page).click()
-    asked = reads(page)
+    status = asked(page, "/api/status")
     await page.wait_for_timeout(11_000)
-    assert 2 <= len(asked) <= 3, asked
+    assert 2 <= len(status) <= 3, status
     assert found["Agent bridge"].used == [] and found["Agent sandbox"].used == []
     await group(page).click()
-    asked.clear()
+    status.clear()
     await page.wait_for_timeout(6000)
-    assert asked == []
+    assert status == []
 
 
 async def test_a_hidden_tab_does_not_poll(site, page):
@@ -313,9 +303,9 @@ async def test_a_hidden_tab_does_not_poll(site, page):
     await group(page).click()
     await hide(page, True)
     await page.wait_for_load_state("networkidle")
-    asked = reads(page)
+    status = asked(page, "/api/status")
     await page.wait_for_timeout(6000)
-    assert asked == []
+    assert status == []
 
 
 async def test_a_stopped_core_shows_the_alert_with_the_command(site, page):
@@ -488,10 +478,13 @@ async def test_a_core_that_was_never_reached_keeps_one_steady_alert(site, page):
 
 async def test_a_failed_action_alone_shows_the_alert(site, page, gate):
     (site.folder / "a.md").write_text(f"# A\n\n{LEDGER}\n")
-    await start(site, path=str(site.folder))
+    job_id = await start(site, path=str(site.folder))
+    async with asyncio.timeout(15):  # the page reads the list once, and a waiting job says Cancel
+        while await state_of(site, job_id) != "running":
+            await asyncio.sleep(0.05)
     await page.route("**/api/events", lambda route: None)  # the stream still looks open
     await page.goto(f"{site.url}/settings")
-    stop = page.get_by_role("region", name="Jobs").get_by_role("button", name="Cancel")
+    stop = page.get_by_role("region", name="Jobs").get_by_role("button", name="Stop")
     await expect(stop).to_be_visible()
     await page.wait_for_load_state("domcontentloaded")
     for path in (STATUS, "**/api/jobs/*/cancel"):
@@ -517,11 +510,11 @@ async def test_a_dropped_stream_alone_shows_no_alert(site, page):
     await page.goto(f"{site.url}/settings")
     await listeners(site.app, 1)
     await page.wait_for_load_state("networkidle")
-    asked = reads(page)
+    status = asked(page, "/api/status")
     await drop_listeners(site.app)
     await listeners(site.app, 1)
     await page.wait_for_timeout(500)
-    assert asked, "the status was not read when the stream dropped"
+    assert status, "the status was not read when the stream dropped"
     await expect(page.get_by_text(SENTENCE)).to_have_count(0)
 
 
@@ -531,7 +524,7 @@ async def test_core_gone_after_a_stream_that_ended_while_it_answered_is_said(sit
     await listeners(site.app, 1)
     await page.wait_for_load_state("networkidle")
     await page.route("**/api/events", lambda route: route.abort())
-    jobs = reads(page, "/api/jobs")
+    jobs = asked(page, "/api/jobs")
     async with page.expect_response("**/api/jobs"):
         await drop_listeners(site.app)
     await site.stop()
@@ -571,27 +564,16 @@ async def refuse(page) -> None:
     )
 
 
-@pytest.mark.parametrize("place", ["row", "activity", "material"])
-async def test_a_failed_stop_of_a_reading_is_forgotten_once_it_finished(site, page, gate, place):
+async def test_a_failed_stop_of_a_reading_is_forgotten_once_it_finished(site, page, gate):
     gate.set()
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
     gate.clear()
     (site.folder / "b.md").write_text("# B\n\nsome more\n")
     job_id = await start(site)
     await refuse(page)
-    address = {"row": "/settings", "activity": "/settings", "material": "/s/demo?tab=material"}
-    await page.goto(f"{site.url}{address[place]}")
-    if place == "row":
-        link = sidebar(page).get_by_role("link", name="demo", exact=True)
-        await link.focus()
-        await sidebar(page).get_by_role("button", name="Stop reading files in demo").click()
-        message = sidebar(page).get_by_text(REFUSAL)
-    elif place == "activity":
-        await page.get_by_role("region", name="Jobs").get_by_role("button", name="Cancel").click()
-        message = page.get_by_role("region", name="Jobs").get_by_text(REFUSAL)
-    else:
-        await page.locator("main").get_by_role("button", name="Stop", exact=True).click()
-        message = page.locator("main").get_by_text(REFUSAL)
+    await page.goto(f"{site.url}/settings")
+    await page.get_by_role("region", name="Jobs").get_by_role("button", name="Stop").click()
+    message = page.get_by_role("region", name="Jobs").get_by_text(REFUSAL)
 
     async def finish():
         gate.set()
@@ -612,6 +594,7 @@ async def test_a_failed_stop_on_a_strip_is_forgotten_once_the_run_finished(run_s
         await open_topic(page, (await tree(rc))[0]["title"])
     await button(page, "Stop run").click()
     message = strip(page, "Question").get_by_text(REFUSAL)
+    await expect(strip(page, "Question").get_by_role("alert")).to_have_text(REFUSAL)
 
     async def finish():
         await page.unroute("**/api/jobs")

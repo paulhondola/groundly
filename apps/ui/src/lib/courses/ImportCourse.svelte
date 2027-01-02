@@ -3,10 +3,11 @@
   import { tick } from "svelte";
   import { when } from "#lib/activity/words.js";
   import { api } from "#lib/api/client.js";
-  import { message } from "#lib/api/errors.js";
+  import { message, unwrap } from "#lib/api/errors.js";
   import type { components } from "#lib/api/schema.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
+  import { counted } from "#lib/utils.js";
 
   let { onqueued }: { onqueued?: (name: string) => void } = $props();
 
@@ -66,11 +67,11 @@
     started = null;
     const fallback = "could not read the bundle";
     try {
-      const { data, error } = await api.POST("/api/import/info", {
+      const answer = await api.POST("/api/import/info", {
         body: { path: path.trim(), name: as },
       });
       if (mine !== latest) return false;
-      if (error) throw new Error(message(error, fallback));
+      const data = unwrap(answer, fallback);
       found = data;
       name = data.target;
       blocked = false;
@@ -130,10 +131,10 @@
     failure = started = null;
     const fallback = "could not start the import";
     try {
-      const { error } = await api.POST("/api/import", {
+      const answer = await api.POST("/api/import", {
         body: { path: sentPath, name: target, replace },
       });
-      if (error) throw new Error(message(error, fallback));
+      unwrap(answer, fallback);
       done?.(target);
       if (mine === latest) {
         changedPath();
@@ -164,8 +165,6 @@
     }
     void reveal();
   }
-
-  const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 </script>
 
 <div class="flex flex-col gap-3 [overflow-wrap:anywhere]">

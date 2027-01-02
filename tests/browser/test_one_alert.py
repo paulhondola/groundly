@@ -10,6 +10,7 @@ from tests.browser.course import (
     UNREACHABLE,
     ask,
     draft,
+    focus,
     index,
     map_course,
     take,
@@ -20,23 +21,13 @@ from tests.browser.test_activity import answer, lines, made
 from tests.browser.test_activity import rows as calls
 from tests.browser.test_activity import tree as times
 from tests.browser.test_course_tabs import files, start
-from tests.browser.test_jobs_panel import drop_listeners, gate, listeners, panel
+from tests.browser.test_jobs_panel import drop_listeners, listeners, panel
 from tests.browser.test_runs import AGENTS, button
 from tests.browser.test_settings import add_job, failed_import
-from tests.browser.test_status_group import (
-    alert,
-    asked_in_vain,
-    focus,
-    group,
-    lose,
-    refused,
-    sidebar,
-)
+from tests.browser.test_status_group import alert, asked_in_vain, group, lose, refused, sidebar
 from tests.browser.test_status_group import rows as status_rows
 from tests.conftest import wait_job
 from tests.integration.test_agent_calls import call as mcp_call
-
-__all__ = ["gate"]
 
 API = "**/api/**"
 STREAM = "**/api/events"
@@ -302,7 +293,7 @@ async def test_a_cancel_that_never_arrives_says_why(site, page, gate, place):
         press = sidebar(page).get_by_role("button", name="Stop reading files in demo")
         said = sidebar(page).get_by_text(UNREACHABLE)
     elif place == "activity":
-        press = panel(page).get_by_role("button", name="Cancel")
+        press = panel(page).get_by_role("button", name="Stop")
         said = panel(page).get_by_role("alert")
     else:
         press = page.locator("main").get_by_role("button", name="Stop", exact=True)

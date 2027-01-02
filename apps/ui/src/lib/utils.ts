@@ -25,3 +25,8 @@ export function fileSize(bytes: number): string {
   }
   return `${bytes} B`;
 }
+
+/** "1 file" or "2 files". */
+export function counted(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}

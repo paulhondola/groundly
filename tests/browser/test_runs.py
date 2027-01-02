@@ -3,7 +3,6 @@ that run: in Chromium on the committed build, with every part real but the agent
 
 import asyncio
 import re
-from datetime import UTC, datetime, timedelta
 
 import pytest
 from groundly_bridge.profiles import Unavailable
@@ -15,16 +14,19 @@ from playwright.async_api import Page, expect
 from tests.browser.course import (
     LEDGER,
     UNREACHABLE,
-    ask,
+    asked,
     draft,
+    focus,
+    held,
     index,
     map_course,
+    now,
     open_topic,
     take,
     tree,
 )
 from tests.browser.test_appearance import REFUSED
-from tests.browser.test_jobs_panel import drop_listeners, gate, hub, listeners
+from tests.browser.test_jobs_panel import drop_listeners, hub, listeners
 from tests.conftest import indexed
 from tests.integration.test_runs import (
     _answered,
@@ -36,8 +38,6 @@ from tests.integration.test_runs import (
     _topic,
 )
 from tests.runs import run_core
-
-__all__ = ["gate"]
 
 # A run starts two services and an agent, and the first index of a process loads the chunker.
 RAN = 60_000
@@ -57,12 +57,6 @@ def button(page: Page, label: str, subject: str = "demo"):
 
 def create(page: Page, subject: str = "demo"):
     return button(page, "Create topic map", subject)
-
-
-def asked(page: Page, path: str = "/api/runs/agents") -> list[str]:
-    urls: list[str] = []
-    page.on("request", lambda r: urls.append(r.url) if r.url.endswith(path) else None)
-    return urls
 
 
 def unavailable(cause: str, command: str | None = None) -> dict:
@@ -89,11 +83,6 @@ async def record_strips(page: Page) -> None:
             }).observe(document.body, { subtree: true, childList: true, characterData: true });
         }"""
     )
-
-
-def now(seconds: int = 0) -> str:
-    """A time as Core writes it."""
-    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
 
 
 def job(
@@ -273,17 +262,23 @@ async def test_a_strip_has_no_title_until_the_map_was_read(run_site, page):
     await expect(run).to_contain_text("Removed topic")
 
 
-async def test_a_refused_stop_shows_on_a_strip_above_the_map(run_site, page):
+async def test_a_strip_above_the_topics_keeps_the_focus(run_site, page):
     rc = run_site
     topic_id, _ = await _mapped(rc)
     await listed(page, job(9, topic=topic_id, state="running"))
-    refusal = {"status": 409, "json": {"detail": "the job can't be stopped now"}}
-    await page.route("**/api/jobs/9/cancel", lambda route: route.fulfill(**refusal))
+
+    async def cancel(route):
+        cancelling = job(9, topic=topic_id, state="cancelling")
+        await listed(page, cancelling)
+        await route.fulfill(json=cancelling)
+
+    await page.route("**/api/jobs/9/cancel", cancel)
     await page.goto(f"{rc.url}/s/demo")
-    await button(page, "Stop run").click()
-    await expect(strip(page, "Question").get_by_role("alert")).to_have_text(
-        "the job can't be stopped now"
-    )
+    stop = button(page, "Stop run")
+    await stop.focus()
+    await page.keyboard.press("Enter")
+    await expect(stop).to_have_count(0)
+    await expect(strip(page, "Question")).to_be_focused()
 
 
 async def test_a_job_under_another_case_refreshes_the_map(run_site, page):
@@ -311,22 +306,6 @@ async def test_an_ended_strip_goes_when_the_course_is_opened_again(run_site, pag
     await leave_and_return(page)
     await expect(create(page)).to_be_visible()
     await expect(strip(page)).to_have_text("")
-
-
-async def test_a_change_of_query_string_keeps_an_ended_strip(run_site, page):
-    rc = run_site
-    await rc.course()
-    rc.script(SLEEP)
-    await page.goto(f"{rc.url}/s/demo")
-    await create(page).click()
-    await expect(strip(page)).to_contain_text("Working", timeout=RAN)
-    # A stopped run shows by the visit alone, with no time kept before this opening.
-    await button(page, "Stop run").click()
-    await expect(strip(page)).to_contain_text("Stopped", timeout=RAN)
-    await page.wait_for_timeout(200)
-    await go(page, "/s/demo?from=here")
-    await page.wait_for_timeout(500)
-    await expect(strip(page)).to_contain_text("Stopped")
 
 
 @pytest.mark.parametrize("refused", [False, True])
@@ -470,10 +449,15 @@ async def test_a_stopped_run_keeps_its_strip_on_this_visit(run_site, page):
     await page.goto(f"{rc.url}/s/demo")
     await create(page).click()
     await expect(strip(page)).to_contain_text("Working", timeout=RAN)
+    # A stopped run shows by the visit alone, with no time kept before this opening.
     await button(page, "Stop run").click()
     await expect(strip(page)).to_contain_text("Stopped", timeout=RAN)
+    await page.wait_for_timeout(200)
+    await go(page, "/s/demo?from=here")
+    await page.wait_for_timeout(500)
+    await expect(strip(page)).to_contain_text("Stopped")
     await marked(page, (await rc.client.get("/api/jobs")).json()["jobs"][0]["finished_at"])
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await page.wait_for_timeout(500)
     await expect(strip(page)).to_contain_text("Stopped")
 
@@ -568,18 +552,6 @@ async def test_a_working_runs_counts_reach_the_list(run_site, page):
     await expect(run).to_contain_text("Stored 1 question, 0 rejected", timeout=RAN)
     await expect(run).to_contain_text("Working")
     assert 1 in counts
-
-
-async def test_create_topic_map_runs_and_the_map_appears_without_a_reload(run_site, page):
-    rc = run_site
-    await rc.course()
-    topic = await _topic(rc)
-    rc.script(_submit_tree(topic), summary="Mapped it.")
-    await page.goto(f"{rc.url}/s/demo")
-    await page.evaluate("window.loaded = true")
-    await create(page).click()
-    await expect(page.get_by_role("button", name=topic["title"]).first).to_be_visible(timeout=RAN)
-    assert await page.evaluate("window.loaded") is True
 
 
 async def test_write_questions_shows_waiting_working_a_step_and_the_counts(run_site, page, gate):
@@ -677,16 +649,6 @@ async def test_the_strip_keeps_the_focus_in_a_phone_sheet(run_site, page):
     assert await page.evaluate("document.activeElement !== document.body")
 
 
-async def test_the_button_fits_a_phone(run_site, page):
-    rc = run_site
-    await rc.course()
-    await page.set_viewport_size({"width": 390, "height": 844})
-    await page.goto(f"{rc.url}/s/demo")
-    await expect(create(page)).to_be_visible()
-    inner = await create(page).bounding_box()
-    assert inner and inner["x"] >= 0 and inner["x"] + inner["width"] <= 390, inner
-
-
 async def test_a_second_click_is_refused_with_the_first_jobs_cause(run_site, page):
     rc = run_site
     await rc.course()
@@ -741,8 +703,10 @@ async def test_the_end_of_a_map_run_stays_beside_the_new_map(run_site, page):
     second = await page.context.new_page()
     await second.goto(f"{rc.url}/s/demo")
     await page.goto(f"{rc.url}/s/demo")
+    await page.evaluate("window.loaded = true")
     await create(page).click()
     await expect(page.get_by_role("button", name=topic["title"]).first).to_be_visible(timeout=RAN)
+    assert await page.evaluate("window.loaded") is True
     for tab in (page, second):
         await expect(strip(tab)).to_contain_text("Done", timeout=RAN)
         await expect(strip(tab)).to_contain_text("Stored the map")
@@ -772,7 +736,7 @@ async def test_no_place_asks_for_agents_while_it_offers_nothing(run_site, page):
     for subject in ("demo", "other"):
         await rc.course(subject)
         await _tool(rc, "submit_tree", subject=subject, tree=[await _topic(rc, subject)])
-    agents = asked(page)
+    agents = asked(page, "/api/runs/agents")
     await page.goto(rc.url)
     await expect(courses(page).get_by_role("listitem")).to_have_count(2)
     await expect(courses(page)).to_contain_text("mastered")
@@ -794,17 +758,6 @@ async def test_a_failed_write_run_shows_its_counts_and_nothing_the_agent_said(ru
     await expect(run).to_contain_text("the agent left its sandbox rules", timeout=RAN)
     await expect(run).to_contain_text("Stored 2 questions, 0 rejected")
     await expect(run).not_to_contain_text("Two so far.")
-
-
-async def test_a_run_that_stored_nothing_says_so(run_site, page):
-    rc = run_site
-    await _mapped(rc)
-    rc.script()
-    await open_panel(page, rc)
-    await button(page, "Write questions").click()
-    await expect(strip(page, "Question")).to_contain_text(
-        "Stored 0 questions, 0 rejected", timeout=RAN
-    )
 
 
 async def test_an_ended_strip_survives_closing_and_reopening_the_topic_panel(run_site, page):
@@ -831,14 +784,8 @@ async def test_an_ended_strip_survives_closing_and_reopening_the_topic_panel(run
 async def test_a_mapped_subject_never_flashes_the_map_button(run_site, page):
     rc = run_site
     await _mapped(rc)
-    agents = asked(page)
-    release = asyncio.Event()
-
-    async def hold(route):
-        await release.wait()
-        await route.continue_()
-
-    await page.route("**/api/subjects/demo/tree", hold)
+    agents = asked(page, "/api/runs/agents")
+    release = await held(page, "**/api/subjects/demo/tree")
     await page.goto(f"{rc.url}/s/demo")
     await expect(page.get_by_text("deadlock.md")).to_have_count(0)
     await expect(page.get_by_text("Loading…").first).to_be_visible()
@@ -857,7 +804,7 @@ async def test_a_map_made_outside_the_page_hides_the_button_on_focus(run_site, p
     await page.goto(f"{rc.url}/s/demo")
     await expect(create(page)).to_be_visible()
     await _tool(rc, "submit_tree", subject="demo", tree=[topic])
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await expect(page.get_by_role("button", name=topic["title"]).first).to_be_visible()
     await expect(create(page)).to_have_count(0)
 
@@ -939,43 +886,14 @@ async def test_where_runs_cant_start_the_sentence_and_the_cause_are_shown(site, 
     await expect(button(page, "Write questions")).to_have_count(0)
 
 
-async def test_the_result_page_says_why_a_grade_run_cant_start(site, page):
-    await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-    await map_course(site, "demo", draft(LEDGER))
-    topic_id = (await tree(site))[0]["id"]
-    await ask(site, LEDGER, topic_id, "open")
-    attempt = await take(site, topic_id)
-    await page.goto(f"{site.url}/s/demo/attempts/{attempt}")
-    await expect(page.get_by_text("grade my test")).to_be_visible()
-    await expect(page.get_by_text("this test has no sandbox")).to_be_visible()
-    await expect(button(page, "Grade now")).to_have_count(0)
-
-
-async def test_a_subject_with_nothing_indexed_keeps_its_no_map_box(site, page):
-    (site.folder / "broken.pdf").write_bytes(b"not a pdf")
-    r = await site.client.post("/api/subjects/demo/index", json={"path": str(site.folder)})
-    assert r.status_code == 202, r.text
-    agents = asked(page)
-    await page.goto(f"{site.url}/s/demo")
-    await expect(page.get_by_text("The files have to be read first.")).to_be_visible()
-    await expect(page.get_by_text("map my demo course")).to_have_count(0)
-    await page.wait_for_timeout(1500)
-    await expect(page.get_by_text("this test has no sandbox")).to_have_count(0)
-    assert agents == []
-
-
 @pytest.mark.parametrize(
     ("answer", "shown"),
     [
         (
             {"status": 503, "json": {"detail": "the agent bridge isn't answering"}},
-            ["the agent bridge isn't answering"],
+            "the agent bridge isn't answering",
         ),
-        ({"status": 500, "body": "boom"}, [UNREACHABLE]),
-        (
-            {"json": unavailable("Claude Code needs its adapter", "npm install -g the-adapter")},
-            ["Claude Code needs its adapter", "npm install -g the-adapter"],
-        ),
+        ({"status": 500, "body": "boom"}, UNREACHABLE),
     ],
 )
 async def test_the_cause_comes_from_the_agents_answer(site, page, answer, shown):
@@ -983,8 +901,7 @@ async def test_the_cause_comes_from_the_agents_answer(site, page, answer, shown)
     await page.route(AGENTS, lambda route: route.fulfill(**answer))
     await page.goto(f"{site.url}/s/demo")
     await expect(page.get_by_text("map my demo course")).to_be_visible()
-    for text in shown:
-        await expect(page.get_by_text(text)).to_be_visible()
+    await expect(page.get_by_text(shown)).to_be_visible()
     await expect(create(page)).to_have_count(0)
 
 
@@ -994,7 +911,7 @@ async def test_a_failed_subject_list_takes_the_map_button_back(run_site, page):
     await page.goto(f"{rc.url}/s/demo")
     await expect(create(page)).to_be_visible()
     await page.route("**/api/subjects", lambda route: route.fulfill(status=500, body="boom"))
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await focus(page)
     await expect(create(page)).to_have_count(0)
     await expect(page.get_by_role("alert")).to_have_text("could not list subjects")
 

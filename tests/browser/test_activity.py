@@ -9,10 +9,9 @@ from groundly_server.hosts.mcp import _DOMAIN_ERRORS, OutsideRunScope, RunTokenR
 from groundly_telemetry import setup_tracing, shutdown_tracing
 from playwright.async_api import Page, expect
 
-from tests.browser.course import LEDGER, index
+from tests.browser.course import LEDGER, asked, index, no_sideways_scrolling
 from tests.browser.test_jobs_panel import hide
 from tests.browser.test_settings import add_job, failed_import
-from tests.browser.test_status_group import reads
 from tests.integration.test_agent_calls import call as mcp_call
 
 NONE = (
@@ -89,10 +88,6 @@ def an_hour_ago() -> str:
 
 async def show_all(page: Page, calls: list[dict]) -> None:
     await region(page).get_by_role("button", name=f"Show all {len(calls)}").click()
-
-
-async def no_sideways_scrolling(page: Page) -> bool:
-    return await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
 async def test_a_call_by_an_agent_appears_without_a_reload(site, page, tmp_path):
@@ -307,20 +302,6 @@ async def test_durations_are_rounded_before_their_unit(site, page):
     await expect(rows(page).locator("[data-duration]")).to_have_text([w for _, w in cases])
 
 
-async def test_long_names_wrap_on_a_phone(site, page):
-    agent, course = "a" * 64, "b" * 64
-    await page.set_viewport_size({"width": 375, "height": 800})
-    await answer(
-        page,
-        [made(0, agent=agent, tool="search", subject=course, count=8, error=None)],
-        [seen(agent)],
-    )
-    await page.goto(f"{site.url}/settings")
-    await expect(rows(page)).to_contain_text(course)
-    await expect(agents(page)).to_contain_text(agent)
-    assert await no_sideways_scrolling(page)
-
-
 async def test_a_hidden_tab_reads_nothing(site, page):
     await page.goto(f"{site.url}/settings")
     await expect(region(page).get_by_text(NONE)).to_be_visible()
@@ -328,9 +309,9 @@ async def test_a_hidden_tab_reads_nothing(site, page):
         pass
     await hide(page, True)
     await page.wait_for_load_state("networkidle")
-    asked = reads(page, "/api/activity")
+    listed = asked(page, "/api/activity")
     await page.wait_for_timeout(6000)
-    assert asked == []
+    assert listed == []
 
 
 async def test_a_damaged_file_leaves_the_rest_of_settings(site, page, tmp_path):
@@ -422,7 +403,7 @@ async def test_an_opened_call_stays_while_others_arrive(site, page):
     await page.route(ROUTE, lambda route: route.fulfill(json=body))
     await page.route(TRACE, lambda route: route.fulfill(json={"trace": step("tool list_subjects")}))
     await page.goto(f"{site.url}/settings")
-    asked = reads(page, "/api/activity/0000000000000000/trace")
+    traces = asked(page, "/api/activity/0000000000000000/trace")
     opened = rows(page).filter(has_text="the-opened-one")
     await opened.get_by_role("button").click()
     await expect(lines(page)).to_have_count(1)
@@ -438,7 +419,7 @@ async def test_an_opened_call_stays_while_others_arrive(site, page):
     await region(page).get_by_role("button", name="Show the newest 10").click()
     await expect(rows(page)).to_have_count(11)
     # Its tree was never mounted again, so it was read once.
-    assert len(asked) == 1
+    assert len(traces) == 1
 
     # Also when no call is kept at all.
     body["agents"], body["calls"] = [], []
@@ -503,6 +484,9 @@ async def test_a_tree_and_the_calls_fit_a_phone(site, page):
     )
     await page.route(TRACE, lambda route: route.fulfill(json={"trace": node}))
     await page.goto(f"{site.url}/settings")
+    await expect(rows(page)).to_contain_text("b" * 64)
+    await expect(agents(page)).to_contain_text("a" * 64)
+    await no_sideways_scrolling(page)
     await rows(page).get_by_role("button").click()
     await expect(lines(page)).to_have_count(6)
-    assert await no_sideways_scrolling(page)
+    await no_sideways_scrolling(page)

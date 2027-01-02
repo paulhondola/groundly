@@ -2,7 +2,7 @@
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import { Input } from "#lib/components/ui/input/index.js";
   import { filterTopics, type TopicNode } from "#lib/map/filter.js";
-  import { questionCount } from "#lib/map/questions.js";
+  import { counted } from "#lib/utils.js";
   import { masteryLabel, type TopicProgress } from "#lib/practice/mastery.js";
 
   let {
@@ -29,7 +29,7 @@
     <span class={["text-xs font-normal", tone]}>{mastery}</span>
   {/if}
   {#if topic.question_count > 0}
-    <span class={["text-xs font-normal", tone]}>{questionCount(topic.question_count)}</span>
+    <span class={["text-xs font-normal", tone]}>{counted(topic.question_count, "question")}</span>
   {/if}
   {#if topic.source_changed}
     <span class={["rounded border border-border px-1 text-xs font-normal", tone]}>source changed</span>
