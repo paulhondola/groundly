@@ -329,10 +329,11 @@ async def _course(
         # Read before anything submits a map again.
         stored = await asyncio.to_thread(Client(url).tree, subject)
         out["decisions"][subject] = {"calls": course.calls, "passages": _passages(stored.topics)}
-        outline = await course.outline()
-        course.source = outline["sources"][0]["name"]
         if subject == "apd":
             out[subject]["wait"] = await _longest_wait(Client(url), course, tree)
+        # Read after the wait: its check can store the map again, under new topic ids.
+        outline = await course.outline()
+        course.source = outline["sources"][0]["name"]
         out[subject]["real"] = await _real(course, real, outline["topics"])
         if subject == "apd":
             new = json.loads((QUESTIONS / "apd-new.json").read_text())
