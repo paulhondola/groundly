@@ -1,5 +1,7 @@
 """The count of citations that another index of the same files holds."""
 
+import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -10,7 +12,8 @@ from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.index_store import IndexStore
 from groundly_rag.spool import serialize_source_spans
 
-from bench.retrieval import citations
+from bench import prepared
+from bench.retrieval import citations, engines_citations
 from bench.retrieval.citations import survival
 
 SHA = "a" * 64
@@ -28,9 +31,13 @@ class CharTokenizer:
 
 
 def _index(path: Path, size: int, pages: tuple[str, ...], extra: tuple[str, ...] = ()) -> Path:
+    return _index_files(path, size, {"a.pdf": pages, "b.pdf": extra})
+
+
+def _index_files(path: Path, size: int, files: dict[str, tuple[str, ...]]) -> Path:
     chunker = FixedChunker(CharTokenizer(), size=size, overlap=0)
     store = IndexStore(path)
-    for name, texts in (("a.pdf", pages), ("b.pdf", extra)):
+    for name, texts in files.items():
         chunks = [
             chunk
             for number, text in enumerate(texts, 1)
@@ -103,3 +110,83 @@ def test_a_text_that_is_not_found_fails_the_run() -> None:
     for name in ("default_in_fixed", "default_in_semantic", "semantic_in_default"):
         empty = {"passages": 0, "found": 0, "with_handle": 0, "identical": 0}
         assert not citations.holds(_report(**{name: empty}))
+
+
+def test_survival_counts_only_the_given_suffixes(tmp_path: Path) -> None:
+    files = {"a.PDF": ("one",), "b.md": ("two",)}
+    held = _index_files(tmp_path / "default" / "index.db", 40, files)
+    other = _index_files(tmp_path / "other" / "index.db", 40, files)
+
+    assert survival(held, other)["passages"] == 2
+    assert survival(held, other, frozenset({".pdf"}))["passages"] == 1
+
+
+def _saved_home(folder: Path, preset: str, files: dict[str, tuple[str, ...]]) -> list:
+    """A home as a benchmark saves it, its rows still in the `-wal` file until the returned
+    connections close."""
+    holders = []
+    for course in prepared.COURSES:
+        path = folder / "subjects" / course / "representations" / preset / "index.db"
+        IndexStore(path).close()
+        holder = sqlite3.connect(path)
+        holder.execute("SELECT count(*) FROM files").fetchone()
+        holders.append(holder)
+        _index_files(path, 40, files)
+        assert Path(f"{path}-wal").stat().st_size
+    record = {"preset": preset, "code": prepared._code_digest(preset)}
+    (folder / prepared.RECORD).write_text(json.dumps(record))
+    return holders
+
+
+def _state(folder: Path) -> dict[str, tuple[int, int]]:
+    return {
+        str(path): (path.stat().st_size, path.stat().st_mtime_ns)
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
+HELD = {"secretname.pdf": ("the hidden words",), "gone.pdf": ("unread",), "n.md": ("note",)}
+ENGINE = {"secretname.pdf": ("the hidden words",), "n.md": ("note",)}
+COUNTS = {"passages": 2, "found": 1, "with_handle": 1, "identical": 1, "in_missing_files": 1}
+
+
+@pytest.fixture
+def homes(tmp_path: Path):
+    holders = _saved_home(tmp_path / "default", "default", HELD)
+    holders += _saved_home(tmp_path / "granite", "granite", ENGINE)
+    yield tmp_path / "default", tmp_path / "granite"
+    for holder in holders:
+        holder.close()
+
+
+def _run(homes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The report the command writes."""
+    default, granite = homes
+    monkeypatch.setattr(engines_citations, "RESULTS_DIR", tmp_path / "results")
+    engines_citations.main(["--default", str(default), "--other", f"granite={granite}"])
+    (written,) = (tmp_path / "results").iterdir()
+    return written.read_text()
+
+
+def test_passages_of_a_missing_file_are_counted_apart(homes, tmp_path, monkeypatch) -> None:
+    report = json.loads(_run(homes, tmp_path, monkeypatch))
+
+    assert report["engines"] == {"granite": {"apd": COUNTS, "passc": COUNTS}}
+
+
+def test_a_saved_home_is_not_changed(homes, tmp_path, monkeypatch) -> None:
+    before = [_state(home) for home in homes]
+
+    _run(homes, tmp_path, monkeypatch)
+
+    assert [_state(home) for home in homes] == before
+
+
+def test_the_report_names_no_file(homes, tmp_path, monkeypatch, capsys) -> None:
+    written = _run(homes, tmp_path, monkeypatch)
+
+    for text in (written, capsys.readouterr().out):
+        assert text.strip()
+        for private in ("secretname", "gone", "hidden words", "unread", str(tmp_path)):
+            assert private not in text
