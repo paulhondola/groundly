@@ -52,7 +52,15 @@ extra = ["grounding", "usability"]
 prompts_dir = ".servo/reviewers"
 follow_up_whole_pr = ["requirements", "security"]
 hold_roles = ["correctness", "requirements", "testing"]
-max_parallel = 4
+# Roles of one group share a worker, so the ten roles run in five.
+groups = [
+  ["requirements", "testing"],
+  ["correctness", "reliability"],
+  ["simplicity", "architecture"],
+  ["security", "grounding"],
+  ["usability", "performance"],
+]
+max_parallel = 5
 
 [agents]
 default = "claude"
