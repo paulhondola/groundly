@@ -28,6 +28,7 @@ slow_jobs = [
   "browser",
   "macos",
   "macos-models",
+  "macos-kills",
   "windows",
   "py (bridge)",
   "linux-sandbox (ubuntu-26.04)",

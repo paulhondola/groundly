@@ -151,6 +151,8 @@ JOBS = {
         ),
     ),
 }
+# The backup-kill tests start whenever `macos` does.
+JOBS["macos-kills"] = JOBS["macos"]
 # The jobs a tag runs before its upload; the others ran on `main` for that commit.
 PUBLISH = {"browsers", "install"}
 # Shared by all jobs.
