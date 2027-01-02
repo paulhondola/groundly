@@ -30,7 +30,7 @@ const FOLDERS = [
   "map",
   "course",
 ];
-const only = (files: string, allowed: string[]): OxlintOverride => ({
+const only = (files: string, allowed: string[], refused: string[] = []): OxlintOverride => ({
   files: [files],
   rules: {
     "no-restricted-imports": [
@@ -38,7 +38,14 @@ const only = (files: string, allowed: string[]): OxlintOverride => ({
       {
         patterns: [
           {
-            group: ["#lib/*/**", "../**", ...allowed.map((folder) => `!#lib/${folder}/**`)],
+            group: [
+              "#lib/*/**",
+              "../**",
+              "./../**",
+              "/src/lib/**",
+              ...refused,
+              ...allowed.map((folder) => `!#lib/${folder}/**`),
+            ],
             message: "This folder may not import that one: see FOLDERS in vite.config.ts.",
           },
         ],
@@ -64,7 +71,8 @@ export default defineConfig({
     plugins: ["import"],
     rules: { "import/no-cycle": "error" },
     overrides: [
-      only("src/lib/**", []),
+      // A file at the root of src/lib may not reach into a folder by a relative path either.
+      only("src/lib/**", [], ["./*/**"]),
       ...FOLDERS.map((folder, i) => only(`src/lib/${folder}/**`, FOLDERS.slice(0, i + 1))),
     ],
     ignorePatterns: [".svelte-kit/**", "src/lib/api/schema.d.ts"],

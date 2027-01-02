@@ -8,7 +8,7 @@
   import type { FailedFile } from "#lib/course/failed.js";
   import { leftOut } from "#lib/course/waiting.js";
   import { endedReading, jobWords } from "#lib/courses/line.js";
-  import { act, FINISHED, type JobInfo, retryJob, stopJob } from "#lib/jobs/queries.js";
+  import { act, FINISHED, type JobInfo, retryJob, stopJob, stopWord } from "#lib/jobs/queries.js";
   import { isPdf, materialHref } from "#lib/subjects/material.js";
   import { indexesQuery, searchQuery } from "#lib/subjects/queries.js";
   import SourceTree from "#lib/subjects/SourceTree.svelte";
@@ -117,7 +117,7 @@
       choosing = true;
       switchRefused = null;
       try {
-        const refusal = await act(
+        switchRefused = await act(
           client,
           () =>
             api.POST("/api/subjects/{subject}/indexes/{index}/use", {
@@ -126,7 +126,6 @@
             }),
           `could not switch the index of ${target}`,
         );
-        switchRefused = refusal;
         await client.invalidateQueries({ queryKey: indexesQuery(target).queryKey });
       } finally {
         choosing = false;
@@ -241,7 +240,7 @@
       <span>{jobWords(reading)}</span>
       {#if reading.state !== "cancelling"}
         <Button variant="outline" size="sm" onclick={() => stop(reading.id)}>
-          {reading.state === "queued" ? "Cancel" : "Stop"}
+          {stopWord(reading)}
         </Button>
       {/if}
     {/if}

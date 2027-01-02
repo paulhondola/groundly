@@ -3,7 +3,7 @@
   import { tick } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { importLine } from "#lib/courses/line.js";
-  import { endedBadly, type JobInfo, retryJob, stopJob } from "#lib/jobs/queries.js";
+  import { endedBadly, type JobInfo, retryJob, stopJob, stopWord } from "#lib/jobs/queries.js";
 
   /** An import into a course that doesn't exist, where the course's page will be. */
   let { job }: { job: JobInfo } = $props();
@@ -14,11 +14,9 @@
   const action = $derived(
     failed
       ? "Retry"
-      : line.job?.state === "queued"
-        ? "Cancel"
-        : line.job?.state === "running"
-          ? "Stop"
-          : null,
+      : line.job?.state === "queued" || line.job?.state === "running"
+        ? stopWord(line.job)
+        : null,
   );
 
   let refusal = $state<{ id: number; retry: boolean; text: string } | null>(null);

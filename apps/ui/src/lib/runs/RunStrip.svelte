@@ -11,6 +11,7 @@
     jobsQuery,
     runWords,
     stopJob,
+    stopWord,
     storedNothing,
   } from "#lib/jobs/queries.js";
   import { said, statusSeen } from "#lib/status/queries.js";
@@ -94,7 +95,7 @@
     {/if}
   </div>
   {#if run.state === "queued" || run.state === "running"}
-    {@const word = run.state === "queued" ? "Remove" : "Stop"}
+    {@const word = stopWord(run)}
     <Button variant="outline" size="sm" aria-label={`${word} run for ${subject}`} onclick={() => stop(run.id)}>
       {word}
     </Button>

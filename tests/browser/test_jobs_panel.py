@@ -15,7 +15,16 @@ from groundly_server.modules.jobs import Job
 from groundly_telemetry import setup_tracing, shutdown_tracing
 from playwright.async_api import Page, expect
 
-from tests.browser.course import LEDGER, MARKUP, asked, index, index_job, no_sideways_scrolling, now
+from tests.browser.course import (
+    LEDGER,
+    MARKUP,
+    asked,
+    held,
+    index,
+    index_job,
+    no_sideways_scrolling,
+    now,
+)
 from tests.browser.test_settings import add_job
 from tests.conftest import wait_job
 from tests.runs import run_core
@@ -548,6 +557,30 @@ async def test_a_refused_stop_without_a_cause_says_stop(site, page):
     job = row(page, "#3")
     await job.get_by_role("button", name="Stop").click()
     await expect(job.get_by_role("alert")).to_have_text("could not stop job 3")
+
+
+async def test_a_refused_stop_does_not_wait_for_the_open_job(site, page):
+    items = [
+        {
+            "source": "corpus",
+            "relative_path": "a.md",
+            "status": "indexed",
+            "chunks": 1,
+            "error": None,
+        }
+    ]
+    await serve_jobs(page, [index_job(3, "running")], items)
+    await page.route(
+        "**/api/jobs/3/cancel", lambda r: r.fulfill(status=409, json={"detail": "not now"})
+    )
+    await page.goto(f"{site.url}/settings")
+    job = row(page, "#3")
+    await job.get_by_role("button", name="demo").click()
+    await expect(job).to_contain_text("corpus/a.md")
+    release = await held(page, "**/api/jobs/3")
+    await job.get_by_role("button", name="Stop").click()
+    await expect(job.get_by_role("alert")).to_have_text("not now")
+    release.set()
 
 
 @pytest.mark.parametrize(
