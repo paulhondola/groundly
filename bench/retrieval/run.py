@@ -447,11 +447,12 @@ def engine_model(engine: Engine) -> Path | None:
 
 
 def _prepare_models(home: Path, preset: str = "default") -> None:
+    # `copy` keeps no dates: macOS removes temporary files that look older than 3 days.
     if MODEL_CACHE.is_dir():
-        shutil.copytree(MODEL_CACHE, home / "models", dirs_exist_ok=True)
+        shutil.copytree(MODEL_CACHE, home / "models", dirs_exist_ok=True, copy_function=shutil.copy)
     if (engine := preset_engine(preset)) and (folder := engine_model(engine)):
         target = home / "models" / folder.parent.name / folder.name
-        shutil.copytree(folder, target, dirs_exist_ok=True)
+        shutil.copytree(folder, target, dirs_exist_ok=True, copy_function=shutil.copy)
 
 
 def add_preset_argument(parser: argparse.ArgumentParser) -> None:

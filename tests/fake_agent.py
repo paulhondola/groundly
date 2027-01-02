@@ -22,9 +22,9 @@ set. "mode_error" and "prompt_error", each `{"code": -32000, "data": {...}}`, re
 "exits", "asks"}`.
 With it the session offers a `select` "model" (category `model`) and, for a model with efforts, a
 `select` "effort" (category `thought_level`); both start at their first entry, and a change of
-model starts its efforts again. `error` refuses that model, `becomes` answers with another one, `exits` stops the agent when
-that model is set, `asks` asks for a permission while it is set, and an id that isn't offered
-changes nothing. "efforts_error" refuses every effort. "grouped"
+model starts its efforts again. `error` refuses that model, `becomes` answers with another one,
+`exits` stops the agent when that model is set, `asks` asks for a permission while it is set, and
+an id that isn't offered changes nothing. "efforts_error" refuses every effort. "grouped"
 puts the models in one group. Without "models" only the mode is offered.
 
 "quota" makes it announce `capabilities.quota` and answer `quota/status`; without it the agent is

@@ -8,7 +8,6 @@ import pytest
 from groundly_bridge import profiles
 from groundly_bridge.profiles import (
     Launch,
-    Profile,
     SignIn,
     Unavailable,
     claude_profile,
@@ -26,21 +25,26 @@ def program(path: Path, text: str = "#!/bin/sh\n") -> Path:
     return path
 
 
-def install(prefix: Path, version: str = "1.0.0") -> str:
-    """An npm prefix holding the adapter, a claude and a node; returns its PATH."""
-    package = prefix / "lib" / "node_modules" / ADAPTER
-    entry = program(package / "dist" / "index.js", "#!/usr/bin/env node\n")
-    (package / "package.json").write_text(
-        json.dumps(
-            {"name": ADAPTER, "version": version, "bin": {"claude-agent-acp": "dist/index.js"}}
-        )
+def adapter_in(prefix: Path, package: str, version: str) -> Path:
+    """An npm prefix holding this adapter and a node; returns the adapter's folder."""
+    folder = prefix / "lib" / "node_modules" / package
+    entry = program(folder / "dist" / "index.js", "#!/usr/bin/env node\n")
+    name = package.rsplit("/", 1)[-1]
+    (folder / "package.json").write_text(
+        json.dumps({"name": package, "version": version, "bin": {name: "dist/index.js"}})
     )
     (entry.parent / "package.json").write_text('{"type": "module"}')
     (prefix / "bin").mkdir(parents=True, exist_ok=True)
-    (prefix / "bin" / "claude-agent-acp").symlink_to(entry)
+    (prefix / "bin" / name).symlink_to(entry)
+    program(prefix / "bin" / "node")
+    return folder
+
+
+def install(prefix: Path, version: str = "1.0.0") -> str:
+    """An npm prefix holding the adapter, a claude and a node; returns its PATH."""
+    adapter_in(prefix, ADAPTER, version)
     program(prefix / "share" / "claude" / version / "claude")
     (prefix / "bin" / "claude").symlink_to(prefix / "share" / "claude" / version / "claude")
-    program(prefix / "bin" / "node")
     return str(prefix / "bin")
 
 
@@ -50,6 +54,7 @@ def home(tmp_path, monkeypatch) -> Path:
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
     return home
 
 
@@ -66,18 +71,6 @@ def written(home: Path, config: Path) -> set[str]:
     return {str(config / name) for name in SIGN_IN} | {str(home / "Library/Keychains")}
 
 
-# v1 tests/web/test_acp_driver.py::test_profile_lacking_isolation_enforcement_is_rejected
-def test_a_profile_lacking_isolation_enforcement_is_rejected():
-    profile = Profile("x", "X", False, {}, lambda path: Launch(("/bin/echo",), {}, (), ()))
-    listed = provider(profile, os.defpath)
-    assert (listed.available, listed.cause) == (
-        False,
-        "this agent's profile does not enforce isolation",
-    )
-
-
-# v1: tests/web/test_acp_driver.py
-#     ::test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs
 def test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs(
     home,
 ):

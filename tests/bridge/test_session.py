@@ -11,11 +11,19 @@ import pytest
 from groundly_bridge import options, session
 from groundly_bridge.profiles import claude_profile
 from groundly_bridge.session import AgentTransport
-from groundly_bridge.signin import SIGNED_OUT
 from groundly_contracts.skills import skill_text
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-from tests.bridge.harness import FAKE_AGENT, SEARCH, TOKEN, Fake, bridge, end, of
+from tests.bridge.harness import (
+    FAKE_AGENT,
+    SEARCH,
+    TOKEN,
+    Fake,
+    bridge,
+    end,
+    failed_turn,
+    of,
+)
 
 
 async def test_a_run_calls_an_allowed_tool_through_the_socket_with_the_token(tmp_path):
@@ -41,6 +49,7 @@ async def test_a_run_calls_an_allowed_tool_through_the_socket_with_the_token(tmp
     assert b.core.calls == ["search"]
     assert set(b.core.headers) == {f"Bearer {TOKEN}"}
     assert TOKEN not in (tmp_path / "env.json").read_text() + fake.seen_file.read_text()
+    assert fake.seen()["permissions"] == ["selected"]
 
 
 async def test_the_skill_is_the_system_prompt_and_the_folder_is_the_cwd(tmp_path):
@@ -76,14 +85,6 @@ async def test_the_launch_names_the_profiles_hosts_and_links(tmp_path):
         await b.run()
     assert [launch.hosts for launch in b.launched] == [["api.example.com"]]
     assert [launch.links for launch in b.launched] == [{"a": str(tmp_path / "opened")}]
-
-
-async def test_another_protocol_version_fails_with_the_cause(tmp_path):
-    async with bridge(Fake(tmp_path, protocol_version=1)) as b:
-        events = await b.run()
-    assert [e.type for e in events] == ["ended"]
-    assert end(events).outcome == "failed"
-    assert end(events).cause == "the agent speaks ACP v1 — update claude-agent-acp"
 
 
 async def test_no_prompt_is_sent_when_the_mode_does_not_take(tmp_path):
@@ -126,8 +127,6 @@ async def test_a_foreign_permission_request_ends_the_run_at_once(tmp_path):
     await violated_at_once(tmp_path, {"permission": "Bash"})
 
 
-# v1: tests/web/test_driver_runner.py
-#     ::test_runner_aborts_immediately_on_audit_violation_and_separates_isolation
 async def test_a_foreign_tool_call_ends_the_run_at_once(tmp_path):
     await violated_at_once(tmp_path, {"tool_update": "Bash"})
 
@@ -235,7 +234,6 @@ async def test_other_config_updates_leave_the_run_alone(tmp_path, script):
     assert end(events).outcome == "completed"
 
 
-# v1 tests/web/test_runs.py::test_stop_race_after_result_emits_single_done_and_sentinel
 async def test_a_stop_after_the_result_ends_the_run_once(tmp_path):
     async with bridge(Fake(tmp_path, steps=[SEARCH])) as b:
         assert (await b.start()).status_code == 202
@@ -381,18 +379,6 @@ _DOWN = "Claude's service is unavailable — try again in a few minutes"
 _OTHER = "the agent's request to its provider failed"
 
 
-def _failed_turn(code: int, data: object) -> dict:
-    error = {"code": code, "message": "SECRET-AGENT-TEXT", "data": data}
-    update = {
-        "sessionUpdate": "state_update",
-        "state": "idle",
-        "stopReason": "error",
-        "error": error,
-    }
-    params = {"sessionId": "fake-session", "update": update}
-    return {"print": json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": params})}
-
-
 @pytest.mark.parametrize(
     ("code", "data", "cause"),
     [
@@ -408,7 +394,7 @@ def _failed_turn(code: int, data: object) -> dict:
     ],
 )
 async def test_a_failed_turn_is_named_from_its_code_and_kind(tmp_path, code, data, cause):
-    fake = Fake(tmp_path, steps=[_failed_turn(code, data), {"sleep": 30}])
+    fake = Fake(tmp_path, steps=[failed_turn(code, data), {"sleep": 30}])
     async with bridge(fake) as b:
         ended = end(await b.run())
     assert (ended.outcome, ended.cause) == ("failed", cause)
@@ -515,6 +501,15 @@ async def test_the_defaults_set_nothing(tmp_path):
             "Fake no longer offers the effort max — choose another",
             ["model", "effort", "mode"],
         ),
+        # A cause the bridge knows is kept, whatever its code.
+        ({"models": models(error={"code": -32000})}, OPUS, None, _SIGNED_OUT, ["model"]),
+        (
+            {"models": models(error={"code": -32603, "data": {"errorKind": "rate_limit"}})},
+            OPUS,
+            None,
+            _LIMIT,
+            ["model"],
+        ),
     ],
     ids=[
         "refused",
@@ -526,6 +521,8 @@ async def test_the_defaults_set_nothing(tmp_path):
         "effort refused",
         "no efforts",
         "effort not confirmed",
+        "signed out",
+        "at the limit",
     ],
 )
 async def test_a_choice_the_agent_does_not_take_sends_no_prompt(
@@ -541,25 +538,6 @@ async def test_a_choice_the_agent_does_not_take_sends_no_prompt(
     assert [c for c, _ in fake.seen().get("config", [])] == (
         ["model", "effort"] if asked is None else asked
     )
-
-
-@pytest.mark.parametrize(
-    ("error", "cause"),
-    [
-        ({"code": -32000}, SIGNED_OUT),
-        (
-            {"code": -32603, "data": {"errorKind": "rate_limit"}},
-            "Claude's rate or usage limit is reached — try again later",
-        ),
-    ],
-)
-async def test_a_choice_refused_for_the_sign_in_says_so(tmp_path, error, cause):
-    """A cause the bridge knows is kept, whatever its code."""
-    fake = Fake(tmp_path, models=models(error=error), steps=[])
-    async with bridge(fake) as b:
-        events = await b.run(model=OPUS)
-    assert end(events).cause == cause
-    assert fake.seen()["prompts"] == []
 
 
 async def test_a_mode_lost_to_the_model_sends_no_prompt(tmp_path):

@@ -25,23 +25,25 @@ import psutil
 import pytest
 
 from tests.sandbox.linux import (
-    PYTHON_READS,
-    SUPPORTED,
     alive,
-    body,
-    finish,
-    launch,
     nothing_left,
     own_address,
     python,
-    python_launch,
     run_folders,
-    sandbox,
     send,
     temp_file,
     unconfined,
     under,
     until,
+)
+from tests.sandbox.service import (
+    PYTHON_READS,
+    SUPPORTED,
+    body,
+    finish,
+    launch,
+    python_launch,
+    sandbox,
 )
 
 pytestmark = [
@@ -477,7 +479,8 @@ async def test_a_crash_leaves_no_dump():
 NO_CORE = """
 import asyncio, json, resource, sys
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-from tests.sandbox.linux import SUPPORTED, body, nothing_left, run_folders, sandbox
+from tests.sandbox.linux import nothing_left, run_folders
+from tests.sandbox.service import SUPPORTED, body, sandbox
 
 async def main():
     before = run_folders()
@@ -497,7 +500,8 @@ async def test_a_core_limit_of_zero_starts_nothing():
     status, detail, clean = json.loads(unconfined(NO_CORE))
     assert status == 503 and clean
     assert detail == (
-        "the sandbox could not start: core dumps are limited to 0 here, and a run needs a limit of 1"
+        "the sandbox could not start: core dumps are limited to 0 here, "
+        "and a run needs a limit of 1"
     )
 
 

@@ -435,7 +435,7 @@ async def test_a_call_whose_times_are_gone_says_so(site, page):
     kept = [True]
 
     async def times(route):
-        if kept and kept.pop():
+        if kept:
             await route.fulfill(json={"trace": step("tool list_subjects")})
         else:
             await route.fulfill(status=404, json={"detail": "that call isn't kept"})
@@ -446,6 +446,7 @@ async def test_a_call_whose_times_are_gone_says_so(site, page):
     await page.goto(f"{site.url}/settings")
     await rows(page).get_by_role("button").click()
     await expect(lines(page)).to_have_count(1)
+    kept.clear()
     # Gone by the next read: the row stays.
     await expect(rows(page).get_by_text(NO_TIMES)).to_be_visible(timeout=5000)
     await expect(tree(page)).to_have_count(0)

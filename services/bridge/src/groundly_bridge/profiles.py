@@ -252,15 +252,21 @@ def _package_root(entry: Path) -> Path:
     return entry.parent
 
 
+def _version(package: Path) -> str | None:
+    try:
+        return str(json.loads((package / "package.json").read_bytes())["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def installed(launch: Launch) -> tuple[str, str]:
     """The agent's program as it is installed now: its path and its package's version, so that
     an update in place is told from what was there before."""
     try:
-        meta = _package_root(Path(launch.argv[0])) / "package.json"
-        version = str(json.loads(meta.read_bytes())["version"])
-    except (OSError, ValueError, KeyError, TypeError):
-        version = ""
-    return launch.argv[0], version
+        version = _version(_package_root(Path(launch.argv[0])))
+    except OSError:
+        version = None
+    return launch.argv[0], version or ""
 
 
 def _node(package: Path, path_env: str) -> Path | None:

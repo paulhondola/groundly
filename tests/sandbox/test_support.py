@@ -13,7 +13,8 @@ from groundly_contracts.sandbox import SandboxSupport
 from groundly_sandbox import bubblewrap, support
 from groundly_sandbox.support import Support, explained
 
-from tests.sandbox.linux import body, nothing_left, run_folders, sandbox
+from tests.sandbox.linux import nothing_left, run_folders
+from tests.sandbox.service import body, sandbox
 
 linux = pytest.mark.skipif(sys.platform != "linux", reason="bubblewrap is Linux only")
 

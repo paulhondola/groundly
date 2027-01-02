@@ -129,8 +129,8 @@ def _offline() -> FastMCP:
 class _NotRunning(Middleware):
     """A server that stopped mid-session answers like one that was never started."""
 
-    def __init__(self) -> None:
-        self._offline = _offline()
+    def __init__(self, offline: FastMCP) -> None:
+        self._offline = offline
 
     async def on_call_tool(self, context, call_next):
         try:
@@ -175,5 +175,5 @@ def build_relay(resolve: Callable[[], ClientTransport | None]) -> FastMCP:
         name="groundly",
         instructions=SERVER_INSTRUCTIONS,
     )
-    relay.add_middleware(_NotRunning())
+    relay.add_middleware(_NotRunning(offline))
     return relay

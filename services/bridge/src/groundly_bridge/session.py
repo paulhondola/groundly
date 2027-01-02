@@ -10,9 +10,9 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 import httpx
 from acp.exceptions import RequestError
@@ -55,6 +55,20 @@ _REASONS = {
 }
 _FINAL = {"completed": "finished", "failed": "failed", "cancelled": "failed"}
 _PROVIDER_FAILED = "the agent's request to its provider failed"
+_T = TypeVar("_T")
+
+
+async def settled(work: Coroutine[Any, Any, _T], event: asyncio.Event) -> asyncio.Task[_T]:
+    """`work`'s finished task. It was cancelled if `event` came first."""
+    task = asyncio.create_task(work)
+    waiting = asyncio.create_task(event.wait())
+    try:
+        await asyncio.wait([task, waiting], return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        task.cancel()  # nothing, when it has finished
+        waiting.cancel()
+        await asyncio.gather(task, waiting, return_exceptions=True)
+    return task
 
 
 class _Fault(Exception):
@@ -349,14 +363,7 @@ class Run:
     async def _check(self, sign_in: AnySignIn) -> None:
         """Wait for the sign-in check, or for the run to be stopped, which leaves a check that
         has started to finish."""
-        check = asyncio.create_task(self.checks.check(sign_in))
-        decided = asyncio.create_task(self._decided.wait())
-        try:
-            await asyncio.wait([check, decided], return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            decided.cancel()
-            check.cancel()  # nothing, when it has finished
-            await asyncio.gather(check, decided, return_exceptions=True)
+        check = await settled(self.checks.check(sign_in), self._decided)
         if not check.cancelled() and (refused := check.exception()):
             raise refused
 

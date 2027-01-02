@@ -11,7 +11,7 @@ import pytest
 from groundly_bridge.profiles import claude_profile
 
 from tests.bridge.test_profiles import home, install
-from tests.sandbox.test_seatbelt import finish, launch, sandbox, status
+from tests.sandbox.service import launch, printed, sandbox, status
 
 pytestmark = [
     pytest.mark.slow,
@@ -31,7 +31,9 @@ PLANTS = {
     "under a sibling": f"mkdir {C}/.storage-write.d && echo x > {C}/.storage-write.d/x",
     "rename into Keychains": f'mv {C} "$HOME/Library/Keychains/c"',
     "rename beside the home's files": f'mv {C} "$HOME/.claude.json-x"',
-    "rename onto the settings": f"echo x > {C}/.credentials.json.t && mv {C}/.credentials.json.t {C}/settings.json",
+    "rename onto the settings": (
+        f"echo x > {C}/.credentials.json.t && mv {C}/.credentials.json.t {C}/settings.json"
+    ),
     "hard link": f"ln {C}/settings.json {C}/.credentials.json && echo x > {C}/.credentials.json",
 }
 NEEDS = {
@@ -59,7 +61,7 @@ async def confined(home: Path, config: Path, commands: dict[str, str]) -> dict[s
             read=list(found.read),
             write=list(found.write),
         )
-        out = (await finish(client, run)).split()
+        out = (await printed(client, run)).split()
     return dict(zip(commands, out, strict=True))
 
 
@@ -152,7 +154,10 @@ async def test_a_missing_config_folder_and_keychain_folder_do_not_stop_a_launch(
 
 async def test_the_runs_config_folder_goes_with_the_run(home, keychains):
     found = claude_profile().resolve(install(home / "p"))
-    script = 'mkdir "$CLAUDE_CONFIG_DIR" && echo x > "$CLAUDE_CONFIG_DIR/.claude.json" && echo "$CLAUDE_CONFIG_DIR"'
+    script = (
+        'mkdir "$CLAUDE_CONFIG_DIR" && echo x > "$CLAUDE_CONFIG_DIR/.claude.json" '
+        '&& echo "$CLAUDE_CONFIG_DIR"'
+    )
     async with sandbox(home=home) as client:
         run = await launch(
             client,
@@ -161,7 +166,7 @@ async def test_the_runs_config_folder_goes_with_the_run(home, keychains):
             read=list(found.read),
             write=list(found.write),
         )
-        config = Path((await finish(client, run)).strip())
+        config = Path((await printed(client, run)).strip())
         assert config == Path(run.folder) / "config"
         assert (config / ".claude.json").exists()
         assert (await client.delete(f"/sandboxes/{run.id}")).status_code == 204

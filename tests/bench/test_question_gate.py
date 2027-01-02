@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,16 @@ class Mcp:
 
     def __init__(self, empty: frozenset[str] = frozenset()) -> None:
         self.empty, self.calls = empty, []
+        self.map = 0  # each accepted submit_tree stores the map again, under new topic ids
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+    def topics(self) -> list[dict]:
+        return [{**t, "id": t["id"] + 100 * self.map} for t in TOPICS]
 
     async def call_tool(self, name, arguments):
         self.calls.append((name, arguments))
@@ -27,7 +38,16 @@ class Mcp:
             file = arguments["uri"].split("/")[-1].split("#")[0]
             return {"result": [] if file in self.empty else [{"handle": file, "text": "w"}]}
         if name == "outline":
-            return {"topics": TOPICS}
+            return {"topics": self.topics(), "sources": [{"name": "src"}]}
+        if name == "submit_tree":
+            self.map += 1
+            return {"accepted": True, "rejections": []}
+        if name == "submit_questions" and arguments["topic_id"] not in [
+            t["id"] for t in self.topics()
+        ]:
+            gone = {"reason": "unknown_topic_id", "detail": "no such topic"}
+            rejected = [{"index": i, **gone} for i, _ in enumerate(arguments["questions"])]
+            return {"accepted": [], "rejected": rejected}
         accepted = [{"index": i, "id": i} for i, _ in enumerate(arguments.get("questions", []))]
         return {"accepted": accepted, "rejected": []}
 
@@ -157,3 +177,27 @@ def test_the_limits_count_no_passage_as_not_accepted(monkeypatch, accepted, miss
     }
     result, ok = question_gate._judge(out)
     assert (result["failures"], ok) == (failures, not failures)
+
+
+def test_questions_go_to_the_topics_of_the_newest_map(course, monkeypatch, tmp_path):
+    mcp = Mcp()
+    built = course(mcp)
+    client = SimpleNamespace(
+        tree=lambda subject: SimpleNamespace(topics=[]), search=lambda subject, query: None
+    )
+    monkeypatch.setattr(question_gate, "McpClient", lambda *a, **k: mcp)
+    monkeypatch.setattr(question_gate, "Client", lambda url: client)
+    monkeypatch.setattr(question_gate, "REFERENCE", tmp_path)
+    monkeypatch.setattr(question_gate, "QUESTIONS", tmp_path / "questions")
+    for name, content in [
+        ("topic-maps/apd", TOPICS),
+        ("questions/apd", SIX),
+        ("questions/apd-new", SIX),
+    ]:
+        path = tmp_path / f"{name}.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(content))
+    out = {"apd": {}, "decisions": {}}
+    asyncio.run(question_gate._course("url", "apd", built.folder, out, frozenset()))
+    for kind in ("real", "new"):
+        assert (out["apd"][kind]["accepted"], out["apd"][kind]["rejected"]) == (len(SIX), {})
