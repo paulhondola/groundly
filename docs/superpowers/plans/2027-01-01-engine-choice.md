@@ -87,11 +87,11 @@ The engines may fail a gate. This finds out before anything is built. The same r
 
 **Files:** none in the repository. Results stay under the main checkout's `bench/results/`, which git ignores.
 
-- [ ] **Step 1:** Check that `origin/main` holds `backup-restore` and that this branch contains it. If not, stop and tell the coordinator.
-- [ ] **Step 2:** `uv sync --locked --all-packages --extra research`. The benchmarks fetch Granite's and MinerU's models into their own cache when they are missing (about 3 GB).
-- [ ] **Step 3:** With `H=/Users/paulhondola/Developer/groundly/bench/results/homes`, run `bench.retrieval.run --label engine-choice --preset <preset> --home $H/<preset>-engine-choice` for `default`, then `granite`, then `mineru`, one after the other. Expect about 7 minutes, 50 minutes and 2 hours 40 minutes. Start each detached with `nohup caffeinate -i`, its output in `bench/results/`, because a foreground command ends after 10 minutes. Each makes its saved home. Don't touch the older homes.
-- [ ] **Step 4:** Run `bench.topic_gate` and `bench.question_gate`, each with `--preset granite --home $H/granite-engine-choice`, then the same for `mineru`. Note exit code, counts, the longest wait and the commit.
-- [ ] **Step 5:** Decide:
+- [x] **Step 1:** Check that `origin/main` holds `backup-restore` and that this branch contains it. If not, stop and tell the coordinator.
+- [x] **Step 2:** `uv sync --locked --all-packages --extra research`. The benchmarks fetch Granite's and MinerU's models into their own cache when they are missing (about 3 GB).
+- [x] **Step 3:** With `H=/Users/paulhondola/Developer/groundly/bench/results/homes`, run `bench.retrieval.run --label engine-choice --preset <preset> --home $H/<preset>-engine-choice` for `default`, then `granite`, then `mineru`, one after the other. Expect about 7 minutes, 50 minutes and 2 hours 40 minutes. Start each detached with `nohup caffeinate -i`, its output in `bench/results/`, because a foreground command ends after 10 minutes. Each makes its saved home. Don't touch the older homes.
+- [x] **Step 4:** Run `bench.topic_gate` and `bench.question_gate`, each with `--preset granite --home $H/granite-engine-choice`, then the same for `mineru`. Note exit code, counts, the longest wait and the commit.
+- [x] **Step 5:** Decide:
   - Both engines pass both gates: go on.
   - One fails: go on. Keep its numbers for Task 12. Task 10 runs both gates on it again, on the final code.
   - Neither passes: **stop** and tell Paul through the coordinator, with the numbers. Build nothing.
