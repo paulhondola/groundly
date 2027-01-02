@@ -86,13 +86,15 @@ async def test_semantic_is_refused_without_the_benchmark_variable(core, tmp_path
     body = {"path": str(course(tmp_path)), "index": "semantic"}
     r = await client.post("/api/subjects/demo/index", json=body)
     assert r.status_code == 422, r.text
-    assert r.json()["detail"] == "there is no index `semantic` — use one of: default, fixed"
+    assert r.json()["detail"] == "there is no index `semantic` — use one of: default, fixed, mineru"
     await nothing_was_made(client, tmp_path)
 
     job = await _imported(client, sound_bundle(tmp_path, representation="semantic"))
 
     assert job["state"] == "failed", job
-    assert job["error"] == "the preset `semantic` isn't offered — use one of: default, fixed"
+    assert (
+        job["error"] == "the preset `semantic` isn't offered — use one of: default, fixed, mineru"
+    )
     assert not (tmp_path / "home/subjects/apd").exists()
     assert _transfers(tmp_path) == []
 

@@ -47,14 +47,17 @@ class _Cited:
     current: bool = True
 
 
-def survival(held: Path, other: Path) -> dict[str, int]:
-    """Look up every passage of the index.db `held` in the index.db `other`."""
+def survival(held: Path, other: Path, suffixes: frozenset[str] | None = None) -> dict[str, int]:
+    """Look up every passage of the index.db `held` in the index.db `other`; with `suffixes`,
+    only those of files that end in one of them."""
     counts = dict.fromkeys(("passages", "found", "with_handle", "identical"), 0)
     with (
         contextlib.closing(IndexStore(held, read_only=True)) as mine,
         contextlib.closing(IndexStore(other, read_only=True)) as theirs,
     ):
         for file in mine.indexed():
+            if suffixes is not None and Path(file.relative_path).suffix.lower() not in suffixes:
+                continue
             key = (file.source, file.relative_path, file.sha256)
             passages = mine.file_passages(*key)
             places = citations.find(

@@ -669,6 +669,8 @@ class Exported:
     file_name: str
     size: int
     close: Callable[[], None]
+    marked: int = 0  # citations the bundle carries as changed
+    unread: int = 0  # citations of files the index failed to read, which it lacks
 
 
 @dataclass(frozen=True)
@@ -678,6 +680,8 @@ class Prepared:
     id: str
     file_name: str
     size: int
+    marked: int
+    unread: int
 
 
 class ExportGone(LookupError):

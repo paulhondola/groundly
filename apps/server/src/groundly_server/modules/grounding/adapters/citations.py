@@ -12,6 +12,7 @@ from groundly_server.infra.subject_db import (
     current_outcome_of,
     evidence_confirmations_table,
     evidence_handles_table,
+    evidence_marks_table,
     evidence_table,
     index_outcomes_table,
     materials_table,
@@ -22,21 +23,28 @@ from groundly_server.modules.grounding.domain import (
     Found,
     LookupFile,
     Wanted,
+    changed_by_mark,
     standing,
 )
 
 _evidence = evidence_table.c
 _confirmed = evidence_confirmations_table.c
 _handles = evidence_handles_table.c
+_marks = evidence_marks_table.c
 _materials = materials_table.c
 _outcomes = index_outcomes_table.c
 
 
 def _wanted(index: str, *columns) -> Select:
     """The citations of searchable files that are changed, or lack a handle that counts."""
+    # `evidence_state`'s rule, for a file that is there.
     current = or_(
-        _evidence.sha256 == _materials.sha256,
         _confirmed.sha256.is_not_distinct_from(_materials.sha256),
+        and_(
+            _evidence.sha256 == _materials.sha256,
+            _marks.sha256.is_distinct_from(_materials.sha256),
+            _confirmed.sha256.is_distinct_from(NOT_FOUND),
+        ),
     )
     return (
         select(*columns)
@@ -44,6 +52,7 @@ def _wanted(index: str, *columns) -> Select:
             evidence_table.join(materials_table, SAME_FILE)
             .join(index_outcomes_table, current_outcome_of(index))
             .outerjoin(evidence_confirmations_table)
+            .outerjoin(evidence_marks_table)
             .outerjoin(evidence_handles_table, COUNTING)
         )
         .where(
@@ -107,6 +116,7 @@ class SqlCitationStore:
                 _evidence.text,
                 _confirmed.sha256.label("confirmed_sha256"),
                 _confirmed.page.label("confirmed_page"),
+                _marks.sha256.label("marked_sha256"),
             )
             .where(_through(file), _evidence.id > after)
             .order_by(_evidence.id)
@@ -123,8 +133,14 @@ class SqlCitationStore:
                         row.confirmed_sha256,
                         row.confirmed_page,
                         file.sha256,
+                        row.marked_sha256,
                     )
-                    found.append(Wanted(row.id, row.handle, page, row.text, state == "current"))
+                    current = state == "current"
+                    marked = changed_by_mark(row.confirmed_sha256, file.sha256, row.marked_sha256)
+                    own_page = current or row.sha256 == file.sha256
+                    found.append(
+                        Wanted(row.id, row.handle, page, row.text, current, own_page, marked)
+                    )
             return found
 
         return await run_unit_of_work(work)
@@ -163,8 +179,11 @@ def _store(conn: Connection, index: str, file: LookupFile, answer: Found) -> Non
             _evidence.page,
             _confirmed.sha256.label("confirmed_sha256"),
             _confirmed.page.label("confirmed_page"),
+            _marks.sha256.label("marked_sha256"),
         )
-        .select_from(evidence_table.outerjoin(evidence_confirmations_table))
+        .select_from(
+            evidence_table.outerjoin(evidence_confirmations_table).outerjoin(evidence_marks_table)
+        )
         .where(
             _evidence.handle == answer.key,
             _evidence.source == file.source,
@@ -177,16 +196,25 @@ def _store(conn: Connection, index: str, file: LookupFile, answer: Found) -> Non
         _confirm(conn, row.id, NOT_FOUND, None)
     elif answer.found:
         state, page = standing(
-            row.sha256, row.page, row.confirmed_sha256, row.confirmed_page, file.sha256
+            row.sha256,
+            row.page,
+            row.confirmed_sha256,
+            row.confirmed_page,
+            file.sha256,
+            row.marked_sha256,
         )
         if state == "current" and page != answer.page:
             return  # it became current meanwhile, and keeps its page
-        if row.confirmed_sha256 == NOT_FOUND and file.sha256 == row.sha256:
-            if answer.page != row.page:
-                return  # the text isn't on its own page, so the mark stays
+        own_revision = state != "current" and file.sha256 == row.sha256
+        if own_revision and answer.page != row.page:
+            return  # the text isn't on its own page, so it stays marked
+        conn.execute(delete(evidence_marks_table).where(_marks.evidence_id == row.id))
+        if own_revision:
             # A passage's own revision needs no confirmation, and `load` refuses one.
             conn.execute(
-                delete(evidence_confirmations_table).where(_confirmed.evidence_id == row.id)
+                delete(evidence_confirmations_table).where(
+                    _confirmed.evidence_id == row.id, _confirmed.sha256 == NOT_FOUND
+                )
             )
         elif state != "current":
             _confirm(conn, row.id, file.sha256, answer.page)

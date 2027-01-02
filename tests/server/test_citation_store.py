@@ -3,6 +3,7 @@
 import sqlite3
 
 import pytest
+from groundly_contracts.rag import RagCitationPlace
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
     index_outcomes_table,
@@ -11,7 +12,9 @@ from groundly_server.infra.subject_db import (
 from groundly_server.modules.grounding.adapters import (
     SqlCitationStore,
 )
+from groundly_server.modules.grounding.application import CitationLookup
 from groundly_server.modules.grounding.domain import (
+    NOT_FOUND,
     Checked,
     Found,
     LookupFile,
@@ -19,6 +22,7 @@ from groundly_server.modules.grounding.domain import (
     Passage,
     PlannedTopic,
     QuestionDraft,
+    evidence_state,
     shape,
 )
 from groundly_server.modules.subjects import Manifest, Material
@@ -323,3 +327,130 @@ async def test_two_lookups_at_once_agree(database, maps, store):
         ("by-line", "hb3"),
         ("default", "hd"),
     ]
+
+
+def _mark(database, sha, handle="h1"):
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO evidence_marks SELECT id, ? FROM evidence WHERE handle = ?", (sha, handle)
+        )
+
+
+async def _question(database, maps, passage):
+    (topic, *_) = await maps.read("os")
+    draft = QuestionDraft(
+        "single", "Why?", None, (Option("y", True), Option("n", False)), None, ("h",)
+    )
+    await PresentQuestions(database).add(
+        "os", "default", topic.id, [Checked(0, draft, (passage,), None, True)]
+    )
+
+
+@pytest.mark.parametrize(
+    "confirmed, present, marked, expected",
+    [
+        ("s2", None, "s2", "removed"),
+        (NOT_FOUND, "s1", None, "changed"),
+        ("s2", "s2", "s2", "current"),
+        (None, "s1", "s1", "changed"),
+        (None, "s1", None, "current"),
+        (None, "s2", None, "changed"),
+        (None, "s1", "s0", "current"),  # a mark at another revision has no effect
+    ],
+)
+def test_the_state_of_a_citation(confirmed, present, marked, expected):
+    assert evidence_state("s1", confirmed, present, marked) == expected
+
+
+async def test_a_marked_citation_is_wanted_and_reads_changed(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1")))
+    await _question(database, maps, _passage("h1"))
+    _mark(database, "s1")
+    (topic,) = await maps.read("os")
+    assert [(s.state, s.page, s.handle) for s in topic.sources] == [("changed", 1, None)]
+    assert [q.source_changed for q in topic.questions] == [True]
+    _, (wanted,) = await _one(store)
+    assert (wanted.current, wanted.own_page, wanted.marked) == (False, True, True)
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql("UPDATE evidence_marks SET sha256 = 's0'")
+    _change(database, "a.pdf", indexed_at="u")
+    _, (wanted,) = await _one(store)
+    assert (wanted.current, wanted.marked) == (True, False)
+
+
+@pytest.mark.parametrize("taken", ["s1", "s0"], ids=["at the file's revision", "earlier"])
+async def test_finding_a_marked_text_clears_the_mark(database, maps, store, taken):
+    await _map(maps, _topic("One", _passage("h1")))
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql("UPDATE evidence SET sha256 = ?", (taken,))
+        conn.exec_driver_sql("DELETE FROM evidence_handles")
+    _mark(database, "s1")
+    file, _ = await _one(store)
+    await store.store("os", "default", file, [Found("h1", True, 1, "n1")])
+    assert _rows(database, "evidence_marks") == []
+    assert await _shown(maps) == [("current", 1, "n1")]
+    confirmed = [row[1:] for row in _rows(database, "evidence_confirmations")]
+    assert confirmed == ([] if taken == "s1" else [("s1", 1)])
+
+
+async def test_a_marked_text_on_another_page_of_its_own_revision_stays_marked(
+    database, maps, store
+):
+    await _map(maps, _topic("One", _passage("h1")))
+    _mark(database, "s1")
+    file, _ = await _one(store)
+    await store.store("os", "default", file, [Found("h1", True, 4, "n4")])
+    assert len(_rows(database, "evidence_marks")) == 1
+    assert await _shown(maps) == [("changed", 1, None)]
+
+
+async def test_a_gate_that_accepts_a_marked_passage_again_clears_the_mark(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1")))
+    _mark(database, "s1")
+    await _question(database, maps, _passage("h1"))
+    assert _rows(database, "evidence_marks") == []
+    (topic,) = await maps.read("os")
+    assert [q.source_changed for q in topic.questions] == [False]
+
+
+async def test_an_import_check_leaves_a_marked_citation_changed(database, maps, store, tmp_path):
+    await _map(maps, _topic("One", _passage("h1", indexed_at=None)))
+    _change(database, "a.pdf", sha256="e" * 64)
+    _mark(database, "e" * 64)
+    requests = []
+
+    class Elsewhere:
+        async def find_citations(self, request):
+            requests.append(request)
+            return [RagCitationPlace(page=4, passage=None) for _ in request.citations]
+
+    lookup = CitationLookup(store, Elsewhere())
+    await lookup.check_import(tmp_path, "os", "default", lambda: None)
+    assert requests == []
+    assert await _shown(maps) == [("changed", 1, None)]
+    assert len(_rows(database, "evidence_marks")) == 1
+    assert _rows(database, "evidence_confirmations") == []
+
+    await lookup.revalidate("os", "default")
+    assert await _shown(maps) == [("current", 4, None)]
+    assert _rows(database, "evidence_marks") == []
+
+
+async def test_a_citation_a_restore_did_not_find_is_wanted_despite_a_handle(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1")))
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql("INSERT INTO evidence_confirmations SELECT id, '', NULL FROM evidence")
+    assert await _keys(store) == ["h1"]
+
+
+async def test_clearing_a_mark_keeps_a_confirmation_at_another_revision(database, maps, store):
+    await _map(maps, _topic("One", _passage("h1")))
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql("INSERT INTO evidence_confirmations SELECT id, 's2', 3 FROM evidence")
+        conn.exec_driver_sql("DELETE FROM evidence_handles")
+    _mark(database, "s1")
+    file, _ = await _one(store)
+    await store.store("os", "default", file, [Found("h1", True, 1, "n1")])
+    assert _rows(database, "evidence_marks") == []
+    assert await _shown(maps) == [("current", 1, "n1")]
+    assert [row[1:] for row in _rows(database, "evidence_confirmations")] == [("s2", 3)]

@@ -326,7 +326,7 @@ class Unloaded(_Strict):
 class ModelInfo(_Strict):
     name: str
     revision: str
-    state: Literal["installed", "missing", "downloading"]
+    state: Literal["installed", "missing", "downloading", "optional"]
     size: int
     downloaded: int
     total: int
@@ -335,6 +335,12 @@ class ModelInfo(_Strict):
 class ModelList(_Strict):
     models: list[ModelInfo]
     disk: int
+
+
+class InstallModelsBody(_Strict):
+    """Without a name, every model Groundly needs; with one, that engine's optional model."""
+
+    name: str | None = None  # any text: the service answers one it doesn't offer in words
 
 
 class Uninstalled(_Strict):
@@ -424,6 +430,8 @@ class PreparedExport(_Strict):
     id: str  # good for one download
     file_name: str
     size: int
+    marked: int  # citations the bundle carries as changed
+    unread: int  # citations of files the index failed to read
 
 
 class ImportInfoBody(_Strict):

@@ -13,6 +13,7 @@ from groundly_server.infra.subject_db import (
     SubjectDatabase,
     created_at,
     evidence_confirmations_table,
+    evidence_marks_table,
     evidence_table,
     index_lost,
     materials_table,
@@ -45,6 +46,7 @@ _questions = questions_table.c
 _cited = question_evidence_table.c
 _evidence = evidence_table.c
 _confirmed = evidence_confirmations_table.c
+_marks = evidence_marks_table.c
 _materials = materials_table.c
 _topics = topics_table.c
 
@@ -98,17 +100,20 @@ def read_questions(conn: Connection) -> dict[int, tuple[Question, ...]]:
             _cited.question_id,
             _evidence.sha256,
             _confirmed.sha256.label("confirmed_sha256"),
+            _marks.sha256.label("marked_sha256"),
             _materials.sha256.label("file_sha256"),
             _materials.available,
         ).select_from(
             question_evidence_table.join(evidence_table)
             .outerjoin(evidence_confirmations_table)
+            .outerjoin(evidence_marks_table)
             .outerjoin(materials_table, SAME_FILE)
         )
     )
     for row in rows:
         present = row.file_sha256 if row.available else None
-        current = evidence_state(row.sha256, row.confirmed_sha256, present) == "current"
+        state = evidence_state(row.sha256, row.confirmed_sha256, present, row.marked_sha256)
+        current = state == "current"
         states.setdefault(row.question_id, []).append(current)
 
     by_topic: dict[int, list[Question]] = {}

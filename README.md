@@ -70,6 +70,18 @@ groundly index <course> --index fixed
 
 Switch to it with `groundly indexes use <course> fixed` (or from the course's Material tab on the page). Plain `groundly index <course>` updates only the active index, so another index waits until you update it by name. Delete an inactive index with `groundly indexes delete <course> fixed` — the topic map, questions and test history stay.
 
+### MinerU (experimental)
+
+MinerU is another way to read PDFs and images. It needs a Groundly release newer than 2.0.0rc1, installed with its `research` extra. Put that version in place of `<version>`, install MinerU's model, then build an index with it:
+
+```sh
+uv tool install --python 3.14 "groundly[research]==<version>"
+groundly models install mineru
+groundly index <course> --index mineru
+```
+
+It takes much longer than the standard index and misses checks that the standard index passes. `groundly index --help` says what it costs.
+
 ## Development
 
 - [Development notes](docs/development.md)

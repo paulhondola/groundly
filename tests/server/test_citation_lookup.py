@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from groundly_contracts.rag import RagCitationPlace, RagIndexedFile, RagPassage
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import (
     IndexNotBuilt,
     IndexRefused,
@@ -14,8 +15,21 @@ from groundly_server.infra.workers import (
     RagUnavailable,
 )
 from groundly_server.modules.grounding import CitationNotFound
+from groundly_server.modules.grounding.adapters import SqlCitationStore
 from groundly_server.modules.grounding.application import CitationLookup
-from groundly_server.modules.grounding.domain import Found, LookupFile, Wanted
+from groundly_server.modules.grounding.domain import (
+    Found,
+    LookupFile,
+    Passage,
+    PlannedTopic,
+    Wanted,
+    shape,
+)
+from groundly_server.modules.subjects import Manifest
+from groundly_server.modules.subjects.adapters import FileRegistry
+
+from tests.server.material_rows import change_material, insert_material
+from tests.server.present_stores import PresentMaps
 
 SHA = "a" * 64
 STAGED = Path("/staged")
@@ -25,8 +39,8 @@ def _file(path, source="course"):
     return LookupFile(source, path, SHA, "t")
 
 
-def _wanted(n, current=False):
-    return Wanted(n, f"key-{n}", 2, f"text {n}", current)
+def _wanted(n, current=False, marked=False):
+    return Wanted(n, f"key-{n}", 2, f"text {n}", current, current, marked)
 
 
 class Store:
@@ -262,3 +276,97 @@ async def test_without_a_cancel_every_file_is_asked_after_a_timeout(caplog, canc
         )
     assert [r.file.relative_path for r in rag.requests] == ["a.pdf", "b.pdf"]
     assert caplog.text.count("RagTimedOut") == 2
+
+
+async def test_a_marked_citation_is_looked_for_on_its_own_page():
+    rag = Rag()
+    store = Store(a=[Wanted(1, "key-1", 2, "text 1", False, True, True)])
+
+    await CitationLookup(store, rag).revalidate("os", "default")
+
+    assert [c.current for c in rag.requests[0].citations] == [True]
+
+
+async def test_an_import_asks_nothing_about_a_marked_citation():
+    rag = Rag(answer=lambda c: RagCitationPlace(page=2, passage=None))
+    store = Store(a=[_wanted(1, marked=True), _wanted(2)])
+
+    await CitationLookup(store, rag).check_import(STAGED, "os", "default", lambda: None)
+
+    assert [c.text for r in rag.requests for c in r.citations] == ["text 2"]
+    assert [[a.key for a in answers] for _, answers in store.stored] == [["key-2"]]
+
+
+async def test_an_import_of_only_marked_citations_asks_and_stores_nothing():
+    rag, store = Rag(), Store(a=[_wanted(1, marked=True)])
+
+    await CitationLookup(store, rag).check_import(STAGED, "os", "default", lambda: None)
+
+    assert rag.requests == [] and store.stored == []
+
+
+async def test_an_import_looks_past_a_batch_of_marked_citations():
+    marked = [_wanted(n, marked=True) for n in range(1, 502)]
+    store = Store(a=[*marked, _wanted(502, current=True)])
+
+    with pytest.raises(CitationNotFound):
+        await CitationLookup(store, Rag()).check_import(STAGED, "os", "default", lambda: None)
+
+
+async def test_a_run_that_does_not_find_a_text_marks_nothing(tmp_path):
+    FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
+    database = SubjectDatabase(tmp_path)
+    with database.engine("os").begin() as conn:
+        insert_material(conn, "a.pdf", sha=SHA)
+    passage = Passage("h1", "course", "a.pdf", SHA, 1, "Intro", "text of h1")
+    maps = PresentMaps(database)
+    topic = PlannedTopic(None, "One", "about", (passage,), ())
+    await maps.replace("os", "default", [topic], shape(await maps.read("os")))
+
+    await CitationLookup(SqlCitationStore(database), Rag()).revalidate("os", "default")
+
+    with database.engine("os").connect() as conn:
+        assert conn.exec_driver_sql("SELECT * FROM evidence_marks").all() == []
+
+
+async def test_missing_names_only_current_citations_not_found(tmp_path):
+    wanted = [
+        _wanted(1, current=True),
+        _wanted(2, current=True),
+        _wanted(3),  # already reads as changed
+        _wanted(4, marked=True),
+    ]
+    rag = Rag(lambda c: RagCitationPlace(page=2, passage=None) if c.text == "text 1" else None)
+    store = Store(a=wanted)
+
+    assert await CitationLookup(store, rag).missing("os", "by-line") == {"key-2": SHA}
+
+    (request,) = rag.requests
+    assert (request.home, request.representation) == (None, "by-line")
+    assert [(c.text, c.current) for c in request.citations] == [("text 1", True), ("text 2", True)]
+    assert store.stored == []
+
+    rag, store = Rag(), Store(a=[_wanted(n, current=True) for n in range(1, 502)])
+    assert len(await CitationLookup(store, rag).missing("os", "by-line")) == 501
+    assert [len(r.citations) for r in rag.requests] == [500, 1]
+    assert store.stored == []
+
+    FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
+    database = SubjectDatabase(tmp_path)
+    with database.engine("os").begin() as conn:
+        insert_material(conn, "a.pdf", sha=SHA)
+        insert_material(conn, "b.pdf", sha=SHA)
+    passages = [
+        Passage(f"{n}" * 16, "course", path, SHA, 1, None, f"text of {path}", 1.0)
+        for n, path in enumerate(("a.pdf", "b.pdf"), 1)
+    ]
+    topic = PlannedTopic(None, "One", "about", tuple(passages), ())
+    await PresentMaps(database).replace("os", "default", [topic], ())
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql("DELETE FROM evidence_handles")
+        change_material(conn, "b.pdf", status="failed")
+
+    rag = Rag()
+    found = await CitationLookup(SqlCitationStore(database), rag).missing("os", "default")
+    assert found == {"1" * 16: SHA}
+    assert [r.file.relative_path for r in rag.requests] == ["a.pdf"]

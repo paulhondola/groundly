@@ -1,9 +1,14 @@
 """Import on a real index: a subject exported over HTTP comes back through the import routes."""
 
 import asyncio
+import contextlib
+import dataclasses
+import hashlib
 import json
 import shutil
+import sqlite3
 import threading
+import zipfile
 from contextlib import asynccontextmanager
 
 import httpx
@@ -14,6 +19,7 @@ from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
+from groundly_server.modules.sharing import Entry, manifest_bytes, read_manifest
 from groundly_server.modules.sharing.adapters import ZipBundles
 from groundly_server.settings import Settings
 
@@ -586,3 +592,54 @@ async def test_index_copy_refuses_a_copy_it_has_no_origin_for(core, tmp_path):
     named = await indexed(client, "os", path=str(folder), name="lectures", copy=True)
     assert named["state"] == "succeeded"
     assert (await indexed(client, "os", path=str(folder), copy=True))["state"] == "succeeded"
+
+
+def _rewritten(source, target, name: str, change) -> None:
+    """The bundle at `source` with one data entry changed and its checksum corrected."""
+    with zipfile.ZipFile(source) as bundle:
+        entries = {n: bundle.read(n) for n in bundle.namelist()}
+    entries[name] = change(entries[name])
+    manifest = read_manifest(entries["bundle.json"])
+    digest = hashlib.sha256(entries[name]).hexdigest()
+    listed = tuple(
+        Entry(name, digest, len(entries[name])) if e.path == name else e for e in manifest.entries
+    )
+    entries["bundle.json"] = manifest_bytes(dataclasses.replace(manifest, entries=listed))
+    with zipfile.ZipFile(target, "w") as bundle:
+        for entry, content in entries.items():
+            bundle.writestr(entry, content)
+
+
+def _without_marks(lines: bytes) -> bytes:
+    rows = [json.loads(line) for line in lines.splitlines()]
+    assert [m for row in rows if (m := row.pop("not_found_at", None))]
+    return "".join(json.dumps(row) + "\n" for row in rows).encode()
+
+
+async def test_an_unmarked_citation_without_its_text_is_still_refused(core, tmp_path):
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        database = tmp_path / "home/subjects/demo/subject.db"
+        with contextlib.closing(sqlite3.connect(database)) as db, db:
+            db.execute("UPDATE evidence SET text = 'in no index'")
+            db.execute("DELETE FROM evidence_handles")
+        marked = await _export(client, tmp_path)
+        job = await _imported(client, marked, name="kept")
+        assert job["state"] == "succeeded", job
+
+        stripped = tmp_path / "stripped.groundly"
+        _rewritten(marked, stripped, "map/evidence.jsonl", _without_marks)
+        job = await _imported(client, stripped, name="copy")
+        assert job["state"] == "failed", job
+        assert "index doesn't have on the page" in json.dumps(job), job
+        assert not (tmp_path / "home/subjects/copy").exists()
+
+
+async def test_a_bundle_from_before_marks_imports(core, tmp_path):
+    _app, client = core
+    path = sound_bundle(tmp_path)
+    with zipfile.ZipFile(path) as bundle:
+        assert b"not_found_at" not in bundle.read("map/evidence.jsonl")
+    job = await _imported(client, path)
+    assert job["state"] == "succeeded", job
+    (topic,) = (await _tree(client, "apd"))["topics"]
+    assert [s["state"] for s in topic["subtopics"][0]["sources"]] == ["current"]

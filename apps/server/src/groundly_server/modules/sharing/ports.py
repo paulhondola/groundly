@@ -83,7 +83,15 @@ class SubjectFiles(Protocol):
 
 
 class MapData(Protocol):
-    async def dump(self, subject: str, folder: Path, parts: Sequence[str]) -> MapCounts: ...
+    async def dump(
+        self,
+        subject: str,
+        folder: Path,
+        parts: Sequence[str],
+        marks: Mapping[str, str] | None = None,
+    ) -> MapCounts:
+        """A mapping, also an empty one, writes marks into the evidence lines."""
+        ...
 
     async def load(
         self,
@@ -147,6 +155,13 @@ class CitationCheck(Protocol):
         """Raises CitationNotFound when a current citation's text isn't on the page it names in
         the staged index, and stores the handles of those found. With `mark_missing`, such a
         citation is marked changed instead. `check` is called before each request."""
+        ...
+
+
+class CitationMarks(Protocol):
+    async def missing(self, subject: str, index: str) -> dict[str, str]:
+        """The current citations without a handle that `index` doesn't hold, by key, each with
+        its file's revision. Stores nothing."""
         ...
 
 

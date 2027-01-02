@@ -26,6 +26,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 
 - An accepted citation is stored as an immutable evidence snapshot in `subject.db` (source, revision, path, locator, verbatim passage, provenance). Questions and topics reference snapshots by foreign key; nothing dangles.
 - A changed source marks evidence historical until revalidated, which needs the exact same text in the new revision, however the index splits it, and never edits the snapshot; removing a representation never removes verified material.
+- A citation stays valid at the revision it was taken from, also when another engine reads the file differently. An export marks a citation whose file is in the bundle but whose text the bundled index doesn't hold, or a restore didn't find, and after an import it isn't current until a completed run or the lookup before a switch finds the text. A stored mark travels in every bundle and never in a backup.
 
 ## Trust layers
 

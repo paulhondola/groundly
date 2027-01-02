@@ -62,6 +62,7 @@ from groundly_server.modules.sharing.ports import (
     Admissions,
     Bundles,
     CitationCheck,
+    CitationMarks,
     HistoryData,
     MapData,
     Passages,
@@ -235,17 +236,19 @@ class ExportBundleHandler:
         passages: Passages,
         admissions: Admissions,
         bundles: Bundles,
+        marks: CitationMarks,
     ) -> None:
         self._subjects = subjects
         self._map = map_data
         self._passages = passages
         self._admissions = admissions
         self._bundles = bundles
+        self._marks = marks
 
     async def handle(self, q: ExportBundle) -> Exported:
         parts, subject = parse_parts(q.parts), SubjectName.parse(q.subject)
         try:
-            folder, bundle, roots = await self._gather(subject, parts)
+            folder, bundle, roots, counts = await self._gather(subject, parts)
             # The admission is released: copying the files can take long.
             try:
                 target = folder / f"{bundle.subject}.groundly"
@@ -259,13 +262,14 @@ class ExportBundleHandler:
         except OSError as e:
             raise _write_failure(subject, e) from None
         _record(len(bundle.files), bundle.passages, size)
-        return Exported(target, target.name, size, partial(_remove, folder))
+        marked, unread = (counts.marked, counts.unread) if counts else (0, 0)
+        return Exported(target, target.name, size, partial(_remove, folder), marked, unread)
 
     async def _gather(
         self, subject: str, parts: tuple[str, ...]
-    ) -> tuple[Path, BundleManifest, dict[str, Path]]:
+    ) -> tuple[Path, BundleManifest, dict[str, Path], MapCounts | None]:
         """A new staging folder holding the data entries, the manifest and each source's folder,
-        all read under the subject's admission. A refusal leaves no folder."""
+        and what the map data counted, all read under the subject's admission. A refusal leaves no folder."""
         async with self._admissions.admission(subject):
             course = await _course(self._subjects, self._admissions, subject)
             subject, files = course.subject, course.files
@@ -275,8 +279,9 @@ class ExportBundleHandler:
                 reply = await self._export_passages(subject, course.index, folder, files, parts)
                 counts = None
                 if "map" in parts:
+                    marks = await self._marks.missing(subject, course.index)
                     try:
-                        counts = await self._map.dump(subject, folder, parts)
+                        counts = await self._map.dump(subject, folder, parts, marks)
                     except UnexportableEvidence as e:
                         cause = f"{e} — leave map out with `--parts`"
                         raise NotExportable(subject, cause) from None
@@ -302,7 +307,7 @@ class ExportBundleHandler:
             except BaseException:
                 _remove(folder)
                 raise
-        return folder, bundle, roots
+        return folder, bundle, roots, counts
 
     async def _export_passages(
         self,
@@ -341,7 +346,7 @@ class PreparedExports:
         key = secrets.token_urlsafe(32)
         timer = asyncio.get_running_loop().call_later(KEEP_SECONDS, self._expire, key)
         self._waiting[key] = (exported, timer)
-        return Prepared(key, exported.file_name, exported.size)
+        return Prepared(key, exported.file_name, exported.size, exported.marked, exported.unread)
 
     def take(self, id: str) -> Exported:
         """Hand a bundle over once; whoever takes it closes it. Never suspends, so neither a

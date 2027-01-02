@@ -21,6 +21,7 @@ from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedding.mlx_xlmr import mlx_available
 from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import ModelStore
+from groundly_rag.presets import PRESETS
 from typer.testing import CliRunner
 
 from tests.presets import THROWAWAY, THROWAWAY_MODEL, THROWAWAY_PRESET
@@ -76,15 +77,34 @@ def models_core(tmp_path, monkeypatch):
                 os.kill(info.pid, signal.SIGKILL)
 
 
+_REQUIRED = ("bge-m3", "bge-reranker-v2-m3", "docling")
+
+
+def _by_kind(listed: str) -> tuple[list[str], str]:
+    """The lines of `groundly models`: the three required models, and MinerU's."""
+    lines = {line.split()[0]: line for line in listed.splitlines()}
+    return [lines[name] for name in _REQUIRED], lines["mineru"]
+
+
+def test_the_offered_names_are_minerus_alone(models_core):
+    groundly, _env, _home, models_dir = models_core
+    for name in ("nope", "granite"):
+        refused = groundly("models", "install", name)
+        assert refused.returncode == 1, refused.stdout
+        assert "use one of: mineru" in refused.stderr
+    assert not models_dir.exists() or not any(models_dir.iterdir())
+
+
 def test_install_then_list_then_uninstall(models_core):
     groundly, _env, _home, _models_dir = models_core
 
     initial = groundly("models")
     assert initial.returncode == 0, initial.stdout + initial.stderr
     assert initial.output if hasattr(initial, "output") else True
-    lines = initial.stdout.splitlines()
-    assert len(lines) == 3
-    assert all("missing" in line for line in lines)
+    required, mineru = _by_kind(initial.stdout)
+    assert len(initial.stdout.splitlines()) == 4
+    assert all("missing" in line for line in required)
+    assert "optional" in mineru
 
     installed = groundly("models", "install")
     assert installed.returncode == 0, installed.stdout + installed.stderr
@@ -96,17 +116,21 @@ def test_install_then_list_then_uninstall(models_core):
 
     listed = groundly("models")
     assert listed.returncode == 0
-    assert len(listed.stdout.splitlines()) == 3
-    assert all("installed" in line for line in listed.stdout.splitlines())
+    required, mineru = _by_kind(listed.stdout)
+    assert len(listed.stdout.splitlines()) == 4
+    assert all("installed" in line for line in required)
+    assert "optional" in mineru
 
     uninstalled = groundly("models", "uninstall", "-y")
     assert uninstalled.returncode == 0, uninstalled.stdout + uninstalled.stderr
     assert "deleted " in uninstalled.stdout
-    assert "the next index or search downloads the models again" in uninstalled.stdout
+    assert "the next index or search downloads the required models again" in uninstalled.stdout
 
     after = groundly("models")
     assert after.returncode == 0
-    assert all("missing" in line for line in after.stdout.splitlines())
+    required, mineru = _by_kind(after.stdout)
+    assert all("missing" in line for line in required)
+    assert "optional" in mineru
 
 
 def test_ctrl_c_leaves_the_download_running(models_core):
@@ -137,7 +161,9 @@ def test_ctrl_c_leaves_the_download_running(models_core):
     assert info is not None
     client = Client(info.url)
     _until(
-        lambda: all(m.state == "installed" for m in client.models().models),
+        lambda: (
+            {m.name for m in client.models().models if m.state == "installed"} >= set(_REQUIRED)
+        ),
         "all models to finish installing after Ctrl-C",
     )
 
@@ -211,6 +237,8 @@ async def test_no_request_fetches_an_optional_model(tmp_path, monkeypatch):
             assert reply.status_code == 200, reply.text
         reply = await client.post("/models/install", json={"purpose": "all"})
         assert reply.status_code == 200, reply.text
+        states = {m["name"]: m["state"] for m in reply.json()["models"]}
+        assert states["throwaway"] == "optional"
 
     fetched = [json.loads(call.read_text())["name"] for call in (root / "calls").iterdir()]
     assert sorted(fetched) == sorted(required)
@@ -224,3 +252,99 @@ async def test_no_request_fetches_an_optional_model(tmp_path, monkeypatch):
     monkeypatch.setattr("groundly_cli.app.Client", Listed)
     said = CliRunner().invoke(cli, ["models", "install"])
     assert said.output.splitlines() == ["all models are installed"], said.output
+
+
+REQUIRED = ["bge-m3", "bge-reranker-v2-m3", "docling"]
+
+
+@contextlib.asynccontextmanager
+async def _named_rag(tmp_path, *, offered=True, all_presets=False, **kwargs):
+    """A RAG whose own presets with a model aren't offered, beside a throwaway engine's preset.
+    Yields its client and the model folder."""
+    root = tmp_path / "models"
+    specs = {**catalog(mlx=mlx_available()), "throwaway": THROWAWAY_MODEL}
+    hidden = [replace(p, offered=False) for p in PRESETS if p.name in ("granite", "mineru")]
+    rag = create_rag(
+        models=ModelStore(root, specs, [sys.executable, str(STUB_FETCHER)]),
+        token="t",
+        home=tmp_path / "home",
+        extra_presets=[replace(THROWAWAY_PRESET, offered=offered), *hidden],
+        extra_engines=[replace(THROWAWAY, model="throwaway")],
+        all_presets=all_presets,
+        **kwargs,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(rag),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as client:
+        yield client, root
+
+
+def _fetched(root: Path) -> list[str]:
+    return [json.loads(call.read_text())["name"] for call in (root / "calls").glob("*.json")]
+
+
+def _named(name: str) -> dict:
+    return {"purpose": "model", "model": name}
+
+
+async def test_a_name_installs_only_that_model(tmp_path):
+    async with _named_rag(tmp_path) as (client, root):
+        for _ in range(2):  # an installed model downloads nothing
+            reply = await client.post("/models/install", json=_named("throwaway"))
+            assert reply.status_code == 200, reply.text
+        states = {m["name"]: m["state"] for m in reply.json()["models"]}
+
+    assert _fetched(root) == ["throwaway"]
+    assert states == {**dict.fromkeys(REQUIRED, "missing"), "throwaway": "installed"}
+
+
+@pytest.mark.parametrize("offered", [True, False], ids=["one_offered", "none_offered"])
+async def test_a_refused_name_downloads_nothing(tmp_path, offered):
+    ends = "use one of: throwaway" if offered else "this Groundly offers none"
+    names = ["nonsense", "docling", "bge-m3", "granite", "mineru"]
+    if not offered:
+        names.append("throwaway")
+    async with _named_rag(tmp_path, offered=offered, all_presets=True) as (client, root):
+        for name in names:
+            reply = await client.post("/models/install", json=_named(name))
+            cause = f"there is no optional model `{name}` — {ends}"
+            assert (reply.status_code, reply.json()["detail"]) == (422, cause)
+        # An empty or very long name gets the same answer, and is not repeated in full.
+        for name, said in (("", ""), ("x" * 5000, "x" * 100 + "…")):
+            reply = await client.post("/models/install", json=_named(name))
+            cause = f"there is no optional model `{said}` — {ends}"
+            assert (reply.status_code, reply.json()["detail"]) == (422, cause)
+
+    assert not root.exists()
+
+
+async def test_the_model_of_an_unoffered_engine_is_never_listed(tmp_path):
+    specs = {**catalog(mlx=mlx_available()), "throwaway": THROWAWAY_MODEL}
+    async with _named_rag(tmp_path, offered=False, all_presets=True) as (client, root):
+        for install in (False, True):
+            if install:
+                for name in ("granite", "mineru", "throwaway"):
+                    (root / name / specs[name].folder).mkdir(parents=True)
+            listing = (await client.get("/models")).json()
+            assert [m["name"] for m in listing["models"]] == REQUIRED
+        installed = await client.post("/models/install", json={"purpose": "all"})
+        assert [m["name"] for m in installed.json()["models"]] == REQUIRED
+
+
+async def test_a_missing_docling_names_no_engine_command(tmp_path):
+    async with _named_rag(tmp_path) as (client, root):
+        (root / "throwaway" / THROWAWAY_MODEL.folder).mkdir(parents=True)
+        reply = await client.post(
+            "/index",
+            json={
+                "subject": "s",
+                "representation": "throwaway",
+                "operation": "operation-1",
+                "files": [],
+            },
+        )
+
+    assert reply.status_code == 502
+    assert reply.json()["detail"] == "docling is not installed — run `groundly models install`"

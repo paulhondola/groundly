@@ -1,16 +1,21 @@
 """subject.db's map and bank as data-file rows. It writes only grounding's tables."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, TypeVar
 
-from sqlalchemy import Connection, select, text
+from sqlalchemy import Connection, and_, func, or_, select, text
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
+    current_outcome_of,
     evidence_confirmations_table,
+    evidence_marks_table,
     evidence_table,
+    index_name,
+    index_outcomes_table,
+    materials_table,
     question_evidence_table,
     question_options_table,
     questions_table,
@@ -18,7 +23,8 @@ from groundly_server.infra.subject_db import (
     topics_table,
 )
 from groundly_server.infra.threads import run_to_end
-from groundly_server.modules.grounding.domain import NOT_FOUND
+from groundly_server.modules.grounding.adapters.evidence import SAME_FILE
+from groundly_server.modules.grounding.domain import NOT_FOUND, evidence_state
 from groundly_server.modules.grounding.ports import (
     Numbered,
     Row,
@@ -46,8 +52,11 @@ _EVIDENCE_ROWS = (
         *(_evidence[name] for name in _EVIDENCE_FIELDS),
         _confirmed.sha256.label("confirmed_sha256"),
         _confirmed.page.label("confirmed_page"),
+        evidence_marks_table.c.sha256.label("marked_sha256"),
     )
-    .select_from(evidence_table.outerjoin(evidence_confirmations_table))
+    .select_from(
+        evidence_table.outerjoin(evidence_confirmations_table).outerjoin(evidence_marks_table)
+    )
     .order_by(_evidence.id)
 )
 
@@ -60,8 +69,10 @@ def _evidence_row(found: Any) -> Row:
         if found.confirmed_sha256 in (None, NOT_FOUND)
         else {"sha256": found.confirmed_sha256, "page": found.confirmed_page, "handle": None}
     )
+    mark = {} if found.marked_sha256 is None else {"not_found_at": found.marked_sha256}
     return {name: getattr(found, name) for name in _EVIDENCE_FIELDS} | {
-        "confirmation": confirmation
+        "confirmation": confirmation,
+        **mark,
     }
 
 
@@ -119,6 +130,60 @@ class _Snapshot:
         for row in self._conn.execute(query):
             yield _evidence_row(row)
 
+    def lost(self) -> Mapping[str, str]:
+        files = materials_table.c
+        marks = evidence_marks_table.c
+        query = (
+            select(_evidence.handle, files.sha256)
+            .select_from(
+                evidence_table.join(materials_table, SAME_FILE)
+                .join(index_outcomes_table, current_outcome_of(index_name(self._conn)))
+                .outerjoin(evidence_confirmations_table)
+                .outerjoin(evidence_marks_table)
+            )
+            .where(
+                or_(
+                    _confirmed.sha256 == NOT_FOUND,
+                    # a stored mark holds until the file changes or the text is confirmed again
+                    and_(
+                        marks.sha256 == files.sha256,
+                        func.coalesce(_confirmed.sha256, "") != files.sha256,
+                    ),
+                ),
+                files.available,
+                index_outcomes_table.c.status == "indexed",
+            )
+        )
+        return {row.handle: row.sha256 for row in self._conn.execute(query)}
+
+    def unread(self) -> set[str]:
+        files = materials_table.c
+        marks = evidence_marks_table.c
+        query = (
+            select(
+                _evidence.handle,
+                _evidence.sha256,
+                _confirmed.sha256.label("confirmed_sha256"),
+                files.sha256.label("present_sha256"),
+                marks.sha256.label("marked_sha256"),
+            )
+            .select_from(
+                evidence_table.join(materials_table, SAME_FILE)
+                .join(index_outcomes_table, current_outcome_of(index_name(self._conn)))
+                .outerjoin(evidence_confirmations_table)
+                .outerjoin(evidence_marks_table)
+            )
+            .where(files.available, index_outcomes_table.c.status == "failed")
+        )
+        return {
+            row.handle
+            for row in self._conn.execute(query)
+            if evidence_state(
+                row.sha256, row.confirmed_sha256, row.present_sha256, row.marked_sha256
+            )
+            == "current"
+        }
+
 
 class _Writer:
     def __init__(self, conn: Connection, index: str | None) -> None:
@@ -151,6 +216,8 @@ class _Writer:
                     page=confirmation["page"],
                 )
             )
+        if mark := row["not_found_at"]:
+            self._conn.execute(insert(evidence_marks_table).values(evidence_id=stored, sha256=mark))
         return stored
 
     def cite_topic(self, topic_id: int, evidence_id: int, position: int, score: float) -> None:

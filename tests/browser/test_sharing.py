@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import re
+import sqlite3
 import zipfile
 from urllib.parse import urlsplit
 
@@ -126,6 +127,101 @@ async def test_a_shared_course_imports_like_an_exported_one(site, page, tmp_path
     r = await site.client.post("/api/import", json={"path": str(bundle), "name": "copy"})
     assert r.status_code == 202, r.text
     assert (await wait_job(site.client, r.json()["id"]))["state"] == "succeeded"
+
+
+MARKED = {
+    1: "1 citation is marked as changed: this index doesn't hold its text. After an import, "
+    "a question that rests only on it isn't drawn until an index holds the text again.",
+    3: "3 citations are marked as changed: this index doesn't hold their text. After an import, "
+    "a question that rests only on such citations isn't drawn until an index holds the text again.",
+}
+UNREAD = {
+    1: "1 citation comes from a file this index could not read. That file isn't in the bundle, "
+    "so after an import the citation reads as removed.",
+    2: "2 citations come from files this index could not read. Those files aren't in the bundle, "
+    "so after an import the citations read as removed.",
+}
+DOWNLOADING = "Your browser is downloading demo.groundly."
+
+
+async def counts(page: Page, marked: int, unread: int) -> None:
+    """Core's reply, with these two counts put into it; the prepared bundle is real."""
+
+    async def reply(route):
+        found = await route.fetch()
+        json_ = await found.json() | {"marked": marked, "unread": unread}
+        await route.fulfill(response=found, json=json_)
+
+    await page.route(PREPARE, reply)
+
+
+async def downloaded(page: Page) -> None:
+    async with page.expect_download():
+        await download_button(page).click()
+
+
+@pytest.mark.parametrize(("marked", "unread"), [(0, 0), (1, 0), (0, 1), (3, 2)])
+async def test_share_says_what_an_import_will_not_keep(site, page, marked, unread):
+    await mapped(site)
+    await counts(page, marked, unread)
+    await page.goto(f"{site.url}/s/demo")
+    shown = await open_share(page)
+    await downloaded(page)
+    said = [DOWNLOADING, MARKED.get(marked), UNREAD.get(unread)]
+    await expect(shown.get_by_role("status")).to_have_text(" ".join(filter(None, said)))
+
+
+async def test_closing_share_forgets_both_counts(site, page):
+    await mapped(site)
+    await counts(page, 3, 2)
+    await page.goto(f"{site.url}/s/demo")
+    shown = await open_share(page)
+    await downloaded(page)
+    await expect(shown.get_by_role("status")).to_contain_text(UNREAD[2])
+    await page.keyboard.press("Escape")
+    await expect(dialog(page)).to_have_count(0)
+    shown = await open_share(page)
+    await expect(shown.get_by_role("status")).to_have_text("")
+    await counts(page, 0, 0)
+    await downloaded(page)
+    await expect(shown.get_by_role("status")).to_have_text(DOWNLOADING)
+
+
+@pytest.mark.parametrize("width", [320, 375])
+async def test_both_counts_fit_a_phone(site, page, width):
+    await mapped(site)
+    await counts(page, 3, 2)
+
+    async def failed(route):  # a course with unread citations has files that failed
+        reply = await route.fetch()
+        await route.fulfill(response=reply, json=await reply.json() | {"failed": 2})
+
+    await page.route(INFO, failed)
+    await page.set_viewport_size({"width": width, "height": 640})
+    await page.goto(f"{site.url}/s/demo")
+    shown = await open_share(page)
+    await downloaded(page)
+    for sentence in (MARKED[3], UNREAD[2]):  # brought into view by the dialog itself
+        await expect(shown.get_by_text(sentence)).to_be_in_viewport(ratio=0.99)
+    await no_sideways_scrolling(page)
+
+
+async def test_share_counts_a_file_that_failed(site, page):
+    await index(site, "demo", **{"a.md": NOTE, "b.md": "# B\n\nUnrelated words about owls.\n"})
+    await map_course(site, "demo", draft(LEDGER))
+    with sqlite3.connect(site.folder.parent / "home/subjects/demo/subject.db") as db:
+        cited = db.execute("SELECT relative_path FROM evidence").fetchall()
+        assert cited == [("a.md",)]
+        changed = db.execute(
+            "UPDATE index_outcomes SET status = 'failed', error = 'broken' WHERE material_id = "
+            "(SELECT id FROM materials WHERE relative_path = 'a.md')"
+        )
+        assert changed.rowcount == 1
+    db.close()
+    await page.goto(f"{site.url}/s/demo")
+    shown = await open_share(page)
+    await downloaded(page)
+    await expect(shown.get_by_role("status")).to_have_text(f"{DOWNLOADING} {UNREAD[1]}")
 
 
 async def test_share_names_the_files_it_leaves_out(site, page):

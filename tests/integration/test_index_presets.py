@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastmcp import Client
+from groundly_cli import index_help
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.models.store import ModelStore
@@ -197,8 +198,12 @@ async def test_a_third_engine_is_built_and_searched_through_core(tmp_path, cache
         assert (hit["text"], hit["uri"].endswith("ok.pdf#page=1")) == ("throwaway alpha", True)
 
     # Adding an engine changes nothing outside RAG.
+    # Only the help of `--index` names an engine.
+    named = Path(index_help.__file__)
     for part in ("apps", "packages", "services/bridge", "services/sandbox"):
         for path in (repository / part).rglob("*.py"):
+            if path == named:
+                continue
             text = path.read_text(encoding="utf-8").casefold()
             assert not any(n in text for n in ("throwaway", "granite", "mineru")), path
 
@@ -210,7 +215,8 @@ async def test_an_unoffered_name_is_refused_before_anything_changes(presets_core
     r = await client.post("/api/subjects/demo/index", json=body)
     assert r.status_code == 422, r.text
     assert (
-        r.json()["detail"] == f"there is no index `{asked}` — use one of: default, fixed, by-line"
+        r.json()["detail"]
+        == f"there is no index `{asked}` — use one of: default, fixed, mineru, by-line"
     )
     await nothing_was_made(client, tmp_path)
 
@@ -554,7 +560,7 @@ async def test_an_import_of_an_unoffered_preset_places_nothing(core, tmp_path, r
     job = await _imported(client, path, replace=replaced)
 
     assert job["state"] == "failed", job
-    assert job["error"] == "the preset `by-line` isn't offered — use one of: default, fixed"
+    assert job["error"] == "the preset `by-line` isn't offered — use one of: default, fixed, mineru"
     if replaced:
         assert {p: p.read_bytes() for p in subject.rglob("*.json*")} == before
         assert _indexes(tmp_path, "apd") == [("default", 1)]
@@ -779,8 +785,11 @@ class Removes(httpx.AsyncBaseTransport):
         return await self._inner.handle_async_request(request)
 
 
+NOT_INSTALLED = "Throwaway's model isn't installed — run `groundly models install throwaway`"
+
+
 @asynccontextmanager
-async def optional_model_core(tmp_path):
+async def optional_model_core(tmp_path, *, offered=True, fetches=()):
     """Core over a RAG whose throwaway engine needs an optional model, installed by hand. Yields
     the app, its client, the engine's causes, the model's folder and the transport."""
     repository = Path(__file__).parents[2]
@@ -798,8 +807,9 @@ async def optional_model_core(tmp_path):
         embedder=HashEmbedder(),
         reranker=OverlapReranker(),
         extractor_argv=[sys.executable, str(repository / "tests/rag/engine_worker.py")],
-        extra_presets=[THROWAWAY_PRESET],
+        extra_presets=[replace(THROWAWAY_PRESET, offered=offered)],
         extra_engines=[engine],
+        all_presets=not offered,
     )
     transport = Removes(rag_app)
     rag_client = httpx.AsyncClient(
@@ -815,7 +825,8 @@ async def optional_model_core(tmp_path):
         ) as client,
     ):
         yield app, client, causes, folder, transport
-    assert not (models / "calls").exists()  # nothing was ever fetched
+    calls = (models / "calls").glob("*.json")
+    assert [json.loads(call.read_text())["name"] for call in calls] == list(fetches)
 
 
 def _state(tmp_path) -> tuple:
@@ -840,7 +851,7 @@ async def test_a_job_is_refused_before_anything_changes(tmp_path, platform):
         job = await indexed(client, "demo", index="throwaway")
 
         assert job["state"] == "failed", job
-        assert job["error"] == (platform or "Throwaway's model isn't installed")
+        assert job["error"] == (platform or NOT_INSTALLED)
         assert _state(tmp_path) == before
 
 
@@ -862,12 +873,48 @@ async def test_everything_but_a_job_works_without_the_engine(tmp_path):
         assert (await _export(client, tmp_path)).stat().st_size > 0
 
 
-async def test_a_model_removed_after_the_check_names_no_command(tmp_path):
+async def test_a_model_removed_after_the_check_names_the_command(tmp_path):
     async with optional_model_core(tmp_path) as (_app, client, _causes, model, transport):
         transport.folder = model
         job = await indexed(client, "demo", path=str(course(tmp_path)), index="throwaway")
         assert job["state"] == "failed", job
-        assert job["error"] == "Throwaway's model isn't installed"
+        assert job["error"] == NOT_INSTALLED
+
+
+async def test_an_unoffered_engines_missing_model_names_no_command(tmp_path):
+    async with optional_model_core(tmp_path, offered=False) as (
+        _app,
+        client,
+        _causes,
+        model,
+        _transport,
+    ):
+        shutil.rmtree(model)
+        job = await indexed(client, "demo", path=str(course(tmp_path)), index="throwaway")
+        assert job["error"] == "Throwaway's model isn't installed", job
+
+
+async def test_a_job_works_after_the_named_install(tmp_path):
+    async with optional_model_core(tmp_path, fetches=["throwaway"]) as (
+        app,
+        client,
+        _causes,
+        model,
+        _transport,
+    ):
+        await _mapped_course(app, client, tmp_path, "throwaway")
+        (tmp_path / "notes" / "added.md").write_text("# Added\n\nA file no scan has seen.\n")
+        before = _state(tmp_path)
+        shutil.rmtree(model)
+
+        job = await indexed(client, "demo", index="throwaway")
+        assert (job["state"], job["error"]) == ("failed", NOT_INSTALLED), job
+        assert _state(tmp_path) == before
+
+        installed = await client.post("/api/models/install", json={"name": "throwaway"})
+        assert installed.status_code == 200, installed.text
+        job = await indexed(client, "demo", index="throwaway")
+        assert job["state"] == "succeeded", job
 
 
 @pytest.mark.parametrize("after_check", [False, True], ids=["on_indexed", "on_index"])

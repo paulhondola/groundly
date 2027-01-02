@@ -2,7 +2,14 @@
 
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    model_validator,
+)
 
 from groundly_contracts.api import CacheStats, CacheWarning, FusedPlace, SearchSettings
 
@@ -232,7 +239,8 @@ class RagIndexedFile(_Strict):
 
 
 class RagCitation(_Strict):
-    """`current` is whether the text is known to stand on `page` in the revision asked about."""
+    """`current` is whether only `page` may hold the text: the citation is current there, or was
+    taken from the revision asked about."""
 
     text: str = Field(min_length=1)
     page: int | None = Field(ge=1)
@@ -391,7 +399,15 @@ class WorkerHealth(_Strict):
 
 
 class RagInstallRequest(_Strict):
-    purpose: Literal["all", "index"]
+    purpose: Literal["all", "index", "model"]
+    # The optional model asked for by name: given for the purpose "model" and no other.
+    model: str | None = Field(None, exclude_if=lambda name: name is None)
+
+    @model_validator(mode="after")
+    def _a_name_for_a_named_model(self) -> "RagInstallRequest":
+        if (self.model is None) == (self.purpose == "model"):
+            raise ValueError('`model` is given exactly when the purpose is "model"')
+        return self
 
 
 class RagUninstallResponse(_Strict):

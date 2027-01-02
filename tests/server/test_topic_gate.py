@@ -323,4 +323,4 @@ def test_lost_questions_names_what_goes_and_what_is_split():
     ],
 )
 def test_evidence_state(confirmed, present, expected):
-    assert evidence_state(SHA, confirmed, present) == expected
+    assert evidence_state(SHA, confirmed, present, None) == expected

@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
 import io
 import json
@@ -17,6 +18,7 @@ from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.infra.rag import HttpRag
+from groundly_server.modules.grounding.application import BankTransfer
 from groundly_server.modules.sharing import DATA_ENTRIES, PARTS, read_manifest
 from groundly_server.settings import Settings
 from groundly_telemetry import setup_tracing, shutdown_tracing
@@ -350,3 +352,24 @@ async def test_the_id_of_a_prepared_bundle_reaches_no_trace(core, tmp_path):
         spans = traces.execute("select * from spans").fetchall()
     assert "PrepareExport" in repr(spans) and "TakeExport" in repr(spans)
     assert prepared["id"] not in repr(spans)
+
+
+async def test_both_counts_are_in_the_headers_and_in_a_prepared_bundle(core, tmp_path, monkeypatch):
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+
+        async def counted():
+            r = await client.get(ROUTE)
+            assert r.status_code == 200, r.text
+            prepared = (await _prepare(client)).json()
+            headers = (r.headers["x-groundly-marked"], r.headers["x-groundly-unread"])
+            return headers, (prepared["marked"], prepared["unread"])
+
+        assert await counted() == (("0", "0"), (0, 0))
+
+        dump = BankTransfer.dump
+
+        async def with_counts(*args, **kwargs):
+            return dataclasses.replace(await dump(*args, **kwargs), marked=2, unread=3)
+
+        monkeypatch.setattr(BankTransfer, "dump", with_counts)
+        assert await counted() == (("2", "3"), (2, 3))

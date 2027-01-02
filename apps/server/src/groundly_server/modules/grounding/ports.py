@@ -1,6 +1,6 @@
 """What grounding needs from the outside."""
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any, Literal, Protocol, TypeAlias, TypeVar
@@ -176,7 +176,18 @@ class TransferSnapshot(Protocol):
     def questions(self) -> Iterable[Row]: ...
 
     def evidence(self, cited_by: Numbered) -> Iterable[Row]:
-        """What topics cite, or what questions cite and no topic does."""
+        """What topics cite, or what questions cite and no topic does. A row with a stored mark
+        has it as `not_found_at`."""
+        ...
+
+    def lost(self) -> Mapping[str, str]:
+        """By key, the citations whose stored facts already say the index lacks their text (an
+        empty confirmation, or a mark that still holds) and whose file the course's index
+        searches, each with that file's present revision."""
+        ...
+
+    def unread(self) -> Collection[str]:
+        """The keys of the current citations whose file the course's index failed to read."""
         ...
 
 

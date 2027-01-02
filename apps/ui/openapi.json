@@ -1740,6 +1740,25 @@
         "title": "IndexList",
         "type": "object"
       },
+      "InstallModelsBody": {
+        "additionalProperties": false,
+        "description": "Without a name, every model Groundly needs; with one, that engine's optional model.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "InstallModelsBody",
+        "type": "object"
+      },
       "JobCounts": {
         "additionalProperties": false,
         "properties": {
@@ -2331,7 +2350,8 @@
             "enum": [
               "installed",
               "missing",
-              "downloading"
+              "downloading",
+              "optional"
             ],
             "title": "State",
             "type": "string"
@@ -2690,15 +2710,25 @@
             "title": "Id",
             "type": "string"
           },
+          "marked": {
+            "title": "Marked",
+            "type": "integer"
+          },
           "size": {
             "title": "Size",
+            "type": "integer"
+          },
+          "unread": {
+            "title": "Unread",
             "type": "integer"
           }
         },
         "required": [
           "id",
           "file_name",
-          "size"
+          "size",
+          "marked",
+          "unread"
         ],
         "title": "PreparedExport",
         "type": "object"
@@ -4929,7 +4959,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Empty"
+                "$ref": "#/components/schemas/InstallModelsBody"
               }
             }
           },

@@ -222,8 +222,10 @@ class Search:
 
     def __init__(self, lacks) -> None:
         self.lacks, self.page, self.error = set(lacks), None, None
+        self.asked: list[str] = []
 
     async def find_citations(self, request):
+        self.asked += [c.text for c in request.citations]
         if self.error is not None:
             raise self.error
         return [
@@ -1039,3 +1041,25 @@ async def test_a_course_folder_that_cannot_be_opened_is_named(pair):
         assert (await old.back_up()).left == ("apd",)
     finally:
         (old.drive / "apd").chmod(0o700)
+
+
+@pytest.mark.parametrize("found", [True, False])
+async def test_a_course_with_a_stored_mark_is_backed_up_and_looked_up_again(pair, found):
+    old, new = pair
+    await _full(old)
+    old.sql(
+        f"INSERT INTO evidence_marks SELECT id, '{sha(b'%PDF a')}' FROM evidence "
+        f"WHERE text = '{TOPIC_TEXT}'"
+    )
+    await old.succeeds()
+    written = [p.read_bytes() for p in old.drive.rglob("*") if p.is_file()]
+    assert any(TOPIC_TEXT.encode() in raw for raw in written)
+    assert not any(b"not_found_at" in raw for raw in written)
+    search = _looking(new, *(() if found else (TOPIC_TEXT,)))
+
+    await new.restore()
+
+    assert TOPIC_TEXT in search.asked
+    assert await _changed(new) == (not found, False)
+    assert new.fetch(MARKS) == ([] if found else [("", None)])
+    assert new.fetch("SELECT * FROM evidence_marks") == []

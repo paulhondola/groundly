@@ -164,12 +164,17 @@ def create_app(
 ) -> FastAPI:
     """An extra preset replaces a built-in one of the same name. `all_presets` also offers the
     ones that aren't offered to students."""
-    presets = {
-        name: preset
-        for name, preset in {p.name: p for p in (*PRESETS, *extra_presets)}.items()
-        if preset.offered or all_presets
-    }
+    every = {p.name: p for p in (*PRESETS, *extra_presets)}
+    presets = {name: p for name, p in every.items() if p.offered or all_presets}
     engines = {**ENGINES, **{engine.name: engine for engine in extra_engines}}
+    # The engines whose model a student may install by name, whatever `all_presets` says.
+    installable = {
+        engine.name: engine
+        for preset in every.values()
+        if preset.offered
+        and (engine := engines.get(preset.built_with.engine)) is not None
+        and engine.model is not None
+    }
 
     def _engine(preset: Preset) -> Engine | None:
         """What reads this preset's PDFs and images in place of Docling."""
@@ -183,10 +188,23 @@ def create_app(
             try:
                 model_store.path(engine.model)
             except ModelMissing as exc:
-                unsafe = f"{engine.title}'s model couldn't be loaded"
-                raise CannotBuild(without_path(str(exc), unsafe)) from exc
+                raise CannotBuild(_missing_cause(engine, exc)) from exc
+
+    def _missing_cause(engine: Engine, exc: ModelMissing) -> str:
+        """Why a job on this engine has no model, with the command where one would help."""
+        unsafe = f"{engine.title}'s model couldn't be loaded"
+        cause = without_path(str(exc), unsafe) or unsafe
+        if exc.name == engine.model and exc.reason is None and engine.name in installable:
+            cause += f" — run `groundly models install {engine.name}`"
+        return cause
 
     model_store = models if models is not None else default_store(home)
+    offered_models = {engine.model for engine in installable.values()}
+    unlisted = {
+        name
+        for name, spec in model_store.specs.items()
+        if spec.engine_title and name not in offered_models
+    }
     own_embedder = embedder is None
     own_reranker = reranker is None
     own_extractor = extractor_argv is None
@@ -358,11 +376,7 @@ def create_app(
             docling, engine_model, active_chunker, store = await run_in_threadpool(_prepare)
         except ModelMissing as exc:
             _release(req)
-            detail = (
-                without_path(str(exc), f"{engine.title}'s model couldn't be loaded")
-                if engine is not None
-                else str(exc)
-            )
+            detail = str(exc) if engine is None else _missing_cause(engine, exc)
             raise HTTPException(502, detail) from exc
         except BaseException:
             _release(req)
@@ -846,11 +860,21 @@ def create_app(
 
     @app.get("/models")
     async def models_list() -> ModelList:
-        return await run_in_threadpool(model_store.listing)
+        return await run_in_threadpool(model_store.listing, unlisted)
 
     def _install(req: RagInstallRequest) -> ModelList:
         nonlocal active_installs
-        if req.purpose == "all":
+        if req.model is not None:
+            engine = installable.get(req.model)
+            if engine is None or engine.model is None:
+                offered = ", ".join(installable)
+                choice = f"use one of: {offered}" if offered else "this Groundly offers none"
+                named = req.model if len(req.model) <= 100 else f"{req.model[:100]}…"
+                raise HTTPException(422, f"there is no optional model `{named}` — {choice}")
+            if cause := engine.cannot_run():
+                raise HTTPException(409, cause)
+            needed = [engine.model]
+        elif req.purpose == "all":
             # An optional model is fetched only when it is asked for by name.
             needed = [name for name, spec in model_store.specs.items() if not spec.engine_title]
         else:
@@ -869,7 +893,7 @@ def create_app(
             finally:
                 with in_flight_lock:
                     active_installs -= 1
-        return model_store.listing()
+        return model_store.listing(unlisted)
 
     @app.post("/models/install")
     async def install_models(req: RagInstallRequest) -> ModelList:

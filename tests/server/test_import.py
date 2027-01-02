@@ -225,7 +225,7 @@ class _Citations:
         return self.rig.cited_files
 
     async def wanted(self, subject, index, file, after, limit):
-        return [] if after else [Wanted(1, "key", 1, TEXTS[0], True)]
+        return [] if after else [Wanted(1, "key", 1, TEXTS[0], True, True, False)]
 
     async def store(self, subject, index, file, answers):
         pass

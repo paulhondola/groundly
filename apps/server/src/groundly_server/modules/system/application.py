@@ -284,15 +284,15 @@ class ListModelsHandler:
 @command
 @dataclass(frozen=True)
 class InstallModels(Command[ModelList]):
-    pass
+    name: str | None = None  # an optional model; without one, every model Groundly needs
 
 
 class InstallModelsHandler:
     def __init__(self, models: ModelAdmin) -> None:
         self._models = models
 
-    async def handle(self, _cmd: InstallModels) -> ModelList:
-        return await self._models.install()
+    async def handle(self, cmd: InstallModels) -> ModelList:
+        return await self._models.install(cmd.name)
 
 
 @command

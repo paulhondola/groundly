@@ -66,11 +66,13 @@ from groundly_server.infra.supervisor import Supervisor, WorkerProtocol
 from groundly_server.infra.workers import (
     IndexNotBuilt,
     IndexRefused,
+    ModelRefused,
     RagCrashed,
     RagFailed,
     RagStartFailed,
     RagTimedOut,
     RagUnavailable,
+    UnknownModel,
     UnknownProfile,
     WorkerBusy,
 )
@@ -579,14 +581,22 @@ class HttpRag:
             raise self._fail(response)
         return _reply(ModelList, response)
 
-    async def install(self) -> ModelList:
+    async def install(self, name: str | None = None) -> ModelList:
         response = await self._post(
             "installing models",
             "/models/install",
-            RagInstallRequest(purpose="all"),
+            RagInstallRequest(purpose="all")
+            if name is None
+            else RagInstallRequest(purpose="model", model=name),
             timeout=None,
         )
         if response.status_code != 200:
+            # A refusal of the name is in words; anything else is a failure of the service.
+            detail = self._detail(response) if name is not None else None
+            if detail is not None and response.status_code == 422:
+                raise UnknownModel(detail)
+            if detail is not None and response.status_code == 409:
+                raise ModelRefused(detail)
             raise self._fail(response)
         return _reply(ModelList, response)
 

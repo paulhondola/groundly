@@ -34,7 +34,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from groundly_server.infra.db import sqlite_engine
 from groundly_server.modules.subjects import CourseIndex, StoreTooNew, SubjectNotFound
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 metadata = MetaData()
 subject_table = Table(
@@ -146,6 +146,13 @@ evidence_handles_table = Table(
     ),
     Column("handle", Text, nullable=False),
     Column("indexed_at", Text, nullable=False),
+)
+# The revision at which a citation's text wasn't found in an index. Only an import stores one.
+evidence_marks_table = Table(
+    "evidence_marks",
+    metadata,
+    Column("evidence_id", Integer, ForeignKey("evidence.id", ondelete="CASCADE"), primary_key=True),
+    Column("sha256", Text, nullable=False),
 )
 topic_evidence_table = Table(
     "topic_evidence",
@@ -372,7 +379,7 @@ class SubjectDatabase:
                         )
                     )
                     activate(conn, DEFAULT_INDEX)
-                if version > 0:
+                if 0 < version < 7:
                     _file_handles(conn)
                 if version == 0:
                     conn.execute(
