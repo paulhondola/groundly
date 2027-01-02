@@ -27,11 +27,7 @@ from tests.browser.course import (
     tree,
 )
 from tests.browser.test_appearance import REFUSED
-from tests.browser.test_jobs_panel import (
-    drop_listeners,
-    hub,
-    listeners,
-)
+from tests.browser.test_jobs_panel import drop_listeners, hub, listeners
 from tests.conftest import indexed
 from tests.integration.test_runs import (
     _answered,

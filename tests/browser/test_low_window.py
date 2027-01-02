@@ -9,26 +9,12 @@ import re
 import pytest
 from playwright.async_api import Page, expect
 
-from tests.browser.course import (
-    ask,
-    index_job,
-    panel_of,
-    take,
-    tree,
-)
+from tests.browser.course import ask, index_job, panel_of, take, tree
 from tests.browser.test_agent_limit import limit, meter, pool
 from tests.browser.test_agent_picker import MODELS, RUNS, picker, select
-from tests.browser.test_jobs_panel import (
-    kept,
-    row,
-    serve_jobs,
-    tree_of,
-)
+from tests.browser.test_jobs_panel import kept, row, serve_jobs, tree_of
 from tests.browser.test_runs import RAN, button, courses, job, listed, open_panel
-from tests.browser.test_sidebar import (
-    World,
-    info,
-)
+from tests.browser.test_sidebar import World, info
 from tests.browser.test_taking_a_test import _course, _to_submit, _url
 from tests.integration.test_runs import _mapped
 

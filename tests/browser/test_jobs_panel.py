@@ -15,15 +15,7 @@ from groundly_server.modules.jobs.ports import JobStore
 from groundly_telemetry import setup_tracing, shutdown_tracing
 from playwright.async_api import Page, expect
 
-from tests.browser.course import (
-    LEDGER,
-    MARKUP,
-    asked,
-    index,
-    index_job,
-    no_sideways_scrolling,
-    now,
-)
+from tests.browser.course import LEDGER, MARKUP, asked, index, index_job, no_sideways_scrolling, now
 from tests.browser.test_settings import add_job
 from tests.conftest import wait_job
 from tests.runs import run_core

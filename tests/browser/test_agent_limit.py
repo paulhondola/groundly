@@ -9,11 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from playwright.async_api import Page, expect
 
-from tests.browser.course import (
-    MARKUP,
-    asked,
-    held,
-)
+from tests.browser.course import MARKUP, asked, held
 from tests.browser.test_agent_picker import (
     MODELS,
     OPTIONS,

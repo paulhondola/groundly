@@ -32,21 +32,8 @@ from tests.browser.course import (
     title,
     tree,
 )
-from tests.browser.test_jobs_panel import (
-    STREAM,
-    drop_listeners,
-    listeners,
-)
-from tests.browser.test_runs import (
-    NOTHING,
-    RAN,
-    bad_run,
-    button,
-    go,
-    job,
-    listed,
-    strip,
-)
+from tests.browser.test_jobs_panel import STREAM, drop_listeners, listeners
+from tests.browser.test_runs import NOTHING, RAN, bad_run, button, go, job, listed, strip
 from tests.conftest import wait_job
 from tests.integration.test_import_http import _export, _held_build, _post
 from tests.integration.test_runs import _mapped

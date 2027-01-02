@@ -20,11 +20,7 @@ from tests.browser.course import (
     now,
     open_tab,
 )
-from tests.browser.test_course_tabs import (
-    files,
-    read_again,
-    search,
-)
+from tests.browser.test_course_tabs import files, read_again, search
 from tests.browser.test_jobs_panel import row as job_row
 from tests.browser.test_sidebar import line as sidebar_line
 from tests.conftest import indexed, wait_job

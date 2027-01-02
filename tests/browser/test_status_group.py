@@ -28,11 +28,7 @@ from tests.browser.course import (
     tree,
 )
 from tests.browser.test_course_tabs import start, state_of
-from tests.browser.test_jobs_panel import (
-    drop_listeners,
-    hide,
-    listeners,
-)
+from tests.browser.test_jobs_panel import drop_listeners, hide, listeners
 from tests.browser.test_runs import RAN, button, job, listed, strip
 from tests.conftest import wait_job
 from tests.integration.test_runs import _mapped

@@ -21,21 +21,10 @@ from tests.browser.test_activity import answer, lines, made
 from tests.browser.test_activity import rows as calls
 from tests.browser.test_activity import tree as times
 from tests.browser.test_course_tabs import files, start
-from tests.browser.test_jobs_panel import (
-    drop_listeners,
-    listeners,
-    panel,
-)
+from tests.browser.test_jobs_panel import drop_listeners, listeners, panel
 from tests.browser.test_runs import AGENTS, button
 from tests.browser.test_settings import add_job, failed_import
-from tests.browser.test_status_group import (
-    alert,
-    asked_in_vain,
-    group,
-    lose,
-    refused,
-    sidebar,
-)
+from tests.browser.test_status_group import alert, asked_in_vain, group, lose, refused, sidebar
 from tests.browser.test_status_group import rows as status_rows
 from tests.conftest import wait_job
 from tests.integration.test_agent_calls import call as mcp_call

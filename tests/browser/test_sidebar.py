@@ -29,24 +29,11 @@ from tests.browser.course import (
     tree,
 )
 from tests.browser.test_appearance import REFUSED
-from tests.browser.test_course_tabs import (
-    start,
-)
-from tests.browser.test_jobs_panel import (
-    hub,
-    listeners,
-)
-from tests.browser.test_runs import (
-    RAN,
-    SLEEP,
-    job,
-)
+from tests.browser.test_course_tabs import start
+from tests.browser.test_jobs_panel import hub, listeners
+from tests.browser.test_runs import RAN, SLEEP, job
 from tests.browser.test_settings import add_job
-from tests.browser.test_sharing import (
-    button,
-    course_form,
-    last_job_succeeds,
-)
+from tests.browser.test_sharing import button, course_form, last_job_succeeds
 from tests.integration.test_import_http import _held_build
 from tests.integration.test_runs import _mapped, _submit_questions
 from tests.server.bundles import sound_bundle

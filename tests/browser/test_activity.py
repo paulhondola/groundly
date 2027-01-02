@@ -9,12 +9,7 @@ from groundly_server.hosts.mcp import _DOMAIN_ERRORS, OutsideRunScope, RunTokenR
 from groundly_telemetry import setup_tracing, shutdown_tracing
 from playwright.async_api import Page, expect
 
-from tests.browser.course import (
-    LEDGER,
-    asked,
-    index,
-    no_sideways_scrolling,
-)
+from tests.browser.course import LEDGER, asked, index, no_sideways_scrolling
 from tests.browser.test_jobs_panel import hide
 from tests.browser.test_settings import add_job, failed_import
 from tests.integration.test_agent_calls import call as mcp_call

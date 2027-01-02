@@ -26,14 +26,7 @@ from tests.browser.course import (
     tree,
 )
 from tests.browser.test_appearance import REFUSED
-from tests.browser.test_runs import (
-    AGENTS,
-    RAN,
-    create,
-    open_panel,
-    strip,
-    unavailable,
-)
+from tests.browser.test_runs import AGENTS, RAN, create, open_panel, strip, unavailable
 from tests.integration.test_runs import _mapped
 from tests.runs import run_core
 
@@ -315,14 +308,8 @@ async def test_refresh_keeps_its_place_while_unread_agents_are_read_again(run_si
     await rc.course()
     await page.goto(f"{rc.url}/s/demo")
     await picker(page).click()
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
     await page.unroute(AGENTS)
-    await page.route(AGENTS, held)
+    release = await held(page, AGENTS)
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
     await expect(refresh).to_have_attribute("aria-disabled", "true")
@@ -373,14 +360,8 @@ async def test_refresh_says_the_list_is_being_read_after_an_error(run_site, page
     await expect(panel(page)).to_contain_text(cause)
     await expect(panel(page).get_by_role("status")).to_have_count(0)
 
-    release = asyncio.Event()
-
-    async def held(route):
-        await release.wait()
-        await route.continue_()
-
     await page.unroute(OPTIONS)
-    await page.route(OPTIONS, held)
+    release = await held(page, OPTIONS)
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
 
