@@ -661,10 +661,31 @@ def export(
             typer.confirm(_inert(f"Replace {target}?"), abort=True)
             replace = True
         _echo("preparing the bundle")
-        client.export(subject, target, parts, replace, on_progress=_steps("received"))
+        counts = client.export(subject, target, parts, replace, on_progress=_steps("received"))
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     _echo(f"wrote {target}")
+    if counts.marked == 1:
+        _echo(
+            "1 citation is marked as changed: this index doesn't hold its text. After an import, "
+            "a question that rests only on it isn't drawn until an index holds the text again."
+        )
+    elif counts.marked:
+        _echo(
+            f"{counts.marked} citations are marked as changed: this index doesn't hold their "
+            "text. After an import, a question that rests only on such citations isn't drawn "
+            "until an index holds the text again."
+        )
+    if counts.unread == 1:
+        _echo(
+            "1 citation comes from a file this index could not read. That file isn't in the "
+            "bundle, so after an import the citation reads as removed."
+        )
+    elif counts.unread:
+        _echo(
+            f"{counts.unread} citations come from files this index could not read. Those files "
+            "aren't in the bundle, so after an import the citations read as removed."
+        )
 
 
 @app.command("import")

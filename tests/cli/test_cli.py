@@ -11,7 +11,12 @@ import pytest
 import typer
 from groundly_cli import app as cli
 from groundly_cli.app import app
-from groundly_client import Client, GroundlyError, NotRunning
+from groundly_client import (
+    Client,
+    ExportCounts,
+    GroundlyError,
+    NotRunning,
+)
 from groundly_contracts.api import (
     BrokenSubject,
     ExportInfo,
@@ -1595,6 +1600,7 @@ class FakeExporter:
     calls: ClassVar[list] = []
     refusal: ClassVar[str | None] = None
     counts: ClassVar[tuple[int, int]] = (0, 0)
+    citations: ClassVar[tuple[int, int]] = (0, 0)
 
     def __init__(self, base_url: str | None = None) -> None:
         pass
@@ -1619,6 +1625,7 @@ class FakeExporter:
         for done in (1_000_000, 1_500_000, 1_900_000, 10_000_000):
             on_progress(done, 10_000_000)
         to.write_bytes(b"new")
+        return ExportCounts(*self.citations)
 
 
 @pytest.fixture
@@ -1628,6 +1635,7 @@ def exporter(monkeypatch, tmp_path):
     FakeExporter.calls.clear()
     FakeExporter.refusal = None
     FakeExporter.counts = (0, 0)
+    FakeExporter.citations = (0, 0)
     return FakeExporter
 
 
@@ -2317,3 +2325,48 @@ def test_a_failed_count_of_waiting_files_is_not_shown(fake, monkeypatch):
     fake.script += [_job(state="succeeded", items=[A], index="fixed")]
     r_ok = CliRunner().invoke(app, ["index", "os", "--index", "fixed"])
     assert r_ok.exit_code == 0 and r_ok.output.splitlines()[-1] == "job 7 succeeded", r_ok.output
+
+
+@pytest.mark.parametrize(
+    ("citations", "lines"),
+    [
+        ((0, 0), []),
+        (
+            (1, 0),
+            [
+                "1 citation is marked as changed: this index doesn't hold its text. After an import, a question that rests only on it isn't drawn until an index holds the text again."
+            ],
+        ),
+        (
+            (3, 0),
+            [
+                "3 citations are marked as changed: this index doesn't hold their text. After an import, a question that rests only on such citations isn't drawn until an index holds the text again."
+            ],
+        ),
+        (
+            (0, 1),
+            [
+                "1 citation comes from a file this index could not read. That file isn't in the bundle, so after an import the citation reads as removed."
+            ],
+        ),
+        (
+            (0, 3),
+            [
+                "3 citations come from files this index could not read. Those files aren't in the bundle, so after an import the citations read as removed."
+            ],
+        ),
+        (
+            (3, 1),
+            [
+                "3 citations are marked as changed: this index doesn't hold their text. After an import, a question that rests only on such citations isn't drawn until an index holds the text again.",
+                "1 citation comes from a file this index could not read. That file isn't in the bundle, so after an import the citation reads as removed.",
+            ],
+        ),
+    ],
+)
+def test_export_says_both_counts(exporter, citations, lines):
+    exporter.citations = citations
+    r = CliRunner().invoke(app, ["export", "apd"])
+    assert r.exit_code == 0, r.output
+    said = r.output.splitlines()
+    assert said[said.index("wrote apd.groundly") + 1 :] == lines

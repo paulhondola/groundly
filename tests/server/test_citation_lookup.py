@@ -28,7 +28,7 @@ from groundly_server.modules.grounding.domain import (
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry
 
-from tests.server.material_rows import insert_material
+from tests.server.material_rows import change_material, insert_material
 from tests.server.present_stores import PresentMaps
 
 SHA = "a" * 64
@@ -327,3 +327,46 @@ async def test_a_run_that_does_not_find_a_text_marks_nothing(tmp_path):
 
     with database.engine("os").connect() as conn:
         assert conn.exec_driver_sql("SELECT * FROM evidence_marks").all() == []
+
+
+async def test_missing_names_only_current_citations_not_found(tmp_path):
+    wanted = [
+        _wanted(1, current=True),
+        _wanted(2, current=True),
+        _wanted(3),  # already reads as changed
+        _wanted(4, marked=True),
+    ]
+    rag = Rag(lambda c: RagCitationPlace(page=2, passage=None) if c.text == "text 1" else None)
+    store = Store(a=wanted)
+
+    assert await CitationLookup(store, rag).missing("os", "by-line") == {"key-2": SHA}
+
+    (request,) = rag.requests
+    assert (request.home, request.representation) == (None, "by-line")
+    assert [(c.text, c.current) for c in request.citations] == [("text 1", True), ("text 2", True)]
+    assert store.stored == []
+
+    rag, store = Rag(), Store(a=[_wanted(n, current=True) for n in range(1, 502)])
+    assert len(await CitationLookup(store, rag).missing("os", "by-line")) == 501
+    assert [len(r.citations) for r in rag.requests] == [500, 1]
+    assert store.stored == []
+
+    FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
+    database = SubjectDatabase(tmp_path)
+    with database.engine("os").begin() as conn:
+        insert_material(conn, "a.pdf", sha=SHA)
+        insert_material(conn, "b.pdf", sha=SHA)
+    passages = [
+        Passage(f"{n}" * 16, "course", path, SHA, 1, None, f"text of {path}", 1.0)
+        for n, path in enumerate(("a.pdf", "b.pdf"), 1)
+    ]
+    topic = PlannedTopic(None, "One", "about", tuple(passages), ())
+    await PresentMaps(database).replace("os", "default", [topic], ())
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql("DELETE FROM evidence_handles")
+        change_material(conn, "b.pdf", status="failed")
+
+    rag = Rag()
+    found = await CitationLookup(SqlCitationStore(database), rag).missing("os", "default")
+    assert found == {"1" * 16: SHA}
+    assert [r.file.relative_path for r in rag.requests] == ["a.pdf"]

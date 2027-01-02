@@ -4,7 +4,7 @@ import os
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 from uuid import uuid4
 
 import httpx
@@ -52,6 +52,13 @@ M = TypeVar("M", bound=BaseModel)
 
 # First search may download, convert, and load the reranker or embedder.
 SEARCH_TIMEOUT = 600
+
+
+class ExportCounts(NamedTuple):
+    """The citations a bundle carries as changed, and those of files its index failed to read."""
+
+    marked: int
+    unread: int
 
 
 class GroundlyError(Exception):
@@ -252,7 +259,7 @@ class Client:
         parts: str | None = None,
         replace: bool = False,
         on_progress: Callable[[int, int], None] | None = None,
-    ) -> None:
+    ) -> ExportCounts:
         """Write the subject's bundle to `to`, which gets it only once it is complete. Without
         `replace`, whatever is at `to` by then is left alone. `on_progress` takes the bytes
         received and in all, once Core has prepared the bundle."""
@@ -267,6 +274,10 @@ class Client:
                     r.read()
                     raise _refusal(r)
                 total, received = int(r.headers.get("content-length", 0)), 0
+                counts = ExportCounts(
+                    int(r.headers.get("x-groundly-marked", 0)),
+                    int(r.headers.get("x-groundly-unread", 0)),
+                )
                 try:
                     with temporary.open("xb") as out:
                         for chunk in r.iter_bytes():
@@ -285,6 +296,7 @@ class Client:
                 # have neither hard links nor an exclusive rename.
                 to.open("xb").close()
                 os.replace(temporary, to)
+            return counts
         except httpx.TransportError as exc:
             raise NotRunning() from exc
         except FileExistsError as exc:

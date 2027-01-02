@@ -1738,8 +1738,12 @@ export interface components {
       file_name: string;
       /** Id */
       id: string;
+      /** Marked */
+      marked: number;
       /** Size */
       size: number;
+      /** Unread */
+      unread: number;
     };
     /** RagStatus */
     RagStatus: {

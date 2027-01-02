@@ -158,6 +158,13 @@ class CitationCheck(Protocol):
         ...
 
 
+class CitationMarks(Protocol):
+    async def missing(self, subject: str, index: str) -> dict[str, str]:
+        """The current citations without a handle that `index` doesn't hold, by key, each with
+        its file's revision. Stores nothing."""
+        ...
+
+
 class Admissions(Protocol):
     def admission(self, subject: str) -> AbstractAsyncContextManager[object]: ...
 

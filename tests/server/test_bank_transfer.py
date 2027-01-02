@@ -36,7 +36,12 @@ from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectSt
 from pydantic import ValidationError
 from sqlalchemy import update
 
-from tests.server.material_rows import change_material, confirm, insert_material
+from tests.server.material_rows import (
+    change_material,
+    confirm,
+    insert_material,
+    insert_outcome,
+)
 from tests.server.present_stores import PresentMaps, PresentQuestions
 
 SHA, SHA2, SHA3 = "a" * 64, "b" * 64, "c" * 64
@@ -969,3 +974,57 @@ async def test_a_mark_that_contradicts_a_confirmation_is_refused(staged, tmp_pat
     with pytest.raises(InvalidMapData, match=cause) as refused:
         await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, "default")
     assert "secret" not in str(refused.value)
+
+
+# What an export counts
+
+
+async def test_only_written_marks_are_counted(database, tmp_path):
+    await _fill(database)
+    marks = {_handle(2): SHA, _handle(6): SHA}  # a topic cites 2, only a question cites 6
+    parts = ("index", "map")
+
+    async def marked(name):
+        return (await _transfer(database).dump("os", tmp_path / name, parts, marks)).marked
+
+    assert await marked("one") == 1
+    _empty_confirmation(database, 3)
+    _store_mark(database, 4, SHA)  # came with an earlier bundle, whose export counted it
+    assert await marked("two") == 2
+    assert (await _transfer(database).dump("os", tmp_path / "backup", parts)).marked == 0
+
+
+@pytest.mark.parametrize(
+    ("case", "unread"),
+    [
+        ("failed", 3),  # 3 and 4 of topics, 7 of a question
+        ("current through a confirmation", 1),
+        ("already changed", 2),
+        ("waiting", 0),
+        ("not found by the scan", 0),
+        ("failed in another index", 0),
+    ],
+)
+async def test_citations_from_files_that_could_not_be_read_are_counted_apart(
+    database, tmp_path, case, unread
+):
+    await _fill(database)
+    if case == "current through a confirmation":
+        with database.engine("os").begin() as conn:
+            change_material(conn, "b.pdf", sha256=SHA2)
+        await confirm(database, {_handle(4): (9, None)})
+    if case == "already changed":
+        _store_mark(database, 4, SHA)
+    with database.engine("os").begin() as conn:
+        if case == "waiting":
+            conn.exec_driver_sql("DELETE FROM index_outcomes")
+        elif case == "not found by the scan":
+            change_material(conn, "b.pdf", status="failed")
+            change_material(conn, "b.pdf", available=False)
+        elif case == "failed in another index":
+            insert_outcome(conn, "b.pdf", "by-line", SHA, "failed")
+        else:
+            change_material(conn, "b.pdf", status="failed")
+
+    counts = await _transfer(database).dump("os", tmp_path / "data", BOTH, {})
+    assert (counts.unread, counts.marked) == (unread, 0)

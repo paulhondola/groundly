@@ -9,7 +9,7 @@ from pathlib import Path
 from groundly_contracts.rag import RagCitation, RagCitationsRequest, RagIndexedFile
 
 from groundly_server.infra.workers import IndexNotBuilt, IndexRefused, RagFailed, RagTimedOut
-from groundly_server.modules.grounding.domain import Found, LookupFile
+from groundly_server.modules.grounding.domain import Found, LookupFile, Wanted
 from groundly_server.modules.grounding.ports import CitationSearch, CitationStore
 
 log = logging.getLogger(__name__)
@@ -59,6 +59,21 @@ class CitationLookup:
         except Exception as exc:  # noqa: BLE001 - the switch still happens; the next run retries
             log.warning("could not recheck evidence in %s: %s", subject, type(exc).__name__)
 
+    async def missing(self, subject: str, index: str) -> dict[str, str]:
+        """The current citations without a handle that `index` doesn't hold, by key, each with
+        its file's revision. Stores nothing and lets every error through."""
+        missing: dict[str, str] = {}
+        for file in await self._store.files(subject, index):
+            after = 0
+            while wanted := await self._store.wanted(subject, index, file, after, _BATCH):
+                after = wanted[-1].id
+                if current := [w for w in wanted if w.current]:
+                    places = await self._rag.find_citations(_request(subject, index, file, current))
+                    for citation, place in zip(current, places, strict=True):
+                        if place is None:
+                            missing[citation.key] = file.sha256
+        return missing
+
     async def check_import(
         self,
         staged_home: Path,
@@ -93,21 +108,7 @@ class CitationLookup:
                     continue
             if check is not None:
                 check()
-            places = await self._rag.find_citations(
-                RagCitationsRequest(
-                    home=home,
-                    subject=subject,
-                    representation=index,
-                    file=RagIndexedFile(
-                        source=file.source,
-                        relative_path=file.relative_path,
-                        sha256=file.sha256,
-                    ),
-                    citations=[
-                        RagCitation(text=w.text, page=w.page, current=w.own_page) for w in wanted
-                    ],
-                )
-            )
+            places = await self._rag.find_citations(_request(subject, index, file, wanted, home))
             answers = []
             for citation, place in zip(wanted, places, strict=True):
                 if place is None:
@@ -119,3 +120,17 @@ class CitationLookup:
                     handle = None if place.passage is None else place.passage.handle
                     answers.append(Found(citation.key, True, place.page, handle))
             await store.store(subject, index, file, answers)
+
+
+def _request(
+    subject: str, index: str, file: LookupFile, wanted: list[Wanted], home: str | None = None
+) -> RagCitationsRequest:
+    return RagCitationsRequest(
+        home=home,
+        subject=subject,
+        representation=index,
+        file=RagIndexedFile(
+            source=file.source, relative_path=file.relative_path, sha256=file.sha256
+        ),
+        citations=[RagCitation(text=w.text, page=w.page, current=w.own_page) for w in wanted],
+    )

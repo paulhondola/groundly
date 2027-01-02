@@ -424,6 +424,8 @@ class PreparedExport(_Strict):
     id: str  # good for one download
     file_name: str
     size: int
+    marked: int  # citations the bundle carries as changed
+    unread: int  # citations of files the index failed to read
 
 
 class ImportInfoBody(_Strict):

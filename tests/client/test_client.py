@@ -646,3 +646,18 @@ def test_backup_and_restore_use_their_routes_and_wait_for_many_courses(tmp_path)
     ]
     with pytest.raises(GroundlyError, match="each once"):
         client.restore(tmp_path, [chosen, chosen])
+
+
+@pytest.mark.parametrize(
+    ("headers", "counts"),
+    [({"x-groundly-marked": "2", "x-groundly-unread": "3"}, (2, 3)), ({}, (0, 0))],
+)
+def test_export_returns_both_counts(tmp_path, headers, counts):
+    client = Client(
+        "http://127.0.0.1:1",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, headers=headers, content=b"PK")
+        ),
+    )
+    done = client.export("apd", tmp_path / "apd.groundly")
+    assert (done.marked, done.unread) == counts

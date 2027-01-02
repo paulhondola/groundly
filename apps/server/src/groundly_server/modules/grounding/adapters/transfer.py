@@ -24,7 +24,7 @@ from groundly_server.infra.subject_db import (
 )
 from groundly_server.infra.threads import run_to_end
 from groundly_server.modules.grounding.adapters.evidence import SAME_FILE
-from groundly_server.modules.grounding.domain import NOT_FOUND
+from groundly_server.modules.grounding.domain import NOT_FOUND, evidence_state
 from groundly_server.modules.grounding.ports import (
     Numbered,
     Row,
@@ -146,6 +146,34 @@ class _Snapshot:
             )
         )
         return {row.handle: row.sha256 for row in self._conn.execute(query)}
+
+    def unread(self) -> set[str]:
+        files = materials_table.c
+        marks = evidence_marks_table.c
+        query = (
+            select(
+                _evidence.handle,
+                _evidence.sha256,
+                _confirmed.sha256.label("confirmed_sha256"),
+                files.sha256.label("present_sha256"),
+                marks.sha256.label("marked_sha256"),
+            )
+            .select_from(
+                evidence_table.join(materials_table, SAME_FILE)
+                .join(index_outcomes_table, current_outcome_of(index_name(self._conn)))
+                .outerjoin(evidence_confirmations_table)
+                .outerjoin(evidence_marks_table)
+            )
+            .where(files.available, index_outcomes_table.c.status == "failed")
+        )
+        return {
+            row.handle
+            for row in self._conn.execute(query)
+            if evidence_state(
+                row.sha256, row.confirmed_sha256, row.present_sha256, row.marked_sha256
+            )
+            == "current"
+        }
 
 
 class _Writer:

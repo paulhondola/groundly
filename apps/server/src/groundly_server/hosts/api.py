@@ -561,7 +561,15 @@ class _BundleResponse(FileResponse):
     """Removes the staged bundle once the reply is over, however it ended."""
 
     def __init__(self, exported: Exported) -> None:
-        super().__init__(exported.path, media_type="application/zip", filename=exported.file_name)
+        super().__init__(
+            exported.path,
+            media_type="application/zip",
+            filename=exported.file_name,
+            headers={
+                "X-Groundly-Marked": str(exported.marked),
+                "X-Groundly-Unread": str(exported.unread),
+            },
+        )
         self._release = exported.close
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

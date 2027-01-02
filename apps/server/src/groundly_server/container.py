@@ -666,7 +666,10 @@ class CoreProvider(Provider):
 
     # APP scope: its dependencies are file and HTTP adapters holding no live connection.
     citation_lookup = provide(
-        CitationLookup, provides=AnyOf[EvidenceRevalidator, sharing.CitationCheck, SwitchLookup]
+        CitationLookup,
+        provides=AnyOf[
+            EvidenceRevalidator, sharing.CitationCheck, sharing.CitationMarks, SwitchLookup
+        ],
     )
     source_indexer = provide(SourceIndexer, provides=AnyOf[SourceIndexer, CopyCheck])
     index_executor = provide(DispatchingExecutor, provides=IndexExecutor)

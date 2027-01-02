@@ -15,9 +15,14 @@ from groundly_rag import transfer
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
 from groundly_rag.presets import PRESETS
 from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.grounding import MapCounts, UnexportableEvidence
-from groundly_server.modules.grounding.adapters import SqlBankStore, SqlTransferStore
-from groundly_server.modules.grounding.application import BankTransfer
+from groundly_server.modules.grounding.adapters import (
+    SqlBankStore,
+    SqlCitationStore,
+    SqlTransferStore,
+)
+from groundly_server.modules.grounding.application import BankTransfer, CitationLookup
 from groundly_server.modules.grounding.domain import Passage, PlannedTopic
 from groundly_server.modules.sharing import (
     DATA_ENTRIES,
@@ -87,6 +92,7 @@ class _Course:
         self.dumped: list[tuple[str, ...]] = []
         self.locks: dict[str, asyncio.Lock] = {}
         self.locked_while_copying: list[bool] = []
+        self.looked_up: list[str] = []
         self._made = 0
 
     def add(self, name: str, **over) -> None:
@@ -153,6 +159,11 @@ class _Course:
             kind="classic-rag",
         )
 
+    # CitationMarks
+    async def missing(self, subject: str, index: str) -> dict[str, str]:
+        self.looked_up.append(index)
+        return {}
+
     # Admissions
     def admission(self, subject: str) -> asyncio.Lock:
         return self.locks.setdefault(subject, asyncio.Lock())
@@ -167,7 +178,7 @@ class _Course:
 
 
 async def _export(course: _Course, parts: str | None = None, subject: str = "apd"):
-    handler = ExportBundleHandler(course, course, course, course, course)
+    handler = ExportBundleHandler(course, course, course, course, course, course)
     return await handler.handle(ExportBundle(subject, parts))
 
 
@@ -673,3 +684,62 @@ async def test_a_stored_mark_is_in_every_bundle(tmp_path, parts):
     exported = await _export(Marked(tmp_path), parts)
     (line,) = _entries(exported.path)["map/evidence.jsonl"].splitlines()
     assert json.loads(line)["not_found_at"] == SHA
+
+
+async def test_an_export_marks_citations_its_index_does_not_hold(tmp_path):
+    database = SubjectDatabase(tmp_path / "bank")
+    FileRegistry(tmp_path / "bank").write_manifest(Manifest("apd", None, "t"))
+    with database.engine("apd").begin() as conn:
+        insert_material(conn, "a.pdf", SHA, source=SOURCE)
+    passage = Passage("a" * 16, SOURCE, "a.pdf", SHA, 1, None, "a passage", 1.0)
+    topic = PlannedTopic(None, "Big", "Big", (passage,), ())
+    await PresentMaps(database).replace("apd", "default", [topic], ())
+    with database.engine("apd").begin() as conn:
+        conn.exec_driver_sql("DELETE FROM evidence_handles")
+    bank = BankTransfer(SqlTransferStore(database), SqlBankStore(database))
+
+    class NotThere:
+        async def find_citations(self, request):
+            return [None] * len(request.citations)
+
+    class Looked(_Course):
+        async def dump(self, subject: str, folder: Path, parts, marks=None) -> MapCounts:
+            return await bank.dump(subject, folder, parts, marks)
+
+    def rows():
+        with database.engine("apd").connect() as conn:
+            names = conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type = 'table'")
+            return {n: conn.exec_driver_sql(f"SELECT * FROM {n}").all() for (n,) in names.all()}
+
+    course, before = Looked(tmp_path), rows()
+    lookup = CitationLookup(SqlCitationStore(database), NotThere())
+    handler = ExportBundleHandler(course, course, course, course, course, lookup)
+    exported = await handler.handle(ExportBundle("apd", "index,map"))
+
+    assert (exported.marked, exported.unread) == (1, 0)
+    (line,) = _entries(exported.path)["map/evidence.jsonl"].splitlines()
+    assert json.loads(line)["not_found_at"] == SHA
+    assert rows() == before
+
+
+@pytest.mark.parametrize("parts", ["materials", "materials,index"])
+async def test_an_export_without_the_map_asks_nothing(tmp_path, parts):
+    course = _Course(tmp_path)
+    exported = await _export(course, parts)
+    assert course.looked_up == []
+    assert (exported.marked, exported.unread) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "error", [RagFailed("no answer"), RagUnavailable("down"), IndexNotBuilt("apd")]
+)
+async def test_a_failed_lookup_fails_the_export_and_leaves_no_file(tmp_path, error):
+    class Failing(_Course):
+        async def missing(self, subject: str, index: str) -> dict[str, str]:
+            raise error
+
+    course = Failing(tmp_path)
+    with pytest.raises(type(error)) as raised:
+        await _export(course)
+    assert raised.value is error
+    assert course.staging() == []

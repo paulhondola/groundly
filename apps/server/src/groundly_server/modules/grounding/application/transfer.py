@@ -7,7 +7,8 @@ structural checks, never their searches, and one fault refuses everything. No me
 from a line."""
 
 import secrets
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
@@ -69,6 +70,9 @@ class MapCounts:
     # The highest ids ever given, which `dump` and `load` fill; no part of what is counted.
     highest_topic: int = field(default=0, compare=False)
     highest_question: int = field(default=0, compare=False)
+    # Citations an export wrote with a mark, and those whose file its index failed to read.
+    marked: int = field(default=0, compare=False)
+    unread: int = field(default=0, compare=False)
 
 
 def _importable(rows: Iterable[Row], refused: set[str]) -> Iterator[Row]:
@@ -83,7 +87,11 @@ def _importable(rows: Iterable[Row], refused: set[str]) -> Iterator[Row]:
 
 
 def _marked(
-    rows: Iterable[Row], marks: Mapping[str, str] | None, lost: Mapping[str, str]
+    rows: Iterable[Row],
+    marks: Mapping[str, str] | None,
+    lost: Mapping[str, str],
+    unread: Collection[str],
+    tally: Counter[str],
 ) -> Iterator[Row]:
     """Evidence lines with the marks they travel with; none without `marks`, which is a backup. A
     confirmation at the mark's revision would make the citation current again, so it stays here."""
@@ -91,6 +99,9 @@ def _marked(
         line = dict(row)
         stored = line.pop("not_found_at", None)
         key = line["handle"]
+        # A stored mark alone came with an earlier bundle, whose export counted it.
+        tally["marked"] += key in lost or (marks is not None and key in marks)
+        tally["unread"] += key in unread
         if marks is not None and (mark := marks.get(key) or lost.get(key) or stored):
             line["not_found_at"] = mark
             if line["confirmation"] and line["confirmation"]["sha256"] == mark:
@@ -107,7 +118,10 @@ def _dump(
     counts = {"map": 0, "questions": 0}
     highests = {"map": 0, "questions": 0}
     refused: set[str] = set()
-    lost = {} if snapshot is None or marks is None else snapshot.lost()
+    exporting = snapshot is not None and marks is not None
+    lost = snapshot.lost() if exporting else {}
+    unread = snapshot.unread() if exporting else ()
+    tally: Counter[str] = Counter()
     for part, rows_name, table in (
         ("map", "topics", "topics"),
         ("questions", "questions", "questions"),
@@ -123,11 +137,18 @@ def _dump(
             highest = highests[part] = snapshot.highest_id(table)
         header = {"highest_id": highest} if highest else None
         counts[part] = write_lines(folder, f"{part}/{rows_name}.jsonl", rows, header)
-        lines = _importable(_marked(evidence, marks, lost), refused)
+        lines = _importable(_marked(evidence, marks, lost, unread, tally), refused)
         write_lines(folder, f"{part}/evidence.jsonl", lines)
     if refused:
         raise UnexportableEvidence(sorted(refused))
-    return MapCounts(counts["map"], counts["questions"], highests["map"], highests["questions"])
+    return MapCounts(
+        counts["map"],
+        counts["questions"],
+        highests["map"],
+        highests["questions"],
+        tally["marked"],
+        tally["unread"],
+    )
 
 
 def _relative_path(value: str) -> str:

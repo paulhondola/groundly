@@ -229,7 +229,7 @@ With 1: `1 citation is marked as changed: this index doesn't hold its text. Afte
 
 For `unread`: `<n> citations come from files this index could not read. Those files aren't in the bundle, so after an import the citations read as removed.` With 1: `1 citation comes from a file this index could not read. That file isn't in the bundle, so after an import the citation reads as removed.`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_citation_lookup.py::test_missing_names_only_current_citations_not_found`: of a found, a not found, an already changed and a marked citation, only the second is in the answer, and RAG is asked only about the first two. One from a file the index failed to read isn't asked about. More than 500 citations take two requests. The store gets no write.
   - `test_export.py::test_an_export_marks_citations_its_index_does_not_hold`: `marked` is 1, and the exported course's rows are unchanged.
   - `test_bank_transfer.py::test_only_written_marks_are_counted`: with the parts `index,map` and one marked citation of a topic and one that only a question cites, `marked` is 1. With a third citation of a topic that has an empty confirmation, it is 2, and a mark stored in `evidence_marks` adds nothing.
@@ -240,10 +240,10 @@ For `unread`: `<n> citations come from files this index could not read. Those fi
   - `test_cli.py::test_export_says_both_counts`: each for 0 (no line), 1 and 3, and both together in two lines.
   - `test_import_http.py::test_an_unmarked_citation_without_its_text_is_still_refused`: take an export with a mark, delete the field from the line and correct the manifest's checksum. The import fails and no course is placed.
   - `test_import_http.py::test_a_bundle_from_before_marks_imports`.
-- [ ] **Step 2:** Run them and see them fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the seven files, `tests/architecture/test_openapi_drift.py` and the checks. First regenerate the OpenAPI file and the types with `uv run --locked python tooling/export_openapi.py` and, in `apps/ui`, `pnpm run gen:api`.
-- [ ] **Step 5: Commit** `feat(sharing): mark citations an exported index does not hold`.
+- [x] **Step 2:** Run them and see them fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run the seven files, `tests/architecture/test_openapi_drift.py` and the checks. First regenerate the OpenAPI file and the types with `uv run --locked python tooling/export_openapi.py` and, in `apps/ui`, `pnpm run gen:api`.
+- [x] **Step 5: Commit** `feat(sharing): mark citations an exported index does not hold`.
 
 ---
 

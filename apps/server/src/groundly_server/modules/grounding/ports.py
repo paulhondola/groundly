@@ -1,6 +1,6 @@
 """What grounding needs from the outside."""
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any, Literal, Protocol, TypeAlias, TypeVar
@@ -183,6 +183,10 @@ class TransferSnapshot(Protocol):
     def lost(self) -> Mapping[str, str]:
         """By key, the citations with an empty confirmation whose file the course's index
         searches, each with that file's present revision."""
+        ...
+
+    def unread(self) -> Collection[str]:
+        """The keys of the current citations whose file the course's index failed to read."""
         ...
 
 
