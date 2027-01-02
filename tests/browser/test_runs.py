@@ -564,6 +564,10 @@ async def test_write_questions_shows_waiting_working_a_step_and_the_counts(run_s
     (rc.courses / "demo" / "more.md").write_text(f"# More\n\n{LEDGER}\n")
     r = await rc.client.post("/api/subjects/demo/index", json={})
     assert r.status_code == 202, r.text
+    # The click waits for the agent's limit, which can take longer than an expect; read it first
+    # and Core keeps the reading.
+    r = await rc.client.get("/api/runs/agents/claude/usage")
+    assert r.status_code == 200, r.text
 
     await button(page, "Write questions").click()
     run = strip(page, "Question")
