@@ -325,14 +325,14 @@ Items 24 to 28, without the page, on the real RAG application with stub models.
 
 **Setup.** Task 5's course, with a second PDF of two pages named `error-2.pdf`: Docling reads it, and the engine's reader fails on its second page, so `throwaway` holds nothing of it. The map and the questions cite it too.
 
-- [ ] **Step 1: Write the tests.**
+- [x] **Step 1: Write the tests.**
   - `test_switching_to_an_engine_and_back_changes_nothing`: build `throwaway`, switch, switch back. Map, questions, attempts and citations read the same at the start and the end. While `throwaway` is active, each PDF citation is current without a handle, its link (`/s/<subject>/materials/…`) answers 200, and a question that rests on it is drawn.
   - `test_a_course_on_an_engine_round_trips`: with `throwaway` active, export and import under another name. `marked` equals the number of citations of the first PDF, and `unread` the number of those of `error-2.pdf`, which RAG is never asked about. In the import the former read `changed` and the latter `removed`, all with the same text, and every citation of the note as before. Both gates accept a passage that the new index holds. The exported course's `subject.db` rows are unchanged.
   - `test_a_run_that_holds_a_marked_text_makes_it_current`: on the imported course, build `default` from its copied files. The marked citations it holds become current, and their questions are drawn again.
   - `test_a_second_round_trip_keeps_the_marks`.
   - `test_a_bundle_of_an_engine_that_cannot_run_here`, for two causes, a wrong platform and a missing extra, in the words of `R/engines.py`: import into a second RAG whose engine's `cannot_run` gives the cause. Its `version` raises `PackageNotFoundError`, as MinerU's does without `groundly[research]`. The import, a search and both gates work, so none of them asks for the version. An index job fails with the cause, and the index's files, outcomes and material rows are unchanged.
-- [ ] **Step 2:** Run `uv run --locked pytest tests/integration/test_engine_choice.py tests/integration/test_index_switch.py tests/integration/test_citations_by_text.py`. Fix what fails in the code of Tasks 2 to 5, in a commit of its own.
-- [ ] **Step 3: Commit** `test: engines that read one file differently, from index to import`.
+- [x] **Step 2:** Run `uv run --locked pytest tests/integration/test_engine_choice.py tests/integration/test_index_switch.py tests/integration/test_citations_by_text.py`. Fix what fails in the code of Tasks 2 to 5, in a commit of its own.
+- [x] **Step 3: Commit** `test: engines that read one file differently, from index to import`.
 
 ---
 
