@@ -93,6 +93,7 @@ class _Course:
         self.locks: dict[str, asyncio.Lock] = {}
         self.locked_while_copying: list[bool] = []
         self.looked_up: list[str] = []
+        self.locked_while_looking: list[bool] = []
         self._made = 0
 
     def add(self, name: str, **over) -> None:
@@ -162,6 +163,7 @@ class _Course:
     # CitationMarks
     async def missing(self, subject: str, index: str) -> dict[str, str]:
         self.looked_up.append(index)
+        self.locked_while_looking.append(any(lock.locked() for lock in self.locks.values()))
         return {}
 
     # Admissions
@@ -606,6 +608,12 @@ async def test_the_bundle_is_gathered_under_the_admission(tmp_path):
         course.job = ("apd", 3, "queued")  # queued by whoever holds the admission
     with pytest.raises(SubjectBusy):
         await export
+
+
+async def test_the_citations_are_looked_up_under_the_admission(tmp_path):
+    course = _Course(tmp_path)
+    await _export(course)
+    assert course.locked_while_looking == [True]
 
 
 async def test_an_export_asks_for_the_courses_index(tmp_path):

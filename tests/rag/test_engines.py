@@ -15,7 +15,13 @@ from groundly_contracts.rag import RagFile
 from groundly_rag import pipeline
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
-from groundly_rag.engines import CannotBuild, Engine, has_nvidia_gpu, model_revisions
+from groundly_rag.engines import (
+    ENGINES,
+    CannotBuild,
+    Engine,
+    has_nvidia_gpu,
+    model_revisions,
+)
 from groundly_rag.extraction.extract import SubprocessExtractor
 from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import ModelStore
@@ -27,6 +33,7 @@ from groundly_rag.pins import (
     EMBEDDING_MODEL,
     HF_REVISION,
 )
+from groundly_rag.presets import PRESETS
 from groundly_rag.reranker import OverlapReranker
 
 from tests.presets import THROWAWAY, THROWAWAY_PRESET
@@ -227,3 +234,11 @@ def test_the_gpu_check_runs_nothing_from_the_current_directory(tmp_path, monkeyp
     monkeypatch.setattr(sys, "platform", "linux")
     has_nvidia_gpu()
     assert not ran.exists()
+
+
+def test_an_engine_installed_by_name_has_a_model_of_that_name():
+    """The command takes the engine's name, and the progress it prints follows the model's."""
+    named = {p.built_with.engine for p in PRESETS if p.offered}
+    installable = [ENGINES[n] for n in named if n in ENGINES and ENGINES[n].model is not None]
+    assert installable
+    assert [e.model for e in installable] == [e.name for e in installable]
