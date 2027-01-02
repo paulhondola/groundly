@@ -1,4 +1,5 @@
-"""The committed page in a headless browser (Chromium, or `GROUNDLY_TEST_BROWSER`), against a Core served on a real loopback socket."""
+"""The committed page in a headless browser (Chromium, or `GROUNDLY_TEST_BROWSER`), against a Core
+served on a real loopback socket."""
 
 import asyncio
 import os

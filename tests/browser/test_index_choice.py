@@ -377,7 +377,8 @@ async def test_reading_stopped_early_and_jobs_panel_name_non_default_index(site,
     await expect(banner).to_be_visible()
     await expect(banner).not_to_contain_text("This was the index")
 
-    # Course with no recorded index: failed first --index fixed shows `fixed`; failed default does not.
+    # Course with no recorded index: failed first --index fixed shows `fixed`; failed default
+    # does not.
     await page.route(
         "**/api/subjects/demo/indexes", lambda route: route.fulfill(json={"items": []})
     )

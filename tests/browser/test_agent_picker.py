@@ -37,6 +37,7 @@ from tests.browser.test_runs import (
 from tests.integration.test_runs import _mapped
 from tests.runs import run_core
 
+OFFERS = "Reading what Fake Claude offers…"
 MODELS = [
     {"id": "opus", "name": "Opus", "efforts": [["low", "Low"], ["high", "High"]]},
     {"id": "sonnet", "name": "Sonnet", "efforts": [["high", "High"]]},
@@ -251,7 +252,7 @@ async def test_while_the_list_is_read_the_default_starts(run_site, page):
     release = await held(page, OPTIONS)
     await seed(page, stored(OPUS))
     await picker(page).click()
-    await expect(panel(page).get_by_role("status")).to_have_text("Reading what Fake Claude offers…")
+    await expect(panel(page).get_by_role("status")).to_have_text(OFFERS)
     await expect(select(page, "Model").locator("option")).to_have_text(["Agent's default", "Opus"])
     await expect(select(page, "Model")).to_have_value("opus")
 
@@ -349,7 +350,7 @@ async def test_refresh_says_the_list_is_being_read(run_site, page):
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
 
-    await expect(panel(page).get_by_role("status")).to_have_text("Reading what Fake Claude offers…")
+    await expect(panel(page).get_by_role("status")).to_have_text(OFFERS)
     await expect(refresh).to_have_accessible_name("Refresh")
     await expect(refresh).to_have_attribute("aria-disabled", "true")
     await expect(refresh).to_be_focused()
@@ -383,7 +384,7 @@ async def test_refresh_says_the_list_is_being_read_after_an_error(run_site, page
     refresh = panel(page).get_by_role("button", name="Refresh")
     await refresh.click()
 
-    await expect(panel(page).get_by_role("status")).to_have_text("Reading what Fake Claude offers…")
+    await expect(panel(page).get_by_role("status")).to_have_text(OFFERS)
     await expect(panel(page)).to_contain_text(cause)
     await expect(refresh).to_have_attribute("aria-disabled", "true")
     await expect(refresh).to_be_focused()

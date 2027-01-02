@@ -160,7 +160,8 @@ async def ask(
     site, text: str, topic_id: int | str, kind="single", count=1, mark="", suffix="", **extra
 ) -> list[int]:
     """Store `count` questions on the first passage that `text` finds, through the agent's
-    tool; returns their numbers, as the page takes them. `suffix` ends each stem; `extra` (code, options) overrides fields."""
+    tool; returns their numbers, as the page takes them. `suffix` ends each stem;
+    `extra` (code, options) overrides fields."""
     # The page's topics have numbers; the tool takes the ID that carries the course's tag.
     if isinstance(topic_id, str):
         topic_id = number(topic_id)

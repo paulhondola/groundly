@@ -381,7 +381,8 @@ async def test_the_browsers_own_keys_still_work(site, page):
     await page.goto(_url(site, tid))
     await expect(page.get_by_text("Question 1 of 3")).to_be_visible()
     await page.evaluate(
-        "window.__prevented = []; window.addEventListener('keydown', e => window.__prevented.push(e.defaultPrevented))"
+        "window.__prevented = []; "
+        "window.addEventListener('keydown', e => window.__prevented.push(e.defaultPrevented))"
     )
     await page.keyboard.press("ArrowRight")
     await expect(page.get_by_text("Question 2 of 3")).to_be_visible()
@@ -429,7 +430,8 @@ async def test_a_test_fits_a_phone(site, page):
     await expect(page.get_by_text("Question 1 of 1")).to_be_visible()
     await no_sideways_scrolling(page)
     assert await page.evaluate(
-        "(() => { const c = document.querySelector('[data-code]'); return c.scrollWidth > c.clientWidth })()"
+        "(() => { const c = document.querySelector('[data-code]'); "
+        "return c.scrollWidth > c.clientWidth })()"
     )
     await expect(page.get_by_role("button", name="Submit")).to_be_visible()
 

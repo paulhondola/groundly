@@ -125,7 +125,7 @@ async def test_the_panel_follows_an_index_job_without_polling(site, page, monkey
     await page.wait_for_timeout(1500)
     assert 0 < len(reads) < 10, reads
     reads.clear()
-    await page.wait_for_timeout(6000)  # longer than the old idle poll
+    await page.wait_for_timeout(6000)  # long enough for a poll to show
     assert reads == []
 
 
