@@ -425,11 +425,12 @@ async def test_a_tree_opened_as_its_job_ends_fills_in(site, page):
 
 async def test_a_tree_that_cant_be_read_says_why(site, page):
     cause = "traces.db is damaged or in use and can't be read"
-    await serve_jobs(page, [index_job(7, "succeeded")])
-    first = [True]
+    # The page reads again only until 10 s after the end: a future one outlasts a slow load.
+    await serve_jobs(page, [index_job(7, "succeeded", finished_at=now(60))])
+    unwritten = [True]
 
     async def times(route):
-        if first and first.pop():
+        if unwritten:
             await route.fulfill(json={"trace": None})
         else:
             await route.fulfill(status=409, json={"detail": cause})
@@ -438,6 +439,7 @@ async def test_a_tree_that_cant_be_read_says_why(site, page):
     await page.goto(f"{site.url}/settings")
     found = await where_time_went(page)
     await expect(found.get_by_text("Loading\u2026")).to_be_visible()
+    unwritten.clear()
     await expect(found.get_by_role("alert")).to_have_text(cause, timeout=8000)
     await expect(found.get_by_text("Loading\u2026")).to_have_count(0)
     await expect(found.get_by_text(NO_TIMES)).to_have_count(0)
