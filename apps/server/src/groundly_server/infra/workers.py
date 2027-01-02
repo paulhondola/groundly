@@ -41,7 +41,7 @@ class RagFailed(RuntimeError):
     """The RAG service refused or failed a request; the message is the cause it named."""
 
 
-class ModelRefused(RagFailed):
+class ModelRefused(RuntimeError):
     """The optional model can't run here; the message is the service's cause."""
 
 

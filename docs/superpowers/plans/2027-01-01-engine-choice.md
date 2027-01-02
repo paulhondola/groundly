@@ -289,7 +289,7 @@ A backup of a course on another engine already restores: the restore gives each 
 
 **Cause.** `ModelMissing` keeps its text, "Granite's model isn't installed", because the store doesn't know what is offered. `R/app.py` adds " — run `groundly models install <engine>`" in the two places that raise or catch it for an engine, `_refuse_unbuildable` and `_prepare`, but only if the preset is offered and the model is simply not installed, not damaged. `ModelMissing` gets an attribute for its reason, so that this isn't read from the text. Pin in a test that each engine's `model`, where it has one, equals the engine's name.
 
-**Core.** `ModelAdmin.install(name: str | None = None)` and `InstallModels(name: str | None = None)`. `infra/rag.py` turns 422 into `UnknownModel(ValueError)` and 409 into `ModelRefused(RagFailed)`, both new in `infra/workers.py` with the service's message, and every other failure into `RagFailed` as today. `hosts/api.py` maps them to 422 and 409. In `_STATUS`, `ModelRefused` goes before `RagFailed`, because the first match wins.
+**Core.** `ModelAdmin.install(name: str | None = None)` and `InstallModels(name: str | None = None)`. `infra/rag.py` turns 422 into `UnknownModel(ValueError)` and 409 into `ModelRefused(RuntimeError)`, both new in `infra/workers.py` with the service's message, and every other failure into `RagFailed` as today. `hosts/api.py` maps them to 422 and 409.
 
 **CLI.** `groundly models install [NAME]`:
 - Without a name: as today, but "all models are installed" ignores models in the state `optional`.
