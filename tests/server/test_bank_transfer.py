@@ -899,8 +899,9 @@ async def test_a_stored_mark_travels_in_a_bundle_and_not_in_a_backup(database, t
         ({}, SHA),
         ({"sha256": SHA2}, SHA2),  # the file's present revision, not the citation's own
         ({"available": False}, None),
-        ({"status": None}, None),
         ({"status": "failed"}, None),
+        ("no outcome", None),
+        ("edited, not indexed again", None),
     ],
 )
 async def test_an_empty_confirmation_becomes_a_mark_in_a_bundle(
@@ -908,16 +909,17 @@ async def test_an_empty_confirmation_becomes_a_mark_in_a_bundle(
 ):
     await _fill(database)
     _empty_confirmation(database, 1)
-    _store_mark(database, 1, SHA3)  # the empty confirmation goes before it
-    with database.engine("os").begin() as conn:
-        if change == {"status": None}:
-            conn.exec_driver_sql("DELETE FROM index_outcomes")
-        elif change:
+    if change == "no outcome":
+        _sql(database, "DELETE FROM index_outcomes")
+    elif change == "edited, not indexed again":
+        _sql(database, f"UPDATE materials SET sha256 = '{SHA2}'")
+    elif change:
+        with database.engine("os").begin() as conn:
             change_material(conn, "a.pdf", **change)
 
     await _transfer(database).dump("os", tmp_path / "data", BOTH, {})
     line = _lines(tmp_path / "data")[_handle(1)]
-    assert line.get("not_found_at") == (written or SHA3)
+    assert line.get("not_found_at") == written
     assert line["confirmation"] is None
 
     await _transfer(database).dump("os", tmp_path / "backup", BOTH)
@@ -925,6 +927,14 @@ async def test_an_empty_confirmation_becomes_a_mark_in_a_bundle(
     with database.engine("os").connect() as conn:
         kept = conn.exec_driver_sql("SELECT sha256 FROM evidence_confirmations").all()
     assert [tuple(row) for row in kept] == [("",)]
+
+
+async def test_an_empty_confirmation_goes_before_a_stored_mark(database, tmp_path):
+    await _fill(database)
+    _empty_confirmation(database, 1)
+    _store_mark(database, 1, SHA3)
+    await _transfer(database).dump("os", tmp_path / "data", BOTH, {})
+    assert _lines(tmp_path / "data")[_handle(1)]["not_found_at"] == SHA
 
 
 async def test_a_loaded_mark_makes_the_citation_changed(database, staged, tmp_path):
