@@ -389,7 +389,7 @@ Item 30. It has no limit.
 
 **The prepared homes.** On commit `6863e1b6` they are still good: since the readings, nothing under `services/rag` and no locked version changed, and `bench.prepared._check` accepts all three. In `bench/`, only the fixes for #280 and #281 came in, which don't change a reading. They also make a wrapper needless: the question gate runs as it is. So no reading has to be repeated unless Step 1 says so.
 
-- [ ] **Step 1:** The tree is clean and holds Tasks 2 to 9. Take `origin/main` in first if it moved. Then run `uv sync --locked --all-packages --extra research`: a plain sync in an earlier task removes MinerU, and `uv run --locked` alone doesn't update what only the extra brings. Read `mineru` or `default` again, as in Task 1, if either holds:
+- [x] **Step 1:** The tree is clean and holds Tasks 2 to 9. Take `origin/main` in first if it moved. Then run `uv sync --locked --all-packages --extra research`: a plain sync in an earlier task removes MinerU, and `uv run --locked` alone doesn't update what only the extra brings. Read `mineru` or `default` again, as in Task 1, if either holds:
   - `bench.prepared._check` refuses its home, because the reading code changed;
   - the locked version of a package that reads for it, or its model's revision, changed since the `commit` in its home's `prepared.json`. `_check` compares only source files, so look yourself: `git diff <commit> HEAD -- uv.lock services/rag/src/groundly_rag/models/catalog.py services/rag/src/groundly_rag/pins.py`. `docling` and its models count for both presets, because Docling reads every file that isn't a PDF or an image; `mlx-vlm` and `mineru-vl-utils` only for `mineru`.
 
@@ -400,20 +400,20 @@ Item 30. It has no limit.
   After a new reading, or after a change to how passages are split, two results are old:
   - **Item 30's counts.** Run Task 9, Step 3 again on current indexes. A new reading saves a home with a current index. After a change to splitting alone, a saved home isn't enough: its `index.db` keeps the old splitting, because a benchmark builds the new index only in its own copy. Then make a copy with a new index for each preset, as Task 9, Step 3 does for `mineru`.
   - **The times, the peak memory and the accuracy** (Step 3), only after a new reading. The help (Task 11) and the baseline (Task 12) take them from the new runs.
-- [ ] **Step 2:** Run `bench.topic_gate` and `bench.question_gate` on `mineru` and on `default`, each with `--preset <preset> --home /Users/paulhondola/Developer/groundly/bench/results/homes/<preset>-engine-choice`. Note the counts, the longest wait, the `failures` in each result file, and the commit. Granite's gates don't run.
+- [x] **Step 2:** Run `bench.topic_gate` and `bench.question_gate` on `mineru` and on `default`, each with `--preset <preset> --home /Users/paulhondola/Developer/groundly/bench/results/homes/<preset>-engine-choice`. Note the counts, the longest wait, the `failures` in each result file, and the commit. Granite's gates don't run.
   - `default` must pass both. If not, **stop** and tell Paul through the coordinator.
   - `mineru` is expected to end with exit code 1, because the limits stay. Judge it by `failures`. Only these two may be there: `passc: <n> passed, needs 47` with n at least 46, and `<n> of 80 real questions passed, needs 78` with n at least 76. With any other failure, or a lower number, `mineru` isn't offered: **stop** and tell Paul through the coordinator, with the numbers.
-- [ ] **Step 3: Accuracy.** The figures of 1 January in the baseline were measured before the lockfile went back from `opencv-python-headless` 5.1.0.95 to 5.0.0.93, which changes a little of what Docling reads from pictures. So run once, with nothing beside it, about 25 minutes, detached as in Task 1:
+- [x] **Step 3: Accuracy.** The figures of 1 January in the baseline were measured before the lockfile went back from `opencv-python-headless` 5.1.0.95 to 5.0.0.93, which changes a little of what Docling reads from pictures. So run once, with nothing beside it, about 25 minutes, detached as in Task 1:
   ```sh
   uv run --locked --all-packages --extra research python -m bench.accuracy.run --sources /Users/paulhondola/Developer/groundly/bench/reference/accuracy --engine docling --engine mineru
   ```
   Keep the result under the main checkout's `bench/results/`. Note F1 for each engine and language, the difference to Docling with its interval, the failed and empty pages, and the commit. It has no limit. If a figure differs from the one of 1 January by more than 0.02, tell the coordinator.
-- [ ] **Step 4:** Prepare the pages of MinerU. Write a script outside the repository that:
+- [x] **Step 4:** Prepare the pages of MinerU. Write a script outside the repository that:
   - works on copies of the two `index.db` files of `apd` in a temporary folder;
   - takes every PDF or image file of `apd` that both indexes hold, and each page that either index has text for. It joins each index's passages of that page; a page that one index lacks counts as empty text there, so that a page the engine read as nothing isn't hidden;
   - ranks the pages by `difflib.SequenceMatcher` over the two lists of words, lowest first, and takes the first ten;
   - writes one HTML file under the main checkout's `bench/results/engine-choice/`: for each page its picture, Docling's text and MinerU's text side by side. Every text is escaped. No network address and no script is in the file.
-- [ ] **Step 5:** Open the file once and check that all pictures and texts show. It stays on this Mac.
+- [x] **Step 5:** Open the file once and check that all pictures and texts show. It stays on this Mac.
 - [ ] **Step 6: Stop and ask Paul through the coordinator:** "Is the text that MinerU read good enough to study from?", with the file's path and the gate results. Wait for the answer. After a no, `mineru` isn't offered and stays for benchmarks only: ask Paul what the card still delivers before going on.
 
 **Done when:** `mineru` and `default` have gate results on the final code, the accuracy run is done, and Paul has said yes.
