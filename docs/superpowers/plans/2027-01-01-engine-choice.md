@@ -353,15 +353,15 @@ Items 24 to 28, without the page, on the real RAG application with stub models.
 
 With both at 0, the line reads exactly as today. Keep the counts with the file name in one state, so that `leave()`, a new press and a late reply clear or ignore them together. `downloading` holds only the file name today. Use the text style the dialog has. The box itself is the shared `#lib/components/DialogFrame.svelte`: don't change it. Import nothing into `lib/course` from a folder that comes after it in `FOLDERS` in `apps/ui/vite.config.ts`. Nothing else on the page changes.
 
-- [ ] **Step 1: Write the failing tests** in `test_sharing.py`. Play Core's answer with `page.route`, as `test_share_names_the_files_it_leaves_out` does (the route is `PREPARE`), and put the two numbers into a real reply, so that the download still works.
+- [x] **Step 1: Write the failing tests** in `test_sharing.py`. Play Core's answer with `page.route`, as `test_share_names_the_files_it_leaves_out` does (the route is `PREPARE`), and put the two numbers into a real reply, so that the download still works.
   - `test_share_says_what_an_import_will_not_keep`: for (0, 0), (1, 0), (0, 1) and (3, 2), the exact text of the status line.
   - `test_closing_share_forgets_both_counts`: open it again, and the line is empty. A second download with 0 and 0 shows only the file.
   - `test_both_counts_fit_a_phone`: `no_sideways_scrolling` of `tests/browser/course.py` holds at 375 pixels, and both sentences can be scrolled into view.
   - `test_share_counts_a_file_that_failed`: no played answer. In a mapped course of two files, the cited file's outcome in the active index is set to `failed` in `subject.db`. Share then says one citation comes from such a file.
-- [ ] **Step 2:** Run them and see them fail. Implement. In `apps/ui`, run `pnpm run build` and its checks (Global Constraints), and commit the changed files under `S/static/` with the source.
-- [ ] **Step 3:** Run `uv run --locked pytest tests/browser/test_sharing.py -q` and the checks. No test of that file is marked `critical`; CI runs the marked ones in Firefox and WebKit, because `apps/ui` changes.
-- [ ] **Step 4: Look at the running page.** Start Groundly in a temporary home on a free port with a small generated course, as in Global Constraints. Share it, in light and dark, at 1280 and at 375 pixels, with both sentences shown (play the answer in the browser). Check that nothing is cut off and that the dialog scrolls. Stop it and delete the home.
-- [ ] **Step 5: Commit** `feat(ui): say in Share which citations an import will not keep`.
+- [x] **Step 2:** Run them and see them fail. Implement. In `apps/ui`, run `pnpm run build` and its checks (Global Constraints), and commit the changed files under `S/static/` with the source.
+- [x] **Step 3:** Run `uv run --locked pytest tests/browser/test_sharing.py -q` and the checks. No test of that file is marked `critical`; CI runs the marked ones in Firefox and WebKit, because `apps/ui` changes.
+- [x] **Step 4: Look at the running page.** Start Groundly in a temporary home on a free port with a small generated course, as in Global Constraints. Share it, in light and dark, at 1280 and at 375 pixels, with both sentences shown (play the answer in the browser). Check that nothing is cut off and that the dialog scrolls. Stop it and delete the home.
+- [x] **Step 5: Commit** `feat(ui): say in Share which citations an import will not keep`.
 
 ---
 
