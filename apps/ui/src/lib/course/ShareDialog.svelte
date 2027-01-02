@@ -19,7 +19,8 @@
   let include = $state(true);
   let preparing = $state(false);
   let failure = $state<string | null>(null);
-  let downloading = $state<string | null>(null);
+  // The file, with what its import will not keep: one state, so they are cleared together.
+  let downloading = $state<{ file: string; marked: number; unread: number } | null>(null);
   let failureLine = $state<HTMLElement | null>(null);
   // Raised by each press and by leaving. A reply to an older number downloads and says nothing.
   // The request isn't aborted: the client would take that for a lost Core.
@@ -62,7 +63,7 @@
         link.href = `/api/exports/${encodeURIComponent(data.id)}`;
         link.download = data.file_name;
         link.click();
-        downloading = data.file_name;
+        downloading = { file: data.file_name, marked: data.marked, unread: data.unread };
       }
     } catch (error) {
       if (mine !== latest) return;
@@ -123,13 +124,37 @@
       >
         Download
       </Button>
-      <p class="text-sm" role="status">
+      <div class="space-y-2 text-sm" role="status">
         {#if preparing}
-          Preparing the bundle. A large course can take a while.
+          <p>Preparing the bundle. A large course can take a while.</p>
         {:else if downloading}
-          Your browser is downloading {downloading}.
+          {@const { file, marked, unread } = downloading}
+          <p>Your browser is downloading {file}.</p>
+          {#if marked === 1}
+            <p>
+              1 citation is marked as changed: this index doesn't hold its text. After an import, a
+              question that rests only on it isn't drawn until an index holds the text again.
+            </p>
+          {:else if marked}
+            <p>
+              {marked} citations are marked as changed: this index doesn't hold their text. After an
+              import, a question that rests only on such citations isn't drawn until an index holds
+              the text again.
+            </p>
+          {/if}
+          {#if unread === 1}
+            <p>
+              1 citation comes from a file this index could not read. That file isn't in the bundle,
+              so after an import the citation reads as removed.
+            </p>
+          {:else if unread}
+            <p>
+              {unread} citations come from files this index could not read. Those files aren't in the
+              bundle, so after an import the citations read as removed.
+            </p>
+          {/if}
         {/if}
-      </p>
+      </div>
     {/if}
   </DialogFrame>
 </Dialog.Root>
