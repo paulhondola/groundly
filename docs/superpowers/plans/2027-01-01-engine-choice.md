@@ -14,7 +14,14 @@
 
 **Rule files changed:** `.claude/rules/architecture.md`, `.claude/rules/grounding-and-privacy.md`
 
-**Shared code:** with `feat/backup-hourly-page` (#123), which is being planned: it may change `apps/server/src/groundly_server/modules/sharing/` and read what a restore marked, the empty confirmation that this plan leaves as it is. With `feat/remote-pairing`: both rule files, `docs/v2/architecture-map.md` and `docs/v2/parity.md`. With `fix/markdown-passages`: `.claude/rules/architecture.md`. With PR 286 (`ci/backup-kills-job`): `tooling/ci_jobs.py`, only if `test_ci_table.py` asks for a new entry. No other open branch touches the code this plan changes, and none raises the version of `subject.db`.
+**Shared code:**
+- With `feat/backup-hourly-page` (#123), by its plan at `c62daab4`: `apps/server/src/groundly_server/modules/grounding/application/citations.py`: `CitationLookup._look_up` and `check_import` return there how many citations they marked. Here Task 4 takes the building of a request out of `_look_up`. It doesn't change what the two return.
+- With #123 too: `apps/server/src/groundly_server/modules/sharing/` (`application.py`, `domain.py`, `ports.py`), `apps/server/src/groundly_server/modules/system/` (`application.py`, `ports.py`), `apps/server/src/groundly_server/container.py`, `apps/server/src/groundly_server/hosts/api.py`, `packages/contracts/src/groundly_contracts/api.py`, `packages/client/src/groundly_client/__init__.py` and `apps/cli/src/groundly_cli/app.py`.
+- With #123 too, generated: `apps/ui/openapi.json`, `apps/ui/src/lib/api/schema.d.ts` and the built page in `apps/server/src/groundly_server/static/`. Whichever lands second generates them again and never merges them by hand.
+- With #123 too: `.claude/rules/architecture.md`, `docs/v2/parity.md` and `docs/v2/architecture-map.md`.
+- With #123 too, tests: `tests/server/test_citation_lookup.py`, `test_restore.py` and `test_import.py`, `tests/integration/test_backup_http.py`, `tests/client/test_client.py`, `tests/contracts/test_dtos.py` and `tests/browser/test_sharing.py`.
+- With `feat/remote-pairing`: both rule files, `docs/v2/architecture-map.md` and `docs/v2/parity.md`. With `fix/markdown-passages`: `.claude/rules/architecture.md`. With PR 286 (`ci/backup-kills-job`): `tooling/ci_jobs.py`, only if `test_ci_table.py` asks for a new entry.
+- No other open branch touches the code this plan changes, and none raises the version of `subject.db`.
 
 **Lands after:** `backup-restore` (#122)
 
@@ -25,7 +32,7 @@
 - **An engine that missed limits of the gates is offered.** Today: no engine is offered, and the rule is that both gates pass first. After this change: MinerU is offered, as experimental, if it reaches at least 46 of 47 `passc` topics and 76 of 80 real questions and every other limit. The limits stay. Spec: the extraction spec orders it, in Choosing an engine.
 - **Citations in a bundle.** A citation that is current in the exported course can arrive as "changed", and a question that rests only on such citations is then not drawn. Today: the import refuses the whole bundle, also that of a restored course with a citation the restore didn't find. After this change: it imports, and the export says how many citations it marked. Spec: orders it, in Saved citations of the extraction spec. It doesn't name restored courses.
 - **A confirmation left out of a bundle.** A confirmation at the very revision where the text wasn't found isn't written, because it would make the marked citation current again. The citation then shows the page of its snapshot. Today: every confirmation is written but the empty one of a restore. After this change: all but those and the ones at the mark's revision. Spec: follows from the extraction spec's rule that a citation is "changed" while "no confirmation at it exists". It doesn't name the missing line.
-- **A backup leaves marks out.** Today: there are no marks, and the empty confirmation of a restore isn't in a backup either. After this change: a backup holds neither, and the next restore asks RAG again. A marked citation comes back unmarked if its file is no longer in the index by then. Spec: the backup and sharing spec orders it, under "A current citation whose text isn't on the page it names".
+- **A backup leaves marks out.** Today: there are no marks, and the empty confirmation of a restore isn't in a backup either. After this change: a backup holds neither, and the next restore asks RAG again. A marked citation comes back unmarked if its file is no longer in the index by then, or is at another revision than the marked one. If the file later returns to the marked revision, the citation reads current in the restored course. Spec: the backup and sharing spec orders it, under "A current citation whose text isn't on the page it names". It names the file that left the index, but not the one at another revision.
 - **An older Groundly refuses a bundle that holds a mark,** because it refuses unknown fields. Today: it refuses such a bundle because of the citation itself. After this change: it refuses it because of the field. A bundle without marks is still readable, and so is every backup. Spec: follows from the backup and sharing spec, which refuses a line with an unknown field, and from the extraction spec, which keeps the format number.
 - **An export takes longer.** Today: an export asks RAG once. After this change: it also asks once for each file in the bundle that has current citations without a handle, 500 citations at a time, while the course is held. Spec: the extraction spec orders the lookup, in Saved citations.
 - **Files an engine failed on.** Today: a bundle leaves failed files out, their citations read "removed" after an import, and nothing says so for citations. After this change: the same, and the export and the page say how many. An engine fails on more files (in the baseline 13 of 200 for Granite, 3 for MinerU). Spec: the extraction spec orders it, in Saved citations.
@@ -169,7 +176,9 @@ A table of its own, because evidence rows are written once and never updated. `S
 
 A key in `marks` that no row has is ignored. If the row's confirmation is at the mark's revision, write `"confirmation": null`: a confirmation there would make the citation current again. A confirmation at another revision stays. An empty confirmation itself is never written, as today. Nothing is stored in the dumped course.
 
-Without step 2, an export of a restored course writes such a citation without a mark and as current, and the import refuses the whole bundle. It needs no RAG, so it also works for an export without the part `index`: the restore's answer is already stored, and stored answers travel in every bundle.
+Without step 2, an export of a restored course writes such a citation without a mark and as current, and the import refuses the whole bundle. It needs no RAG, because the restore's answer is already stored.
+
+A bundle with citations always has an index: `map` rests on `index` and `questions` on `map` (`RESTS_ON` in `S/modules/sharing/domain.py`), and Groundly refuses an export or a bundle without what a part rests on. Don't loosen `RESTS_ON`.
 
 **Load.** `_Writer.evidence` inserts a row into `evidence_marks` when the line has the field. `_load` refuses a line whose mark and confirmation name the same revision, with "a confirmation names the revision at which the text was not found". A mark that names neither the passage's revision nor the file's is accepted, because it has no effect.
 
@@ -181,7 +190,7 @@ Without step 2, an export of a restored course writes such a citation without a 
   - `test_an_empty_confirmation_becomes_a_mark_in_a_bundle`: at its file's present revision, also when that isn't the citation's own. None for a file the scan didn't find, for one that waits or failed in the active index, and none with `None`. The course keeps its empty confirmation.
   - `test_a_loaded_mark_makes_the_citation_changed`.
   - `test_a_mark_that_contradicts_a_confirmation_is_refused`, and a mark that is no sha256 is refused without quoting it.
-  - `test_export.py::test_a_stored_mark_is_in_every_bundle`: through the export handler, with and without the part `index`.
+  - `test_export.py::test_a_stored_mark_is_in_every_bundle`: through the export handler, with the parts `index,map` and with all parts.
   - `test_restore.py::test_a_course_with_a_stored_mark_is_backed_up_and_looked_up_again`: the list in the folder has no such field. The restore asks RAG about the citation (let `Search` there record its requests). If RAG finds the text, it is current. If not, it reads "changed" through the empty confirmation. `evidence_marks` is empty both times.
 - [ ] **Step 2:** Run them and see them fail.
 - [ ] **Step 3:** Implement.
@@ -200,12 +209,12 @@ Without step 2, an export of a restored course writes such a citation without a 
 
 `sharing/ports.py` gets a protocol `CitationMarks` with this method, and `container.py` adds it to the `AnyOf[...]` that already provides `CitationLookup`.
 
-**Export.** In `ExportBundleHandler._gather`, under the course's admission, after `_export_passages` and before `dump`: if both `index` and `map` are in `parts`, call `missing` and pass its answer to `dump`. Otherwise keep passing `{}`: stored marks and a restore's empty confirmations still travel. `missing` never asks about a citation with an empty confirmation, because it isn't current. `dump` marks it by itself, so the two never name the same one. If the lookup fails, the error goes up as it is. The existing `except BaseException` removes the staging folder, and the API already maps those errors.
+**Export.** In `ExportBundleHandler._gather`, under the course's admission, after `_export_passages` and before `dump`: if `map` is in `parts`, call `missing` and pass its answer to `dump`, in place of Task 3's `{}`. The index is then always in the bundle too. `missing` never asks about a citation with an empty confirmation, because it isn't current. `dump` marks it by itself, so the two never name the same one. If the lookup fails, the error goes up as it is. The existing `except BaseException` removes the staging folder, and the API already maps those errors.
 
 **Two counts,** never added up, both on `MapCounts` with the default 0 and `compare=False`, like `highest_topic` and `highest_question` there:
 
 - `marked`: how many rows `dump` wrote with a mark from `marks` or for an empty confirmation. Counting what `missing` returned would be too high, because `--parts index,map` leaves out evidence that only questions cite. Marks stored in `evidence_marks` don't count: they came with an earlier bundle, and that export counted them.
-- `unread`: how many rows `dump` wrote whose citation is current (`evidence_state`, with its mark) and whose file the course's active index failed to read: the outcome of that index at the file's present revision is `failed`. A waiting, skipped or missing file doesn't count. It needs neither RAG nor the part `index`. The snapshot gets a method `unread() -> Collection[str]` that returns the keys of such citations, and `_dump` counts the written rows among them.
+- `unread`: how many rows `dump` wrote whose citation is current (`evidence_state`, with its mark) and whose file the course's active index failed to read: the outcome of that index at the file's present revision is `failed`. A waiting, skipped or missing file doesn't count. It needs no RAG. The snapshot gets a method `unread() -> Collection[str]` that returns the keys of such citations, and `_dump` counts the written rows among them.
 
 Both go through `Exported` and `Prepared` (`PreparedExports.keep` copies them), as `marked: int` and `unread: int`:
 
@@ -224,8 +233,8 @@ For `unread`: `<n> citations come from files this index could not read. Those fi
   - `test_citation_lookup.py::test_missing_names_only_current_citations_not_found`: of a found, a not found, an already changed and a marked citation, only the second is in the answer, and RAG is asked only about the first two. One from a file the index failed to read isn't asked about. More than 500 citations take two requests. The store gets no write.
   - `test_export.py::test_an_export_marks_citations_its_index_does_not_hold`: `marked` is 1, and the exported course's rows are unchanged.
   - `test_bank_transfer.py::test_only_written_marks_are_counted`: with the parts `index,map` and one marked citation of a topic and one that only a question cites, `marked` is 1. With a third citation of a topic that has an empty confirmation, it is 2, and a mark stored in `evidence_marks` adds nothing.
-  - `test_bank_transfer.py::test_citations_from_files_that_could_not_be_read_are_counted_apart`: `unread` counts a current citation of a failed file, also one that is current through a confirmation. It doesn't count one of a waiting file, of a file the scan didn't find, of a file that failed only in another index, or one that is already changed. The same number comes without the part `index`, and `marked` doesn't include them.
-  - `test_export.py::test_an_export_without_index_or_map_asks_nothing`. Without `index`, a citation with an empty confirmation is still marked and counted.
+  - `test_bank_transfer.py::test_citations_from_files_that_could_not_be_read_are_counted_apart`: `unread` counts a current citation of a failed file, also one that is current through a confirmation. It doesn't count one of a waiting file, of a file the scan didn't find, of a file that failed only in another index, or one that is already changed. `marked` doesn't include them.
+  - `test_export.py::test_an_export_without_the_map_asks_nothing`: with `materials` alone and with `materials,index`, the lookup gets no call, and both counts are 0.
   - `test_export.py::test_a_failed_lookup_fails_the_export_and_leaves_no_file`, for `RagFailed`, `RagUnavailable` and `IndexNotBuilt`: the error's cause is kept and no staging folder is left.
   - `test_export_http.py::test_both_counts_are_in_the_headers_and_in_a_prepared_bundle`, and `test_client.py`: the client returns both, and 0 without the headers.
   - `test_cli.py::test_export_says_both_counts`: each for 0 (no line), 1 and 3, and both together in two lines.
@@ -250,7 +259,7 @@ A backup of a course on another engine already restores: the restore gives each 
 
 - [ ] **Step 1: Write the tests.**
   - `test_a_backup_of_a_switched_course_restores`: back the course up and restore it in the second home. The job succeeds. Every citation of the PDF reads `changed` with its text, and every citation of the note, every question, topic and attempt reads as before. The course that was backed up is unchanged, and a second backup of it says `unchanged`.
-  - `test_a_restored_course_is_exported_and_imported`: export that restored course and import the bundle under another name. The import succeeds. The same citations read `changed` with their text, and all others as before. The export's `marked` is the number of the PDF's citations. Repeat it for an export without the part `index`: the same citations read `changed` and `marked` is the same.
+  - `test_a_restored_course_is_exported_and_imported`: export that restored course and import the bundle under another name. The import succeeds. The same citations read `changed` with their text, and all others as before. The export's `marked` is the number of the PDF's citations.
 - [ ] **Step 2:** Run them. Both should pass at once. Prove that they can fail: once without `mark_missing` in the restore, once without `lost` in the export, and put each back.
 - [ ] **Step 3:** Run `tests/integration/test_engine_choice.py`, `test_backup_core.py` and `test_backup_http.py`, and the checks.
 - [ ] **Step 4: Commit** `test(sharing): back up, restore and export a course on another engine`.
