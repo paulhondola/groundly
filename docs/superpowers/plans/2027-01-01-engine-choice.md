@@ -426,8 +426,8 @@ Only after Task 10 is done. Granite's `offered=False` stays.
 
 **Files:** create `apps/cli/src/groundly_cli/index_help.py`. Modify `apps/cli/src/groundly_cli/app.py` and `R/presets.py`. Test in `tests/cli/test_cli.py`, `tests/rag/test_presets.py`, `tests/rag/test_granite.py`, `tests/rag/test_mineru.py`, `tests/integration/test_index_presets.py`, `tests/integration/test_semantic_index.py`, `tests/integration/test_models.py`.
 
-- [ ] **Step 1: Move the help.** `index_help.py` holds one constant, `INDEX_HELP`, the present help of `--index` (`app.py`, lines 324 to 328), and `app.py` uses it. In `test_a_third_engine_is_built_and_searched_through_core`, the search for engine names skips exactly this file. Commit `refactor(cli): keep the help of --index in one place`.
-- [ ] **Step 2:** Write the failing tests, then remove `offered=False` from the preset `mineru` and add MinerU's sentences to `INDEX_HELP`.
+- [x] **Step 1: Move the help.** `index_help.py` holds one constant, `INDEX_HELP`, the present help of `--index` (`app.py`, lines 324 to 328), and `app.py` uses it. In `test_a_third_engine_is_built_and_searched_through_core`, the search for engine names skips exactly this file. Commit `refactor(cli): keep the help of --index in one place`.
+- [x] **Step 2:** Write the failing tests, then remove `offered=False` from the preset `mineru` and add MinerU's sentences to `INDEX_HELP`.
 
   The help says, in words a student knows:
   1. what it is: "`mineru` (experimental) reads PDFs and images with the MinerU model";
@@ -457,8 +457,8 @@ Only after Task 10 is done. Granite's `offered=False` stays.
   | `tests/rag/test_granite.py::test_a_job_on_granite_is_refused_as_not_offered`, line 410 | still refused as not offered, with "use one of: default, fixed, mineru" |
   | `tests/rag/test_mineru.py::test_minerus_preset_is_not_offered`, line 493 | Becomes `test_minerus_preset_is_offered`: `offered` is `True`, and the job without the model is refused with "MinerU's model isn't installed — run `groundly models install mineru`" (with `cannot_run` giving no cause, as CI has no GPU). |
   | `test_mineru.py::test_a_job_is_refused_with_the_first_cause`, line 480 | "MinerU's model isn't installed — run `groundly models install mineru`" |
-- [ ] **Step 3:** Run the seven files (MinerU's with `--extra research`), `tests/architecture/test_openapi_drift.py`, the test that pins the MCP tools, and the checks. Check that `S/static/` is unchanged. Commit `feat(rag): offer mineru`, with the help and its tests.
-- [ ] **Step 4:** This is the last code task. In `tests/integration`, run the files this card touches: `test_engine_choice.py`, `test_models.py`, `test_index_presets.py`, `test_semantic_index.py`, `test_index_switch.py`, `test_citations_by_text.py`, `test_export_http.py`, `test_import_http.py`, `test_backup_core.py` and `test_backup_http.py`, with `-n 4 --dist worksteal`. CI runs the rest. Fix what fails in a commit of its own.
+- [x] **Step 3:** Run the seven files (MinerU's with `--extra research`), `tests/architecture/test_openapi_drift.py`, the test that pins the MCP tools, and the checks. Check that `S/static/` is unchanged. Commit `feat(rag): offer mineru`, with the help and its tests.
+- [x] **Step 4:** This is the last code task. In `tests/integration`, run the files this card touches: `test_engine_choice.py`, `test_models.py`, `test_index_presets.py`, `test_semantic_index.py`, `test_index_switch.py`, `test_citations_by_text.py`, `test_export_http.py`, `test_import_http.py`, `test_backup_core.py` and `test_backup_http.py`, with `-n 4 --dist worksteal`. CI runs the rest. Fix what fails in a commit of its own.
 
 ---
 
