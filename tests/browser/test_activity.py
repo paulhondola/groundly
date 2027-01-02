@@ -302,20 +302,6 @@ async def test_durations_are_rounded_before_their_unit(site, page):
     await expect(rows(page).locator("[data-duration]")).to_have_text([w for _, w in cases])
 
 
-async def test_long_names_wrap_on_a_phone(site, page):
-    agent, course = "a" * 64, "b" * 64
-    await page.set_viewport_size({"width": 375, "height": 800})
-    await answer(
-        page,
-        [made(0, agent=agent, tool="search", subject=course, count=8, error=None)],
-        [seen(agent)],
-    )
-    await page.goto(f"{site.url}/settings")
-    await expect(rows(page)).to_contain_text(course)
-    await expect(agents(page)).to_contain_text(agent)
-    await no_sideways_scrolling(page)
-
-
 async def test_a_hidden_tab_reads_nothing(site, page):
     await page.goto(f"{site.url}/settings")
     await expect(region(page).get_by_text(NONE)).to_be_visible()

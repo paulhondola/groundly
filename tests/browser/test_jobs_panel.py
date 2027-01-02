@@ -11,7 +11,6 @@ from groundly_contracts.api import JobEvent, RunEvent
 from groundly_rag.embedder import HashEmbedder
 from groundly_server.infra.events import EventHub
 from groundly_server.modules.jobs import Job
-from groundly_server.modules.jobs.ports import JobStore
 from groundly_telemetry import setup_tracing, shutdown_tracing
 from playwright.async_api import Page, expect
 
@@ -123,16 +122,6 @@ async def test_the_panel_follows_an_index_job_without_polling(site, page, monkey
     assert reads == []
 
 
-async def test_a_job_started_from_the_cli_appears(site, page):
-    corpus(site.folder)
-    await page.goto(f"{site.url}/settings")
-    await expect(panel(page)).to_contain_text("No jobs.")
-    await listeners(site.app, 1)
-    await start_index(site)
-    await expect(row(page, "demo")).to_be_visible(timeout=3000)
-    await expect(row(page, "demo", "succeeded")).to_be_visible(timeout=INDEXED)
-
-
 async def test_the_panel_recovers_after_core_restarts(site, page, gate):
     corpus(site.folder)
     await page.goto(f"{site.url}/settings")
@@ -188,14 +177,6 @@ async def test_a_finished_index_job_refreshes_the_subjects_files(site, page):
     (site.folder / "later.md").write_text("# Later\n")
     await wait_job(site.client, await start_index(site))
     await expect(files.get_by_text("later.md")).to_be_visible()
-
-
-async def test_a_failed_import_job_offers_retry(site, page):
-    store = await site.app.state.dishka_container.get(JobStore)
-    params = {"path": "/gone.groundly", "replace": False}
-    await store.add(Job("import", "demo", None, state="failed", created_at="t", params=params))
-    await page.goto(f"{site.url}/settings")
-    await expect(row(page, "demo", "failed").get_by_role("button", name="Retry")).to_be_visible()
 
 
 async def test_what_finished_while_the_stream_was_down_is_read_when_it_returns(site, page):

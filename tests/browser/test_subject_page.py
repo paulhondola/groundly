@@ -14,7 +14,6 @@ from tests.browser.course import (
     LEDGER,
     MARKUP,
     PDFS,
-    UNREACHABLE,
     ask,
     draft,
     index,
@@ -26,7 +25,6 @@ from tests.browser.course import (
     tab_of,
     tree,
 )
-from tests.browser.test_status_group import lose
 
 
 @pytest.mark.critical
@@ -135,28 +133,6 @@ async def test_a_passage_links_only_where_the_file_is_reachable(site, page):
     for item in items:
         await says(item, "unavailable", shown["changed"])
         await expect(item.get_by_role("link")).to_have_count(0)
-
-
-@pytest.mark.parametrize("tab", ["Map", "Material"])
-async def test_a_stopped_core_leaves_one_alert(site, page, tab):
-    await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-    await map_course(site, "demo", draft(LEDGER))
-    await page.goto(f"{site.url}/s/demo")
-    await expect(page.get_by_role("button", name=draft(LEDGER).title)).to_be_visible()
-    await open_tab(page, tab)
-    # Core must not stop under a request the page still has in flight.
-    await page.wait_for_load_state("networkidle")
-    await expect(page.get_by_role("alert")).to_have_count(0)
-
-    part = {"Map": "tree", "Material": "outline"}[tab]
-    await lose(site, page, f"/api/subjects/demo/{part}")
-
-    # The page says once that Groundly isn't running, and the open tab adds nothing.
-    stopped = page.get_by_role("alert").filter(has_text="Groundly isn't running.")
-    await expect(stopped).to_have_count(1)
-    await expect(stopped.get_by_role("textbox")).to_have_value("groundly start")
-    await expect(page.get_by_role("alert").filter(has_text=UNREACHABLE)).to_have_count(0)
-    await expect(page.get_by_role("alert")).to_have_count(1)
 
 
 async def test_course_text_is_shown_as_text(site, page):

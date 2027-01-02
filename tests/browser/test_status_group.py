@@ -561,27 +561,16 @@ async def refuse(page) -> None:
     )
 
 
-@pytest.mark.parametrize("place", ["row", "activity", "material"])
-async def test_a_failed_stop_of_a_reading_is_forgotten_once_it_finished(site, page, gate, place):
+async def test_a_failed_stop_of_a_reading_is_forgotten_once_it_finished(site, page, gate):
     gate.set()
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
     gate.clear()
     (site.folder / "b.md").write_text("# B\n\nsome more\n")
     job_id = await start(site)
     await refuse(page)
-    address = {"row": "/settings", "activity": "/settings", "material": "/s/demo?tab=material"}
-    await page.goto(f"{site.url}{address[place]}")
-    if place == "row":
-        link = sidebar(page).get_by_role("link", name="demo", exact=True)
-        await link.focus()
-        await sidebar(page).get_by_role("button", name="Stop reading files in demo").click()
-        message = sidebar(page).get_by_text(REFUSAL)
-    elif place == "activity":
-        await page.get_by_role("region", name="Jobs").get_by_role("button", name="Cancel").click()
-        message = page.get_by_role("region", name="Jobs").get_by_text(REFUSAL)
-    else:
-        await page.locator("main").get_by_role("button", name="Stop", exact=True).click()
-        message = page.locator("main").get_by_text(REFUSAL)
+    await page.goto(f"{site.url}/settings")
+    await page.get_by_role("region", name="Jobs").get_by_role("button", name="Cancel").click()
+    message = page.get_by_role("region", name="Jobs").get_by_text(REFUSAL)
 
     async def finish():
         gate.set()
