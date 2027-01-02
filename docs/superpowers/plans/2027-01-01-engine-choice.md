@@ -213,7 +213,7 @@ A bundle with citations always has an index: `map` rests on `index` and `questio
 
 **Two counts,** never added up, both on `MapCounts` with the default 0 and `compare=False`, like `highest_topic` and `highest_question` there:
 
-- `marked`: how many rows `dump` wrote with a mark from `marks` or for an empty confirmation. Counting what `missing` returned would be too high, because `--parts index,map` leaves out evidence that only questions cite. By the owner's decision of 2 January 2027, a mark stored in `evidence_marks` that still holds counts too, also one that came with an earlier bundle: its file is in the bundle at the marked revision, and the text isn't confirmed at it. One citation is counted once.
+- `marked`: how many rows `dump` wrote with a mark from `marks` or for an empty confirmation. Counting what `missing` returned would be too high, because `--parts index,map` leaves out evidence that only questions cite. Marks stored in `evidence_marks` don't count: they came with an earlier bundle, and that export counted them.
 - `unread`: how many rows `dump` wrote whose citation is current (`evidence_state`, with its mark) and whose file the course's active index failed to read: the outcome of that index at the file's present revision is `failed`. A waiting, skipped or missing file doesn't count. It needs no RAG. The snapshot gets a method `unread() -> Collection[str]` that returns the keys of such citations, and `_dump` counts the written rows among them.
 
 Both go through `Exported` and `Prepared` (`PreparedExports.keep` copies them), as `marked: int` and `unread: int`:
@@ -232,7 +232,7 @@ For `unread`: `<n> citations come from files this index could not read. Those fi
 - [x] **Step 1: Write the failing tests.**
   - `test_citation_lookup.py::test_missing_names_only_current_citations_not_found`: of a found, a not found, an already changed and a marked citation, only the second is in the answer, and RAG is asked only about the first two. One from a file the index failed to read isn't asked about. More than 500 citations take two requests. The store gets no write.
   - `test_export.py::test_an_export_marks_citations_its_index_does_not_hold`: `marked` is 1, and the exported course's rows are unchanged.
-  - `test_bank_transfer.py::test_only_written_marks_are_counted`: with the parts `index,map` and one marked citation of a topic and one that only a question cites, `marked` is 1. With a third citation of a topic that has an empty confirmation and a fourth with a mark stored in `evidence_marks`, it is 3.
+  - `test_bank_transfer.py::test_only_written_marks_are_counted`: with the parts `index,map` and one marked citation of a topic and one that only a question cites, `marked` is 1. With a third citation of a topic that has an empty confirmation, it is 2, and a mark stored in `evidence_marks` adds nothing.
   - `test_bank_transfer.py::test_citations_from_files_that_could_not_be_read_are_counted_apart`: `unread` counts a current citation of a failed file, also one that is current through a confirmation. It doesn't count one of a waiting file, of a file the scan didn't find, of a file that failed only in another index, or one that is already changed. `marked` doesn't include them.
   - `test_export.py::test_an_export_without_the_map_asks_nothing`: with `materials` alone and with `materials,index`, the lookup gets no call, and both counts are 0.
   - `test_export.py::test_a_failed_lookup_fails_the_export_and_leaves_no_file`, for `RagFailed`, `RagUnavailable` and `IndexNotBuilt`: the error's cause is kept and no staging folder is left.
@@ -275,7 +275,7 @@ A backup of a course on another engine already restores: the restore gives each 
 **Until Task 11, no real engine is offered.** So the tests get one of their own: `create_app(extra_presets=[THROWAWAY_PRESET], extra_engines=[replace(THROWAWAY, model="throwaway")])` with `THROWAWAY_MODEL` in the store, as `test_no_request_fetches_an_optional_model` and `optional_model_core` already do. `THROWAWAY_PRESET` is offered. An engine that isn't offered is the same with `replace(THROWAWAY_PRESET, offered=False)`.
 
 **Contracts.**
-- `RagInstallRequest.purpose` gets the value `"model"`, and the request a field `model: str | None = None` (any text, so that an empty or very long name gets the words for an unknown one). A validator requires `model` exactly when the purpose is `"model"`.
+- `RagInstallRequest.purpose` gets the value `"model"`, and the request a field `model: str | None = None` (1 to 100 characters). A validator requires `model` exactly when the purpose is `"model"`.
 - `InstallModelsBody(name: str | None = None)` with the same bounds replaces `Empty` on `POST /api/models/install`. `{}` stays valid.
 - `ModelInfo.state` gets the value `"optional"`.
 
@@ -289,7 +289,7 @@ A backup of a course on another engine already restores: the restore gives each 
 
 **Cause.** `ModelMissing` keeps its text, "Granite's model isn't installed", because the store doesn't know what is offered. `R/app.py` adds " — run `groundly models install <engine>`" in the two places that raise or catch it for an engine, `_refuse_unbuildable` and `_prepare`, but only if the preset is offered and the model is simply not installed, not damaged. `ModelMissing` gets an attribute for its reason, so that this isn't read from the text. Pin in a test that each engine's `model`, where it has one, equals the engine's name.
 
-**Core.** `ModelAdmin.install(name: str | None = None)` and `InstallModels(name: str | None = None)`. `infra/rag.py` turns 422 into `UnknownModel(ValueError)` and 409 into `ModelRefused(RuntimeError)`, both new in `infra/workers.py` with the service's message, and every other failure into `RagFailed` as today. `hosts/api.py` maps them to 422 and 409.
+**Core.** `ModelAdmin.install(name: str | None = None)` and `InstallModels(name: str | None = None)`. `infra/rag.py` turns 422 into `UnknownModel(ValueError)` and 409 into `ModelRefused(RagFailed)`, both new in `infra/workers.py` with the service's message, and every other failure into `RagFailed` as today. `hosts/api.py` maps them to 422 and 409. In `_STATUS`, `ModelRefused` goes before `RagFailed`, because the first match wins.
 
 **CLI.** `groundly models install [NAME]`:
 - Without a name: as today, but "all models are installed" ignores models in the state `optional`.
