@@ -22,6 +22,7 @@ from groundly_contracts.api import (
     IndexBody,
     IndexInfo,
     IndexList,
+    InstallModelsBody,
     JobDetail,
     JobInfo,
     JobList,
@@ -200,10 +201,9 @@ class Client:
     def models(self) -> ModelList:
         return self._call(ModelList, "GET", "/api/models")
 
-    def install_models(self) -> ModelList:
-        return self._call(
-            ModelList, "POST", "/api/models/install", json=Empty().model_dump(), timeout=None
-        )
+    def install_models(self, name: str | None = None) -> ModelList:
+        body = InstallModelsBody(name=name).model_dump(exclude_none=True)
+        return self._call(ModelList, "POST", "/api/models/install", json=body, timeout=None)
 
     def uninstall_models(self) -> Uninstalled:
         return self._call(Uninstalled, "POST", "/api/models/uninstall", json=Empty().model_dump())

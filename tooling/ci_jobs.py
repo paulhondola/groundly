@@ -131,6 +131,7 @@ JOBS = {
             "tests/e2e/test_acceptance.py tests/rag/conftest.py tests/rag/test_engine.py"
             " tests/rag/test_granite.py tests/rag/test_mineru.py tests/fixtures"
             " tests/rag/mineru_worker.py tests/rag/real_engine.py tests/presets.py"
+            " tests/rag/stub_fetcher.py"
         ),
     ),
     "windows": (

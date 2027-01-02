@@ -2,6 +2,7 @@ import pytest
 from groundly_contracts.api import (
     FusedPlace,
     HitExplain,
+    InstallModelsBody,
     JobDetail,
     JobEvent,
     JobInfo,
@@ -15,6 +16,7 @@ from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagHit,
     RagHitExplain,
+    RagInstallRequest,
     RagSearchRequest,
 )
 from pydantic import ValidationError
@@ -198,3 +200,22 @@ def test_the_progress_twins_differ_only_in_their_ids():
         assert told["$defs"][name]["properties"]["id"]["type"] == "string"
         told["$defs"][name]["properties"]["id"]["type"] = "integer"
     assert told == public
+
+
+def test_a_model_name_is_taken_exactly_for_the_purpose_model():
+    assert RagInstallRequest(purpose="model", model="mineru").model == "mineru"
+    assert RagInstallRequest(purpose="all").model_dump_json() == '{"purpose":"all"}'
+    refused = [
+        {"purpose": "model"},
+        {"purpose": "all", "model": "mineru"},
+        {"purpose": "index", "model": "mineru"},
+        {"purpose": "model", "model": ""},
+        {"purpose": "model", "model": "x" * 101},
+    ]
+    for fields in refused:
+        with pytest.raises(ValidationError):
+            RagInstallRequest.model_validate(fields)
+    assert InstallModelsBody().name is None
+    for name in ("", "x" * 101):
+        with pytest.raises(ValidationError):
+            InstallModelsBody(name=name)

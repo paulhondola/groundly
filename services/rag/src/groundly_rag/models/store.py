@@ -9,7 +9,7 @@ import stat
 import subprocess
 import sys
 import threading
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from concurrent.futures import FIRST_EXCEPTION, Future, wait
 from pathlib import Path
 from uuid import uuid4
@@ -55,11 +55,13 @@ class ModelFetchError(RuntimeError):
 
 
 class ModelMissing(RuntimeError):
-    """A model folder is not installed under Groundly's model root. `engine_title` is that of an
-    optional model, whose cause names no command: `models install` doesn't install it."""
+    """A model folder is not installed under Groundly's model root. `reason` says what is wrong
+    with one that can't be used; None means it is simply not there. `engine_title` is that of an
+    optional model, whose cause names no command: only the caller knows if it can be installed."""
 
     def __init__(self, name: str, reason: str | None = None, engine_title: str = "") -> None:
         self.name = name
+        self.reason = reason
         if reason:
             cause = f"{name}: {reason}"
         elif engine_title:
@@ -149,18 +151,19 @@ class ModelStore:
         with self._lock:
             return list(self._in_flight)
 
-    def listing(self) -> ModelList:
-        """Return each catalog model's state and byte counts, plus total disk usage under root."""
+    def listing(self, leave_out: Container[str] = ()) -> ModelList:
+        """Return the state and byte counts of each catalog model not named in `leave_out`, plus
+        total disk usage under root."""
         with self._lock:
             fetching = set(self._in_flight)
         models: list[ModelInfo] = []
         for spec in self._specs.values():
+            if spec.name in leave_out:
+                continue
             try:
                 final = self.path(spec.name)
             except ModelMissing:
                 final = None
-            if final is None and spec.engine_title:
-                continue
             if final is not None:
                 models.append(
                     ModelInfo(
@@ -188,7 +191,7 @@ class ModelStore:
                     ModelInfo(
                         name=spec.name,
                         revision=spec.revision,
-                        state="missing",
+                        state="optional" if spec.engine_title else "missing",
                         size=0,
                         downloaded=0,
                         total=spec.total,

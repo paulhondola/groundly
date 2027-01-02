@@ -1422,6 +1422,14 @@ export interface components {
       /** Items */
       items: components["schemas"]["IndexInfo"][];
     };
+    /**
+     * InstallModelsBody
+     * @description Without a name, every model Groundly needs; with one, that engine's optional model.
+     */
+    InstallModelsBody: {
+      /** Name */
+      name?: string | null;
+    };
     /** JobCounts */
     JobCounts: {
       /** Queued */
@@ -1619,7 +1627,7 @@ export interface components {
        * State
        * @enum {string}
        */
-      state: "installed" | "missing" | "downloading";
+      state: "installed" | "missing" | "downloading" | "optional";
       /** Total */
       total: number;
     };
@@ -2751,7 +2759,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["Empty"];
+        "application/json": components["schemas"]["InstallModelsBody"];
       };
     };
     responses: {

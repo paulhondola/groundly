@@ -297,7 +297,7 @@ A backup of a course on another engine already restores: the restore gives each 
 - `groundly models` prints an optional model as `optional     <size> to download`.
 - `groundly models uninstall`: `missing` and `optional` both count as not installed. The question ends "The next index or search will download the required models again; an optional model has to be installed again by name." The last line: "deleted <size> — the next index or search downloads the required models again. Install an optional model again with `groundly models install <name>`".
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_store.py`: `test_an_optional_model_is_listed_only_once_installed` becomes `test_an_optional_model_is_listed_as_optional_until_installed`. Add the state while it downloads, and a name left out. The message stays.
   - `test_models.py::test_a_name_installs_only_that_model`: the stub fetcher's recorded calls name one model.
   - `test_models.py::test_a_refused_name_downloads_nothing`: an unknown name, `docling`, an engine that isn't offered, a wrong platform, a missing extra. The first three get the same answer but for the name, and it lists the offered one. The same without any offered engine. For each: the status, the message, no recorded fetch, and `models/` unchanged.
@@ -310,10 +310,10 @@ A backup of a course on another engine already restores: the restore gives each 
   - In the new tests on RAG's answers and lists, pass the presets `granite` and `mineru` with `offered=False` in `extra_presets`, which replaces a built-in preset of the same name. Then Task 11 doesn't change what they expect.
   - `test_cli.py`: one test for each line of the CLI list above, and `test_an_installed_required_model_is_still_refused_by_name`: `bge-m3` and `docling` are listed as installed, the command asks Core, prints its refusal and exits 1.
   - `test_system.py`, `test_client.py`, `test_dtos.py`: the name is passed on, an unknown one is 422, a refused one 409, and the validator holds.
-- [ ] **Step 2:** Run them and see them fail.
-- [ ] **Step 3:** Implement. Regenerate with `uv run --locked python tooling/export_openapi.py` and, in `apps/ui`, `pnpm run gen:api`. Then `pnpm run build` there, and check that `git status` shows nothing under `S/static/`. Only generated types change here, and they don't reach the build.
-- [ ] **Step 4:** Run the named files, `tests/contracts/test_http_rag.py`, `tests/architecture/test_openapi_drift.py` and the checks. Run `tests/rag/test_mineru.py` with `--extra research`.
-- [ ] **Step 5: Commit** `feat(models): install an engine's model by name`.
+- [x] **Step 2:** Run them and see them fail.
+- [x] **Step 3:** Implement. Regenerate with `uv run --locked python tooling/export_openapi.py` and, in `apps/ui`, `pnpm run gen:api`. Then `pnpm run build` there, and check that `git status` shows nothing under `S/static/`. Only generated types change here, and they don't reach the build.
+- [x] **Step 4:** Run the named files, `tests/contracts/test_http_rag.py`, `tests/architecture/test_openapi_drift.py` and the checks. Run `tests/rag/test_mineru.py` with `--extra research`.
+- [x] **Step 5: Commit** `feat(models): install an engine's model by name`.
 
 ---
 

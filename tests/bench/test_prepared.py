@@ -264,6 +264,7 @@ def test_kinds_of_causes_hold_no_name(title):
     }
     computer = [
         f"{title}'s model isn't installed",
+        f"{title}'s model isn't installed — run `groundly models install {title.lower()}`",
         f"{title}'s model couldn't be loaded: x",
         f"the GPU failed while {title} read page 12",
         (
@@ -271,7 +272,7 @@ def test_kinds_of_causes_hold_no_name(title):
             "memory"
         ),
     ]
-    assert prepared.failure_kinds(computer) == {"computer": 4}
+    assert prepared.failure_kinds(computer) == {"computer": 5}
 
 
 def test_a_gate_records_both_readings(groundly, monkeypatch, tmp_path):

@@ -480,6 +480,31 @@ async def test_a_job_is_refused_with_the_first_cause(tmp_path, monkeypatch):
         await refused("MinerU's model isn't installed")
 
 
+async def test_installing_mineru_is_refused_where_it_cannot_run(tmp_path, monkeypatch):
+    stub = Path(__file__).parent / "stub_fetcher.py"
+    monkeypatch.setenv("GROUNDLY_RAG_FETCHER", str(stub))
+    monkeypatch.setattr(engines.sys, "platform", "linux")
+    [preset] = [p for p in PRESETS if p.name == "mineru"]
+    async with _rag(tmp_path, extra_presets=[replace(preset, offered=True)]) as client:
+
+        async def refused(cause):
+            asked = {"purpose": "model", "model": "mineru"}
+            reply = await client.post("/models/install", json=asked)
+            assert (reply.status_code, reply.json()["detail"]) == (409, cause)
+
+        monkeypatch.setattr(engines, "has_nvidia_gpu", lambda: False)
+        monkeypatch.setattr(engines, "find_spec", lambda name: None)
+        await refused(NO_GPU)
+        monkeypatch.setattr(engines, "has_nvidia_gpu", lambda: True)
+        await refused(NO_EXTRA)
+    assert not (tmp_path / "models").exists()
+
+
+def test_an_engines_model_is_named_like_the_engine():
+    """`models install` takes the one name for both."""
+    assert all(e.model in (None, name) and e.name == name for name, e in ENGINES.items())
+
+
 async def test_minerus_preset_is_not_offered(tmp_path):
     [preset] = [p for p in PRESETS if p.name == "mineru"]
     [default] = [p for p in PRESETS if p.name == "default"]

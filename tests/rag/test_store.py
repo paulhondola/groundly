@@ -380,19 +380,27 @@ def test_store_never_uses_a_redirected_revision(tmp_path):
     assert not list(external.iterdir())
 
 
-def test_an_optional_model_is_listed_only_once_installed(tmp_path):
+def test_an_optional_model_is_listed_as_optional_until_installed(tmp_path):
     specs = {"needed": _spec("needed"), "extra": replace(_spec("extra"), engine_title="Extra")}
     store = ModelStore(tmp_path, specs, STUB_FETCHER)
-    assert [m.name for m in store.listing().models] == ["needed"]
+
+    def states(leave_out=()):
+        return [(m.name, m.state, m.total) for m in store.listing(leave_out).models]
+
+    total = specs["extra"].total
+    assert states() == [("needed", "missing", total), ("extra", "optional", total)]
+    assert [name for name, *_ in states({"extra"})] == ["needed"]
     with pytest.raises(ModelMissing) as missing:
         store.path("extra")
     assert str(missing.value) == "Extra's model isn't installed"
+    assert missing.value.reason is None
 
     store.ensure(["extra"])
-    assert [(m.name, m.state) for m in store.listing().models] == [
+    assert [(name, state) for name, state, _ in states()] == [
         ("needed", "missing"),
         ("extra", "installed"),
     ]
+    assert [name for name, *_ in states({"extra"})] == ["needed"]
     assert store.uninstall() > 0
     assert not (tmp_path / "extra").exists()
-    assert [m.name for m in store.listing().models] == ["needed"]
+    assert [state for _, state, _ in states()] == ["missing", "optional"]

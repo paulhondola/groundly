@@ -326,7 +326,7 @@ class Unloaded(_Strict):
 class ModelInfo(_Strict):
     name: str
     revision: str
-    state: Literal["installed", "missing", "downloading"]
+    state: Literal["installed", "missing", "downloading", "optional"]
     size: int
     downloaded: int
     total: int
@@ -335,6 +335,12 @@ class ModelInfo(_Strict):
 class ModelList(_Strict):
     models: list[ModelInfo]
     disk: int
+
+
+class InstallModelsBody(_Strict):
+    """Without a name, every model Groundly needs; with one, that engine's optional model."""
+
+    name: str | None = Field(None, min_length=1, max_length=100)
 
 
 class Uninstalled(_Strict):

@@ -39,6 +39,7 @@ from groundly_contracts.api import (
     IndexBody,
     IndexInfo,
     IndexList,
+    InstallModelsBody,
     JobDetail,
     JobEvent,
     JobInfo,
@@ -76,9 +77,11 @@ from starlette.types import Receive, Scope, Send
 from groundly_server.infra.workers import (
     BridgeUnavailable,
     IndexNotBuilt,
+    ModelRefused,
     RagFailed,
     RagUnavailable,
     SandboxUnavailable,
+    UnknownModel,
     UnknownProfile,
     WorkerBusy,
 )
@@ -523,8 +526,8 @@ async def models(mediator: FromDishka[Mediator]) -> ModelList:
 
 
 @router.post("/models/install")
-async def install_models(_body: Empty, mediator: FromDishka[Mediator]) -> ModelList:
-    return await mediator.send(InstallModels())
+async def install_models(body: InstallModelsBody, mediator: FromDishka[Mediator]) -> ModelList:
+    return await mediator.send(InstallModels(body.name))
 
 
 @router.post("/models/uninstall")
@@ -722,6 +725,8 @@ _STATUS: dict[type[Exception], int] = {
     NotEligible: 409,
     InvalidRunRequest: 422,
     UnknownProfile: 422,
+    UnknownModel: 422,
+    ModelRefused: 409,
     UnknownRunTopic: 404,
     NoAgent: 503,
     ChoiceNotOffered: 409,

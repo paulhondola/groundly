@@ -282,6 +282,9 @@ def test_model_admin_calls_use_their_routes_and_install_has_no_timeout():
     )
     assert sent[2][:3] == ("POST", "/api/models/uninstall", {})
 
+    assert client.install_models("mineru").disk == 0
+    assert sent[3] == ("POST", "/api/models/install", {"name": "mineru"}, sent[1][3])
+
 
 def test_status_parses_full_shape():
     payload = {

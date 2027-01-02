@@ -1740,6 +1740,27 @@
         "title": "IndexList",
         "type": "object"
       },
+      "InstallModelsBody": {
+        "additionalProperties": false,
+        "description": "Without a name, every model Groundly needs; with one, that engine's optional model.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "InstallModelsBody",
+        "type": "object"
+      },
       "JobCounts": {
         "additionalProperties": false,
         "properties": {
@@ -2331,7 +2352,8 @@
             "enum": [
               "installed",
               "missing",
-              "downloading"
+              "downloading",
+              "optional"
             ],
             "title": "State",
             "type": "string"
@@ -4939,7 +4961,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Empty"
+                "$ref": "#/components/schemas/InstallModelsBody"
               }
             }
           },

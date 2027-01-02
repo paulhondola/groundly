@@ -992,6 +992,8 @@ def _format_model_line(m: ModelInfo, name_width: int) -> str:
     if m.state == "downloading":
         pct = int(m.downloaded * 100 // m.total) if m.total > 0 else 0
         return f"{head}  {'downloading':<11}  {pct}% of {_format_bytes(m.total)}"
+    if m.state == "optional":
+        return f"{head}  {m.state:<11}  {_format_bytes(m.total)} to download"
     return f"{head}  {m.state}"
 
 
@@ -1014,8 +1016,13 @@ def models(ctx: typer.Context) -> None:
 
 
 @models_app.command("install")
-def install_models() -> None:
-    """Download and verify every model Groundly needs."""
+def install_models(
+    name: Annotated[
+        str | None,
+        typer.Argument(help="An optional model to install instead, such as an engine's"),
+    ] = None,
+) -> None:
+    """Download and verify every model Groundly needs, or one optional model by name."""
     try:
         client = Client()
         initial = client.models()
@@ -1023,7 +1030,8 @@ def install_models() -> None:
         raise typer.Exit(130) from None
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    if all(m.state == "installed" for m in initial.models):
+    # A name is always Core's to judge: only it knows which names are offered.
+    if name is None and all(m.state in ("installed", "optional") for m in initial.models):
         _echo("all models are installed")
         return
 
@@ -1037,7 +1045,7 @@ def install_models() -> None:
 
     def _run() -> None:
         try:
-            Client(base_url).install_models()
+            Client(base_url).install_models(name)
         except BaseException as exc:  # noqa: BLE001
             error.append(exc)
         finally:
@@ -1054,6 +1062,8 @@ def install_models() -> None:
                 raise exc
             current = client.models()
             for m in current.models:
+                if name is not None and m.name != name:
+                    continue
                 pct = int(m.downloaded * 100 // m.total) if m.total > 0 else 0
                 key = (m.state, pct // 10 if m.state == "downloading" else -1)
                 if last.get(m.name) != key:
@@ -1066,6 +1076,8 @@ def install_models() -> None:
         raise typer.Exit(130) from None
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
+    if name is not None:
+        _echo(f"`{name}` is installed")
 
 
 @models_app.command("uninstall")
@@ -1078,7 +1090,7 @@ def uninstall_models(
         listing = client.models()
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    if all(m.state == "missing" for m in listing.models) and listing.disk == 0:
+    if all(m.state in ("missing", "optional") for m in listing.models) and listing.disk == 0:
         _echo("no models are installed")
         return
     for line in _format_model_lines(listing):
@@ -1087,7 +1099,8 @@ def uninstall_models(
     if not yes:
         typer.confirm(
             f"Delete {_format_bytes(listing.disk)} under models/? "
-            "The next index or search will download the models again.",
+            "The next index or search will download the required models again; "
+            "an optional model has to be installed again by name.",
             abort=True,
         )
     try:
@@ -1096,7 +1109,8 @@ def uninstall_models(
         raise _fail(str(exc)) from exc
     _echo(
         f"deleted {_format_bytes(result.freed)} — "
-        "the next index or search downloads the models again"
+        "the next index or search downloads the required models again. "
+        "Install an optional model again with `groundly models install <name>`"
     )
 
 

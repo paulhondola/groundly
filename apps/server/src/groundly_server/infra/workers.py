@@ -41,6 +41,15 @@ class RagFailed(RuntimeError):
     """The RAG service refused or failed a request; the message is the cause it named."""
 
 
+class ModelRefused(RagFailed):
+    """The optional model can't run here; the message is the service's cause."""
+
+
+class UnknownModel(ValueError):
+    """The RAG service offers no optional model of this name; the message, which names the ones
+    it offers, is the service's."""
+
+
 class RagTimedOut(RagFailed):
     """The RAG service gave no answer within the request's own limit."""
 

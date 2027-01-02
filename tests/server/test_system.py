@@ -381,8 +381,8 @@ async def test_model_admin_handlers_and_job_busy_refusal() -> None:
             self.calls.append("models")
             return sample
 
-        async def install(self) -> ModelList:
-            self.calls.append("install")
+        async def install(self, name: str | None = None) -> ModelList:
+            self.calls.append("install" if name is None else f"install {name}")
             return sample
 
         async def uninstall(self) -> int:
@@ -400,7 +400,8 @@ async def test_model_admin_handlers_and_job_busy_refusal() -> None:
 
     idle_jobs = _FakeJobs(running_job=None)
     assert await UninstallModelsHandler(admin, idle_jobs).handle(UninstallModels()) == 100
-    assert admin.calls == ["models", "install", "uninstall"]
+    await InstallModelsHandler(admin).handle(InstallModels("mineru"))
+    assert admin.calls == ["models", "install", "uninstall", "install mineru"]
 
 
 async def test_model_routes_delegate_and_return_409_when_busy(tmp_path: Path) -> None:
@@ -435,6 +436,36 @@ async def test_model_routes_delegate_and_return_409_when_busy(tmp_path: Path) ->
 
         busy = await client.post("/api/models/uninstall", json={})
         assert busy.status_code == 409 and "a search" in busy.json()["detail"]
+
+
+@pytest.mark.parametrize("status", [422, 409, 502])
+async def test_a_named_install_passes_the_name_on_and_keeps_the_refusal(
+    tmp_path: Path, status: int
+) -> None:
+    sent = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.content)
+        return httpx.Response(status, json={"detail": "the cause"})
+
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765),
+        FixedWorker(
+            httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="http://rag")
+        ),
+        *no_agents(),
+    )
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        refused = await client.post("/api/models/install", json={"name": "mineru"})
+        assert (refused.status_code, refused.json()) == (status, {"detail": "the cause"})
+        assert (await client.post("/api/models/install", json={"name": ""})).status_code == 422
+
+    assert sent == [b'{"purpose":"model","model":"mineru"}']
 
 
 @pytest.fixture

@@ -854,7 +854,8 @@ def test_uninstall_asks_and_minus_y_does_not(fake, monkeypatch):
     assert accepted.exit_code == 0, accepted.output
     assert fake.calls == [("uninstall_models",)]
     assert accepted.output.splitlines()[-1] == (
-        "deleted 2.8 GB — the next index or search downloads the models again"
+        "deleted 2.8 GB — the next index or search downloads the required models again. Install an optional "
+        "model again with `groundly models install <name>`"
     )
 
     fake.calls.clear()
@@ -863,7 +864,8 @@ def test_uninstall_asks_and_minus_y_does_not(fake, monkeypatch):
     assert "[y/N]" not in forced.output
     assert fake.calls == [("uninstall_models",)]
     assert forced.output.splitlines()[-1] == (
-        "deleted 2.8 GB — the next index or search downloads the models again"
+        "deleted 2.8 GB — the next index or search downloads the required models again. Install an optional "
+        "model again with `groundly models install <name>`"
     )
 
     empty = ModelList(
@@ -915,7 +917,7 @@ def test_models_install_prints_progress_handles_noop_ctrl_c_and_errors(fake, mon
     monkeypatch.setattr(
         fake,
         "install_models",
-        lambda self: (_ for _ in ()).throw(AssertionError("should not install")),
+        lambda self, name=None: (_ for _ in ()).throw(AssertionError("should not install")),
         raising=False,
     )
     noop = CliRunner().invoke(app, ["models", "install"])
@@ -937,7 +939,7 @@ def test_models_install_prints_progress_handles_noop_ctrl_c_and_errors(fake, mon
             release.set()
         return val
 
-    def _slow_install(self):
+    def _slow_install(self, name=None):
         release.wait(2)
         return steps[-1]
 
@@ -962,7 +964,9 @@ def test_models_install_prints_progress_handles_noop_ctrl_c_and_errors(fake, mon
 
     hold_ctrl = threading.Event()
     monkeypatch.setattr(fake, "models", _ctrl_models, raising=False)
-    monkeypatch.setattr(fake, "install_models", lambda self: hold_ctrl.wait(1), raising=False)
+    monkeypatch.setattr(
+        fake, "install_models", lambda self, name=None: hold_ctrl.wait(1), raising=False
+    )
     interrupted = CliRunner().invoke(app, ["models", "install"])
     hold_ctrl.set()
     assert interrupted.exit_code == 130
@@ -973,7 +977,7 @@ def test_models_install_prints_progress_handles_noop_ctrl_c_and_errors(fake, mon
     monkeypatch.setattr(
         fake,
         "install_models",
-        lambda self: (_ for _ in ()).throw(
+        lambda self, name=None: (_ for _ in ()).throw(
             cli.GroundlyError("could not install bge-m3: no network")
         ),
         raising=False,
@@ -1239,7 +1243,7 @@ def test_models_install_reads_start_once_handles_initial_ctrl_c_and_skips_poll_a
     monkeypatch.setattr(
         fake,
         "install_models",
-        lambda self: (_ for _ in ()).throw(
+        lambda self, name=None: (_ for _ in ()).throw(
             cli.GroundlyError("the RAG service stopped unexpectedly (exit code 7) — try again")
         ),
         raising=False,
@@ -2370,3 +2374,116 @@ def test_export_says_both_counts(exporter, citations, lines):
     assert r.exit_code == 0, r.output
     said = r.output.splitlines()
     assert said[said.index("wrote apd.groundly") + 1 :] == lines
+
+
+def _listing(**states):
+    from groundly_contracts.api import ModelInfo, ModelList
+
+    return ModelList(
+        models=[
+            ModelInfo(
+                name=name,
+                revision="5617a9f61b02",
+                state=state,
+                size=5 if state == "installed" else 0,
+                downloaded=0,
+                total=1_000_000_000,
+            )
+            for name, state in ((n.replace("_", "-"), s) for n, s in states.items())
+        ],
+        disk=0,
+    )
+
+
+def _model_client(monkeypatch, fake, listing, install=None):
+    asked: list[str | None] = []
+
+    def _install(self, name=None):
+        asked.append(name)
+        if install is not None:
+            raise cli.GroundlyError(install)
+        return listing
+
+    monkeypatch.setattr(fake, "models", lambda self: listing, raising=False)
+    monkeypatch.setattr(fake, "install_models", _install, raising=False)
+    return asked
+
+
+def test_install_without_a_name_leaves_an_optional_model_alone(fake, monkeypatch):
+    asked = _model_client(monkeypatch, fake, _listing(bge_m3="installed", mineru="optional"))
+
+    said = CliRunner().invoke(app, ["models", "install"])
+
+    assert said.output.splitlines() == ["all models are installed"], said.output
+    assert asked == []
+
+
+@pytest.mark.parametrize("state", ["optional", "installed"])
+def test_install_by_name_always_asks_core(fake, monkeypatch, state):
+    asked = _model_client(monkeypatch, fake, _listing(bge_m3="installed", mineru=state))
+
+    said = CliRunner().invoke(app, ["models", "install", "mineru"])
+
+    assert said.exit_code == 0, said.output
+    assert said.output.splitlines()[-1] == "`mineru` is installed"
+    assert "bge-m3" not in said.output
+    assert asked == ["mineru"]
+
+
+def test_install_by_name_shows_only_that_models_progress(fake, monkeypatch):
+    listings = [_listing(bge_m3="missing", mineru="optional")]
+    listings.append(_listing(bge_m3="installed", mineru="installed"))
+    _model_client(monkeypatch, fake, listings[0])
+    monkeypatch.setattr(
+        fake,
+        "models",
+        lambda self: listings.pop(0) if len(listings) > 1 else listings[0],
+        raising=False,
+    )
+
+    said = CliRunner().invoke(app, ["models", "install", "mineru"])
+
+    assert said.output.splitlines() == [
+        "mineru  5617a9f61b02  installed    5 B",
+        "`mineru` is installed",
+    ], said.output
+
+
+@pytest.mark.parametrize("name", ["bge-m3", "docling"])
+def test_an_installed_required_model_is_still_refused_by_name(fake, monkeypatch, name):
+    refusal = f"there is no optional model `{name}` — use one of: mineru"
+    listing = _listing(bge_m3="installed", docling="installed")
+    asked = _model_client(monkeypatch, fake, listing, install=refusal)
+
+    said = CliRunner().invoke(app, ["models", "install", name])
+
+    assert said.exit_code == 1
+    assert refusal in said.output and "is installed" not in said.output
+    assert asked == [name]
+
+
+def test_an_optional_model_shows_its_download_size(fake, monkeypatch):
+    _model_client(monkeypatch, fake, _listing(mineru="optional"))
+
+    said = CliRunner().invoke(app, ["models"])
+
+    assert said.output.splitlines() == ["mineru  5617a9f61b02  optional     1.0 GB to download"]
+
+
+def test_uninstall_counts_an_optional_model_as_not_installed(fake, monkeypatch):
+    _model_client(monkeypatch, fake, _listing(bge_m3="missing", mineru="optional"))
+
+    said = CliRunner().invoke(app, ["models", "uninstall"])
+
+    assert said.output.splitlines() == ["no models are installed"], said.output
+
+
+def test_the_uninstall_question_says_an_optional_model_comes_back_by_name(fake, monkeypatch):
+    _model_client(monkeypatch, fake, _listing(mineru="installed"))
+
+    said = CliRunner().invoke(app, ["models", "uninstall"], input="n\n")
+
+    assert (
+        "The next index or search will download the required models again; "
+        "an optional model has to be installed again by name."
+    ) in said.output
